@@ -1,0 +1,75 @@
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Where the API server lives. The browser only ever talks to this app; /api/* is forwarded
+// server-side, so cookies stay first-party and there's no CORS to configure.
+// In Docker nginx sends /api straight to the server and this rewrite is just a fallback.
+const apiUrl = process.env.API_URL || 'http://localhost:4000';
+
+const securityHeaders = [
+  { key: 'X-Frame-Options', value: 'DENY' },
+  { key: 'X-Content-Type-Options', value: 'nosniff' },
+  { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+  {
+    key: 'Permissions-Policy',
+    value: 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")',
+  },
+  // Razorpay opens popups for 3-D Secure and UPI and talks back to the opener
+  { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },
+  {
+    key: 'Content-Security-Policy',
+    value: "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+  },
+];
+
+if (process.env.NODE_ENV === 'production' && (process.env.APP_URL || '').startsWith('https://')) {
+  securityHeaders.push({ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' });
+}
+
+const nextConfig = {
+  reactStrictMode: false,
+  poweredByHeader: false,
+  output: 'standalone',
+  // @capflow/shared is plain ES modules with no build step
+  transpilePackages: ['@capflow/shared'],
+  outputFileTracingRoot: repoRoot,
+  turbopack: { root: repoRoot },
+
+  experimental: {
+    // the /api rewrite waits while the API streams an upload to S3; the default 30s is too short
+    proxyTimeout: 15 * 60 * 1000,
+  },
+
+  async rewrites() {
+    return [{ source: '/api/:path*', destination: `${apiUrl}/api/:path*` }];
+  },
+
+  async headers() {
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // the installable app's service worker (public/sw.js): always re-checked, scoped to the whole site
+      {
+        source: '/sw.js',
+        headers: [
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+          { key: 'Content-Type', value: 'application/javascript; charset=utf-8' },
+          { key: 'Service-Worker-Allowed', value: '/' },
+        ],
+      },
+      // the Studio records screen / webcam / microphone; the later rule wins for this header
+      {
+        source: '/studio/:path*',
+        headers: [
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=()',
+          },
+        ],
+      },
+    ];
+  },
+};
+
+export default nextConfig;

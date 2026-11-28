@@ -1,0 +1,370 @@
+'use client';
+
+import { useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, List,
+  MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
+} from 'lucide-react';
+import { MediaPreview } from './MediaPreview';
+import { StorageImportDialog } from './StorageImport';
+import { useStudio } from '../../store';
+import { formatTime } from '../../model';
+import { addMedia, generateProxy, importFiles, queueProxy } from '../../actions';
+import { formatBytes, invalidateMedia, wantsProxy } from '../../media';
+import { forgetAsset } from '../../engine/assets';
+import { useT } from '../../i18n';
+import { LABEL_COLORS, MEDIA_MIME } from '../Timeline';
+import { InfoTip, askConfirm, askText, openMenu, pickFiles } from '../ui';
+
+const ACCEPT = 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp';
+const VIEW_KEY = 'capflow:studio:media-view';
+
+const TYPES = [
+  ['all', 'All media', LayoutGrid],
+  ['video', 'Video', Film],
+  ['audio', 'Audio', AudioLines],
+  ['image', 'Images', ImageIcon],
+  ['gif', 'GIF', ImagePlay],
+  ['lottie', 'Lottie animations', Sparkles],
+];
+const TYPE_ICON = { video: Film, audio: FileAudio, image: ImageIcon, gif: ImagePlay, lottie: Sparkles };
+const TYPE_NAME = { video: 'Video', audio: 'Audio', image: 'Image', gif: 'GIF', lottie: 'Lottie' };
+
+/** Proxy state of a video: ready / being made / failed / none. Click it to make (or retry) the proxy. */
+function ProxyBadge({ m, proxiesOn }) {
+  if (m.type !== 'video') return null;
+  const state = m.proxy || 'none';
+  const heavy = wantsProxy(m);
+  const make = (e) => {
+    e.stopPropagation();
+    if (state !== 'making') queueProxy(m.id);
+  };
+  if (state === 'ready') {
+    return (
+      <span className="st-proxy-tag" data-state={proxiesOn ? 'ready' : 'off'} title={proxiesOn ? 'Proxy ready: the preview plays a light copy (the export uses the original)' : 'Proxy ready, but proxy playback is off (turn it on from Proxy under the preview)'}>
+        Proxy{!proxiesOn && ' · off'}
+      </span>
+    );
+  }
+  if (state === 'making') return <span className="st-proxy-tag" data-state="making" title="Making a proxy…"><span className="st-proxy-dot" aria-hidden />Proxy</span>;
+  return (
+    <button
+      type="button"
+      className="st-proxy-tag"
+      data-state={state === 'failed' ? 'failed' : heavy ? 'wanted' : 'none'}
+      title={state === 'failed' ? 'Proxy failed: click to try again' : heavy ? 'No proxy yet. This file is heavy, so a proxy will make the preview smoother: click to make one' : 'No proxy (plays the original). Click to make one'}
+      onClick={make}
+      onPointerDown={(e) => e.stopPropagation()}
+      draggable={false}
+    >
+      {state === 'failed' ? 'Proxy failed' : 'No proxy'}
+    </button>
+  );
+}
+const SORTS = [['date', 'Date added', 'Date'], ['name', 'Name', 'Name'], ['duration', 'Duration', 'Length'], ['size', 'File size', 'Size']];
+
+const resolution = (m) => (m.width && m.height ? `${m.width}×${m.height}` : null);
+const hasTime = (m) => m.duration > 0 && m.type !== 'image';
+/** A short line of properties: 1920×1080 · 25 fps · 00:10 */
+const props = (m) => [resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null, hasTime(m) ? formatTime(m.duration, 30, false) : null].filter(Boolean);
+
+export function MediaPanel() {
+  const t = useT();
+  const media = useStudio((s) => s.doc.media);
+  const folders = useStudio((s) => s.doc.folders || []);
+  // the project itself is the top folder, named as it is named
+  const projectName = useStudio((s) => s.doc.name || 'Project');
+  const clips = useStudio((s) => s.doc.clips);
+  const proxiesOn = useStudio((s) => !!s.prefs.proxies);
+  const [query, setQuery] = useState('');
+  const [sort, setSort] = useState('date');
+  const [folder, setFolder] = useState('*');
+  const [type, setType] = useState('all');
+  const [over, setOver] = useState(false);
+  // the item open in the preview window (source monitor)
+  const [previewId, setPreviewId] = useState(null);
+  const [fromStorage, setFromStorage] = useState(false);
+  const clickTimer = useRef(0);
+  const [view, setViewState] = useState(() => (typeof window !== 'undefined' && localStorage.getItem(VIEW_KEY)) || 'grid');
+  const S = useStudio.getState;
+
+  const setView = (v) => {
+    setViewState(v);
+    try {
+      localStorage.setItem(VIEW_KEY, v);
+    } catch {}
+  };
+
+  // how many clips on the timeline use each item (Premiere's usage count)
+  const usage = useMemo(() => {
+    const n = {};
+    for (const c of clips) if (c.mediaId) n[c.mediaId] = (n[c.mediaId] || 0) + 1;
+    return n;
+  }, [clips]);
+
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const out = media.filter((m) => (folder === '*' || (m.folder || '') === folder) && (type === 'all' || m.type === type) && (!q || m.name.toLowerCase().includes(q)));
+    const by = { name: (a, b) => a.name.localeCompare(b.name), date: (a, b) => b.createdAt - a.createdAt, duration: (a, b) => (b.duration || 0) - (a.duration || 0), size: (a, b) => b.size - a.size }[sort];
+    return out.sort(by);
+  }, [media, query, sort, folder, type]);
+
+  const totalSize = useMemo(() => list.reduce((n, m) => n + (m.size || 0), 0), [list]);
+  const countOf = (k) => (k === 'all' ? media.length : media.filter((m) => m.type === k).length);
+
+  const doImport = async (files) => {
+    if (files.length) await importFiles(files, folder === '*' ? '' : folder);
+  };
+  const pickImport = async () => doImport(await pickFiles({ accept: ACCEPT }));
+  const newFolder = async () => {
+    const name = await askText({
+      title: 'New folder',
+      label: 'Folder name',
+      placeholder: 'e.g. B-roll, Music, Interviews',
+      confirmLabel: 'Create folder',
+      validate: (v) => (folders.includes(v) ? 'A folder with that name already exists' : null),
+    });
+    if (name) {
+      S().commit((d) => (d.folders = [...(d.folders || []), name]));
+      setFolder(name);
+    }
+  };
+
+  const [, typeLabel, TypeIcon] = TYPES.find(([k]) => k === type) || TYPES[0];
+  const typeMenu = (e) => openMenu(e, TYPES.map(([k, label]) => ({ label: `${type === k ? '✓  ' : '    '}${label}  (${countOf(k)})`, onClick: () => setType(k) })));
+  const sortMenu = (e) => openMenu(e, SORTS.map(([v, l]) => ({ label: `${sort === v ? '✓  ' : '    '}${l}`, onClick: () => setSort(v) })));
+  const folderMenu = (e) => openMenu(e, [
+    { label: `${folder === '*' ? '✓  ' : '    '}${projectName} (everything)`, onClick: () => setFolder('*') },
+    { label: `${folder === '' ? '✓  ' : '    '}${projectName} / not in a folder`, onClick: () => setFolder('') },
+    ...(folders.length ? ['-'] : []),
+    ...folders.map((f) => ({ label: `${folder === f ? '✓  ' : '    '}${f}`, onClick: () => setFolder(f) })),
+    '-',
+    { label: 'New folder…', onClick: newFolder },
+  ]);
+
+  const itemMenu = (e, m) =>
+    openMenu(e, [
+      { label: 'Preview', onClick: () => setPreviewId(m.id) },
+      { label: t('Add to timeline'), onClick: () => addMedia(m) },
+      { label: t('Rename'), onClick: async () => {
+        const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });
+        if (name) S().commit((d) => (d.media.find((x) => x.id === m.id).name = name));
+      } },
+      m.type === 'video' && { label: m.proxy === 'ready' ? 'Rebuild proxy' : t('Make proxy'), disabled: m.proxy === 'making', onClick: () => generateProxy(m.id) },
+      m.type === 'video' && { label: 'Make proxies for all videos', onClick: () => S().doc.media.forEach((x) => x.type === 'video' && x.proxy !== 'ready' && x.proxy !== 'making' && queueProxy(x.id)) },
+      { label: 'Label colour', swatches: LABEL_COLORS, value: m.label ?? null, onPick: (c) => S().commit((d) => (d.media.find((x) => x.id === m.id).label = c)) },
+      '-',
+      { label: 'Move to: (no folder)', onClick: () => S().commit((d) => (d.media.find((x) => x.id === m.id).folder = '')) },
+      ...folders.map((f) => ({ label: `Move to: ${f}`, onClick: () => S().commit((d) => (d.media.find((x) => x.id === m.id).folder = f)) })),
+      '-',
+      { label: t('Delete'), onClick: async () => {
+        const used = S().doc.clips.some((c) => c.mediaId === m.id);
+        if (used && !(await askConfirm({ title: `Delete "${m.name}"?`, message: 'It is used on the timeline: its clips are deleted too.', confirmLabel: 'Delete', danger: true }))) return;
+        S().commit((d) => {
+          d.media = d.media.filter((x) => x.id !== m.id);
+          d.clips = d.clips.filter((c) => c.mediaId !== m.id);
+        });
+        invalidateMedia(m.id);
+        forgetAsset(m.id);
+        // the stored file stays until storage maintenance finds nothing uses it, so Undo can
+        // bring the media back (and other projects sharing the file keep it)
+      } },
+    ]);
+
+  const itemProps = (m) => ({
+    draggable: true,
+    onDragStart: (e) => {
+      e.dataTransfer.setData(MEDIA_MIME, m.id);
+      e.dataTransfer.effectAllowed = 'copy';
+    },
+    // click: preview · double-click: add to the timeline (the click waits a moment to tell them apart)
+    onClick: (e) => {
+      if (e.target.closest('button')) return;
+      clearTimeout(clickTimer.current);
+      clickTimer.current = setTimeout(() => setPreviewId(m.id), 240);
+    },
+    onDoubleClick: () => {
+      clearTimeout(clickTimer.current);
+      addMedia(m);
+    },
+    onContextMenu: (e) => itemMenu(e, m),
+    title: `${m.name}\n${[...props(m), formatBytes(m.size)].join(' · ')}\nClick to preview · double-click or drag to the timeline`,
+  });
+  const previewItem = previewId && media.find((x) => x.id === previewId);
+  const PreviewBtn = ({ m }) => (
+    <button type="button" className="st-media-play" title="Preview" aria-label={`Preview ${m.name}`} onClick={() => setPreviewId(m.id)}>
+      {m.type === 'video' || m.type === 'audio' ? <Play className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+    </button>
+  );
+
+  const folderLabel = folder === '*' ? projectName : folder === '' ? `${projectName} / not in a folder` : `${projectName} / ${folder}`;
+
+  return (
+    <div
+      className="st-media relative flex flex-col h-full min-h-0"
+      onDragOver={(e) => {
+        if ([...e.dataTransfer.types].includes('Files')) {
+          e.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        doImport([...e.dataTransfer.files]);
+      }}
+    >
+      {/* toolbar */}
+      <div className="st-media-bar">
+        {/* line 1: import · search · category */}
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="st-media-import" onClick={pickImport} title="Import video, audio, images, GIF or Lottie (.json). You can also drop files anywhere on this panel.">
+            <Upload className="w-3.5 h-3.5" />{t('Import')}
+          </button>
+          <button type="button" className="st-media-chip !h-[30px] !px-0 w-[30px] justify-center shrink-0" onClick={() => setFromStorage(true)} title="Import from Storage: your folders and other projects' media" aria-label="Import from Storage">
+            <HardDrive className="w-3.5 h-3.5" />
+          </button>
+          <label className="st-media-search">
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <input placeholder={`${t('Search')}…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t('Search')} />
+            {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X className="w-3 h-3" /></button>}
+          </label>
+          <button type="button" className="st-media-chip !h-[30px]" data-on={type !== 'all' || undefined} onClick={typeMenu} title={`Show: ${typeLabel}`} aria-label={`Category: ${typeLabel}`}>
+            <TypeIcon className="w-3.5 h-3.5" /><ChevronDown className="w-3 h-3 opacity-60" />
+          </button>
+        </div>
+
+        {/* line 2: folder · sort · view · new folder */}
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="st-media-chip flex-1 min-w-0" onClick={folderMenu} title={t('Folder')}>
+            <Folder className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{folderLabel}</span><ChevronDown className="w-3 h-3 ml-auto shrink-0 opacity-60" />
+          </button>
+          <button type="button" className="st-media-chip" onClick={sortMenu} title={`${t('Sort')}: ${SORTS.find(([v]) => v === sort)?.[1]}`}>
+            <ArrowDownUp className="w-3.5 h-3.5" /><span>{SORTS.find(([v]) => v === sort)?.[2]}</span>
+          </button>
+          <div className="st-media-types" role="group" aria-label="View">
+            <button type="button" aria-pressed={view === 'grid'} title="Thumbnails" aria-label="Thumbnail view" onClick={() => setView('grid')}><LayoutGrid className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-pressed={view === 'list'} title="List with details" aria-label="List view" onClick={() => setView('list')}><List className="w-3.5 h-3.5" /></button>
+          </div>
+          <button type="button" className="st-media-chip !px-0 w-[28px] justify-center" onClick={newFolder} title={t('New folder')} aria-label={t('New folder')}>
+            <FolderPlus className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* items */}
+      <div className="flex-1 min-h-0 st-scroll p-2">
+        {list.length === 0 && (
+          media.length ? (
+            <p className="st-label text-center mt-8">Nothing matches.</p>
+          ) : (
+            <button type="button" className="st-media-empty" onClick={pickImport}>
+              <span className="st-media-empty-icon"><Upload className="w-5 h-5" /></span>
+              <span className="font-semibold text-[12.5px] inline-flex items-center gap-1" style={{ color: 'var(--s-text)' }}>{t('Import')} media<InfoTip>Video · audio · images · GIF · Lottie (.json)</InfoTip></span>
+              <span className="text-[11px]">{t('Drop files here or click to import')}</span>
+              <span className="text-[11px] underline underline-offset-2" role="link" onClick={(e) => { e.stopPropagation(); setFromStorage(true); }}>
+                or pick from Storage
+              </span>
+            </button>
+          )
+        )}
+
+        {view === 'grid' ? (
+          <div className="grid grid-cols-2 gap-2">
+            {list.map((m) => {
+              const Icon = TYPE_ICON[m.type] || ImageIcon;
+              return (
+                <div key={m.id} className="st-media-tile group" {...itemProps(m)}>
+                  <div className="st-media-thumb aspect-video">
+                    {m.thumb ? <img src={m.thumb} alt="" draggable={false} /> : <Icon className="w-7 h-7 opacity-50" />}
+                    <PreviewBtn m={m} />
+                    <span className="st-media-badge left"><Icon className="w-3 h-3" /></span>
+                    {usage[m.id] > 0 && <span className="st-media-used" title={`Used ${usage[m.id]}× on the timeline`} />}
+                    {hasTime(m) && <span className="st-media-badge right">{formatTime(m.duration, 30, false)}</span>}
+                    <div className="st-media-actions">
+                      <button type="button" title={t('Add to timeline')} aria-label={t('Add to timeline')} onClick={() => addMedia(m)}><Plus className="w-3.5 h-3.5" /></button>
+                      <button type="button" title="More" aria-label="More" onClick={(e) => itemMenu(e, m)}><MoreVertical className="w-3.5 h-3.5" /></button>
+                    </div>
+                  </div>
+                  <div className="px-2 pt-1.5 pb-1.5 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {m.label && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.label }} />}
+                      <span className="text-[11.5px] font-medium truncate">{m.name}</span>
+                    </div>
+                    <div className="st-media-meta truncate">
+                      {[resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null].filter(Boolean).join(' · ') || formatBytes(m.size)}
+                      <ProxyBadge m={m} proxiesOn={proxiesOn} />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          list.length > 0 && (
+            <div className="st-media-list">
+              {list.map((m) => {
+                const Icon = TYPE_ICON[m.type] || ImageIcon;
+                return (
+                  <div key={m.id} className="st-media-row group" {...itemProps(m)}>
+                    <div className="st-media-rthumb">
+                      {m.thumb ? <img src={m.thumb} alt="" draggable={false} /> : <Icon className="w-4 h-4 opacity-60" />}
+                      <PreviewBtn m={m} />
+                      {usage[m.id] > 0 && <span className="st-media-used" title={`Used ${usage[m.id]}× on the timeline`} />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {m.label && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.label }} />}
+                        <span className="text-[11.5px] font-medium truncate">{m.name}</span>
+                        <ProxyBadge m={m} proxiesOn={proxiesOn} />
+                      </div>
+                      <div className="st-media-props">
+                        <span className="inline-flex items-center gap-1"><Icon className="w-3 h-3" />{TYPE_NAME[m.type] || m.type}</span>
+                        {resolution(m) && <span>{resolution(m)}</span>}
+                        {m.type === 'video' && m.fps ? <span>{m.fps} fps</span> : null}
+                        {hasTime(m) && <span>{formatTime(m.duration, 30, false)}</span>}
+                        {(m.type === 'video' || m.type === 'audio') && (
+                          <span className="inline-flex items-center" title={m.hasAudio ? 'Has audio' : 'No audio'}>
+                            {m.hasAudio ? <AudioLines className="w-3 h-3" /> : <VolumeX className="w-3 h-3 opacity-60" />}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="st-media-size">{formatBytes(m.size)}</div>
+                    <div className="st-media-ractions">
+                      <button type="button" title={t('Add to timeline')} aria-label={t('Add to timeline')} onClick={() => addMedia(m)}><Plus className="w-3.5 h-3.5" /></button>
+                      <button type="button" title="More" aria-label="More" onClick={(e) => itemMenu(e, m)}><MoreVertical className="w-3.5 h-3.5" /></button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        )}
+      </div>
+
+      {/* footer */}
+      {media.length > 0 && (
+        <div className="st-media-foot">
+          <span>{list.length} {list.length === 1 ? 'item' : 'items'}</span>
+          <span>{formatBytes(totalSize)}</span>
+        </div>
+      )}
+
+      {fromStorage && <StorageImportDialog into={folder === '*' ? '' : folder} onClose={() => setFromStorage(false)} />}
+
+      {previewItem && (
+        <MediaPreview media={previewItem} list={list} onPick={(x) => setPreviewId(x.id)} onClose={() => setPreviewId(null)} />
+      )}
+
+      {over && (
+        <div className="st-media-dropover">
+          <Upload className="w-6 h-6" />
+          <span className="font-semibold">Drop to import</span>
+          <span className="text-[11px] opacity-80">{folder !== '*' && folder ? `Into “${folder}”` : 'Video · audio · images · GIF · Lottie'}</span>
+        </div>
+      )}
+    </div>
+  );
+}

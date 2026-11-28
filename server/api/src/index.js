@@ -1,0 +1,30 @@
+import { config } from './config.js';
+import { createApp } from './app.js';
+import { prisma } from './db.js';
+import { scheduleCleanup } from './lib/cleanup.js';
+import { migrate } from './lib/migrate.js';
+
+const app = createApp();
+
+const server = app.listen(config.port, () => {
+  console.log(`CapFlow API listening on http://localhost:${config.port}`);
+});
+
+// big uploads on slow connections need time, but don't let idle sockets hang forever
+server.requestTimeout = 15 * 60 * 1000;
+server.headersTimeout = 60 * 1000;
+
+scheduleCleanup();
+migrate().catch((err) => console.error('migrate failed:', err.message));
+
+function shutdown() {
+  console.log('shutting down...');
+  server.close(async () => {
+    await prisma.$disconnect();
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10_000).unref();
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

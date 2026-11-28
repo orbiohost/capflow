@@ -1,0 +1,104 @@
+# CapFlow in Docker. Run every command from this folder (server/). See deploy/README.md.
+#
+#   ./deploy/deploy.sh                       first install / update (build, init DB, start)
+#   docker compose up -d                     client + api + worker
+#   docker compose up -d --scale worker=3    more parallel jobs
+#   COMPOSE_PROFILES=https (in .env)         also run nginx + certbot on 80/443
+#
+# Only `api`, `worker` and `setup` get the .env file. The client has no secrets at all.
+
+# keeps container/volume names stable (capflow-api-1, capflow_huggingface_cache) whatever the folder is called
+name: capflow
+
+services:
+  api:
+    env_file: .env
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: capflow-api:latest
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
+      S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      APP_URL: ${APP_URL:-http://localhost:3000}
+      PORT: 4000
+    # not published on the host: only the client and nginx talk to it
+    expose:
+      - "4000"
+    restart: unless-stopped
+
+  client:
+    build:
+      # the UI imports server/shared, so it builds from the repo root
+      context: ..
+      dockerfile: client/Dockerfile
+      args:
+        API_URL: http://api:4000
+        APP_URL: ${APP_URL:-http://localhost:3000}
+    image: capflow-client:latest
+    ports:
+      - "${PORT_BINDING:-127.0.0.1:3000}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  worker:
+    env_file: .env
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    image: capflow-worker:latest
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+    volumes:
+      - huggingface_cache:/models
+    # lets a worker hand its current job back to the queue before it stops
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # One-off: push the Prisma schema and seed the built-in presets.
+  #   docker compose run --rm setup
+  setup:
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+      target: setup
+    image: capflow-setup:latest
+    pull_policy: build
+    profiles: ["setup"]
+
+  nginx:
+    image: nginx:1.27-alpine
+    profiles: ["https"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./deploy/certbot/conf:/etc/letsencrypt
+      - ./deploy/certbot/www:/var/www/certbot
+    depends_on:
+      - client
+      - api
+    restart: unless-stopped
+
+  certbot:
+    image: certbot/certbot:v2.11.0
+    profiles: ["https"]
+    volumes:
+      - ./deploy/certbot/conf:/etc/letsencrypt
+      - ./deploy/certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew; sleep 12h & wait $${!}; done;'"
+    restart: unless-stopped
+
+# Uploads and rendered videos live in S3 (S3_BUCKET), not in a volume.
+volumes:
+  huggingface_cache:  # caption translation model, downloaded once

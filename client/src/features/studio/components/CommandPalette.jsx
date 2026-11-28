@@ -1,0 +1,157 @@
+'use client';
+
+/*
+ * Ctrl+K command palette: every tool, panel and action in one searchable list, so the
+ * editor stays clean and nothing is more than a few keystrokes away.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
+  LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
+  Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
+ Orbit } from 'lucide-react';
+import { useStudio } from '../store';
+import { ASPECTS } from '../model';
+import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
+import { CAPTIONS_ID } from '../captions';
+import { LANGUAGES } from '../i18n';
+import { pickFiles } from './ui';
+
+const S = () => useStudio.getState();
+
+export function buildCommands({ setTool, openModal, startTour, router }) {
+  const tools = [
+    ['media', 'Media', Film], ['audio', 'Audio', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
+    ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
+    ['record', 'Record screen / webcam', CircleDot], ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
+  ];
+  const showPanel = (key) => S().setPref(key, true);
+  return [
+    ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
+    { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp' })) },
+    { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
+    { group: 'Add', label: 'Marker at playhead', icon: Flag, keys: 'M', run: () => edit.addMarker() },
+    { group: 'Add', label: 'Adjustment layer', icon: Layers, run: () => addClip('adjustment', { duration: 5, name: 'Adjustment layer' }) },
+    { group: 'Add', label: 'Freeze frame at playhead', icon: Snowflake, run: edit.freezeFrame },
+    { group: 'Edit', label: 'Split at playhead', icon: Scissors, keys: 'S', run: edit.split },
+    { group: 'Edit', label: 'Delete selection', icon: Trash2, keys: 'Del', run: () => edit.delete() },
+    { group: 'Edit', label: 'Ripple delete', icon: Trash2, keys: 'Shift+Del', run: () => edit.delete(true) },
+    { group: 'Edit', label: 'Duplicate', icon: Copy, keys: 'Ctrl+D', run: edit.duplicate },
+    { group: 'Edit', label: 'Undo', icon: Undo2, keys: 'Ctrl+Z', run: edit.undo },
+    { group: 'Edit', label: 'Redo', icon: Redo2, keys: 'Ctrl+Y', run: edit.redo },
+    { group: 'Edit', label: 'Select all clips', icon: Layers, keys: 'Ctrl+A', run: edit.selectAll },
+    { group: 'Edit', label: 'Detach audio from video', icon: AudioLines, run: edit.detachAudio },
+    { group: 'Captions', label: 'Caption style & templates', icon: Captions, run: () => (S().select([CAPTIONS_ID]), S().setPref('showRight', true)) },
+    { group: 'Captions', label: 'Auto captions / transcript', icon: Captions, run: () => (setTool('captions'), showPanel('showLeft')) },
+    { group: 'Motion', label: 'Motion graphics & map animations', icon: Orbit, run: () => (setTool('motion'), showPanel('showLeft')) },
+    { group: 'Playback', label: 'Play / pause', icon: Play, keys: 'Space', run: playback.toggle },
+    { group: 'Playback', label: 'Go to start', icon: SkipBack, keys: 'Home', run: playback.toStart },
+    { group: 'Playback', label: 'Loop playback', icon: Repeat, keys: '\\', run: () => S().setPref('loop', !S().prefs.loop) },
+    { group: 'Playback', label: 'Full-screen preview', icon: Maximize, keys: 'F', run: () => window.dispatchEvent(new Event('studio:fullscreen')) },
+    { group: 'Timeline', label: 'Fit timeline to window', icon: ZoomOut, keys: 'Shift+Z', run: () => window.dispatchEvent(new Event('studio:fit-timeline')) },
+    { group: 'Timeline', label: 'Zoom in', icon: ZoomIn, keys: '+', run: () => S().setZoom(S().zoom * 1.25) },
+    { group: 'Timeline', label: 'Zoom out', icon: ZoomOut, keys: '-', run: () => S().setZoom(S().zoom / 1.25) },
+    { group: 'Timeline', label: 'Snapping on / off', icon: Magnet, keys: 'N', run: () => S().setPref('snapping', !S().prefs.snapping) },
+    { group: 'Timeline', label: 'Ripple editing on / off', icon: ArrowRightLeft, keys: 'R', run: () => S().setPref('ripple', !S().prefs.ripple) },
+    { group: 'Timeline', label: 'CTI snap to frames on / off', icon: Film, run: () => S().setPref('ctiSnap', !S().prefs.ctiSnap) },
+    { group: 'Timeline', label: 'Show time as frames / timecode', icon: Film, run: () => S().setPref('timeUnit', S().prefs.timeUnit === 'frames' ? 'time' : 'frames') },
+    ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => (d.settings.aspect = a)) })),
+    { group: 'Canvas', label: 'Project settings', icon: Settings2, run: () => (S().select([]), S().setPref('showRight', true)) },
+    { group: 'Export', label: 'Export video…', icon: Download, run: () => openModal('export') },
+    { group: 'Export', label: 'Save project to device (.capflow)…', icon: Download, keys: 'Ctrl+Shift+S', run: () => openModal('saveFile') },
+    { group: 'Export', label: 'Save current frame as PNG', icon: Camera, run: () => saveFrame('image/png') },
+    { group: 'View', label: 'Show / hide media panel', icon: PanelLeft, run: () => S().setPref('showLeft', !S().prefs.showLeft) },
+    { group: 'View', label: 'Show / hide inspector', icon: PanelRight, run: () => S().setPref('showRight', !S().prefs.showRight) },
+    { group: 'View', label: 'Show / hide timeline', icon: PanelBottom, run: () => S().setPref('showTimeline', !S().prefs.showTimeline) },
+    { group: 'View', label: 'Light / dark theme', icon: Moon, run: () => S().setPref('theme', S().prefs.theme === 'dark' ? 'light' : 'dark') },
+    ...LANGUAGES.map(([v, l]) => ({ group: 'View', label: `Language: ${l}`, icon: Languages, run: () => S().setPref('lang', v) })),
+    { group: 'Help', label: 'Keyboard shortcuts', icon: Keyboard, keys: '?', run: () => openModal('shortcuts') },
+    { group: 'Help', label: 'Take the tour', icon: HelpCircle, run: startTour },
+    { group: 'Help', label: 'Back to home', icon: Clapperboard, run: () => router.push('/dashboard') },
+  ];
+}
+
+/** Matches when every typed word is in the label or group ("aspect 9" -> "Aspect ratio 9:16"). */
+const matches = (cmd, q) => {
+  const hay = `${cmd.label} ${cmd.group}`.toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+};
+
+export function CommandPalette({ commands, onClose }) {
+  const [q, setQ] = useState('');
+  const [index, setIndex] = useState(0);
+  const input = useRef(null);
+  const list = useRef(null);
+  const results = useMemo(() => (q.trim() ? commands.filter((c) => matches(c, q)) : commands), [commands, q]);
+  useEffect(() => input.current?.focus(), []);
+  useEffect(() => setIndex(0), [q]);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [index]);
+
+  const run = (cmd) => {
+    onClose();
+    // after the palette is gone, so focus / selection changes land in the editor
+    setTimeout(() => cmd.run(), 0);
+  };
+
+  let lastGroup = null;
+  return (
+    <div className="st-modal-bg !items-start pt-[12vh]" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="st-modal !max-w-[560px] overflow-hidden" role="dialog" aria-label="Command palette">
+        <div className="flex items-center gap-2.5 px-4 h-12 border-b" style={{ borderColor: 'var(--s-line)' }}>
+          <Search className="w-4 h-4" style={{ color: 'var(--s-dim)' }} />
+          <input
+            ref={input}
+            className="flex-1 bg-transparent outline-none text-[14px]"
+            placeholder="Search tools and actions…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') (e.preventDefault(), setIndex((i) => Math.min(results.length - 1, i + 1)));
+              else if (e.key === 'ArrowUp') (e.preventDefault(), setIndex((i) => Math.max(0, i - 1)));
+              else if (e.key === 'Enter' && results[index]) (e.preventDefault(), run(results[index]));
+              else if (e.key === 'Escape') onClose();
+            }}
+          />
+          <kbd className="st-kbd px-1.5 py-0.5 rounded" style={{ border: '1px solid var(--s-line)' }}>Esc</kbd>
+        </div>
+        <div ref={list} className="max-h-[52vh] overflow-y-auto st-scroll p-1.5">
+          {results.length === 0 && <p className="text-center py-8" style={{ color: 'var(--s-dim)' }}>Nothing matches “{q}”.</p>}
+          {results.map((cmd, i) => {
+            const header = cmd.group !== lastGroup ? cmd.group : null;
+            lastGroup = cmd.group;
+            const Icon = cmd.icon || Plus;
+            const on = i === index;
+            return (
+              <div key={`${cmd.group}:${cmd.label}`}>
+                {header && <div className="px-2.5 pt-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: 'var(--s-faint)' }}>{header}</div>}
+                <button
+                  type="button"
+                  data-index={i}
+                  onMouseMove={() => setIndex(i)}
+                  onClick={() => run(cmd)}
+                  className="w-full flex items-center gap-3 px-2.5 h-9 rounded-lg text-left"
+                  style={{ background: on ? 'var(--s-hover)' : 'transparent' }}
+                >
+                  <span className="w-6 h-6 rounded-md flex items-center justify-center shrink-0" style={{ background: on ? 'linear-gradient(135deg, #ff9466, #ff6f96)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}>
+                    <Icon className="w-3.5 h-3.5" />
+                  </span>
+                  <span className="flex-1 text-[13px]">{cmd.label}</span>
+                  {cmd.keys && <kbd className="st-kbd px-1.5 py-0.5 rounded" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>{cmd.keys}</kbd>}
+                  {on && <CornerDownLeft className="w-3.5 h-3.5" style={{ color: 'var(--s-faint)' }} />}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-3 px-4 h-9 border-t text-[11px]" style={{ borderColor: 'var(--s-line)', color: 'var(--s-faint)' }}>
+          <span>↑ ↓ to move</span>
+          <span>Enter to run</span>
+          <span className="flex-1" />
+          <span>Ctrl + K anywhere</span>
+        </div>
+      </div>
+    </div>
+  );
+}

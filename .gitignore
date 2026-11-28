@@ -1,0 +1,40 @@
+# Dependencies and build output
+node_modules/
+.next/
+out/
+build/
+dist/
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Secrets (server/.env.example is the template)
+.env
+.env.*
+!.env.example
+
+# Files live in S3. The worker's per-job scratch folder, and the old local storage until it's moved
+server/.work/
+server/storage/
+
+# Let's Encrypt certificates created by deploy/init-ssl.sh
+server/deploy/certbot/
+
+# Local databases, logs, caches
+*.db
+*.db-journal
+*.sqlite3
+*.log
+models/
+.cache/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db

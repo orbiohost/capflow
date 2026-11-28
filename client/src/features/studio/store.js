@@ -1,0 +1,249 @@
+import { create } from 'zustand';
+import { db } from './db';
+import { compactTrack, timelineEnd } from './model';
+
+const MAX_HISTORY = 200;
+const COALESCE_MS = 700;
+
+const readPref = (key, fallback) => {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const v = localStorage.getItem(`capflow:studio:${key}`);
+    return v == null ? fallback : JSON.parse(v);
+  } catch {
+    return fallback;
+  }
+};
+const writePref = (key, value) => {
+  try {
+    localStorage.setItem(`capflow:studio:${key}`, JSON.stringify(value));
+  } catch {}
+};
+
+/**
+ * Studio editor state.
+ *  doc       the project document (everything undoable lives here)
+ *  past/future  full-document snapshots for undo / redo
+ * Playback, selection and UI preferences are outside the history.
+ */
+/** Timeline zoom in pixels per second: from a whole long project down to single frames ~150px wide. */
+export const ZOOM_MIN = 4;
+export const ZOOM_MAX = 4500;
+
+export const useStudio = create((set, get) => ({
+  doc: null,
+  past: [],
+  future: [],
+  lastCommit: null, // { key, at } for coalescing slider drags into one undo step
+  dirty: false,
+  savedAt: null,
+  // cloud sync of this account's projects: state idle | syncing | synced | conflict | error | signedOut
+  sync: { state: 'idle', at: null, message: null, progress: null },
+
+  time: 0,
+  playing: false,
+  zoom: 60, // timeline pixels per second
+  // the part of the timeline on screen, in lane pixels (canvases draw only this, so deep zoom stays cheap)
+  view: { left: 0, width: 1600 },
+  selection: [], // clip ids
+  selectedTrackId: null,
+  selectedMarkerId: null,
+  clipboard: null,
+  keyframeClipboard: null,
+  colorClipboard: null,
+  // background tasks shown in the status bar: { id, label, progress, cancel }
+  tasks: [],
+  toast: null,
+  // an interaction on the preview canvas: { type: 'box' | 'brush' | 'pick', clipId, ... }
+  canvasTool: null,
+  cropMode: false,
+  setCanvasTool: (canvasTool) => set({ canvasTool }),
+  setCropMode: (cropMode) => set({ cropMode }),
+
+  prefs: {
+    // playback resolution: 'auto' | 1 | 0.5 | 0.25 (a paused frame always renders in full)
+    quality: readPref('quality', 'auto'),
+    safeArea: false,
+    grid: false,
+    loop: false,
+    snapping: true,
+    ripple: false,
+    // proxy playback (light 720p copies): off by default so the preview shows the real clip;
+    // files the browser can't play still use their proxy. (v2: the old default was on)
+    proxies: readPref('proxiesV2', false),
+    // preview frame rate while playing: 'smooth' (every screen refresh, up to 144 Hz, so 60 fps
+    // clips play at 60) | 60 | 'project' (the project's own frame rate, lightest)
+    previewFps: readPref('previewFps', 'smooth'),
+    lang: readPref('lang', 'en'),
+    theme: readPref('theme', 'dark'),
+    leftWidth: readPref('leftWidth', 320),
+    rightWidth: readPref('rightWidth', 320),
+    // short screens start with a shorter timeline so the preview keeps some room
+    timelineHeight: readPref('timelineHeight', typeof window === 'undefined' ? 280 : Math.max(180, Math.min(280, Math.round(window.innerHeight * 0.38)))),
+    // phones: section sizes can be dragged only while the layout is unlocked (header lock button),
+    // so a swipe never resizes something by accident. null = the built-in size.
+    layoutUnlocked: readPref('layoutUnlocked', false),
+    mTimelineH: readPref('mTimelineH', null), // portrait: timeline height (px)
+    landSideW: readPref('landSideW', null), // landscape: tools + timeline column width (px)
+    landSplit: readPref('landSplit', null), // landscape: share of that column the tools panel gets (0..1)
+    kfLinked: readPref('kfLinked', true), // keyframes: easing / retiming applies to every property keyed at the same time
+    easePresets: readPref('easePresets', []), // keyframes: the user's saved ease curves
+    landSplitOn: readPref('landSplitOn', false), // landscape: a panel shares the column with the timeline instead of covering it
+    toured: readPref('toured', false),
+    showLeft: readPref('showLeft', true),
+    showRight: readPref('showRight', true),
+    showTimeline: readPref('showTimeline', true),
+    // timeline track heights: 'compact' | 'normal' | 'large' (scales every track, as in Resolve)
+    trackSize: readPref('trackSize', 'normal'),
+    // how the timeline shows time: 'time' (mm:ss:ff) or 'frames' (frame numbers)
+    timeUnit: readPref('timeUnit', 'time'),
+    // CTI snap: the playhead lands exactly on a frame when you click, scrub, seek or pause
+    ctiSnap: readPref('ctiSnap', false),
+    // preview monitoring: what you hear while editing (never changes the export)
+    // (no control for these in the UI any more: always full volume, never a stuck mute)
+    monitorVolume: 1,
+    monitorMuted: false,
+    // viewer zoom: 'fit' or a scale where 1 = one project pixel per screen pixel
+    viewerZoom: 'fit',
+    // the viewer backdrop around the frame: 'dark' | 'black' | 'grey' (mid grey for judging colour)
+    viewerBg: readPref('viewerBg', 'dark'),
+    // the transition the T key / "Apply default transition" uses (Premiere: Ctrl+D)
+    defaultTransition: readPref('defaultTransition', { type: 'dissolve', duration: 0.5 }),
+  },
+
+  setPref: (key, value) => {
+    set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
+    if (key === 'proxies') writePref('proxiesV2', value);
+    else if (['quality', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets'].includes(key)) writePref(key, value);
+  },
+
+  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt }),
+  unload: () => set({ doc: null, past: [], future: [], selection: [] }),
+
+  /** Record the current document for undo (call once at the start of a drag). */
+  checkpoint: () => {
+    const { doc, past } = get();
+    if (!doc) return;
+    set({ past: [...past.slice(-MAX_HISTORY + 1), structuredClone(doc)], future: [], lastCommit: null });
+  },
+
+  /** Change the document without a new undo step (during drags, after checkpoint()). */
+  mutate: (fn) => {
+    const draft = structuredClone(get().doc);
+    const result = fn(draft);
+    set({ doc: draft, dirty: true });
+    return result;
+  },
+
+  /**
+   * Change the document as one undo step. Calls with the same `coalesce` key within a moment
+   * of each other (a slider being dragged) share one step.
+   */
+  commit: (fn, coalesce) => {
+    const { doc, past, lastCommit } = get();
+    if (!doc) return undefined;
+    const now = performance.now();
+    const merge = coalesce && lastCommit?.key === coalesce && now - lastCommit.at < COALESCE_MS;
+    const draft = structuredClone(doc);
+    const result = fn(draft);
+    // the magnetic main track never has gaps or overlaps, whatever the edit did
+    if (draft.settings?.magnetic) for (const t of draft.tracks) if (t.main) compactTrack(draft, t.id);
+    set({
+      doc: draft,
+      past: merge ? past : [...past.slice(-MAX_HISTORY + 1), doc],
+      future: [],
+      dirty: true,
+      lastCommit: coalesce ? { key: coalesce, at: now } : null,
+    });
+    return result;
+  },
+
+  undo: () => {
+    const { past, doc, future } = get();
+    if (!past.length) return;
+    set({ doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future], dirty: true, lastCommit: null });
+    get().pruneSelection();
+  },
+  redo: () => {
+    const { past, doc, future } = get();
+    if (!future.length) return;
+    set({ doc: future[0], future: future.slice(1), past: [...past, doc], dirty: true, lastCommit: null });
+    get().pruneSelection();
+  },
+  pruneSelection: () => {
+    const ids = new Set(get().doc.clips.map((c) => c.id));
+    set((s) => ({ selection: s.selection.filter((id) => ids.has(id)) }));
+  },
+
+  setTime: (t) => {
+    // anywhere on the timeline, also past the last clip (the preview is black there)
+    const end = get().doc ? timelineEnd(get().doc) : 0;
+    set({ time: Math.max(0, Math.min(end, t)) });
+  },
+  setPlaying: (playing) => {
+    const was = get().playing;
+    set({ playing });
+    // stopping mid-frame: settle on the nearest frame when CTI snap is on
+    if (was && !playing && get().prefs.ctiSnap) get().scrubTo(get().time);
+  },
+  /** A seek the user made (click, scrub, jump): lands on a frame when CTI snap is on. Playback uses setTime. */
+  scrubTo: (t) => {
+    const s = get();
+    const fps = s.doc?.settings.fps || 30;
+    s.setTime(s.prefs.ctiSnap ? Math.round(t * fps) / fps : t);
+  },
+  setZoom: (zoom) => set({ zoom: Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom)) }),
+  setView: (left, width) => {
+    const v = get().view;
+    if (v.left !== left || v.width !== width) set({ view: { left, width } });
+  },
+  /** additive: shift/ctrl-click toggles a single clip, or adds a group of clips. */
+  select: (ids, additive = false) =>
+    set((s) => {
+      if (!additive) return { selection: ids, selectedMarkerId: null };
+      if (ids.length === 1 && s.selection.includes(ids[0])) return { selection: s.selection.filter((x) => x !== ids[0]) };
+      return { selection: [...new Set([...s.selection, ...ids])] };
+    }),
+  selectTrack: (selectedTrackId) => set({ selectedTrackId }),
+  selectMarker: (selectedMarkerId) => set({ selectedMarkerId }),
+  setClipboard: (clipboard) => set({ clipboard }),
+  setKeyframeClipboard: (keyframeClipboard) => set({ keyframeClipboard }),
+  setColorClipboard: (colorClipboard) => set({ colorClipboard }),
+
+  addTask: (task) => set((s) => ({ tasks: [...s.tasks.filter((t) => t.id !== task.id), task] })),
+  updateTask: (id, changes) => set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? { ...t, ...changes } : t)) })),
+  removeTask: (id) => set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) })),
+  notify: (message, kind = 'info') => {
+    const toast = { message, kind, at: Date.now() };
+    set({ toast });
+    setTimeout(() => get().toast === toast && set({ toast: null }), kind === 'error' ? 6000 : 3000);
+  },
+
+  // `at` pins updatedAt, so a copy sent to the server as the tab closes matches the local one
+  save: async (thumb, at) => {
+    const { doc } = get();
+    if (!doc) return;
+    const saved = { ...doc, updatedAt: at || Date.now(), ...(thumb ? { thumb } : {}) };
+    await db.saveProject(saved);
+    // keep the thumb in the live doc without recording history
+    if (get().doc?.id === doc.id) set((s) => ({ dirty: s.doc === doc ? false : s.dirty, savedAt: saved.updatedAt, doc: s.doc === doc && thumb ? { ...s.doc, thumb } : s.doc }));
+  },
+}));
+
+// the timeline got shorter (clips deleted or trimmed): keep the playhead on it
+useStudio.subscribe((st, prev) => {
+  if (st.doc === prev.doc || !st.doc) return;
+  const end = timelineEnd(st.doc);
+  if (st.time > end) useStudio.setState({ time: end });
+});
+
+// handy in the browser console while developing (window.__studio.getState())
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') window.__studio = useStudio;
+
+/** Look a media entry up from inside ops (they take a resolver so they stay pure). */
+export const mediaResolver = () => {
+  const media = useStudio.getState().doc?.media || [];
+  return (id) => media.find((m) => m.id === id) || null;
+};
+
+export const selectedClips = (s) => (s.doc ? s.selection.map((id) => s.doc.clips.find((c) => c.id === id)).filter(Boolean) : []);

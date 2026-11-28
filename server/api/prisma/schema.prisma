@@ -1,0 +1,405 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String    @id @default(uuid()) @map("_id")
+  email               String    @unique
+  name                String?
+  passwordHash        String?
+  role                String    @default("user") // "user" | "admin"
+  status              String?    @default("active") // "active" | "suspended"
+  plan                String    @default("free") // Plan.code
+  planExpiresAt       DateTime? // paid plans drop back to free after this
+  trialEndsAt         DateTime? // end of the free trial; set at sign-up
+  billingCycle        String? // "monthly" | "yearly"
+  monthlyUsageMinutes Float     @default(0.0)
+  bonusMinutes        Float?     @default(0.0) // extra minutes an admin granted for this month
+  usageResetAt        DateTime  @default(now())
+  lastLoginAt         DateTime?
+
+  // "shape:<id>" for one of the built-in vector avatars, "photo:<timestamp>" for an uploaded
+  // picture (bytes in avatarImage, served by /api/account/avatar), null for initials
+  avatar         String?
+  avatarImage    Bytes?
+  // bumped by "sign out everywhere"; sessions carrying an older number stop working
+  sessionVersion Int?    @default(0)
+
+  // billing details printed on GST invoices
+  billingName    String?
+  billingGstin   String?
+  billingState   String? // GST state code, e.g. "09"
+  billingAddress String?
+  phone          String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  projects       Project[]
+  presets        Preset[]
+  folders        Folder[]
+  studioProjects StudioProject[]
+  studioMedia    StudioMedia[]
+  brandKits      BrandKit[]
+  brandAssets    BrandAsset[]
+  studioLibrary  StudioLibrary?
+}
+
+// A folder in the user's Storage (the dashboard "drive").
+//   kind "custom":  made by the user; holds files they uploaded
+//   kind "project": made automatically for a project and named after it. projectId is the
+//                   caption project (Project.id), studioId the Studio edit (StudioProject.clientId);
+//                   one folder serves both when the edit was opened from the caption project.
+// Files added here appear in the project's media in the editor and the other way round.
+// removedMediaIds: Studio media deleted from Storage that the editor still has to drop.
+model Folder {
+  id              String   @id @default(uuid()) @map("_id")
+  userId          String
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name            String
+  kind            String?  @default("custom") // custom | project
+  projectId       String?
+  studioId        String?
+  removedMediaIds String[]
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  files StorageFile[]
+
+  @@index([userId])
+  @@index([userId, projectId])
+  @@index([userId, studioId])
+}
+
+// One file in a Storage folder. The bytes live in S3 at `key`, which other rows may share
+// (a caption project's video, the Studio media made from it, a copy imported into another
+// project): an object is only deleted from S3 once nothing points at it (lib/storage.js).
+// mediaId is the Studio media id ("m_...") once the file is part of the folder's Studio edit;
+// null in a project folder means "added in Storage, not in the editor yet".
+model StorageFile {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String
+  folderId  String
+  folder    Folder   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  key       String
+  name      String
+  type      String // video | audio | image | gif | lottie | other
+  mime      String?
+  size      Float    @default(0)
+  width     Int?
+  height    Int?
+  duration  Float?
+  thumb     String? // small JPEG data URL
+  mediaId   String?
+  inProject Boolean  @default(false) // a saved Studio document has listed this media
+  source    String   @default("upload") // upload | studio | caption (the caption project's own video)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, folderId])
+  @@index([key])
+}
+
+model Project {
+  id            String   @id @default(uuid()) @map("_id")
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title         String
+  videoPath     String
+  audioPath     String?
+  thumbnailPath String?
+  previewPath   String? // copy the editor plays when the source is slow in browsers (fragmented, 4K, HEVC...)
+  previewStatus String? // null = never checked, queued | ready | skipped | failed
+  previewSizeBytes Float?
+  sizeBytes     Float? // size of the uploaded video
+  duration      Float?
+  width         Int?
+  height        Int?
+  fps           Float?
+  status        String   @default("queued") // queued, extracting, transcribing, ready, rendering, done, error
+  errorMessage  String?
+  language      String   @default("auto")
+  translateTo   String? // translate the captions to this language right after transcription
+  modelQuality  String   @default("large-v3")
+  transcript    String? // JSON string of { segments: [...] }
+  styleConfig   String? // JSON string of CaptionStyle
+  isExpired     Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  jobs Job[]
+
+  @@index([userId])
+}
+
+model Preset {
+  id          String   @id @default(uuid()) @map("_id")
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  styleConfig String // JSON string of CaptionStyle
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model Job {
+  id              String   @id @default(uuid()) @map("_id")
+  projectId       String
+  project         Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type            String // transcription | render
+  status          String   @default("queued") // queued, processing, completed, failed
+  progress        Float    @default(0.0)
+  log             String?
+  renderOptions   String? // JSON string of RenderOptions
+  outputVideoPath String?
+  outputSrtPath   String?
+  outputVttPath   String?
+  outputAssPath   String?
+  outputTxtPath   String?
+  outputJsonPath  String?
+  errorMessage    String?
+  attempts        Int? // times a worker has claimed it; stale jobs are retried up to a limit
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([status, createdAt]) // worker queue polling
+  @@index([projectId])
+}
+
+model Plan {
+  id                String   @id @default(uuid()) @map("_id")
+  code              String   @unique // stored on User.plan
+  name              String
+  category          String?
+  tagline           String?
+  priceMonthly      Float    @default(0) // INR, excluding GST
+  priceYearly       Float    @default(0)
+  minutesPerMonth   Int      @default(0) // for a trial plan: minutes for the whole trial
+  trialDays         Int?     // set only on the trial (free) plan: how long it lasts
+  maxUploadMb       Int      @default(200)
+  storageMb         Int?     @default(200) // video a user may keep in S3 at once (MB)
+  retentionDays     Int? // days source videos are kept; 0 = until the user deletes them, null = AUTO_DELETE_HOURS
+  maxResolution     String   @default("1080p") // 720p | 1080p | original
+  watermark         Boolean  @default(false)
+  transparentExport Boolean  @default(false)
+  features          String[]
+  isActive          Boolean  @default(true) // inactive plans are hidden from pricing and can't be sold
+  isFeatured        Boolean  @default(false)
+  sortOrder         Int      @default(0)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+// GST invoices. Customer, seller and plan details are copied in when the invoice is issued,
+// so later edits to a user or plan never change an invoice that was already sent.
+// No relation to User on purpose: invoices have to outlive deleted accounts.
+model Invoice {
+  id     String  @id @default(uuid()) @map("_id")
+  number String  @unique // e.g. CF/26-27/0001
+  userId String?
+  status String  @default("unpaid") // unpaid | paid | void | refunded
+
+  customerName    String
+  customerEmail   String
+  customerGstin   String?
+  customerState   String?
+  customerAddress String?
+  seller          String // JSON snapshot of the billing settings
+
+  planCode     String?
+  planName     String?
+  cycle        String? // monthly | yearly
+  periodStart  DateTime?
+  periodEnd    DateTime?
+  description  String
+  sac          String
+  amount       Float
+  discount     Float     @default(0)
+  taxableValue Float
+  gstRate      Float
+  cgst         Float     @default(0)
+  sgst         Float     @default(0)
+  igst         Float     @default(0)
+  total        Float
+
+  applyPlan     Boolean   @default(true) // switch the user to this plan once paid
+  planApplied   Boolean   @default(false)
+  paymentMethod String?
+  paymentRef    String?
+  paidAt        DateTime?
+  notes         String?
+  issuedAt      DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([issuedAt])
+}
+
+// One row each time speech minutes are charged (written by the worker). Only a history for
+// the customer's Usage page: the running total still lives on User.monthlyUsageMinutes.
+// projectTitle is copied in so the row still reads well after the project is deleted.
+model UsageEvent {
+  id           String   @id @default(uuid()) @map("_id")
+  userId       String
+  projectId    String?
+  projectTitle String?
+  kind         String   @default("transcription")
+  minutes      Float
+  createdAt    DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+// Small key/value store for admin settings ("billing", "costs"). value is JSON.
+model Setting {
+  id        String   @id @map("_id")
+  value     String
+  updatedAt DateTime @updatedAt
+}
+
+// Atomic sequences, e.g. invoice numbers per financial year
+model Counter {
+  id  String @id @map("_id")
+  seq Int    @default(0)
+}
+
+// One Razorpay checkout. Created with the order, fulfilled (invoice + plan) exactly once,
+// by whichever arrives first: the browser's verify call or the webhook.
+model Payment {
+  id          String    @id @default(uuid()) @map("_id")
+  userId      String
+  orderId     String    @unique // Razorpay order_...
+  paymentId   String?   // Razorpay pay_...
+  status      String    @default("created") // created | fulfilling | paid | failed
+  planCode    String
+  cycle       String
+  amountPaise Int
+  quote       String // JSON: GST split, period and customer, frozen at checkout
+  invoiceId   String?
+  error       String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+// A Studio (multi-track editor) project synced from the browser, so it opens on every device
+// the user signs in on. The browser keeps its own copy in IndexedDB; this is the shared one.
+// clientId is the project id the browser made ("p_..."); doc is the whole project as JSON.
+model StudioProject {
+  id           String   @id @default(uuid()) @map("_id")
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId     String
+  name         String
+  thumb        String? // small JPEG data URL for the projects grid
+  settings     String? // JSON { aspect, resolution } for the projects grid
+  clipCount    Int      @default(0)
+  doc          String
+  version      Int      @default(1) // goes up on every save; a save based on an older one is a conflict
+  docUpdatedAt Float // the browser's updatedAt (ms) of the saved copy
+  // caption projects (Project.id) this edit's transcripts come from, so every device opening one
+  // of them finds this edit instead of making another
+  capflowIds   String[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, clientId])
+  @@index([userId])
+}
+
+// A media file of a synced Studio project (video, audio, image, font...), stored in S3 at
+// uploads/studio_<uuid>.<ext>. mediaId is the browser's id for it ("m_..."). Media taken from
+// Storage (or a caption project's video) points at that file's key instead of a copy, so a key
+// can be shared with other rows.
+model StudioMedia {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String // StudioProject.clientId
+  mediaId   String
+  key       String
+  size      Float    @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, mediaId])
+  @@index([userId, projectId])
+  @@index([key])
+}
+
+// A brand kit: the colours, fonts, logos and reusable text (name, handle, website...) a user
+// puts on their videos. data is JSON:
+//   { colors: [{ name, hex }], fonts: [{ family, role, kind: 'google' | 'custom', assetId? }],
+//     logos: [assetId], texts: [{ label, value }] }
+model BrandKit {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  data      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// A file uploaded to a user's brand kits (logo, image, font), stored once in S3 at
+// uploads/brand_<uuid>.<ext>.
+model BrandAsset {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key       String   @unique
+  name      String
+  kind      String // logo | image | font
+  mime      String?
+  size      Float    @default(0)
+  width     Int?
+  height    Int?
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Personal editor picks that follow the user to every device: saved colours and favourite fonts.
+// data is JSON { savedColors: ['#rrggbb'], favoriteFonts: ['Family'] }
+model StudioLibrary {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  data      String
+  updatedAt DateTime @updatedAt
+}
+
+// Caption styles made in the admin Design Studio (shared/src/design/captionDesign.js).
+// `draft` is what the designer edits; `published` is the frozen copy users get, so editing a
+// live design never changes it for users until it is published again.
+model CaptionDesign {
+  id          String    @id @default(uuid()) @map("_id")
+  name        String
+  description String    @default("")
+  category    String    @default("creator")
+  tags        String[]
+  mood        String[]
+  draft       String // JSON design document
+  published   String? // JSON design document users see
+  status      String    @default("draft") // draft | published | archived
+  version     Int       @default(0) // bumped on every publish
+  sortOrder   Int       @default(0)
+  createdById String?
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([status, sortOrder])
+}

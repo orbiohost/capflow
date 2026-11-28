@@ -1,0 +1,104 @@
+import express from 'express';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import { config } from './config.js';
+import { prisma } from './db.js';
+import { loadUser, requireAdmin, requireUser } from './middleware/auth.js';
+import { errorHandler, notFoundHandler } from './middleware/errors.js';
+import { sameOrigin } from './middleware/same-origin.js';
+import { rateLimit } from './lib/rate-limit.js';
+
+import accountRoutes from './routes/account.js';
+import adminRoutes from './routes/admin/index.js';
+import authRoutes from './routes/auth.js';
+import billingRoutes from './routes/billing.js';
+import jobRoutes from './routes/jobs.js';
+import mediaRoutes from './routes/media.js';
+import planRoutes from './routes/plans.js';
+import presetRoutes from './routes/presets.js';
+import designRoutes from './routes/designs.js';
+import projectRoutes from './routes/projects.js';
+import siteRoutes from './routes/site.js';
+import storageRoutes from './routes/storage.js';
+import studioRoutes from './routes/studio.js';
+import brandRoutes from './routes/brand.js';
+import renderRoutes from './routes/render.js';
+import uploadRoutes from './routes/upload.js';
+import { razorpayWebhook } from './routes/webhooks.js';
+
+export function createApp() {
+  const app = express();
+
+  app.disable('x-powered-by');
+  app.set('trust proxy', config.trustProxy);
+
+  // This server only returns JSON and files, never HTML, so the CSP can be as strict as it gets.
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      },
+      frameguard: { action: 'deny' },
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+      strictTransportSecurity: config.secureCookies,
+    }),
+  );
+
+  // Health check comes first: no cookies, no rate limit, used by Docker
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await prisma.$runCommandRaw({ ping: 1 });
+      res.json({ status: 'ok' });
+    } catch (err) {
+      console.error('health check: database unreachable', err.message);
+      res.status(503).json({ status: 'error' });
+    }
+  });
+
+  // Caption fonts for the editor preview (same files the renderer burns in)
+  app.use(
+    '/api/fonts',
+    express.static(config.fontsDir, { dotfiles: 'deny', index: false, maxAge: '1d', fallthrough: false }),
+  );
+
+  // Razorpay webhook needs the raw body to check its signature, and comes from Razorpay's
+  // servers (no cookies, no browser), so it sits before the JSON parser and CSRF check
+  app.post(
+    '/api/webhooks/razorpay',
+    rateLimit({ name: 'webhook', limit: 300, windowMs: 60_000 }),
+    express.raw({ type: '*/*', limit: '1mb' }),
+    razorpayWebhook,
+  );
+
+  // Studio projects are whole timeline documents, so they get a bigger body limit (the parser
+  // below skips a body that was already read)
+  app.use('/api/studio', express.json({ limit: '15mb' }));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(cookieParser());
+  app.use(sameOrigin);
+  app.use('/api', rateLimit({ name: 'api', limit: 600, windowMs: 60_000 }));
+  app.use('/api', loadUser);
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/plans', planRoutes);
+  app.use('/api/site', siteRoutes);
+  app.use('/api/presets', presetRoutes);
+  app.use('/api/designs', designRoutes);
+  app.use('/api/account', requireUser, accountRoutes);
+  app.use('/api/billing', requireUser, billingRoutes);
+  app.use('/api/projects', requireUser, projectRoutes);
+  app.use('/api/storage', requireUser, storageRoutes);
+  app.use('/api/upload', requireUser, uploadRoutes);
+  app.use('/api/render', requireUser, renderRoutes);
+  app.use('/api/jobs', requireUser, jobRoutes);
+  app.use('/api/media', requireUser, mediaRoutes);
+  app.use('/api/studio', requireUser, studioRoutes);
+  app.use('/api/brand', requireUser, brandRoutes);
+  app.use('/api/admin', requireAdmin, adminRoutes);
+
+  app.use(notFoundHandler);
+  app.use(errorHandler);
+
+  return app;
+}

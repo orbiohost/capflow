@@ -1,0 +1,12 @@
+requests>=2.31.0
+python-dotenv>=1.0.0
+pymongo[srv]>=4.6.0
+# File storage (Amazon S3)
+boto3>=1.34
+uharfbuzz>=0.39
+# Speech engines run on Modal GPUs (modal_app.py); this is only the client
+modal>=1.0
+# Caption translation (local NLLB-200 via CTranslate2)
+ctranslate2>=4.5
+huggingface_hub>=0.23
+sentencepiece>=0.2

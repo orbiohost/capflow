@@ -1,0 +1,49 @@
+/* Colour picker popover. Uses the Studio theme where it opens inside the Studio, and its own
+   dark look elsewhere (caption editor, brand kit page). */
+.cp {
+  --cp-bg: var(--s-panel, #17171b);
+  --cp-raised: var(--s-raised, #222227);
+  --cp-sunk: var(--s-bg, #0f0f12);
+  --cp-line: var(--s-line, rgba(255, 255, 255, 0.09));
+  --cp-line-strong: var(--s-line-strong, rgba(255, 255, 255, 0.16));
+  --cp-text: var(--s-text, #ececef);
+  --cp-dim: var(--s-dim, #9b9ba3);
+  --cp-faint: var(--s-faint, #6b6b73);
+  --cp-accent: var(--s-accent, #ff6b35);
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: 12px; padding: 12px;
+  background: var(--cp-bg); color: var(--cp-text); border: 1px solid var(--cp-line); border-radius: 12px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); font-size: 12px; user-select: none;
+}
+.cp-chip { display: block; width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(var(--c), var(--c)), repeating-conic-gradient(#bbb 0 25%, #fff 0 50%) 0 0 / 8px 8px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+
+.cp-sv { position: relative; height: 148px; border-radius: 8px; cursor: crosshair; touch-action: none;
+  background: linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue)); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.cp-thumb { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.4); outline: none; }
+.cp-thumb:focus-visible { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 0 4px color-mix(in srgb, var(--cp-accent) 60%, transparent); }
+
+.cp-strips { display: flex; align-items: center; gap: 10px; }
+.cp-strip { position: relative; height: 10px; border-radius: 99px; cursor: pointer; touch-action: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.cp-hue { background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00); }
+.cp-alpha { background: linear-gradient(to right, transparent, var(--solid)), repeating-conic-gradient(#9a9a9a 0 25%, #e6e6e6 0 50%) 0 0 / 8px 8px; }
+.cp-knob { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 1px 4px rgba(0, 0, 0, 0.4); outline: none; background: transparent; }
+.cp-knob:focus-visible { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), 0 0 0 4px color-mix(in srgb, var(--cp-accent) 60%, transparent); }
+.cp-now { width: 28px; height: 28px; flex-shrink: 0; border-radius: 7px; background: linear-gradient(var(--c), var(--c)), repeating-conic-gradient(#9a9a9a 0 25%, #e6e6e6 0 50%) 0 0 / 8px 8px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15); }
+
+.cp-fields { display: flex; align-items: center; gap: 6px; }
+.cp-field { display: flex; align-items: center; height: 28px; padding: 0 8px; gap: 4px; border-radius: 7px; background: var(--cp-sunk); border: 1px solid var(--cp-line); color: var(--cp-faint); font-variant-numeric: tabular-nums; }
+.cp-field:focus-within { border-color: var(--cp-accent); }
+.cp-field input { width: 100%; min-width: 0; background: transparent; outline: none; color: var(--cp-text); font: 500 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; text-transform: uppercase; user-select: text; }
+.cp-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex-shrink: 0; border-radius: 7px; color: var(--cp-dim); background: var(--cp-raised); border: 1px solid var(--cp-line); transition: color .15s, border-color .15s; }
+.cp-icon:hover { color: var(--cp-text); border-color: var(--cp-line-strong); }
+.cp-icon[data-on] { color: #ffc940; }
+
+.cp-sec { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid var(--cp-line); }
+.cp-sech { font-size: 10px; font-weight: 650; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cp-faint); }
+.cp-swatches { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; }
+.cp-sw { aspect-ratio: 1; border-radius: 5px; background: linear-gradient(var(--c), var(--c)), repeating-conic-gradient(#9a9a9a 0 25%, #e6e6e6 0 50%) 0 0 / 6px 6px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); transition: transform .12s; }
+.cp-sw:hover { transform: scale(1.12); }
+.cp-sw[data-on] { box-shadow: 0 0 0 2px var(--cp-bg), 0 0 0 3.5px var(--cp-accent); }
+.cp-empty { font-size: 11px; line-height: 1.45; color: var(--cp-faint); }
+.cp-foot { display: flex; justify-content: flex-end; margin-top: -2px; }
+.cp-foot a { font-size: 11px; color: var(--cp-dim); }
+.cp-foot a:hover { color: var(--cp-text); text-decoration: underline; }

@@ -1,0 +1,90 @@
+// Files sent from the browser straight to S3 (Studio media, Storage uploads). The server signs
+// a POST form (one request) or, for big files, a multipart upload whose parts the browser PUTs
+// several at a time. A signed token carries the upload's details between the steps.
+import jwt from 'jsonwebtoken';
+import { config } from '../config.js';
+import { badRequest } from './errors.js';
+import {
+  abortMultipartUpload,
+  completeMultipartUpload,
+  signedPartUrl,
+  signedUploadForm,
+  startMultipartUpload,
+} from './s3.js';
+
+const MB = 1024 * 1024;
+// one signed POST holds at most 5 GB
+export const MAX_SINGLE_BYTES = 4.5 * 1024 * MB;
+// one POST is a single TCP stream, which rarely fills a fast connection: from this size up the
+// file goes in parts (S3's smallest part is 5 MB)
+const MULTIPART_FROM = 16 * MB;
+const PART_BYTES = 8 * MB;
+const PART_URLS_PER_REQUEST = 50;
+
+/**
+ * Sign how the browser should send `size` bytes to `key`. Returns { upload, token }.
+ * `parts`: the browser can do multipart (older clients only know the single POST).
+ */
+export async function startDirectUpload({ key, size, maxBytes, parts, audience, claims }) {
+  const sign = (extra = {}) =>
+    jwt.sign({ ...claims, key, maxBytes, ...extra }, config.sessionSecret, { algorithm: 'HS256', audience, expiresIn: '24h' });
+  if (parts === true && size >= MULTIPART_FROM) {
+    const partCount = Math.ceil(size / PART_BYTES);
+    const uploadId = await startMultipartUpload(key);
+    return { upload: { method: 'multipart', partSize: PART_BYTES, partCount }, token: sign({ uploadId, partCount }) };
+  }
+  const form = await signedUploadForm(key, maxBytes, { expiresIn: 6 * 3600 });
+  return { upload: { method: 'post', ...form }, token: sign() };
+}
+
+/** The details of an upload this user started, from its token. */
+export function readUploadToken(req, audience) {
+  let details;
+  try {
+    details = jwt.verify(String(req.body?.token ?? ''), config.sessionSecret, { algorithms: ['HS256'], audience });
+  } catch {
+    throw badRequest('This upload has expired. Please try again.');
+  }
+  if (details.sub !== req.user.id) throw badRequest('Invalid upload');
+  return details;
+}
+
+/** POST {prefix}/parts, /complete and /abort for multipart uploads with this token audience. */
+export function addPartRoutes(router, prefix, audience) {
+  const read = (req) => {
+    const details = readUploadToken(req, audience);
+    if (!details.uploadId) throw badRequest('Invalid upload');
+    return details;
+  };
+
+  router.post(`${prefix}/parts`, async (req, res) => {
+    const details = read(req);
+    const numbers = Array.isArray(req.body?.partNumbers) ? req.body.partNumbers : [];
+    if (!numbers.length || numbers.length > PART_URLS_PER_REQUEST) throw badRequest('Invalid part list');
+    if (!numbers.every((n) => Number.isInteger(n) && n >= 1 && n <= details.partCount)) throw badRequest('Invalid part number');
+    const urls = await Promise.all(numbers.map((n) => signedPartUrl(details.key, details.uploadId, n)));
+    res.json({ urls: Object.fromEntries(numbers.map((n, i) => [n, urls[i]])) });
+  });
+
+  router.post(`${prefix}/complete`, async (req, res) => {
+    const details = read(req);
+    const parts = Array.isArray(req.body?.parts) ? req.body.parts : [];
+    const ok =
+      parts.length === details.partCount &&
+      parts.every((p, i) => p?.partNumber === i + 1 && typeof p.etag === 'string' && p.etag.length <= 200);
+    if (!ok) throw badRequest('Some parts of the file are missing. Please try again.');
+    try {
+      await completeMultipartUpload(details.key, details.uploadId, parts);
+    } catch (err) {
+      console.warn(`${audience}: completing a multipart upload failed:`, err.name, err.message);
+      throw badRequest('The file could not be put together. Please try again.');
+    }
+    res.json({ ok: true });
+  });
+
+  router.post(`${prefix}/abort`, async (req, res) => {
+    const details = read(req);
+    await abortMultipartUpload(details.key, details.uploadId).catch(() => {});
+    res.json({ ok: true });
+  });
+}

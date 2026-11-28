@@ -1,0 +1,41 @@
+{
+  "name": "capflow-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "shared"
+  ],
+  "prisma": {
+    "schema": "api/prisma/schema.prisma"
+  },
+  "scripts": {
+    "dev": "node --watch api/src/index.js",
+    "start": "node api/src/index.js",
+    "worker": "node worker/start.js",
+    "postinstall": "prisma generate",
+    "db:push": "node api/scripts/prisma.js db push",
+    "db:studio": "node api/scripts/prisma.js studio",
+    "seed": "node api/scripts/seed.js",
+    "make-admin": "node api/scripts/make-admin.js",
+    "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",
+    "gpu:deploy": "node worker/start.js modal_cli.py deploy modal_app.py"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1175.0",
+    "@aws-sdk/s3-presigned-post": "^3.1175.0",
+    "@aws-sdk/s3-request-presigner": "^3.1175.0",
+    "@capflow/shared": "*",
+    "@prisma/client": "^5.14.0",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "pdfkit": "^0.15.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "prisma": "^5.14.0"
+  }
+}

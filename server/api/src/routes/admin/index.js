@@ -1,0 +1,168 @@
+import { Router } from 'express';
+import { fixedMonthlyCost, minuteCost, planEconomics } from '@capflow/shared';
+import { prisma } from '../../db.js';
+import { badRequest } from '../../lib/errors.js';
+import { listPlans } from '../../lib/plans.js';
+import { bucketSize } from '../../lib/s3.js';
+import { getCosts, getSite, saveSite } from '../../lib/settings.js';
+import billingRoutes from './billing.js';
+import designRoutes from './designs.js';
+import planRoutes from './plans.js';
+import userRoutes from './users.js';
+
+const router = Router();
+
+router.use('/users', userRoutes);
+router.use('/plans', planRoutes);
+router.use('/designs', designRoutes);
+router.use(billingRoutes); // /settings, /invoices, /gst
+
+// Customization: public site content (hero video, ...)
+router.get('/customization', async (_req, res) => res.json({ site: await getSite() }));
+router.put('/customization', async (req, res) => res.json({ site: await saveSite(req.body) }));
+
+// Listing the whole bucket is slow, so the overview reuses the number for a while
+let storageCache = { mb: 0, at: 0 };
+async function storageMb() {
+  if (Date.now() - storageCache.at > 10 * 60 * 1000) {
+    const bytes = await bucketSize().catch(() => 0);
+    storageCache = { mb: Math.round((bytes / 1024 / 1024) * 10) / 10, at: Date.now() };
+  }
+  return storageCache.mb;
+}
+
+const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+router.get('/overview', async (_req, res) => {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const sixMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 5, 1);
+
+  const freeUsers = await prisma.user.count({ where: { role: 'user', plan: 'free' } });
+
+  const [plans, costs, userCount, newUsers, suspended, payingUsers, usageRows, paidInvoices, unpaidInvoices, jobGroups, recentUsers] =
+    await Promise.all([
+      listPlans(),
+      getCosts(),
+      prisma.user.count({ where: { role: 'user' } }),
+      prisma.user.count({ where: { role: 'user', createdAt: { gte: monthStart } } }),
+      prisma.user.count({ where: { status: 'suspended' } }),
+      prisma.user.findMany({ where: { role: 'user', plan: { not: 'free' } }, select: { plan: true, billingCycle: true } }),
+      prisma.user.findMany({
+        where: { usageResetAt: { gte: monthStart }, monthlyUsageMinutes: { gt: 0 } },
+        select: { plan: true, monthlyUsageMinutes: true },
+      }),
+      prisma.invoice.findMany({
+        where: { status: 'paid', paidAt: { gte: sixMonthsAgo } },
+        select: { paidAt: true, taxableValue: true, cgst: true, sgst: true, igst: true, total: true },
+      }),
+      prisma.invoice.aggregate({ where: { status: 'unpaid' }, _sum: { total: true }, _count: true }),
+      prisma.job.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.user.findMany({
+        where: { role: 'user' },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+        select: { id: true, email: true, name: true, plan: true, createdAt: true },
+      }),
+    ]);
+
+  const planByCode = Object.fromEntries(plans.map((p) => [p.code, p]));
+
+  // MRR from current subscribers; yearly plans count as a twelfth
+  let mrr = 0;
+  const subscribers = {};
+  for (const u of payingUsers) {
+    const plan = planByCode[u.plan];
+    if (!plan) continue;
+    mrr += planEconomics(plan, costs, u.billingCycle === 'yearly' ? 'yearly' : 'monthly').price;
+    subscribers[u.plan] = (subscribers[u.plan] || 0) + 1;
+  }
+  const planBreakdown = plans.map((p) => ({
+    code: p.code,
+    name: p.name,
+    users: p.code === 'free' ? userCount - payingUsers.length : subscribers[p.code] || 0,
+  }));
+
+  // revenue by month for the chart
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ month: monthKey(d), revenue: 0, gst: 0, invoices: 0 });
+  }
+  for (const inv of paidInvoices) {
+    const row = months.find((m) => m.month === monthKey(new Date(inv.paidAt)));
+    if (!row) continue;
+    row.revenue += inv.taxableValue;
+    row.gst += inv.cgst + inv.sgst + inv.igst;
+    row.invoices += 1;
+  }
+  const thisMonth = months[months.length - 1];
+
+  // what this month's processing has cost so far
+  const perMinute = minuteCost(costs).total;
+  const minutesUsed = usageRows.reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
+  const freeMinutes = usageRows.filter((u) => u.plan === 'free').reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
+  const variableCost = minutesUsed * perMinute;
+  const fixedCost = fixedMonthlyCost(costs);
+
+  const jobs = Object.fromEntries(jobGroups.map((g) => [g.status, g._count._all]));
+
+  res.json({
+    overview: {
+      users: { total: userCount, newThisMonth: newUsers, paying: payingUsers.length, suspended, free: freeUsers },
+      mrr,
+      arr: mrr * 12,
+      revenueThisMonth: thisMonth.revenue,
+      gstThisMonth: thisMonth.gst,
+      unpaid: { count: unpaidInvoices._count, total: unpaidInvoices._sum.total || 0 },
+      months,
+      planBreakdown,
+      usage: { minutes: minutesUsed, freeMinutes, perMinute, variableCost, fixedCost },
+      profitThisMonth: thisMonth.revenue - variableCost - fixedCost,
+      jobs,
+      storageMb: await storageMb(),
+      recentUsers,
+    },
+  });
+});
+
+// Recent jobs across all users. ?status=failed&type=render
+router.get('/jobs', async (req, res) => {
+  const where = {};
+  if (typeof req.query.status === 'string' && req.query.status) where.status = req.query.status;
+  if (typeof req.query.type === 'string' && req.query.type) where.type = req.query.type;
+
+  const jobs = await prisma.job.findMany({
+    where,
+    take: 100,
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      type: true,
+      status: true,
+      progress: true,
+      errorMessage: true,
+      log: true,
+      attempts: true,
+      createdAt: true,
+      updatedAt: true,
+      project: { select: { id: true, title: true, duration: true, user: { select: { id: true, email: true } } } },
+    },
+  });
+  res.json({ jobs });
+});
+
+// Put a job back in the queue
+router.post('/jobs/:id/retry', async (req, res) => {
+  const job = await prisma.job.findUnique({ where: { id: req.params.id } });
+  if (!job) throw badRequest('Job not found');
+  if (job.status === 'processing') throw badRequest('This job is running right now');
+
+  const updated = await prisma.job.update({
+    where: { id: job.id },
+    data: { status: 'queued', progress: 0, errorMessage: null, attempts: 0 },
+  });
+  res.json({ job: updated });
+});
+
+export default router;

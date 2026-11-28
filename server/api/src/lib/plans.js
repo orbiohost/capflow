@@ -1,0 +1,204 @@
+import { DEFAULT_PLANS, formatMb, isUnlimitedUpload, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@capflow/shared';
+import { config } from '../config.js';
+import { prisma } from '../db.js';
+import { HttpError } from './errors.js';
+import { toKey } from './s3.js';
+
+// Plans change rarely but are read on every upload and render, so keep them for a bit
+const CACHE_MS = 30_000;
+let cache = null;
+let cachedAt = 0;
+
+// First run on an empty database: create the default plans so the site works out of the box
+async function seedIfEmpty() {
+  if ((await prisma.plan.count()) > 0) return;
+  for (const plan of DEFAULT_PLANS) {
+    await prisma.plan.create({ data: plan }).catch(() => {}); // another process may have won the race
+  }
+  console.log(`plans: created ${DEFAULT_PLANS.length} default plans`);
+}
+
+export async function listPlans() {
+  if (cache && Date.now() - cachedAt < CACHE_MS) return cache;
+  await seedIfEmpty();
+  cache = await prisma.plan.findMany({ orderBy: [{ sortOrder: 'asc' }, { priceMonthly: 'asc' }] });
+  cachedAt = Date.now();
+  return cache;
+}
+
+export function clearPlanCache() {
+  cache = null;
+}
+
+// Unknown or deleted plan codes fall back to free, so a user is never left without limits
+export async function getPlan(code) {
+  const plans = await listPlans();
+  return (
+    plans.find((p) => p.code === code) ||
+    plans.find((p) => p.code === 'free') ||
+    DEFAULT_PLANS.find((p) => p.code === 'free')
+  );
+}
+
+const sameMonth = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
+const DAY = 24 * 60 * 60 * 1000;
+
+export const isTrialPlan = (plan) => plan.code === TRIAL_PLAN && (plan.trialDays || 0) > 0;
+
+// When a new account's trial ends
+export async function trialEndFor(start = new Date()) {
+  const plan = await getPlan(TRIAL_PLAN);
+  return isTrialPlan(plan) ? new Date(start.getTime() + plan.trialDays * DAY) : null;
+}
+
+function trialState(account, plan) {
+  if (!isTrialPlan(plan)) return null;
+  const endsAt = account.trialEndsAt ? new Date(account.trialEndsAt) : new Date(new Date(account.createdAt).getTime() + plan.trialDays * DAY);
+  const msLeft = endsAt.getTime() - Date.now();
+  return { endsAt, expired: msLeft <= 0, daysLeft: Math.max(Math.ceil(msLeft / DAY), 0), days: plan.trialDays };
+}
+
+const usageFields = { plan: true, monthlyUsageMinutes: true, bonusMinutes: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
+
+// Paid plans reset on the 1st of each month, lazily, the first time we look in a new month.
+// Trial minutes and the free plan's sign-up minutes never reset.
+export async function currentUsage(userId) {
+  let account = await prisma.user.findUnique({ where: { id: userId }, select: usageFields });
+  if (!account) return null;
+  const plan = await getPlan(account.plan);
+  const trial = trialState(account, plan);
+
+  // the free plan's minutes are a one-time credit given at sign-up: they never reset
+  const oneTime = plan.code === TRIAL_PLAN;
+  const now = new Date();
+  if (!trial && !oneTime && (!account.usageResetAt || !sameMonth(new Date(account.usageResetAt), now))) {
+    account = await prisma.user.update({
+      where: { id: userId },
+      data: { monthlyUsageMinutes: 0, bonusMinutes: 0, usageResetAt: now },
+      select: usageFields,
+    });
+  }
+
+  const limit = plan.minutesPerMonth + (account.bonusMinutes || 0);
+  return {
+    plan,
+    trial,
+    oneTime,
+    used: account.monthlyUsageMinutes,
+    limit,
+    remaining: Math.max(limit - account.monthlyUsageMinutes, 0),
+  };
+}
+
+// Throws the message the user should see when they can't start new work.
+// needMinutes: false for things that don't use speech minutes (renders, translations).
+export async function assertCanProcess(userId, { needMinutes = true } = {}) {
+  const usage = await currentUsage(userId);
+  if (usage.trial?.expired) {
+    throw new HttpError(402, `Your ${usage.trial.days}-day free trial has ended. Choose a plan to keep creating captions.`);
+  }
+  if (needMinutes && usage.used >= usage.limit) {
+    const message = usage.trial
+      ? `You've used all ${Math.round(usage.limit)} trial minutes. Choose a plan to keep going.`
+      : usage.oneTime
+        ? `You've used your ${Math.round(usage.limit)} free minutes. Choose a plan to keep creating captions.`
+        : `You've used all ${Math.round(usage.limit)} minutes of your ${usage.plan.name} plan this month. Minutes reset on the 1st.`;
+    throw new HttpError(402, message);
+  }
+  return usage;
+}
+
+// A paid plan past its expiry date goes back to free. Returns the plan code to use.
+export async function enforceExpiry(user) {
+  if (user.plan === 'free' || !user.planExpiresAt || new Date(user.planExpiresAt) > new Date()) return user.plan;
+  await prisma.user.update({ where: { id: user.id }, data: { plan: 'free', planExpiresAt: null, billingCycle: null } });
+  return 'free';
+}
+
+// Adds one billing cycle to a date
+export function addCycle(from, cycle) {
+  const d = new Date(from);
+  if (cycle === 'yearly') d.setFullYear(d.getFullYear() + 1);
+  else d.setMonth(d.getMonth() + 1);
+  return d;
+}
+
+const MB = 1024 * 1024;
+
+/** Biggest file a plan may upload, in bytes: the plan's limit (0 = unlimited), the optional
+ *  server-wide MAX_UPLOAD_SIZE_MB, and S3's own 5 TB per-object limit. */
+export function uploadLimitBytes(plan) {
+  const planMb = isUnlimitedUpload(plan.maxUploadMb) ? S3_MAX_OBJECT_MB : plan.maxUploadMb;
+  const serverMb = config.maxUploadMb > 0 ? config.maxUploadMb : S3_MAX_OBJECT_MB;
+  return Math.min(planMb, serverMb, S3_MAX_OBJECT_MB) * MB;
+}
+
+/** What the upload dialog shows: the limit in MB, or 0 when it is effectively unlimited. */
+export function uploadLimitMb(plan) {
+  const mb = uploadLimitBytes(plan) / MB;
+  return mb >= S3_MAX_OBJECT_MB ? 0 : mb;
+}
+
+// --- Storage -----------------------------------------------------------------
+
+// A plan saved before storage existed uses the built-in default for its code (200 MB otherwise)
+export function planStorageMb(plan) {
+  if (plan.storageMb != null) return Math.max(Number(plan.storageMb) || 0, 0);
+  return DEFAULT_PLANS.find((p) => p.code === plan.code)?.storageMb ?? 200;
+}
+
+export const storageLimitBytes = (plan) => planStorageMb(plan) * MB;
+
+/** Bytes a user keeps in S3: the source video and preview copy of every project whose video has
+ *  not expired, Studio media, Storage files and brand kit files. One object can back several of
+ *  these (duplicated projects, a caption video used in the Studio, a Storage file imported into
+ *  projects), so each object is counted once. */
+export async function storageUsedBytes(userId) {
+  const [projects, studio, files, brand] = await Promise.all([
+    prisma.project.findMany({
+      where: { userId, isExpired: false },
+      select: { videoPath: true, sizeBytes: true, previewPath: true, previewSizeBytes: true },
+    }),
+    prisma.studioMedia.findMany({ where: { userId }, select: { key: true, size: true } }),
+    prisma.storageFile.findMany({ where: { userId }, select: { key: true, size: true } }),
+    prisma.brandAsset.aggregate({ where: { userId }, _sum: { size: true } }),
+  ]);
+  const objects = new Map();
+  const add = (key, size) => key && objects.set(key, Math.max(objects.get(key) || 0, size || 0));
+  for (const p of projects) {
+    add(toKey(p.videoPath), p.sizeBytes);
+    add(toKey(p.previewPath), p.previewSizeBytes);
+  }
+  for (const r of [...studio, ...files]) add(r.key, r.size);
+  let total = brand._sum.size || 0;
+  for (const size of objects.values()) total += size;
+  return total;
+}
+
+/** { used, limit, remaining } in bytes for the user's current plan */
+export async function storageUsage(userId, plan) {
+  const used = await storageUsedBytes(userId);
+  const limit = storageLimitBytes(plan);
+  return { used, limit, remaining: Math.max(limit - used, 0) };
+}
+
+/** Throws when adding `size` bytes would go over the plan's storage. */
+export async function assertStorageFor(userId, plan, size) {
+  const { used, limit } = await storageUsage(userId, plan);
+  if (used + size <= limit) return;
+  const free = Math.max(limit - used, 0) / MB;
+  const total = formatMb(planStorageMb(plan));
+  throw new HttpError(
+    402,
+    used >= limit
+      ? `Your ${total} of storage on the ${plan.name} plan is full. Delete old projects or upgrade for more space.`
+      : `This file needs ${formatMb(size / MB)} but only ${formatMb(free)} of your ${total} storage is free. Delete old projects or upgrade for more space.`,
+  );
+}
+
+/** Hours a plan keeps source videos, or null to keep them until the user deletes them. */
+export function retentionHours(plan) {
+  if (plan.retentionDays === 0) return null;
+  if (plan.retentionDays > 0) return plan.retentionDays * 24;
+  return config.autoDeleteHours;
+}

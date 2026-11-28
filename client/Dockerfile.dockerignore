@@ -1,0 +1,12 @@
+# context is the repo root; the client image only needs client/ and server/shared
+**/node_modules
+**/.next
+**/.env
+**/.env.*
+server/api
+server/worker
+server/storage
+server/.work
+server/assets
+server/deploy
+**/*.log

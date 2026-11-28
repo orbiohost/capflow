@@ -1,0 +1,277 @@
+/*
+ * Export: renders the timeline frame by frame with the same compositor as the preview, and
+ * encodes in the browser (WebCodecs through mediabunny). Runs alongside editing: it works on
+ * a snapshot of the project and its own WebGL context.
+ */
+import {
+  AudioBufferSource, BufferTarget, CanvasSource, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, Output, WebMOutputFormat,
+  canEncodeAudio, canEncodeVideo,
+} from 'mediabunny';
+import { projectDuration } from '../model';
+import { ensureAssets, registerFonts } from './assets';
+import { audibleClips, encodeWav, renderMix } from './audio';
+import { Compositor } from './compositor';
+import { ExportFrames } from './frames';
+import { GifEncoder } from './gif';
+import { createFx } from './gl';
+import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
+import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
+
+export const EXPORT_FORMATS = [
+  { id: 'mp4', label: 'MP4 (H.264)', kind: 'video', ext: 'mp4' },
+  { id: 'webm', label: 'WebM (VP9)', kind: 'video', ext: 'webm' },
+  { id: 'mov', label: 'MOV (H.264)', kind: 'video', ext: 'mov' },
+  { id: 'gif', label: 'GIF', kind: 'gif', ext: 'gif' },
+  { id: 'mp3', label: 'MP3 (audio only)', kind: 'audio', ext: 'mp3' },
+  { id: 'wav', label: 'WAV (audio only)', kind: 'audio', ext: 'wav' },
+];
+
+export const PLATFORM_PRESETS = [
+  { id: 'youtube', name: 'YouTube 1080p', aspect: '16:9', height: 1080, fps: 30, bitrate: 12, format: 'mp4' },
+  { id: 'youtube4k', name: 'YouTube 4K', aspect: '16:9', height: 2160, fps: 30, bitrate: 40, format: 'mp4' },
+  { id: 'reels', name: 'Instagram Reels', aspect: '9:16', height: 1920, fps: 30, bitrate: 10, format: 'mp4' },
+  { id: 'tiktok', name: 'TikTok', aspect: '9:16', height: 1920, fps: 30, bitrate: 10, format: 'mp4' },
+  { id: 'shorts', name: 'YouTube Shorts', aspect: '9:16', height: 1920, fps: 60, bitrate: 14, format: 'mp4' },
+  { id: 'facebook', name: 'Facebook feed', aspect: '1:1', height: 1080, fps: 30, bitrate: 8, format: 'mp4' },
+  { id: 'instagram', name: 'Instagram post', aspect: '4:5', height: 1350, fps: 30, bitrate: 8, format: 'mp4' },
+];
+
+export const QUALITY_PRESETS = { small: 0.25, low: 0.5, medium: 1, high: 1.6, max: 2.5 };
+
+// codecs per container. Newer codecs give the same picture in a smaller file, but older
+// phones and some editors can't play them, so H.264 / VP9 stay the default.
+export const VIDEO_CODECS = {
+  mp4: [['avc', 'H.264'], ['hevc', 'HEVC'], ['av1', 'AV1']],
+  mov: [['avc', 'H.264'], ['hevc', 'HEVC']],
+  webm: [['vp9', 'VP9'], ['av1', 'AV1'], ['vp8', 'VP8']],
+};
+// rough bitrate a codec needs for the same look as H.264
+export const CODEC_EFFICIENCY = { avc: 1, vp8: 1.1, vp9: 0.7, hevc: 0.6, av1: 0.5 };
+export const AUDIO_RATES = [64, 128, 192, 320];
+
+/** Recommended bitrate (Mbps) for a frame size and rate. */
+export function suggestedBitrate(width, height, fps) {
+  return Math.round(((width * height * fps) / (1920 * 1080 * 30)) * 10 * 10) / 10;
+}
+
+/** Video bitrate (Mbps) that lands the whole file near `mb` megabytes. */
+export function bitrateForSize(mb, seconds, audioKbps = 0) {
+  if (!(seconds > 0)) return 0;
+  // ~3% goes to the container
+  const total = (mb * 8 * 0.97) / seconds;
+  return Math.max(0.05, Math.round((total - audioKbps / 1000) * 100) / 100);
+}
+
+/** Bits per pixel per frame: under ~0.03 H.264 starts to look blocky. */
+export const bitsPerPixel = (mbps, width, height, fps) => (mbps * 1e6) / (width * height * fps);
+
+function sliceBuffer(buffer, start, length) {
+  const len = Math.max(1, Math.min(length, buffer.length - start));
+  const out = new AudioBuffer({ length: len, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+  for (let c = 0; c < buffer.numberOfChannels; c++) out.copyToChannel(buffer.getChannelData(c).subarray(start, start + len), c);
+  return out;
+}
+
+class Cancelled extends Error {
+  constructor() {
+    super('Export cancelled');
+    this.cancelled = true;
+  }
+}
+
+function lutResolver(doc) {
+  return (id) => doc.luts?.find((l) => l.id === id) || null;
+}
+
+const isMorph = (tr) => !!tr?.type && tr.type.startsWith('morph') && tr.type !== 'morph';
+const usesMorph = (clips) => clips.some((c) => isMorph(c.transitionIn) || isMorph(c.transitionOut) || (c.nested && usesMorph(c.nested.clips)));
+const isSubjectCut = (tr) => !!tr?.type && tr.type.startsWith('cutout');
+const usesSubjectCut = (clips) => clips.some((c) => isSubjectCut(c.transitionIn) || isSubjectCut(c.transitionOut) || (c.nested && usesSubjectCut(c.nested.clips)));
+const usesCutout = (clips) => clips.some((c) => c.cutout || (c.nested && usesCutout(c.nested.clips)));
+
+async function prepare(doc) {
+  await registerFonts(doc.fonts);
+  await ensureAssets(doc);
+  await document.fonts.ready;
+  if (usesCutout(doc.clips)) await loadSegmenter();
+  // morph transitions use the face mesh when both shots show a face: load it before frame one
+  if (usesMorph(doc.clips)) await loadFaceLandmarker().catch(() => {});
+  // cutout transitions find the subject with on-device models: load them before frame one
+  if (usesSubjectCut(doc.clips)) await loadSubjectModels().catch(() => {});
+}
+
+/** Render a single frame at time t as a PNG / JPEG blob. */
+export async function exportFrame(docIn, t, opts) {
+  const { width, height, type = 'image/png', quality = 0.92 } = opts;
+  const doc = structuredClone(docIn);
+  await prepare(doc);
+  const frames = new ExportFrames();
+  await frames.init(doc, [t], Math.max(width, height));
+  await frames.prepare(0);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
+  comp.render(canvas.getContext('2d'), doc, t, width, height, { watermark: opts.watermark || null });
+  frames.destroy();
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+/**
+ * opts: { format, width, height, fps, bitrateMbps, from, to,
+ *         background: 'project' | 'transparent' | 'green', captionsOnly, videoCodec, audioKbps, keyFrameInterval }
+ * Transparent needs WebM (VP9 / VP8 with alpha) or GIF.
+ * onProgress(fraction, label). signal: AbortSignal. Resolves to a Blob.
+ */
+export async function exportProject(docIn, opts, onProgress, signal) {
+  const doc = structuredClone(docIn);
+  const from = Math.max(0, opts.from ?? 0);
+  const to = Math.min(projectDuration(doc), opts.to ?? projectDuration(doc));
+  if (!(to > from)) throw new Error('Nothing to export: the timeline (or the selected range) is empty');
+  const check = () => {
+    if (signal?.aborted) throw new Cancelled();
+  };
+  const fmt = EXPORT_FORMATS.find((f) => f.id === opts.format) || EXPORT_FORMATS[0];
+  onProgress?.(0, 'Preparing');
+
+  if (fmt.kind === 'audio') {
+    onProgress?.(0.1, 'Mixing audio');
+    const mix = await renderMix(doc, from, to);
+    check();
+    if (fmt.id === 'wav') return encodeWav(mix);
+    if (!(await canEncodeAudio('mp3'))) {
+      throw new Error('This browser has no MP3 encoder. Export WAV instead (or MP4 for compressed audio).');
+    }
+    const output = new Output({ format: new Mp3OutputFormat(), target: new BufferTarget() });
+    const src = new AudioBufferSource({ codec: 'mp3', bitrate: (opts.audioKbps || 192) * 1000 });
+    output.addAudioTrack(src);
+    await output.start();
+    const chunk = mix.sampleRate;
+    for (let i = 0; i < mix.length; i += chunk) {
+      check();
+      await src.add(sliceBuffer(mix, i, chunk));
+      onProgress?.(0.1 + 0.9 * (i / mix.length), 'Encoding');
+    }
+    await output.finalize();
+    return new Blob([output.target.buffer], { type: 'audio/mpeg' });
+  }
+
+  const { width, height } = opts;
+  const fps = opts.fps || doc.settings.fps || 30;
+  // for compositing in another editor: the whole edit or only the captions, over a see-through
+  // or green background. Transparent keeps every pixel no clip covers (and AI cut-outs) clear.
+  const captionsOnly = !!opts.captionsOnly;
+  const alpha = opts.background === 'transparent';
+  if (alpha && fmt.id !== 'webm' && fmt.kind !== 'gif') throw new Error('Transparent video needs WebM or GIF: MP4 and MOV have no alpha channel here');
+  const renderOpts = {
+    watermark: opts.watermark || null,
+    captionsOnly,
+    transparent: alpha,
+    background: opts.background === 'green' ? '#00FF00' : undefined,
+  };
+  const count = Math.max(1, Math.round((to - from) * fps));
+  const frameTimes = Array.from({ length: count }, (_, i) => from + i / fps);
+
+  await prepare(doc);
+  check();
+  const frames = new ExportFrames();
+  await frames.init(doc, frameTimes, Math.max(width, height));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: fmt.kind === 'gif' });
+  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc) });
+
+  try {
+    if (fmt.kind === 'gif') {
+      const gif = new GifEncoder(width, height, fps, alpha);
+      for (let i = 0; i < count; i++) {
+        check();
+        await frames.prepare(i);
+        comp.render(ctx, doc, frameTimes[i], width, height, renderOpts);
+        gif.addFrame(ctx);
+        onProgress?.((i + 1) / count, `Frame ${i + 1} / ${count}`);
+        if (i % 4 === 0) await new Promise((r) => setTimeout(r, 0));
+      }
+      return gif.finish();
+    }
+
+    const isWebm = fmt.id === 'webm';
+    const format = isWebm ? new WebMOutputFormat() : fmt.id === 'mov' ? new MovOutputFormat({ fastStart: 'in-memory' }) : new Mp4OutputFormat({ fastStart: 'in-memory' });
+    // alpha is stored as side data, which the WebM muxer writes for VP9 / VP8
+    const defaults = alpha ? ['vp9', 'vp8'] : isWebm ? ['vp9', 'vp8', 'av1'] : ['avc', 'hevc', 'vp9', 'av1'];
+    const candidates = [...new Set([opts.videoCodec, ...defaults].filter((c) => c && (!alpha || c === 'vp9' || c === 'vp8')))];
+    let videoCodec = null;
+    for (const c of candidates) {
+      if (await canEncodeVideo(c, { width, height })) {
+        videoCodec = c;
+        break;
+      }
+    }
+    if (!videoCodec) throw new Error(`This browser cannot encode ${fmt.label} at ${width}x${height}. Try a lower resolution or another format.`);
+    const output = new Output({ format, target: new BufferTarget() });
+    const bitrate = Math.round((opts.bitrateMbps || suggestedBitrate(width, height, fps)) * 1e6);
+    // the GPU's encoder (NVENC, AMD VCN, Intel Quick Sync, Apple VideoToolbox, MediaCodec) when the
+    // browser confirms it takes this codec and size; otherwise the browser's own choice
+    const hw = !alpha && perfSettings().hwVideo && (await canEncodeVideo(videoCodec, { width, height, bitrate, hardwareAcceleration: 'prefer-hardware' }).catch(() => false));
+    // fewer keyframes = smaller file, at the cost of slower seeking in players
+    const video = new CanvasSource(canvas, {
+      codec: videoCodec, bitrate, bitrateMode: 'variable', keyFrameInterval: opts.keyFrameInterval || 2,
+      ...(hw ? { hardwareAcceleration: 'prefer-hardware' } : {}), ...(alpha ? { alpha: 'keep' } : {}),
+    });
+    output.addVideoTrack(video, { frameRate: fps });
+
+    let mix = null;
+    let audio = null;
+    if (!captionsOnly && audibleClips(doc).length) {
+      onProgress?.(0.01, 'Mixing audio');
+      mix = await renderMix(doc, from, to);
+      check();
+      const audioCodec = isWebm ? 'opus' : 'aac';
+      if (await canEncodeAudio(audioCodec)) {
+        audio = new AudioBufferSource({ codec: audioCodec, bitrate: (opts.audioKbps || 192) * 1000 });
+        output.addAudioTrack(audio);
+      }
+    }
+    await output.start();
+    const encoderLabel = `Export · ${hw ? `${videoEngines()[1]} (hardware)` : `${videoCodec.toUpperCase()} encoder`}`;
+
+    let audioPos = 0;
+    const audioChunk = mix ? mix.sampleRate : 0;
+    for (let i = 0; i < count; i++) {
+      check();
+      await frames.prepare(i);
+      comp.render(ctx, doc, frameTimes[i], width, height, renderOpts);
+      await video.add(i / fps, 1 / fps);
+      if (i % 15 === 0) markActivity('export', encoderLabel, 3000);
+      // keep audio about a second ahead of the video
+      while (audio && audioPos < mix.length && audioPos / mix.sampleRate <= (i + 1) / fps + 1) {
+        await audio.add(sliceBuffer(mix, audioPos, audioChunk));
+        audioPos += audioChunk;
+      }
+      onProgress?.((i + 1) / count, `Frame ${i + 1} / ${count}`);
+    }
+    while (audio && audioPos < mix.length) {
+      await audio.add(sliceBuffer(mix, audioPos, audioChunk));
+      audioPos += audioChunk;
+    }
+    onProgress?.(1, 'Finishing');
+    await output.finalize();
+    const mime = isWebm ? 'video/webm' : fmt.id === 'mov' ? 'video/quicktime' : 'video/mp4';
+    return new Blob([output.target.buffer], { type: mime });
+  } finally {
+    clearActivity('export');
+    frames.destroy();
+  }
+}
+
+export function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}

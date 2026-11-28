@@ -1,0 +1,661 @@
+/*
+ * One WebGL2 pass per visual clip: colour correction, curves, HSL, colour wheels, LUTs, chroma
+ * key, masks, AI cutout, mosaic regions and the shader effects. The result is drawn by the 2D
+ * compositor (which handles transforms, blend modes and transitions).
+ */
+import { DEFAULT_COLOR } from '../model';
+import { FILTERS } from './catalog';
+import { tracePath } from './draw';
+import { glPowerPreference } from './perf';
+
+const VERT = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
+void main() {
+  v_uv = a_pos * 0.5 + 0.5;
+  v_uv.y = 1.0 - v_uv.y;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+const FRAG = `#version 300 es
+precision highp float;
+precision highp sampler3D;
+in vec2 v_uv;
+out vec4 o;
+uniform sampler2D u_tex, u_curves, u_brush, u_seg;
+uniform sampler3D u_lut;
+uniform vec2 u_res;
+uniform float u_time;
+uniform float u_exposure, u_brightness, u_contrast, u_saturation, u_vibrance, u_temp, u_tint, u_high, u_shadow, u_sharp, u_vignette, u_hue;
+uniform vec3 u_hsl[8];
+uniform vec3 u_lift, u_gamma, u_gain;
+uniform float u_useCurves, u_lutMix, u_lutSize, u_useHsl;
+uniform float u_chroma, u_tol, u_soft, u_spill;
+uniform vec3 u_key;
+uniform int u_maskType;
+uniform vec4 u_maskRect;
+uniform float u_maskRot, u_feather, u_invert, u_useBrush, u_useSeg;
+uniform int u_mosaicCount;
+uniform vec4 u_mosaic[4];
+uniform float u_mosaicSize[4];
+uniform float u_glitch, u_vhs, u_grain, u_mirror, u_rgb, u_old, u_zoomBlur, u_pixel, u_invertFx, u_flash;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+  vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+  return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+vec2 srcUv(vec2 uv) {
+  if (u_mirror > 0.5) {
+    if (u_mirror < 1.5 || u_mirror > 2.5) uv.x = uv.x > 0.5 ? 1.0 - uv.x : uv.x;
+    if (u_mirror > 1.5) uv.y = uv.y > 0.5 ? 1.0 - uv.y : uv.y;
+  }
+  if (u_glitch > 0.0) {
+    float band = floor(uv.y * 24.0);
+    float tick = floor(u_time * 12.0);
+    float r = hash(vec2(band, tick));
+    if (r < u_glitch * 0.35) uv.x += (hash(vec2(tick, band)) - 0.5) * 0.12 * u_glitch;
+  }
+  if (u_vhs > 0.0) {
+    uv.x += sin(uv.y * 180.0 + u_time * 9.0) * 0.0012 * u_vhs;
+    float band = fract(u_time * 0.15);
+    if (abs(uv.y - band) < 0.02) uv.x += (hash(vec2(uv.y * 100.0, u_time)) - 0.5) * 0.03 * u_vhs;
+  }
+  for (int i = 0; i < 4; i++) {
+    if (i >= u_mosaicCount) break;
+    vec4 r = u_mosaic[i];
+    if (uv.x > r.x && uv.x < r.x + r.z && uv.y > r.y && uv.y < r.y + r.w) {
+      vec2 cell = vec2(u_mosaicSize[i]) / u_res;
+      uv = (floor(uv / cell) + 0.5) * cell;
+    }
+  }
+  if (u_pixel > 0.0) {
+    vec2 blocks = mix(vec2(320.0), vec2(14.0), u_pixel) * vec2(u_res.x / u_res.y, 1.0);
+    uv = (floor(uv * blocks) + 0.5) / blocks;
+  }
+  return uv;
+}
+
+vec4 fetch(vec2 uv) {
+  vec4 c = texture(u_tex, uv);
+  float split = u_rgb * 0.012 + u_glitch * 0.006 * step(0.7, hash(vec2(floor(u_time * 12.0), 1.0))) + u_vhs * 0.003;
+  if (split > 0.0) {
+    c.r = texture(u_tex, uv + vec2(split, 0.0)).r;
+    c.b = texture(u_tex, uv - vec2(split, 0.0)).b;
+  }
+  if (u_zoomBlur > 0.0) {
+    vec4 acc = c;
+    vec2 dir = (vec2(0.5) - uv) * u_zoomBlur * 0.12;
+    for (int i = 1; i < 12; i++) acc += texture(u_tex, uv + dir * float(i) / 12.0);
+    c = acc / 12.0;
+  }
+  if (u_sharp != 0.0) {
+    vec2 px = 1.0 / u_res;
+    vec4 n = texture(u_tex, uv + vec2(px.x, 0.0)) + texture(u_tex, uv - vec2(px.x, 0.0)) + texture(u_tex, uv + vec2(0.0, px.y)) + texture(u_tex, uv - vec2(0.0, px.y));
+    c.rgb = c.rgb + (c.rgb * 4.0 - n.rgb) * u_sharp * 0.6;
+  }
+  return c;
+}
+
+float bandWeight(float h, float center) {
+  float d = abs(h - center);
+  d = min(d, 1.0 - d);
+  return clamp(1.0 - d / 0.09, 0.0, 1.0);
+}
+
+vec3 grade(vec3 c) {
+  c *= pow(2.0, u_exposure * 2.0);
+  c += u_brightness * 0.3;
+  c = (c - 0.5) * (1.0 + u_contrast) + 0.5;
+  float l = luma(c);
+  c += u_shadow * 0.35 * (1.0 - smoothstep(0.0, 0.55, l));
+  c += u_high * 0.35 * smoothstep(0.45, 1.0, l);
+  c += vec3(u_temp, u_temp * 0.15, -u_temp) * 0.15;
+  c += vec3(u_tint * 0.08, -u_tint * 0.15, u_tint * 0.08);
+  // wheels: lift (shadows) / gamma (mids) / gain (highlights)
+  c = c * (1.0 + u_gain) + u_lift * (1.0 - c);
+  c = pow(max(c, vec3(0.0)), 1.0 / max(vec3(0.05), 1.0 + u_gamma));
+  l = luma(c);
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+  float vib = u_vibrance * (1.0 - (mx - mn));
+  c = mix(vec3(l), c, 1.0 + u_saturation + vib);
+  if (u_hue != 0.0 || u_useHsl > 0.5) {
+    vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+    hsv.x = fract(hsv.x + u_hue * 0.5);
+    if (u_useHsl > 0.5) {
+      float centers[8] = float[8](0.0, 0.083, 0.166, 0.333, 0.5, 0.611, 0.75, 0.86);
+      vec3 adj = vec3(0.0);
+      for (int i = 0; i < 8; i++) adj += u_hsl[i] * bandWeight(hsv.x, centers[i]) * smoothstep(0.02, 0.2, hsv.y);
+      hsv.x = fract(hsv.x + adj.x * 0.08);
+      hsv.y = clamp(hsv.y * (1.0 + adj.y), 0.0, 1.0);
+      hsv.z = clamp(hsv.z * (1.0 + adj.z * 0.5), 0.0, 1.0);
+    }
+    c = hsv2rgb(hsv);
+  }
+  c = clamp(c, 0.0, 1.0);
+  if (u_useCurves > 0.5) {
+    c = vec3(texture(u_curves, vec2(c.r, 0.5)).r, texture(u_curves, vec2(c.g, 0.5)).g, texture(u_curves, vec2(c.b, 0.5)).b);
+  }
+  if (u_lutMix > 0.0) {
+    vec3 lc = texture(u_lut, c * ((u_lutSize - 1.0) / u_lutSize) + 0.5 / u_lutSize).rgb;
+    c = mix(c, lc, u_lutMix);
+  }
+  return c;
+}
+
+float sdHeart(vec2 p) {
+  p.x = abs(p.x);
+  if (p.y + p.x > 1.0) return sqrt(dot(p - vec2(0.25, 0.75), p - vec2(0.25, 0.75))) - sqrt(2.0) / 4.0;
+  return sqrt(min(dot(p - vec2(0.0, 1.0), p - vec2(0.0, 1.0)), dot(p - 0.5 * max(p.x + p.y, 0.0), p - 0.5 * max(p.x + p.y, 0.0)))) * sign(p.x - p.y);
+}
+float sdStar(vec2 p, float r, float rf) {
+  const vec2 k1 = vec2(0.809016994375, -0.587785252292);
+  const vec2 k2 = vec2(-k1.x, k1.y);
+  p.x = abs(p.x);
+  p -= 2.0 * max(dot(k1, p), 0.0) * k1;
+  p -= 2.0 * max(dot(k2, p), 0.0) * k2;
+  p.x = abs(p.x);
+  p.y -= r;
+  vec2 ba = rf * vec2(-k1.y, k1.x) - vec2(0, 1);
+  float h = clamp(dot(p, ba) / dot(ba, ba), 0.0, r);
+  return length(p - ba * h) * sign(p.y * ba.x - p.x * ba.y);
+}
+
+float maskAlpha(vec2 uv) {
+  float a = 1.0;
+  if (u_maskType > 0) {
+    vec2 center = vec2(0.5) + u_maskRect.xy;
+    vec2 half_ = max(vec2(1.0), u_maskRect.zw * u_res * 0.5);
+    vec2 p = (uv - center) * u_res;
+    float cs = cos(-u_maskRot), sn = sin(-u_maskRot);
+    p = vec2(cs * p.x - sn * p.y, sn * p.x + cs * p.y);
+    float f = max(0.5, u_feather * min(u_res.x, u_res.y));
+    float d;
+    if (u_maskType == 1) { vec2 q = abs(p) - half_; d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); }
+    else if (u_maskType == 2) { d = (length(p / half_) - 1.0) * min(half_.x, half_.y); }
+    else if (u_maskType == 3) { float s = min(half_.x, half_.y); d = sdHeart(vec2(p.x, -p.y) / s * 0.9 + vec2(0.0, 0.55)) * s; }
+    else if (u_maskType == 4) { float s = min(half_.x, half_.y); d = sdStar(vec2(p.x, -p.y) / s, 1.0, 0.45) * s; }
+    else { d = p.y; }
+    a = 1.0 - smoothstep(-f, f, d);
+  }
+  if (u_useBrush > 0.5) a *= texture(u_brush, uv).r;
+  if (u_invert > 0.5) a = 1.0 - a;
+  if (u_useSeg > 0.5) a *= smoothstep(0.35, 0.65, texture(u_seg, uv).r);
+  return a;
+}
+
+void main() {
+  vec2 uv = srcUv(v_uv);
+  vec4 s = fetch(uv);
+  vec3 c = s.a > 0.0 ? s.rgb / max(s.a, 1e-4) : s.rgb;
+  float alpha = s.a;
+
+  if (u_chroma > 0.5) {
+    float y = luma(c);
+    vec2 cc = vec2(c.b - y, c.r - y);
+    vec2 kc = vec2(u_key.b - luma(u_key), u_key.r - luma(u_key));
+    float d = distance(cc, kc);
+    float k = smoothstep(u_tol * 0.5, u_tol * 0.5 + u_soft * 0.5 + 0.001, d);
+    alpha *= k;
+    float spill = u_spill * (1.0 - smoothstep(u_tol * 0.5, u_tol * 0.5 + u_soft + 0.25, d));
+    c = mix(c, vec3(y), spill);
+  }
+
+  c = grade(c);
+
+  if (u_grain > 0.0) c += (hash(uv * u_res + fract(u_time * 7.3) * 100.0) - 0.5) * u_grain * 0.3;
+  if (u_vhs > 0.0) {
+    c *= 1.0 - 0.18 * u_vhs * (0.5 + 0.5 * sin(v_uv.y * u_res.y * 1.4));
+    c += (hash(v_uv * u_res + u_time) - 0.5) * 0.12 * u_vhs;
+    c = mix(c, vec3(luma(c)), 0.2 * u_vhs);
+  }
+  if (u_old > 0.0) {
+    vec3 sep = vec3(luma(c)) * vec3(1.07, 0.92, 0.72);
+    c = mix(c, sep, u_old);
+    c *= 1.0 + (hash(vec2(floor(u_time * 24.0), 3.0)) - 0.5) * 0.15 * u_old;
+    float sx = hash(vec2(floor(u_time * 24.0), 7.0));
+    if (abs(v_uv.x - sx) < 0.0015 && hash(vec2(floor(u_time * 24.0), 9.0)) > 0.4) c *= 1.0 - 0.6 * u_old;
+    c += (hash(v_uv * u_res + u_time) - 0.5) * 0.15 * u_old;
+    c *= 1.0 - u_old * 0.5 * smoothstep(0.35, 0.85, distance(v_uv, vec2(0.5)));
+  }
+  if (u_invertFx > 0.0) c = mix(c, 1.0 - c, u_invertFx);
+  if (u_flash > 0.0) c += u_flash * pow(max(0.0, sin(u_time * 6.2831 * 1.5)), 8.0);
+  if (u_vignette != 0.0) {
+    float v = smoothstep(0.25, 0.85, distance(v_uv, vec2(0.5)) * 1.3);
+    c = u_vignette > 0.0 ? c * (1.0 - u_vignette * v) : mix(c, vec3(1.0), -u_vignette * v);
+  }
+
+  alpha *= maskAlpha(v_uv);
+  c = clamp(c, 0.0, 1.0);
+  o = vec4(c * alpha, alpha);
+}`;
+
+let instance = null;
+
+/** Merge a clip's colour settings with its filter preset. */
+export function effectiveColor(color = DEFAULT_COLOR) {
+  const c = { ...DEFAULT_COLOR, ...color };
+  const preset = c.filter && FILTERS.find((f) => f.id === c.filter);
+  if (!preset) return c;
+  const k = c.filterIntensity ?? 1;
+  const out = { ...c, wheels: structuredClone(c.wheels || DEFAULT_COLOR.wheels) };
+  for (const [key, v] of Object.entries(preset.color)) {
+    if (key === 'wheels') {
+      for (const [w, rgb] of Object.entries(v)) out.wheels[w] = out.wheels[w].map((x, i) => x + rgb[i] * k);
+    } else out[key] = (out[key] || 0) + v * k;
+  }
+  return out;
+}
+
+const isIdentityCurve = (pts) => pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 1 && pts[1][1] === 1;
+
+export function colorIsNeutral(c) {
+  for (const k of ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue']) {
+    if (Math.abs(c[k] || 0) > 1e-3) return false;
+  }
+  if (c.lutId && c.lutIntensity > 0) return false;
+  if (c.hsl?.some((b) => b.some((v) => v))) return false;
+  if (c.curves && !Object.values(c.curves).every(isIdentityCurve)) return false;
+  if (c.wheels && Object.values(c.wheels).some((w) => w.some((v) => Math.abs(v) > 1e-4))) return false;
+  return true;
+}
+
+/** Monotone cubic interpolation through curve control points -> 256 samples. */
+export function sampleCurve(points) {
+  const pts = [...points].sort((a, b) => a[0] - b[0]);
+  const n = pts.length;
+  const out = new Float32Array(256);
+  if (n < 2) {
+    for (let i = 0; i < 256; i++) out[i] = i / 255;
+    return out;
+  }
+  const xs = pts.map((p) => p[0]);
+  const ys = pts.map((p) => p[1]);
+  const d = [];
+  const m = [];
+  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / Math.max(1e-6, xs[i + 1] - xs[i]));
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < 256; i++) {
+    const x = i / 255;
+    let k = 0;
+    while (k < n - 2 && x > xs[k + 1]) k++;
+    if (x <= xs[0]) out[i] = ys[0];
+    else if (x >= xs[n - 1]) out[i] = ys[n - 1];
+    else {
+      const h = xs[k + 1] - xs[k];
+      const t = (x - xs[k]) / h;
+      const t2 = t * t, t3 = t2 * t;
+      out[i] = (2 * t3 - 3 * t2 + 1) * ys[k] + (t3 - 2 * t2 + t) * h * m[k] + (-2 * t3 + 3 * t2) * ys[k + 1] + (t3 - t2) * h * m[k + 1];
+    }
+    out[i] = Math.max(0, Math.min(1, out[i]));
+  }
+  return out;
+}
+
+/** Parse an Adobe / Resolve .cube file. */
+export function parseCube(text) {
+  let size = 0;
+  const data = [];
+  let domainMin = [0, 0, 0];
+  let domainMax = [1, 1, 1];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('LUT_3D_SIZE')) size = parseInt(line.split(/\s+/)[1], 10);
+    else if (line.startsWith('DOMAIN_MIN')) domainMin = line.split(/\s+/).slice(1).map(Number);
+    else if (line.startsWith('DOMAIN_MAX')) domainMax = line.split(/\s+/).slice(1).map(Number);
+    else if (/^[-\d.]/.test(line)) {
+      const v = line.split(/\s+/).map(Number);
+      if (v.length >= 3) data.push(...v.slice(0, 3).map((x, i) => (x - domainMin[i]) / (domainMax[i] - domainMin[i] || 1)));
+    }
+  }
+  if (!size || data.length < size * size * size * 3) throw new Error('Not a valid 3D .cube LUT');
+  return { size, data: data.slice(0, size * size * size * 3).map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255)) };
+}
+
+class GLFx {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    // the fast GPU on dual-GPU laptops (discrete NVIDIA / AMD rather than the integrated one)
+    const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, powerPreference: glPowerPreference() });
+    if (!gl) throw new Error('WebGL2 is not available');
+    this.gl = gl;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    this.prog = prog;
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, 'a_pos');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    this.u = {};
+    const count = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < count; i++) {
+      const info = gl.getActiveUniform(prog, i);
+      const name = info.name.replace(/\[0\]$/, '');
+      this.u[name] = gl.getUniformLocation(prog, info.name);
+    }
+    this.tex = this.makeTex();
+    this.curvesTex = this.makeTex();
+    this.brushTex = this.makeTex();
+    this.segTex = this.makeTex();
+    this.lutTex = gl.createTexture();
+    this.lutKey = null;
+    this.curvesKey = null;
+    this.brushKey = null;
+    gl.uniform1i(this.u.u_tex, 0);
+    gl.uniform1i(this.u.u_curves, 1);
+    gl.uniform1i(this.u.u_lut, 2);
+    gl.uniform1i(this.u.u_brush, 3);
+    gl.uniform1i(this.u.u_seg, 4);
+    // 1x1 defaults
+    const white = new Uint8Array([255, 255, 255, 255]);
+    for (const [unit, t] of [[1, this.curvesTex], [3, this.brushTex], [4, this.segTex]]) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, white);
+    }
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, white);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_3D, p, gl.LINEAR);
+    for (const p of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T, gl.TEXTURE_WRAP_R]) gl.texParameteri(gl.TEXTURE_3D, p, gl.CLAMP_TO_EDGE);
+  }
+
+  makeTex() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  setCurves(curves) {
+    const key = JSON.stringify(curves);
+    if (key === this.curvesKey) return;
+    this.curvesKey = key;
+    const m = sampleCurve(curves.m);
+    const ch = [sampleCurve(curves.r), sampleCurve(curves.g), sampleCurve(curves.b)];
+    const px = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      for (let c = 0; c < 3; c++) {
+        // master first, then the channel curve
+        const v = m[i];
+        const idx = Math.round(v * 255);
+        px[i * 4 + c] = Math.round(ch[c][idx] * 255);
+      }
+      px[i * 4 + 3] = 255;
+    }
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.curvesTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  }
+
+  setLut(lut) {
+    if (!lut || lut.id === this.lutKey) return;
+    this.lutKey = lut.id;
+    const n = lut.size;
+    const px = new Uint8Array(n * n * n * 4);
+    for (let i = 0; i < n * n * n; i++) {
+      px[i * 4] = lut.data[i * 3];
+      px[i * 4 + 1] = lut.data[i * 3 + 1];
+      px[i * 4 + 2] = lut.data[i * 3 + 2];
+      px[i * 4 + 3] = 255;
+    }
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA, n, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  }
+
+  setBrush(strokes) {
+    const key = JSON.stringify(strokes);
+    if (key === this.brushKey) return;
+    this.brushKey = key;
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 512, 512);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    for (const s of strokes) {
+      ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+      ctx.strokeStyle = s.erase ? '#000' : '#fff';
+      ctx.lineWidth = s.size * 512;
+      ctx.filter = s.soft ? `blur(${s.soft * 512}px)` : 'none';
+      ctx.beginPath();
+      s.points.forEach(([x, y], i) => (i ? ctx.lineTo(x * 512, y * 512) : ctx.moveTo(x * 512, y * 512)));
+      if (s.points.length === 1) ctx.lineTo(s.points[0][0] * 512 + 0.1, s.points[0][1] * 512);
+      ctx.stroke();
+    }
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.brushTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+
+  /** A pen mask: the path filled white in the clip's uv space, softened by its feather. */
+  setPath(mask) {
+    const key = `path:${JSON.stringify(mask.points)}:${mask.feather}`;
+    if (key === this.brushKey) return;
+    this.brushKey = key;
+    const N = 1024;
+    const c = document.createElement('canvas');
+    c.width = c.height = N;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, N, N);
+    const blur = (mask.feather || 0) * N * 0.5;
+    if (blur > 0.3) ctx.filter = `blur(${blur}px)`;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    tracePath(ctx, mask.points, true, N, N);
+    ctx.fill();
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.brushTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+
+  setSeg(mask) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.segTex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, mask.width, mask.height, 0, gl.RED, gl.UNSIGNED_BYTE, mask.data);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+  }
+
+  /**
+   * A playing <video> (or a VideoFrame) uploaded straight to WebGL skips the colour conversion
+   * the 2D canvas does: HDR (HLG / PQ) phone footage and full-range video come out brighter
+   * than the paused frame, which is decoded into a 2D canvas. Copy it through a 2D canvas
+   * first so playback, paused frames and the export all grade the same pixels. Copying at the
+   * processing size also makes the upload smaller.
+   */
+  stage(source, w, h) {
+    const isVideo = (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) || (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame);
+    if (!isVideo) return source;
+    let c = this.staging;
+    if (!c) c = this.staging = document.createElement('canvas');
+    if (c.width !== w || c.height !== h) {
+      c.width = w;
+      c.height = h;
+    }
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, w, h);
+    return c;
+  }
+
+  /**
+   * Run the pass. `source` is any drawable, (w, h) the processing size.
+   * opts: { color, effects (type -> intensity / params), chroma, mask, mosaic, lut, seg, time }
+   */
+  process(source, w, h, opts) {
+    const gl = this.gl;
+    const u = this.u;
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.stage(source, w, h));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+
+    const c = opts.color;
+    const f = (k) => (c[k] || 0) / 100;
+    gl.uniform2f(u.u_res, w, h);
+    gl.uniform1f(u.u_time, opts.time || 0);
+    gl.uniform1f(u.u_exposure, f('exposure'));
+    gl.uniform1f(u.u_brightness, f('brightness'));
+    gl.uniform1f(u.u_contrast, f('contrast'));
+    gl.uniform1f(u.u_saturation, f('saturation'));
+    gl.uniform1f(u.u_vibrance, f('vibrance'));
+    gl.uniform1f(u.u_temp, f('temperature'));
+    gl.uniform1f(u.u_tint, f('tint'));
+    gl.uniform1f(u.u_high, f('highlights'));
+    gl.uniform1f(u.u_shadow, f('shadows'));
+    gl.uniform1f(u.u_sharp, f('sharpness'));
+    // the colour tab's vignette plus the Vignette effect (which only darkens)
+    gl.uniform1f(u.u_vignette, Math.max(-1, Math.min(1.2, f('vignette') + (opts.effects?.vignette?.intensity || 0))));
+    gl.uniform1f(u.u_hue, f('hue'));
+    const hsl = c.hsl || DEFAULT_COLOR.hsl;
+    const useHsl = hsl.some((b) => b.some((v) => v));
+    gl.uniform1f(u.u_useHsl, useHsl ? 1 : 0);
+    gl.uniform3fv(u.u_hsl, new Float32Array(hsl.flat().map((v) => v / 100)));
+    const wh = c.wheels || DEFAULT_COLOR.wheels;
+    gl.uniform3fv(u.u_lift, wh.lift.map((v) => v * 0.5));
+    gl.uniform3fv(u.u_gamma, wh.gamma.map((v) => v));
+    gl.uniform3fv(u.u_gain, wh.gain.map((v) => v));
+    const curves = c.curves || DEFAULT_COLOR.curves;
+    const useCurves = !Object.values(curves).every(isIdentityCurve);
+    if (useCurves) this.setCurves(curves);
+    gl.uniform1f(u.u_useCurves, useCurves ? 1 : 0);
+    if (opts.lut && c.lutIntensity > 0) {
+      this.setLut(opts.lut);
+      gl.uniform1f(u.u_lutMix, c.lutIntensity ?? 1);
+      gl.uniform1f(u.u_lutSize, opts.lut.size);
+    } else gl.uniform1f(u.u_lutMix, 0);
+
+    const ch = opts.chroma;
+    gl.uniform1f(u.u_chroma, ch?.enabled ? 1 : 0);
+    if (ch?.enabled) {
+      const hex = ch.color.replace('#', '');
+      gl.uniform3f(u.u_key, parseInt(hex.slice(0, 2), 16) / 255, parseInt(hex.slice(2, 4), 16) / 255, parseInt(hex.slice(4, 6), 16) / 255);
+      gl.uniform1f(u.u_tol, ch.tolerance);
+      gl.uniform1f(u.u_soft, ch.softness);
+      gl.uniform1f(u.u_spill, ch.spill ?? 0.5);
+    }
+
+    const m = opts.mask;
+    const maskTypes = { none: 0, rect: 1, ellipse: 2, circle: 2, heart: 3, star: 4, linear: 5, brush: 0, path: 0 };
+    gl.uniform1i(u.u_maskType, m ? maskTypes[m.type] || 0 : 0);
+    if (m && m.type !== 'none') {
+      gl.uniform4f(u.u_maskRect, m.x, m.y, m.w, m.h);
+      gl.uniform1f(u.u_maskRot, ((m.rotation || 0) * Math.PI) / 180);
+      gl.uniform1f(u.u_feather, m.feather || 0);
+    }
+    const useBrush = m?.type === 'brush' && m.strokes?.length;
+    const usePath = m?.type === 'path' && m.points?.length > 2;
+    if (useBrush) this.setBrush(m.strokes);
+    else if (usePath) this.setPath(m);
+    gl.uniform1f(u.u_useBrush, useBrush || usePath ? 1 : 0);
+    gl.uniform1f(u.u_invert, m && m.type !== 'none' && m.invert ? 1 : 0);
+    if (opts.seg) this.setSeg(opts.seg);
+    gl.uniform1f(u.u_useSeg, opts.seg ? 1 : 0);
+
+    const mosaic = (opts.mosaic || []).slice(0, 4);
+    gl.uniform1i(u.u_mosaicCount, mosaic.length);
+    if (mosaic.length) {
+      const rects = new Float32Array(16);
+      const sizes = new Float32Array(4);
+      mosaic.forEach((r, i) => {
+        rects.set([r.x, r.y, r.w, r.h], i * 4);
+        sizes[i] = Math.max(2, (r.size || 0.04) * Math.min(w, h));
+      });
+      gl.uniform4fv(u.u_mosaic, rects);
+      gl.uniform1fv(u.u_mosaicSize, sizes);
+    }
+
+    const fx = opts.effects || {};
+    const val = (t) => fx[t]?.intensity || 0;
+    gl.uniform1f(u.u_glitch, val('glitch'));
+    gl.uniform1f(u.u_vhs, val('vhs'));
+    gl.uniform1f(u.u_grain, val('grain'));
+    gl.uniform1f(u.u_rgb, val('rgbSplit'));
+    gl.uniform1f(u.u_old, val('oldFilm'));
+    gl.uniform1f(u.u_zoomBlur, val('zoomBlur'));
+    gl.uniform1f(u.u_pixel, val('pixelate'));
+    gl.uniform1f(u.u_invertFx, val('invert'));
+    gl.uniform1f(u.u_flash, val('flash'));
+    const mirrorMode = { horizontal: 1, vertical: 2, quad: 3 }[fx.mirror?.params?.mode || 'horizontal'];
+    gl.uniform1f(u.u_mirror, fx.mirror && val('mirror') > 0 ? mirrorMode : 0);
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return this.canvas;
+  }
+}
+
+/** Shared processor (null if WebGL2 is unavailable: clips then draw without grading). */
+export function getFx() {
+  if (instance === undefined) return null;
+  if (!instance) {
+    try {
+      instance = new GLFx();
+    } catch (e) {
+      console.warn('[studio] WebGL2 effects disabled:', e);
+      instance = undefined;
+      return null;
+    }
+  }
+  return instance;
+}
+
+/** A separate processor, so the export can run while the preview keeps rendering. */
+export function createFx() {
+  try {
+    return new GLFx();
+  } catch {
+    return null;
+  }
+}

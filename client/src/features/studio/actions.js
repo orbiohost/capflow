@@ -1,0 +1,453 @@
+/*
+ * Editor commands. Keyboard shortcuts, menus and panels all go through these, so behaviour is
+ * the same wherever a command is triggered from.
+ */
+import { useStudio, mediaResolver } from './store';
+import * as ops from './ops';
+import { clipEnd, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
+import { importFile, makeProxy, wantsProxy, primeAudioBuffer } from './media';
+import { isLowEnd } from './engine/device';
+import { perfProfile } from './engine/perf';
+import { db } from './db';
+import { encodeWav } from './engine/audio';
+import { downloadBlob, exportFrame } from './engine/export';
+import { fillPlaceholder } from './templates';
+import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
+
+const S = () => useStudio.getState();
+const sel = () => S().selection;
+const localT = (clip) => S().time - clip.start;
+/** Every clip start and end on the timeline, sorted. */
+const editPoints = () => {
+  const doc = S().doc;
+  if (!doc) return [];
+  const set = new Set([0, projectDuration(doc)]);
+  for (const c of doc.clips) {
+    set.add(Math.round(c.start * 1e4) / 1e4);
+    set.add(Math.round(clipEnd(c) * 1e4) / 1e4);
+  }
+  return [...set].sort((a, b) => a - b);
+};
+
+export const playback = {
+  toggle: () => S().setPlaying(!S().playing),
+  play: () => S().setPlaying(true),
+  pause: () => S().setPlaying(false),
+  seek: (t) => S().scrubTo(t),
+  seekBy: (d) => S().scrubTo(S().time + d),
+  step: (frames) => {
+    const fps = S().doc?.settings.fps || 30;
+    S().setPlaying(false);
+    S().setTime(Math.round(S().time * fps + frames) / fps);
+  },
+  /** Jump to the previous / next cut or clip edge (Resolve: ↑ / ↓). */
+  prevEdit: () => {
+    const t = S().time;
+    const pts = editPoints().filter((p) => p < t - 1e-4);
+    S().setPlaying(false);
+    S().setTime(pts.length ? pts[pts.length - 1] : 0);
+  },
+  nextEdit: () => {
+    const t = S().time;
+    const next = editPoints().find((p) => p > t + 1e-4);
+    S().setPlaying(false);
+    S().setTime(next ?? projectDuration(S().doc));
+  },
+  toStart: () => S().setTime(0),
+  toEnd: () => S().setTime(projectDuration(S().doc)),
+  /** J / K / L shuttle: J back, K pause, L play (repeat L / J for 2x / 4x jumps). */
+  shuttle: (dir) => {
+    if (dir === 0) return S().setPlaying(false);
+    if (dir > 0) return S().playing ? S().setTime(S().time + 2) : S().setPlaying(true);
+    S().setPlaying(false);
+    S().setTime(S().time - 2);
+  },
+};
+
+/** Expand a selection to whole groups. */
+const withGroups = (ids) => [...new Set(ids.flatMap((id) => ops.groupOf(S().doc, id)))];
+
+// clips whose media can be fitted to the frame (the rest always fill their box)
+const FITTABLE = ['video', 'image', 'gif', 'lottie'];
+
+/**
+ * Premiere / After Effects style Transform commands from the clip menu. Fit commands also put the
+ * clip back in the centre at 100% (like AE's "Fit to Comp"), dropping any keyframes on those.
+ */
+function applyTransform(c, d, cmd) {
+  const tr = c.transform;
+  const drop = (...keys) => keys.forEach((k) => delete c.keyframes?.[k]);
+  const recentre = () => {
+    tr.x = tr.y = 0;
+    tr.scale = 1;
+    drop('x', 'y', 'scale');
+  };
+  const fits = { fitFrame: 'contain', fillFrame: 'cover', fitWidth: 'width', fitHeight: 'height', stretch: 'fill' };
+  if (fits[cmd]) {
+    if (!FITTABLE.includes(c.kind)) return;
+    c.fit = fits[cmd];
+    recentre();
+  } else if (cmd === 'actualSize') {
+    // 1 media pixel = 1 output pixel ("Set to Frame Size" off)
+    const m = d.media.find((x) => x.id === c.mediaId);
+    if (!FITTABLE.includes(c.kind) || !m?.width || !m?.height) return;
+    const { width, height } = frameSize(d.settings);
+    const box = c.box || { w: 1, h: 1 };
+    c.fit = 'contain';
+    recentre();
+    tr.scale = Math.round((1 / Math.min((box.w * width) / m.width, (box.h * height) / m.height)) * 1000) / 1000;
+  } else if (cmd === 'center') {
+    tr.x = tr.y = 0;
+    drop('x', 'y');
+  } else if (cmd === 'flipH') tr.flipH = !tr.flipH;
+  else if (cmd === 'flipV') tr.flipV = !tr.flipV;
+  else if (cmd === 'rotateCW' || cmd === 'rotateCCW' || cmd === 'rotate180') {
+    const by = cmd === 'rotateCW' ? 90 : cmd === 'rotateCCW' ? -90 : 180;
+    tr.rotation = (((Math.round(tr.rotation) + by) % 360) + 360) % 360;
+    if (tr.rotation > 180) tr.rotation -= 360;
+    drop('rotation');
+  } else if (cmd === 'reset') {
+    Object.assign(tr, { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false });
+    drop('x', 'y', 'scale', 'rotation', 'opacity');
+    if (FITTABLE.includes(c.kind)) c.fit = 'contain';
+  }
+}
+
+export const edit = {
+  undo: () => S().undo(),
+  /** Run a Transform command (see applyTransform) on every selected visual clip. */
+  transform: (cmd) => {
+    const ids = withGroups(sel());
+    if (!ids.length) return;
+    S().commit((d) => {
+      for (const c of d.clips) if (ids.includes(c.id) && c.kind !== 'audio' && c.transform) applyTransform(c, d, cmd);
+    });
+  },
+  redo: () => S().redo(),
+  split: () => {
+    const ids = sel();
+    S().commit((d) => ops.splitAt(d, S().time, ids.length ? ids : null));
+  },
+  delete: (ripple = S().prefs.ripple) => {
+    const ids = withGroups(sel());
+    if (!ids.length) {
+      const m = S().selectedMarkerId;
+      if (m) S().commit((d) => (d.markers = d.markers.filter((x) => x.id !== m)));
+      return;
+    }
+    S().commit((d) => ops.deleteClips(d, ids, ripple));
+    S().select([]);
+  },
+  rippleDelete: () => edit.delete(true),
+  copy: () => {
+    const ids = withGroups(sel());
+    const clips = S().doc.clips.filter((c) => ids.includes(c.id));
+    if (clips.length) S().setClipboard(structuredClone(clips));
+    return clips.length;
+  },
+  cut: () => {
+    if (edit.copy()) edit.delete(false);
+  },
+  paste: () => {
+    const clips = S().clipboard;
+    if (!clips?.length) return;
+    const ids = S().commit((d) => ops.pasteClips(d, clips, S().time));
+    S().select(ids);
+  },
+  duplicate: () => {
+    const ids = withGroups(sel());
+    if (!ids.length) return;
+    S().select(S().commit((d) => ops.duplicateClips(d, ids)));
+  },
+  selectAll: () => S().select(S().doc.clips.map((c) => c.id)),
+  group: () => sel().length > 1 && S().commit((d) => ops.groupClips(d, sel())),
+  ungroup: () => S().commit((d) => ops.ungroupClips(d, sel())),
+  compound: () => {
+    const ids = withGroups(sel());
+    if (ids.length < 2) return S().notify('Select two or more clips to make a compound clip');
+    const id = S().commit((d) => ops.makeCompound(d, ids));
+    S().select(id ? [id] : []);
+  },
+  breakCompound: () => {
+    const c = selectedClip();
+    if (c?.kind !== 'compound') return;
+    S().select(S().commit((d) => ops.breakCompound(d, c.id)));
+  },
+  detachAudio: () => {
+    const c = selectedClip();
+    if (c?.kind !== 'video') return;
+    S().commit((d) => ops.detachAudio(d, c.id));
+  },
+  freezeFrame: () => {
+    const c = selectedClip() || S().doc.clips.find((x) => x.kind === 'video' && S().time > x.start && S().time < clipEnd(x));
+    if (!c || c.kind !== 'video') return S().notify('Put the playhead over a video clip');
+    const id = S().commit((d) => ops.freezeFrame(d, c.id, S().time, 2));
+    if (id) S().select([id]);
+  },
+  /**
+   * Default transition (T): on both ends of the selected clips, or with nothing selected on the
+   * clip edge nearest the playhead on any visual track.
+   */
+  defaultTransition: () => {
+    const { type, duration } = S().prefs.defaultTransition;
+    const visual = (c) => !['audio', 'adjustment'].includes(c.kind);
+    const ids = sel().filter((id) => S().doc.clips.some((c) => c.id === id && visual(c)));
+    if (ids.length) {
+      S().commit((d) => ids.forEach((id) => (ops.setTransition(d, id, 'in', type, duration), ops.setTransition(d, id, 'out', type, duration))));
+      return S().notify(`${ids.length > 1 ? `${ids.length} clips` : 'Clip'}: ${type} added at both ends`);
+    }
+    const t = S().time;
+    let best = null;
+    for (const c of S().doc.clips.filter(visual)) {
+      for (const [side, at] of [['in', c.start], ['out', clipEnd(c)]]) {
+        const d = Math.abs(at - t);
+        if (!best || d < best.d) best = { d, id: c.id, side };
+      }
+    }
+    if (!best) return S().notify('Add a clip first');
+    S().commit((d) => ops.setTransition(d, best.id, best.side, type, duration));
+    S().select([best.id]);
+  },
+  setLabel: (color) => {
+    const ids = withGroups(sel());
+    S().commit((d) => d.clips.forEach((c) => ids.includes(c.id) && (c.label = color)));
+  },
+  addMarker: (label = '') => {
+    const t = S().time;
+    S().commit((d) => d.markers.push({ id: uid('mk_'), time: t, label: label || `Marker ${d.markers.length + 1}`, color: MARKER_COLORS[d.markers.length % MARKER_COLORS.length] }));
+  },
+  nudge: (dt) => {
+    const ids = withGroups(sel());
+    if (!ids.length) return;
+    S().commit((d) => {
+      for (const c of d.clips) if (ids.includes(c.id)) c.start = Math.max(0, c.start + dt);
+      ops.settleClips(d, ids);
+    }, 'nudge');
+  },
+  /** Change a clip with `fn(clip, doc)` as one undo step (coalesced by `key`). */
+  updateClip: (id, fn, key) => S().commit((d) => {
+    const c = d.clips.find((x) => x.id === id);
+    if (c) fn(c, d);
+  }, key),
+  setProp: (clip, key, value) => S().commit((d) => ops.setAnimated(d, clip.id, key, value, localT(clip)), `${clip.id}:${key}`),
+  toggleKeyframe: (clip, key) => S().commit((d) => ops.toggleKeyframe(d, clip.id, key, localT(clip))),
+  copyKeyframes: () => {
+    const c = selectedClip();
+    if (c) S().setKeyframeClipboard(structuredClone(c.keyframes));
+  },
+  pasteKeyframes: () => {
+    const c = selectedClip();
+    const kf = S().keyframeClipboard;
+    if (c && kf) S().commit((d) => ops.pasteKeyframes(d, c.id, kf, 0));
+  },
+  copyColor: () => {
+    const c = selectedClip();
+    if (c) {
+      S().setColorClipboard(structuredClone(c.color));
+      S().notify('Colour settings copied');
+    }
+  },
+  pasteColor: () => {
+    const color = S().colorClipboard;
+    if (!color) return;
+    const ids = sel();
+    S().commit((d) => d.clips.forEach((c) => ids.includes(c.id) && (c.color = structuredClone(color))));
+  },
+};
+
+export const selectedClip = () => {
+  const s = S();
+  return s.doc?.clips.find((c) => c.id === s.selection[0]) || null;
+};
+
+// ---- media ----------------------------------------------------------------------------------
+
+/** Import files into the project's media library. Returns the new media entries. */
+export async function importFiles(files, folder = '') {
+  const added = [];
+  const taskId = uid('task_');
+  S().addTask({ id: taskId, label: `Importing ${files.length} file${files.length > 1 ? 's' : ''}`, progress: 0 });
+  let i = 0;
+  for (const file of files) {
+    try {
+      const entry = await importFile(file, folder);
+      S().commit((d) => d.media.push(entry));
+      added.push(entry);
+    } catch (e) {
+      S().notify(e.message, 'error');
+    }
+    S().updateTask(taskId, { progress: ++i / files.length });
+  }
+  S().removeTask(taskId);
+  for (const m of added) if (shouldAutoProxy(m)) queueProxy(m.id);
+  return added;
+}
+
+/** Queue a proxy for newly added media when it would help (see shouldAutoProxy). */
+export function autoProxy(m) {
+  if (shouldAutoProxy(m)) queueProxy(m.id);
+}
+
+/**
+ * Proxies are made on import when they help: big / high-frame-rate files, every video on a
+ * low-RAM device, and always for files the browser can't play itself (they preview from it).
+ */
+function shouldAutoProxy(m) {
+  if (m.type !== 'video') return false;
+  if (m.playable === false) return true;
+  // above what this device's tier plays smoothly (see engine/perf.js), or anything on a weak one
+  const heavy = (m.width || 0) * (m.height || 0) > perfProfile().proxyPixels;
+  return S().prefs.proxies && (wantsProxy(m) || heavy || isLowEnd());
+}
+
+// one proxy at a time: several conversions at once can run a small device out of memory
+const proxyQueue = [];
+let proxyBusy = false;
+
+export function queueProxy(mediaId) {
+  if (proxyQueue.includes(mediaId)) return;
+  proxyQueue.push(mediaId);
+  if (!proxyBusy) runProxyQueue();
+}
+
+// a proxy conversion uses the same video decoder / encoder and CPU as playback: on phones and
+// low-end machines the next one waits until the preview is paused, so playback stays smooth
+function whenNotPlaying() {
+  if (!S().playing || !(perfProfile().mobile || isLowEnd())) return Promise.resolve();
+  return new Promise((resolve) => {
+    const unsub = useStudio.subscribe((st) => {
+      if (st.playing) return;
+      unsub();
+      resolve();
+    });
+  });
+}
+
+async function runProxyQueue() {
+  proxyBusy = true;
+  while (proxyQueue.length) {
+    await whenNotPlaying();
+    const id = proxyQueue.shift();
+    const m = S().doc?.media.find((x) => x.id === id);
+    if (m && m.proxy !== 'ready') await generateProxy(id);
+  }
+  proxyBusy = false;
+}
+
+/** After a project opens: fix stale proxy states and queue the proxies this device should have. */
+export async function ensureProxies() {
+  const doc = S().doc;
+  if (!doc) return;
+  for (const m of doc.media) {
+    if (m.type !== 'video') continue;
+    // made on another device, or the tab closed while one was being made
+    const have = m.proxy === 'ready' && (await db.getBlob(`${m.id}:proxy`).then(Boolean).catch(() => false));
+    if (m.proxy !== 'none' && m.proxy !== 'failed' && !have) {
+      useStudio.setState((s) => ({ doc: s.doc && { ...s.doc, media: s.doc.media.map((x) => (x.id === m.id ? { ...x, proxy: 'none' } : x)) } }));
+    }
+    if (!have && shouldAutoProxy(m)) queueProxy(m.id);
+  }
+}
+
+export async function generateProxy(mediaId) {
+  const setStatus = (proxy) =>
+    useStudio.setState((s) => ({ doc: s.doc && { ...s.doc, media: s.doc.media.map((m) => (m.id === mediaId ? { ...m, proxy } : m)) }, dirty: true }));
+  const taskId = `proxy_${mediaId}`;
+  const media = S().doc.media.find((m) => m.id === mediaId);
+  S().addTask({ id: taskId, label: `Proxy: ${media?.name || ''}`, progress: 0 });
+  setStatus('making');
+  try {
+    await makeProxy(mediaId, (p) => S().updateTask(taskId, { progress: p }));
+    setStatus('ready');
+  } catch (e) {
+    setStatus('failed');
+    S().notify(`Proxy failed: ${e.message}`, 'error');
+  } finally {
+    S().removeTask(taskId);
+  }
+}
+
+/** Put media on the timeline at the playhead (or at `start` on `trackId`). */
+export function addMedia(media, opts = {}) {
+  const start = opts.start ?? S().time;
+  const id = S().commit((d) => ops.addMediaToTimeline(d, media, { ...opts, start }).id);
+  S().select([id]);
+  return id;
+}
+
+export function dropOnClip(clipId, media) {
+  return S().commit((d) => fillPlaceholder(d, clipId, media));
+}
+
+/** Add a generated (non-media) clip at the playhead. */
+export function addClip(kind, fields = {}, opts = {}) {
+  const clip = makeClip(kind, { duration: 4, ...fields });
+  const id = S().commit((d) => ops.placeClip(d, clip, { start: opts.start ?? S().time, trackId: opts.trackId }).id);
+  S().select([id]);
+  return id;
+}
+
+export function addClips(clips, at = S().time) {
+  const group = clips.length > 1 ? uid('g_') : null;
+  const ids = S().commit((d) =>
+    clips.map((c) => {
+      c.groupId = group;
+      return ops.placeClip(d, c, { start: at + (c.start || 0) }).id;
+    }),
+  );
+  S().select(ids);
+}
+
+/** Store an AudioBuffer (generated music, SFX, voiceover) as media and add it to the timeline. */
+export async function addAudioBuffer(buffer, name, { place = true, start } = {}) {
+  const blob = encodeWav(buffer);
+  const entry = { id: uid('m_'), name, type: 'audio', mime: 'audio/wav', size: blob.size, duration: buffer.duration, hasAudio: true, folder: 'Audio', createdAt: Date.now(), proxy: 'none' };
+  const saved = await db.putBlob(entry.id, blob);
+  if (saved?.content) entry.content = saved.content;
+  primeAudioBuffer(entry.id, buffer);
+  S().commit((d) => d.media.push(entry));
+  if (place) addMedia(entry, { start });
+  return entry;
+}
+
+export async function saveFrame(type = 'image/png') {
+  const { doc, time } = S();
+  const limits = await exportLimits();
+  if (limits.allowed === false) return S().notify(limits.reason, 'error');
+  let { width, height } = frameSize(doc.settings);
+  const k = Math.min(1, maxShortSide(limits) / Math.min(width, height));
+  width = Math.round(width * k);
+  height = Math.round(height * k);
+  const blob = await exportFrame(doc, time, { width, height, type, watermark: limits.watermark ? WATERMARK_TEXT : null });
+  downloadBlob(blob, `${doc.name.replace(/[^\w-]+/g, '_')}_${time.toFixed(2)}s.${type === 'image/png' ? 'png' : 'jpg'}`);
+}
+
+/** Run a long job as a background task with progress (and an error toast if it fails). */
+/** Run a cancellable background task shown in the status bar. `extra` is stored on the task (e.g. { mediaId }). */
+export async function runTask(label, fn, extra = {}) {
+  const id = uid('task_');
+  const controller = new AbortController();
+  S().addTask({ ...extra, id, label, progress: 0, cancel: () => controller.abort() });
+  try {
+    return await fn((p, l) => S().updateTask(id, { progress: p, ...(l ? { label: `${label}: ${l}` } : {}) }), controller.signal);
+  } catch (e) {
+    if (!controller.signal.aborted) S().notify(e.message || String(e), 'error');
+    return null;
+  } finally {
+    S().removeTask(id);
+  }
+}
+
+export { mediaResolver };
+
+// dev-only handle for the browser console and smoke tests
+if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
+  window.__studioActions = { edit, playback, importFiles, addMedia, addClip, addClips, saveFrame, runTask };
+  import('./ops').then((m) => (window.__studioOps = m));
+  import('./engine/export').then((m) => (window.__studioExport = m));
+  import('./engine/ai').then((m) => (window.__studioAi = m));
+  import('./engine/audio').then((m) => (window.__studioAudio = m));
+  import('./media').then((m) => (window.__studioMedia = m));
+  import('./engine/captionRender').then((m) => (window.__studioCaptions = m));
+  import('@/features/captions/editor/store').then((m) => (window.__captionEditorStore = m.useEditorStore));
+}

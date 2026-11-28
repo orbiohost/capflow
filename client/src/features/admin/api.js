@@ -1,0 +1,69 @@
+import { api } from '@/lib/api';
+
+const qs = (params = {}) => {
+  const clean = Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== ''));
+  const s = new URLSearchParams(clean).toString();
+  return s ? `?${s}` : '';
+};
+
+export const adminApi = {
+  overview: () => api('/api/admin/overview'),
+
+  users: (params) => api(`/api/admin/users${qs(params)}`),
+  user: (id) => api(`/api/admin/users/${id}`),
+  updateUser: (id, body) => api(`/api/admin/users/${id}`, { method: 'PATCH', body }),
+  deleteUser: (id) => api(`/api/admin/users/${id}`, { method: 'DELETE' }),
+
+  plans: () => api('/api/admin/plans'),
+  createPlan: (body) => api('/api/admin/plans', { method: 'POST', body }),
+  updatePlan: (id, body) => api(`/api/admin/plans/${id}`, { method: 'PATCH', body }),
+  deletePlan: (id) => api(`/api/admin/plans/${id}`, { method: 'DELETE' }),
+
+  settings: () => api('/api/admin/settings'),
+  saveBilling: (body) => api('/api/admin/settings/billing', { method: 'PUT', body }),
+  saveCosts: (body) => api('/api/admin/settings/costs', { method: 'PUT', body }),
+
+  customization: () => api('/api/admin/customization').then((d) => d.site),
+  saveCustomization: (site) => api('/api/admin/customization', { method: 'PUT', body: site }).then((d) => d.site),
+
+  invoices: (params) => api(`/api/admin/invoices${qs(params)}`),
+  invoice: (id) => api(`/api/admin/invoices/${id}`),
+  createInvoice: (body) => api('/api/admin/invoices', { method: 'POST', body }),
+  updateInvoice: (id, body) => api(`/api/admin/invoices/${id}`, { method: 'PATCH', body }),
+  gst: (params) => api(`/api/admin/gst${qs(params)}`),
+  stuckPayments: () => api('/api/admin/payments'),
+  retryPayment: (id) => api(`/api/admin/payments/${id}/retry`, { method: 'POST' }),
+
+  jobs: (params) => api(`/api/admin/jobs${qs(params)}`),
+  retryJob: (id) => api(`/api/admin/jobs/${id}/retry`, { method: 'POST' }),
+};
+
+// Turns rows into a CSV download, for the accountant
+export function downloadCsv(filename, rows) {
+  const escape = (v) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = rows.map((r) => r.map(escape).join(',')).join('\n');
+  const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export const inr = (n, decimals = 0) =>
+  `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+
+export const fmtDate = (d) =>
+  d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+export const fmtDateTime = (d) =>
+  d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+
+// "2026-11" -> "Nov 26"
+export const fmtMonth = (key) => {
+  const [y, m] = key.split('-').map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' });
+};

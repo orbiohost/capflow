@@ -1,0 +1,69 @@
+/* Caption designer: the few things Tailwind can't express. */
+
+.ds-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+}
+
+.ds-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 16px;
+  background: transparent;
+  cursor: pointer;
+}
+.ds-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.ds-range::-moz-range-track {
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+.ds-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 11px;
+  height: 11px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.35);
+}
+.ds-range::-moz-range-thumb {
+  width: 11px;
+  height: 11px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+}
+.ds-range:focus-visible {
+  outline: none;
+}
+.ds-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 3px rgba(255, 122, 89, 0.6);
+}
+
+/* Moveable handles in the designer's colours */
+.ds-moveable {
+  --moveable-color: #ff7a59;
+}
+.ds-moveable .moveable-line {
+  background: #ff7a59 !important;
+}
+.ds-moveable .moveable-control {
+  width: 10px !important;
+  height: 10px !important;
+  margin-top: -5px !important;
+  margin-left: -5px !important;
+  border: 1.5px solid #ff7a59 !important;
+  background: #fff !important;
+  border-radius: 2px !important;
+}
+.ds-moveable .moveable-rotation-control {
+  border-radius: 50% !important;
+}
+.ds-moveable .moveable-guideline {
+  background: #5ed1ff !important;
+}

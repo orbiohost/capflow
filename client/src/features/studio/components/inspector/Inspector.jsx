@@ -1,0 +1,204 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { AudioLines, FlipHorizontal2, FlipVertical2, Upload } from 'lucide-react';
+import { useStudio } from '../../store';
+import { ASPECTS, FRAME_RATES, RESOLUTIONS, SPEED_RAMPS, clipEnd, uid } from '../../model';
+import * as ops from '../../ops';
+import { edit, mediaResolver, runTask } from '../../actions';
+import { BLEND_MODES, OVERLAYS, SHAPES, SOCIAL, STICKER_ANIMS, TRANSITIONS, VOICE_EFFECTS } from '../../engine/catalog';
+import { detectBeats } from '../../engine/audio';
+import { getAudioBuffer } from '../../media';
+import { fillPlaceholder } from '../../templates';
+import { useT } from '../../i18n';
+import { CAPTIONS_ID } from '../../captions';
+import { StylePanel } from '@/features/captions/editor/components/style-panel/StylePanel';
+import { Btn, ColorInput, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
+import { ColorTab } from './ColorTab';
+import { EffectsTab, MaskTab } from './FxTab';
+import { Prop, upd, useLocal } from './common';
+import { KeyframesTab } from './keyframes/KeyframesTab';
+import { TextAnimTab, TextStyleTab } from './TextInspector';
+import { VideoBasicTab, VideoSpeedTab } from './VideoInspector';
+import { ProjectSettings } from './ProjectInspector';
+import { MotionTab } from './MotionInspector';
+
+const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
+
+function tabsFor(clip) {
+  const k = clip.kind;
+  if (k === 'audio') return [['audio', 'Audio'], ['speed', 'Speed'], ['anim', 'Animation']];
+  if (k === 'adjustment') return [['color', 'Color'], ['effects', 'Effects'], ['adjust', 'Layer']];
+  if (k === 'text') return [['text', 'Text'], ['textanim', 'Animation'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
+  if (k === 'motion') return [['motion', 'Motion'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
+  if (k === 'sticker' || k === 'shape') return [['element', 'Element'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Animation']];
+  const tabs = [['video', 'Basic'], ['color', 'Color'], ['effects', 'Effects'], ['mask', 'Mask']];
+  if (['video', 'gif', 'compound', 'lottie'].includes(k)) tabs.splice(1, 0, ['speed', 'Speed']);
+  if (k === 'video') tabs.push(['audio', 'Audio']);
+  tabs.push(['anim', 'Keyframes']);
+  return tabs;
+}
+
+export function Inspector() {
+  const captionsSelected = useStudio((s) => s.selection[s.selection.length - 1] === CAPTIONS_ID);
+  if (captionsSelected) return <CaptionInspector />;
+  return <ClipOrProjectInspector />;
+}
+
+/** Caption templates, style and grouping: the caption editor's own panel. */
+function CaptionInspector() {
+  return (
+    <div className="flex flex-col h-full min-h-0" data-tour="inspector">
+      <div className="st-head">
+        <span className="flex-1">Inspector · captions</span>
+        <button type="button" className="st-btn ghost sm" onClick={() => useStudio.getState().select([])}>Close</button>
+      </div>
+      <div className="flex-1 min-h-0 studio-caption-style">
+        <StylePanel className="h-full" />
+      </div>
+    </div>
+  );
+}
+
+function ClipOrProjectInspector() {
+  const t = useT();
+  const clip = useStudio((s) => s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]) || null);
+  const count = useStudio((s) => s.selection.length);
+  const [tab, setTab] = useState('video');
+  const tabs = clip ? tabsFor(clip) : [];
+  // a different kind of clip opens on its main tab (text -> Text, audio -> Audio...)
+  const kind = clip?.kind;
+  useEffect(() => {
+    if (kind) setTab(tabsFor({ kind })[0][0]);
+  }, [kind]);
+  const active = tabs.some(([id]) => id === tab) ? tab : tabs[0]?.[0];
+
+  return (
+    <div className="flex flex-col h-full min-h-0" data-tour="inspector">
+      {/* phones hide this title: the sheet / side panel above already says "Edit" */}
+      <div className="st-head st-insp-head">
+        <span className="flex-1 truncate">{clip ? `${t('Inspector')} · ${clip.kind}${count > 1 ? ` (+${count - 1})` : ''}` : t('Project settings')}</span>
+      </div>
+      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, t(l)])} value={active} onChange={setTab} />}
+      <div className="flex-1 min-h-0 st-scroll">{clip ? <ClipInspector key={clip.id} clip={clip} tab={active} /> : <ProjectSettings />}</div>
+    </div>
+  );
+}
+
+function ClipInspector({ clip, tab }) {
+  const local = useLocal(clip);
+  switch (tab) {
+    case 'video': return <VideoBasicTab clip={clip} local={local} />;
+    case 'speed': return <VideoSpeedTab clip={clip} />;
+    case 'color': return <ColorTab clip={clip} local={local} />;
+    case 'effects': return <EffectsTab clip={clip} local={local} />;
+    case 'mask': return <MaskTab clip={clip} />;
+    case 'audio': return <AudioTab clip={clip} local={local} />;
+    case 'text': return <TextStyleTab clip={clip} />;
+    case 'textanim': return <TextAnimTab clip={clip} />;
+    case 'element': return <ElementTab clip={clip} />;
+    case 'motion': return <MotionTab clip={clip} />;
+    case 'anim': return <KeyframesTab clip={clip} local={local} />;
+    case 'adjust': return <Section title="Adjustment layer" info="Grades and effects on this layer apply to every track below it."><Prop clip={clip} k="opacity" label="Strength" min={0} max={1} local={local} /></Section>;
+    default: return null;
+  }
+}
+
+// ---- audio ---------------------------------------------------------------------------------
+
+function AudioTab({ clip, local }) {
+  const t = useT();
+  const a = clip.audio;
+  const set = (k, v) => upd(clip, (c) => (c.audio[k] = v), `audio.${k}`);
+  const beats = () =>
+    runTask('Detecting beats', async () => {
+      const buf = await getAudioBuffer(clip.mediaId);
+      if (!buf) throw new Error('This clip has no audio');
+      const times = detectBeats(buf)
+        .map((src) => clip.start + (src - clip.in) / clip.speed)
+        .filter((tt) => tt >= clip.start && tt <= clipEnd(clip));
+      useStudio.getState().commit((d) => {
+        for (const tt of times) d.markers.push({ id: uid('mk_'), time: tt, label: 'Beat', color: '#ffd60a' });
+      });
+      useStudio.getState().notify(`Added ${times.length} beat markers`);
+    });
+  return (
+    <div>
+      <Section title={t('Volume')}>
+        <Prop clip={clip} k="volume" label={t('Volume')} min={0} max={2} step={0.01} local={local} format={Object.assign((v) => `${Math.round(v * 100)}`, { parse: (n) => n / 100 })} suffix="%" />
+        <Slider label={t('Fade in')} value={a.fadeIn} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} suffix="s" onChange={(v) => set('fadeIn', v)} />
+        <Slider label={t('Fade out')} value={a.fadeOut} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} suffix="s" onChange={(v) => set('fadeOut', v)} />
+        {clip.kind === 'video' && !clip.audioDetached && <Btn size="sm" className="mt-1" onClick={edit.detachAudio}><AudioLines className="w-3.5 h-3.5" />{t('Detach audio')}</Btn>}
+      </Section>
+      <Section title="Voice">
+        <Slider label="Pitch" value={a.pitch || 0} min={-12} max={12} step={1} suffix=" st" onChange={(v) => set('pitch', v)} />
+        <Select label="Voice effect" value={a.voice} onChange={(v) => set('voice', v)} options={VOICE_EFFECTS} />
+        <Toggle label="Noise reduction (hum & rumble filter)" checked={a.denoise} onChange={(v) => set('denoise', v)} />
+        <Toggle label="Voice enhance (presence + compression)" checked={a.enhance} onChange={(v) => set('enhance', v)} />
+      </Section>
+      <Section title="Equalizer">
+        <Slider label="Low" value={a.eq?.low || 0} min={-12} max={12} step={0.5} suffix=" dB" onChange={(v) => upd(clip, (c) => (c.audio.eq = { ...c.audio.eq, low: v }), 'eq.low')} />
+        <Slider label="Mid" value={a.eq?.mid || 0} min={-12} max={12} step={0.5} suffix=" dB" onChange={(v) => upd(clip, (c) => (c.audio.eq = { ...c.audio.eq, mid: v }), 'eq.mid')} />
+        <Slider label="High" value={a.eq?.high || 0} min={-12} max={12} step={0.5} suffix=" dB" onChange={(v) => upd(clip, (c) => (c.audio.eq = { ...c.audio.eq, high: v }), 'eq.high')} />
+      </Section>
+      <Section title="Mix">
+        <Select label="Role" value={a.role || 'auto'} onChange={(v) => set('role', v)} options={[['auto', 'Auto'], ['voice', 'Voice'], ['music', 'Music']]} />
+        <Toggle label="Duck under voice (auto-lower when someone speaks)" checked={a.duck} onChange={(v) => set('duck', v)} />
+        <Btn size="sm" className="mt-1" onClick={beats}>{t('Detect beats')} → markers</Btn>
+      </Section>
+    </div>
+  );
+}
+
+// ---- text ----------------------------------------------------------------------------------
+
+function ElementTab({ clip }) {
+  if (clip.kind === 'shape') {
+    const sh = clip.shape;
+    const set = (k, v) => upd(clip, (c) => (c.shape[k] = v), `shape.${k}`);
+    const isPath = sh.type === 'path';
+    return (
+      <Section title={isPath ? 'Custom shape' : 'Shape'}>
+        {isPath ? (
+          <>
+            <div className="flex items-center gap-1">
+              <div className="flex-1 min-w-0">
+                <Toggle label="Closed shape" checked={sh.closed !== false} onChange={(v) => upd(clip, (c) => {
+                  c.shape.closed = v;
+                  // an open path is a line: make sure it shows
+                  if (!v && !c.shape.strokeWidth) c.shape.strokeWidth = 6;
+                })} />
+              </div>
+              <InfoTip>On the preview: drag points to move them, drag the white dots to bend, double-click a point for corner / curve, right-click to remove it.</InfoTip>
+            </div>
+          </>
+        ) : (
+          <Select label="Shape" value={sh.type} onChange={(v) => set('type', v)} options={SHAPES} />
+        )}
+        {(!isPath || sh.closed !== false) && <ColorInput label="Fill" value={sh.fill === 'transparent' ? '#ff6b35' : sh.fill} onChange={(v) => set('fill', v)} />}
+        <ColorInput label="Outline" value={sh.stroke || '#ffffff'} onChange={(v) => set('stroke', v)} />
+        <Slider label="Outline width" value={sh.strokeWidth || 0} min={0} max={40} step={1} onChange={(v) => set('strokeWidth', v)} />
+        <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
+        <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />
+        <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+      </Section>
+    );
+  }
+  const st = clip.sticker || {};
+  const set = (k, v) => upd(clip, (c) => (c.sticker[k] = v), `st.${k}`);
+  return (
+    <Section title={st.type === 'social' ? 'Social element' : 'Sticker'}>
+      {st.type === 'social' ? (
+        <Select label="Element" value={st.value} onChange={(v) => set('value', v)} options={SOCIAL} />
+      ) : (
+        <>
+          <div className="st-row"><span className="st-label w-[84px]">Emoji</span><input className="st-input" value={st.value} onChange={(e) => set('value', e.target.value)} /></div>
+          <Slider label="Size" value={st.size || 220} min={20} max={900} step={1} onChange={(v) => set('size', v)} />
+          <Select label="Animation" value={st.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+        </>
+      )}
+    </Section>
+  );
+}
+
+// ---- keyframes: components/inspector/keyframes ------------------------------------------------

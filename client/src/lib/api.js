@@ -1,0 +1,19 @@
+// Every call to the API server goes through here. Requests are same-origin (/api is proxied
+// to the server), so the httpOnly session cookie rides along automatically.
+export async function api(url, { body, ...init } = {}) {
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  const res = await fetch(url, {
+    credentials: 'same-origin',
+    ...init,
+    headers: body && !isForm ? { 'Content-Type': 'application/json', ...init.headers } : init.headers,
+    body: body && !isForm && typeof body !== 'string' ? JSON.stringify(body) : body,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const error = new Error(data.error || `Request failed (${res.status})`);
+    error.status = res.status;
+    throw error;
+  }
+  return data;
+}

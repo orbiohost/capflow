@@ -1,0 +1,602 @@
+/*
+ * Audio for the Studio. The same graph is built in a live AudioContext (preview) and in an
+ * OfflineAudioContext (export), so the mix you hear is the mix you get.
+ *
+ * Per clip: buffer (reversed / pitch-shifted copies cached) -> rate (speed, ramps) -> gain
+ * (volume keyframes, fades, ducking) -> EQ -> clean-up -> voice effect -> master.
+ */
+import { getAudioBuffer } from '../media';
+import { clipEnd, rateAt, sourceTimeAt, valueAt } from '../model';
+
+const processedCache = new Map(); // key -> AudioBuffer
+
+/** Every clip that makes sound, including inside compound clips (with timeline offsets). */
+export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = []) {
+  const solo = tracks.some((t) => t.solo);
+  for (const c of clips) {
+    const track = tracks.find((t) => t.id === c.trackId);
+    if (!track || track.muted || (solo && !track.solo)) continue;
+    if (c.kind === 'compound' && c.nested) {
+      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out);
+      continue;
+    }
+    if (c.freeze || !c.mediaId) continue;
+    const media = doc.media.find((m) => m.id === c.mediaId);
+    if (!media?.hasAudio) continue;
+    if (c.kind !== 'audio' && !(c.kind === 'video' && !c.audioDetached)) continue;
+    out.push({ clip: c, offset, media });
+  }
+  return out;
+}
+
+function reversed(buffer, key) {
+  if (processedCache.has(key)) return processedCache.get(key);
+  const out = new AudioBuffer({ length: buffer.length, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const src = buffer.getChannelData(ch);
+    const dst = out.getChannelData(ch);
+    for (let i = 0, n = src.length; i < n; i++) dst[i] = src[n - 1 - i];
+  }
+  processedCache.set(key, out);
+  return out;
+}
+
+/**
+ * Pitch shift by `semitones` keeping the length: overlap-add time stretch, then resample.
+ * Simple and robust; good enough for voice effects.
+ */
+export function pitchShift(buffer, semitones, key) {
+  if (!semitones) return buffer;
+  if (key && processedCache.has(key)) return processedCache.get(key);
+  const ratio = Math.pow(2, semitones / 12);
+  const N = 2048;
+  const hopS = N / 4;
+  const hopA = hopS / ratio;
+  const win = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const out = new AudioBuffer({ length: buffer.length, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const x = buffer.getChannelData(ch);
+    const stretchedLen = Math.ceil(x.length * ratio) + N;
+    const y = new Float32Array(stretchedLen);
+    const norm = new Float32Array(stretchedLen);
+    for (let s = 0, a = 0; a + N < x.length; s += hopS, a += hopA) {
+      const ai = Math.floor(a);
+      for (let i = 0; i < N; i++) {
+        y[s + i] += x[ai + i] * win[i];
+        norm[s + i] += win[i];
+      }
+    }
+    for (let i = 0; i < stretchedLen; i++) if (norm[i] > 1e-3) y[i] /= norm[i];
+    // resample back to the original length (this is what moves the pitch)
+    const dst = out.getChannelData(ch);
+    for (let i = 0; i < dst.length; i++) {
+      const p = i * ratio;
+      const j = Math.floor(p);
+      const f = p - j;
+      dst[i] = (y[j] || 0) * (1 - f) + (y[j + 1] || 0) * f;
+    }
+  }
+  if (key) processedCache.set(key, out);
+  return out;
+}
+
+function impulse(ctx, seconds = 2.5, decay = 3) {
+  const len = Math.floor(ctx.sampleRate * seconds);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+  }
+  return buf;
+}
+
+function distortion(ctx, amount) {
+  const ws = ctx.createWaveShaper();
+  const n = 1024;
+  const curve = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const x = (i / n) * 2 - 1;
+    curve[i] = ((3 + amount) * x * 20 * (Math.PI / 180)) / (Math.PI + amount * Math.abs(x));
+  }
+  ws.curve = curve;
+  return ws;
+}
+
+/** Chain of nodes for a clip's EQ / clean-up / voice effect. Returns [input, output]. */
+function effectChain(ctx, audio) {
+  const nodes = [];
+  const add = (n) => (nodes.push(n), n);
+  const eq = audio.eq || {};
+  if (eq.low) { const f = add(ctx.createBiquadFilter()); f.type = 'lowshelf'; f.frequency.value = 220; f.gain.value = eq.low; }
+  if (eq.mid) { const f = add(ctx.createBiquadFilter()); f.type = 'peaking'; f.frequency.value = 1200; f.Q.value = 0.9; f.gain.value = eq.mid; }
+  if (eq.high) { const f = add(ctx.createBiquadFilter()); f.type = 'highshelf'; f.frequency.value = 4500; f.gain.value = eq.high; }
+  if (audio.denoise) {
+    const hp = add(ctx.createBiquadFilter()); hp.type = 'highpass'; hp.frequency.value = 85;
+    const lp = add(ctx.createBiquadFilter()); lp.type = 'lowpass'; lp.frequency.value = 9000;
+    const hum = add(ctx.createBiquadFilter()); hum.type = 'notch'; hum.frequency.value = 50; hum.Q.value = 8;
+    const hum2 = add(ctx.createBiquadFilter()); hum2.type = 'notch'; hum2.frequency.value = 60; hum2.Q.value = 8;
+  }
+  if (audio.enhance) {
+    const hp = add(ctx.createBiquadFilter()); hp.type = 'highpass'; hp.frequency.value = 90;
+    const pres = add(ctx.createBiquadFilter()); pres.type = 'peaking'; pres.frequency.value = 3200; pres.Q.value = 1; pres.gain.value = 4;
+    const air = add(ctx.createBiquadFilter()); air.type = 'highshelf'; air.frequency.value = 9000; air.gain.value = 2;
+    const comp = add(ctx.createDynamicsCompressor()); comp.threshold.value = -26; comp.ratio.value = 3.5; comp.attack.value = 0.005; comp.release.value = 0.2;
+    const makeup = add(ctx.createGain()); makeup.gain.value = 1.6;
+  }
+  let tailIn = null, tailOut = null;
+  switch (audio.voice) {
+    case 'radio': {
+      const bp = add(ctx.createBiquadFilter()); bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 0.8;
+      add(distortion(ctx, 30));
+      break;
+    }
+    case 'telephone': {
+      const bp = add(ctx.createBiquadFilter()); bp.type = 'bandpass'; bp.frequency.value = 1800; bp.Q.value = 2.2;
+      break;
+    }
+    case 'megaphone': {
+      const bp = add(ctx.createBiquadFilter()); bp.type = 'bandpass'; bp.frequency.value = 2200; bp.Q.value = 1.4;
+      add(distortion(ctx, 120));
+      const g = add(ctx.createGain()); g.gain.value = 0.6;
+      break;
+    }
+    case 'robot': {
+      // ring modulation: multiply the signal by a 55 Hz sine
+      const ring = ctx.createGain();
+      ring.gain.value = 0;
+      const osc = ctx.createOscillator();
+      osc.frequency.value = 55;
+      osc.connect(ring.gain);
+      osc.start();
+      nodes.push(ring);
+      break;
+    }
+    case 'echo':
+    case 'cave': {
+      // dry + wet branch
+      const input = ctx.createGain();
+      const output = ctx.createGain();
+      input.connect(output);
+      if (audio.voice === 'echo') {
+        const delay = ctx.createDelay(2);
+        delay.delayTime.value = 0.28;
+        const fb = ctx.createGain();
+        fb.gain.value = 0.42;
+        input.connect(delay);
+        delay.connect(fb);
+        fb.connect(delay);
+        delay.connect(output);
+      } else {
+        const conv = ctx.createConvolver();
+        conv.buffer = impulse(ctx, 3, 2.5);
+        const wet = ctx.createGain();
+        wet.gain.value = 0.7;
+        input.connect(conv);
+        conv.connect(wet);
+        wet.connect(output);
+      }
+      tailIn = input;
+      tailOut = output;
+      break;
+    }
+    default:
+  }
+  for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+  if (tailIn) {
+    if (nodes.length) nodes[nodes.length - 1].connect(tailIn);
+    else nodes.push(tailIn);
+    return [nodes[0], tailOut];
+  }
+  return nodes.length ? [nodes[0], nodes[nodes.length - 1]] : [null, null];
+}
+
+const VOICE_PITCH = { chipmunk: 7, deep: -5 };
+
+/** RMS envelope of a buffer at `hop` seconds. */
+export function envelope(buffer, hop = 0.02) {
+  const step = Math.max(1, Math.floor(buffer.sampleRate * hop));
+  const n = Math.ceil(buffer.length / step);
+  const out = new Float32Array(n);
+  const chs = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
+  for (let i = 0; i < n; i++) {
+    let sum = 0, count = 0;
+    const end = Math.min(buffer.length, (i + 1) * step);
+    for (let j = i * step; j < end; j += 2) {
+      for (const ch of chs) sum += ch[j] * ch[j];
+      count += chs.length;
+    }
+    out[i] = Math.sqrt(sum / Math.max(1, count));
+  }
+  return out;
+}
+
+const ENV_HOP = 0.05;
+const envCache = new Map();
+
+/** Decode everything the mix needs, so scheduling afterwards is instant. */
+export async function prepareMix(doc) {
+  await Promise.all(audibleClips(doc).map((i) => getAudioBuffer(i.clip.mediaId)));
+}
+/**
+ * Ducking: where any voice clip is talking, clips with `audio.duck` drop by `depth`.
+ * Returns fn(timelineTime) -> multiplier, or null when nothing ducks.
+ */
+export async function duckingCurve(doc, items, depth = 0.25) {
+  const ducked = items.filter((i) => i.clip.audio?.duck);
+  if (!ducked.length) return null;
+  const voices = items.filter((i) => !i.clip.audio?.duck && i.clip.audio?.role !== 'music');
+  const end = Math.max(...items.map((i) => clipEnd(i.clip) + i.offset), 0);
+  const n = Math.ceil(end / ENV_HOP) + 1;
+  const active = new Float32Array(n);
+  for (const { clip, offset } of voices) {
+    const buf = await getAudioBuffer(clip.mediaId);
+    if (!buf) continue;
+    if (!envCache.has(clip.mediaId)) envCache.set(clip.mediaId, envelope(buf, ENV_HOP / 2));
+    const env = envCache.get(clip.mediaId);
+    const start = clip.start + offset;
+    for (let i = Math.floor(start / ENV_HOP); i < Math.min(n, Math.ceil((start + clip.duration) / ENV_HOP)); i++) {
+      const src = sourceTimeAt(clip, i * ENV_HOP - start);
+      const v = env[Math.floor(src / (ENV_HOP / 2))] || 0;
+      if (v * clip.audio.volume > 0.02) active[i] = 1;
+    }
+  }
+  // attack 0.1 s, release 0.5 s
+  const g = new Float32Array(n);
+  let level = 0;
+  for (let i = 0; i < n; i++) {
+    const target = active[i];
+    level += (target - level) * (target > level ? ENV_HOP / 0.1 : ENV_HOP / 0.5);
+    level = Math.max(0, Math.min(1, level));
+    g[i] = 1 - (1 - depth) * level;
+  }
+  return (t) => g[Math.max(0, Math.min(n - 1, Math.round(t / ENV_HOP)))];
+}
+
+/**
+ * Schedule the project's audio in `ctx`, starting at context time `when`, playing timeline
+ * [from, to). Returns the started nodes (to stop them later).
+ */
+export async function scheduleMix(ctx, doc, { from, to, when, destination }) {
+  const items = audibleClips(doc);
+  const duck = await duckingCurve(doc, items);
+  const started = [];
+  for (const { clip, offset, media } of items) {
+    const start = clip.start + offset;
+    const end = start + clip.duration;
+    if (end <= from || start >= to) continue;
+    let buffer = await getAudioBuffer(clip.mediaId);
+    if (!buffer) continue;
+    const pitch = (clip.audio.pitch || 0) + (VOICE_PITCH[clip.audio.voice] || 0);
+    if (pitch) buffer = pitchShift(buffer, pitch, `${clip.mediaId}:p${pitch}`);
+    if (clip.reverse) buffer = reversed(buffer, `${clip.mediaId}:r${pitch}`);
+
+    const playFrom = Math.max(from, start);
+    const playTo = Math.min(to, end);
+    const local0 = playFrom - start;
+    const srcT = sourceTimeAt(clip, local0);
+    const offsetInBuffer = clip.reverse ? buffer.duration - srcT : srcT;
+    if (offsetInBuffer < 0 || offsetInBuffer >= buffer.duration) continue;
+    const at = when + (playFrom - from);
+    const dur = playTo - playFrom;
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    if (clip.ramp) {
+      const steps = Math.max(2, Math.ceil(dur * 20));
+      const curve = new Float32Array(steps).map((_, i) => Math.max(0.0625, rateAt(clip, local0 + (i / (steps - 1)) * dur)));
+      src.playbackRate.setValueCurveAtTime(curve, at, Math.max(0.01, dur));
+    } else src.playbackRate.value = clip.speed;
+
+    const gain = ctx.createGain();
+    const steps = Math.max(2, Math.ceil(dur * 30));
+    const fadeIn = clip.audio.fadeIn || 0;
+    const fadeOut = clip.audio.fadeOut || 0;
+    const curve = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const local = local0 + (i / (steps - 1)) * dur;
+      let v = valueAt(clip, 'volume', local);
+      if (fadeIn > 0 && local < fadeIn) v *= local / fadeIn;
+      if (fadeOut > 0 && clip.duration - local < fadeOut) v *= Math.max(0, (clip.duration - local) / fadeOut);
+      if (duck && clip.audio.duck) v *= duck(start + local);
+      curve[i] = Math.max(0, v);
+    }
+    gain.gain.setValueCurveAtTime(curve, at, Math.max(0.01, dur));
+
+    src.connect(gain);
+    const [fxIn, fxOut] = effectChain(ctx, clip.audio);
+    if (fxIn) {
+      gain.connect(fxIn);
+      fxOut.connect(destination);
+    } else gain.connect(destination);
+    src.start(at, offsetInBuffer, clip.reverse || clip.ramp ? undefined : Math.max(0.01, dur * clip.speed));
+    src.stop(at + dur + 0.01);
+    started.push(src);
+  }
+  return started;
+}
+
+/** Live preview audio with a level meter. */
+export class AudioPlayer {
+  constructor() {
+    this.ctx = null;
+    this.sources = [];
+    this.startCtx = 0;
+    this.startTime = 0;
+    this.generation = 0;
+  }
+
+  init() {
+    if (this.ctx) return this.ctx;
+    const ctx = new AudioContext({ latencyHint: 'interactive' });
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    const splitter = ctx.createChannelSplitter(2);
+    this.analysers = [ctx.createAnalyser(), ctx.createAnalyser()];
+    this.analysers.forEach((a) => (a.fftSize = 1024));
+    this.master.connect(splitter);
+    splitter.connect(this.analysers[0], 0);
+    splitter.connect(this.analysers[1], 1);
+    // monitor level: after the meter, so muting the preview never changes what the meter shows
+    this.monitor = ctx.createGain();
+    this.master.connect(this.monitor);
+    this.monitor.connect(ctx.destination);
+    this.applyMonitor();
+    this.buf = new Float32Array(1024);
+    return ctx;
+  }
+
+  async play(doc, from, to) {
+    const ctx = this.init();
+    if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+    this.stop();
+    const gen = ++this.generation;
+    // hold the clock at `from` until the sound actually starts
+    this.startTime = from;
+    this.startCtx = Number.POSITIVE_INFINITY;
+    await prepareMix(doc);
+    if (gen !== this.generation) return;
+    const when = ctx.currentTime + 0.06;
+    this.startCtx = when;
+    this.startTime = from;
+    const sources = await scheduleMix(ctx, doc, { from, to, when, destination: this.master });
+    if (gen !== this.generation) sources.forEach((s) => s.stop());
+    else this.sources = sources;
+  }
+
+  /** Preview volume (0..1) and mute; only what you hear, never the export. */
+  setMonitor(volume, muted) {
+    this.monitorLevel = muted ? 0 : Math.max(0, Math.min(1, volume));
+    this.applyMonitor();
+  }
+
+  applyMonitor() {
+    if (!this.monitor) return;
+    const v = this.monitorLevel ?? 1;
+    // a short ramp so changing it never clicks
+    this.monitor.gain.setTargetAtTime(v * v, this.ctx.currentTime, 0.015);
+  }
+
+  /** Jump the clock to `t` now and hold it there until playback is scheduled again (a seek while playing). */
+  hold(t) {
+    this.stop();
+    this.startTime = t;
+    this.startCtx = Number.POSITIVE_INFINITY;
+  }
+
+  /** Timeline time from the audio clock (falls back to the start time before it begins). */
+  now() {
+    if (!this.ctx) return this.startTime;
+    return this.startTime + Math.max(0, this.ctx.currentTime - this.startCtx);
+  }
+
+  stop() {
+    this.generation++;
+    for (const s of this.sources) {
+      try {
+        s.stop();
+      } catch {}
+    }
+    this.sources = [];
+  }
+
+  /** Peak level per channel in dBFS. */
+  levels() {
+    if (!this.analysers) return [-Infinity, -Infinity];
+    return this.analysers.map((a) => {
+      a.getFloatTimeDomainData(this.buf);
+      let peak = 0;
+      for (let i = 0; i < this.buf.length; i++) peak = Math.max(peak, Math.abs(this.buf[i]));
+      return 20 * Math.log10(peak || 1e-6);
+    });
+  }
+}
+
+/** Render the whole mix offline (export / audio-only export). */
+export async function renderMix(doc, from, to, sampleRate = 48000) {
+  const length = Math.max(1, Math.ceil((to - from) * sampleRate));
+  const ctx = new OfflineAudioContext(2, length, sampleRate);
+  await scheduleMix(ctx, doc, { from, to, when: 0, destination: ctx.destination });
+  return ctx.startRendering();
+}
+
+// ---- analysis ------------------------------------------------------------------------------
+
+/** Onset / beat times in seconds of the buffer. */
+export function detectBeats(buffer, sensitivity = 1.4) {
+  const hop = 0.0116;
+  const env = envelope(buffer, hop);
+  const flux = new Float32Array(env.length);
+  for (let i = 1; i < env.length; i++) flux[i] = Math.max(0, env[i] - env[i - 1]);
+  const beats = [];
+  const win = 43; // ~0.5 s
+  let last = -1;
+  for (let i = 1; i < flux.length - 1; i++) {
+    let sum = 0;
+    for (let j = Math.max(0, i - win); j < Math.min(flux.length, i + win); j++) sum += flux[j];
+    const mean = sum / (Math.min(flux.length, i + win) - Math.max(0, i - win));
+    const t = i * hop;
+    if (flux[i] > mean * sensitivity + 0.002 && flux[i] >= flux[i - 1] && flux[i] >= flux[i + 1] && t - last > 0.22) {
+      beats.push(t);
+      last = t;
+    }
+  }
+  return beats;
+}
+
+/** Quiet stretches [start, end] (source seconds) longer than `minDur`, shrunk by `pad`. */
+export function detectSilence(buffer, thresholdDb = -38, minDur = 0.6, pad = 0.12) {
+  const hop = 0.02;
+  const env = envelope(buffer, hop);
+  const th = Math.pow(10, thresholdDb / 20);
+  const out = [];
+  let startI = -1;
+  for (let i = 0; i <= env.length; i++) {
+    const quiet = i < env.length && env[i] < th;
+    if (quiet && startI < 0) startI = i;
+    if (!quiet && startI >= 0) {
+      const a = startI * hop, b = i * hop;
+      if (b - a >= minDur) out.push([a + pad, b - pad]);
+      startI = -1;
+    }
+  }
+  return out;
+}
+
+// ---- encoding ------------------------------------------------------------------------------
+
+export function encodeWav(buffer) {
+  const ch = buffer.numberOfChannels;
+  const len = buffer.length;
+  const out = new DataView(new ArrayBuffer(44 + len * ch * 2));
+  const w = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF');
+  out.setUint32(4, 36 + len * ch * 2, true);
+  w(8, 'WAVE');
+  w(12, 'fmt ');
+  out.setUint32(16, 16, true);
+  out.setUint16(20, 1, true);
+  out.setUint16(22, ch, true);
+  out.setUint32(24, buffer.sampleRate, true);
+  out.setUint32(28, buffer.sampleRate * ch * 2, true);
+  out.setUint16(32, ch * 2, true);
+  out.setUint16(34, 16, true);
+  w(36, 'data');
+  out.setUint32(40, len * ch * 2, true);
+  const data = Array.from({ length: ch }, (_, i) => buffer.getChannelData(i));
+  let o = 44;
+  for (let i = 0; i < len; i++) {
+    for (let c = 0; c < ch; c++) {
+      const s = Math.max(-1, Math.min(1, data[c][i]));
+      out.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      o += 2;
+    }
+  }
+  return new Blob([out.buffer], { type: 'audio/wav' });
+}
+
+// ---- built-in libraries (synthesised) -------------------------------------------------------
+
+function noiseBuffer(ctx, seconds) {
+  const b = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * seconds), ctx.sampleRate);
+  const d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+}
+
+function env(param, t, a, peak, d, end = 0.0001) {
+  param.setValueAtTime(0.0001, t);
+  param.exponentialRampToValueAtTime(peak, t + a);
+  param.exponentialRampToValueAtTime(end, t + a + d);
+}
+
+function tone(ctx, out, { type = 'sine', f, f2, t, a = 0.005, d = 0.3, peak = 0.5 }) {
+  const o = ctx.createOscillator();
+  o.type = type;
+  o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + a + d);
+  const g = ctx.createGain();
+  env(g.gain, t, a, peak, d);
+  o.connect(g).connect(out);
+  o.start(t);
+  o.stop(t + a + d + 0.05);
+}
+
+function noise(ctx, out, { t, a = 0.005, d = 0.2, peak = 0.4, type = 'highpass', f = 1000, f2, q = 1 }) {
+  const s = ctx.createBufferSource();
+  s.buffer = noiseBuffer(ctx, a + d + 0.1);
+  const filt = ctx.createBiquadFilter();
+  filt.type = type;
+  filt.Q.value = q;
+  filt.frequency.setValueAtTime(f, t);
+  if (f2) filt.frequency.exponentialRampToValueAtTime(f2, t + a + d);
+  const g = ctx.createGain();
+  env(g.gain, t, a, peak, d);
+  s.connect(filt).connect(g).connect(out);
+  s.start(t);
+}
+
+const SFX = {
+  whoosh: [1.2, (c, o) => noise(c, o, { t: 0, a: 0.5, d: 0.6, peak: 0.6, type: 'bandpass', f: 300, f2: 4000, q: 2 })],
+  swoosh: [1.0, (c, o) => noise(c, o, { t: 0, a: 0.3, d: 0.6, peak: 0.6, type: 'bandpass', f: 5000, f2: 250, q: 2 })],
+  pop: [0.3, (c, o) => tone(c, o, { f: 900, f2: 200, t: 0, d: 0.12, peak: 0.8 })],
+  ding: [1.6, (c, o) => { tone(c, o, { f: 1318, t: 0, d: 1.4, peak: 0.4 }); tone(c, o, { f: 2636, t: 0, d: 0.8, peak: 0.12 }); }],
+  click: [0.15, (c, o) => noise(c, o, { t: 0, d: 0.03, peak: 0.8, f: 2000 })],
+  boom: [2.2, (c, o) => { tone(c, o, { f: 90, f2: 30, t: 0, d: 1.8, peak: 1 }); noise(c, o, { t: 0, d: 0.8, peak: 0.5, type: 'lowpass', f: 600, f2: 80 }); }],
+  riser: [3.2, (c, o) => { noise(c, o, { t: 0, a: 2.9, d: 0.2, peak: 0.5, type: 'bandpass', f: 200, f2: 6000, q: 3 }); tone(c, o, { type: 'sawtooth', f: 110, f2: 880, t: 0, a: 2.9, d: 0.2, peak: 0.12 }); }],
+  notification: [0.8, (c, o) => { tone(c, o, { f: 880, t: 0, d: 0.25, peak: 0.4 }); tone(c, o, { f: 1320, t: 0.15, d: 0.4, peak: 0.4 }); }],
+  typing: [2.0, (c, o) => { for (let i = 0; i < 16; i++) noise(c, o, { t: i * 0.11 + Math.random() * 0.04, d: 0.025, peak: 0.5, f: 2500 + Math.random() * 1500 }); }],
+  heartbeat: [2.0, (c, o) => { for (const t of [0, 0.25, 1, 1.25]) tone(c, o, { f: 60, f2: 40, t, d: 0.18, peak: t % 1 ? 0.6 : 1 }); }],
+  camera: [0.5, (c, o) => { noise(c, o, { t: 0, d: 0.05, peak: 0.8, f: 3000 }); noise(c, o, { t: 0.12, d: 0.08, peak: 0.6, f: 1500 }); }],
+  glitch: [1.0, (c, o) => { for (let i = 0; i < 10; i++) tone(c, o, { type: 'square', f: 100 + Math.random() * 1500, t: i * 0.08, d: 0.05, peak: 0.2 }); }],
+};
+
+/** Render a built-in sound effect to an AudioBuffer. */
+export async function synthSfx(id) {
+  const [len, fn] = SFX[id] || SFX.pop;
+  const ctx = new OfflineAudioContext(2, Math.ceil(48000 * len), 48000);
+  const out = ctx.createGain();
+  out.connect(ctx.destination);
+  fn(ctx, out);
+  return ctx.startRendering();
+}
+
+const CHORDS = [[0, 4, 7, 11], [5, 9, 12, 16], [9, 12, 16, 19], [7, 11, 14, 17]];
+const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+
+/** Render a built-in music bed (a loop of `bars` bars) to an AudioBuffer. */
+export async function synthMusic(style, bpm, bars = 8) {
+  const beat = 60 / bpm;
+  const len = beat * 4 * bars;
+  const ctx = new OfflineAudioContext(2, Math.ceil(48000 * len), 48000);
+  const bus = ctx.createGain();
+  bus.gain.value = 0.7;
+  const comp = ctx.createDynamicsCompressor();
+  bus.connect(comp).connect(ctx.destination);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = style === 'lofi' ? 1800 : 9000;
+  lp.connect(bus);
+  const root = { lofi: 57, upbeat: 60, cinematic: 50, trap: 54, corporate: 62, ambient: 48 }[style] || 60;
+  for (let bar = 0; bar < bars; bar++) {
+    const t0 = bar * beat * 4;
+    const chord = CHORDS[bar % 4];
+    // pads / keys
+    for (const n of chord) {
+      const pad = style === 'cinematic' || style === 'ambient';
+      tone(ctx, lp, { type: pad ? 'sawtooth' : 'triangle', f: midi(root + n), t: t0, a: pad ? 1.2 : 0.01, d: beat * 4 - (pad ? 1.2 : 0.2), peak: pad ? 0.05 : 0.08 });
+      if (style === 'corporate') for (let k = 1; k < 4; k++) tone(ctx, lp, { type: 'triangle', f: midi(root + n + 12), t: t0 + k * beat, d: beat * 0.8, peak: 0.04 });
+    }
+    // bass
+    if (style !== 'ambient') tone(ctx, lp, { type: style === 'trap' ? 'sine' : 'square', f: midi(root - 24 + chord[0]), t: t0, d: beat * (style === 'trap' ? 3 : 1.8), peak: style === 'trap' ? 0.6 : 0.12 });
+    if (style === 'ambient' || style === 'cinematic') continue;
+    for (let b = 0; b < 4; b++) {
+      const t = t0 + b * beat;
+      const kick = style === 'upbeat' || style === 'corporate' || b % 2 === 0;
+      if (kick) tone(ctx, bus, { f: 120, f2: 45, t, d: 0.25, peak: 0.9 });
+      if (b % 2 === 1) noise(ctx, bus, { t, d: style === 'lofi' ? 0.12 : 0.18, peak: 0.35, type: 'bandpass', f: 1800, q: 0.8 });
+      const hats = style === 'trap' ? 6 : 2;
+      for (let h = 0; h < hats; h++) noise(ctx, bus, { t: t + (h * beat) / hats, d: 0.03, peak: 0.12, f: 7000 });
+    }
+  }
+  return ctx.startRendering();
+}

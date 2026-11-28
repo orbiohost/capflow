@@ -1,0 +1,119 @@
+import { useEffect } from 'react';
+import { edit, playback } from './actions';
+import { useStudio } from './store';
+import { syncCurrent } from './sync';
+
+/** Shown in the shortcuts screen; keep in sync with the handler below. */
+export const SHORTCUTS = [
+  ['Playback', [
+    ['Space', 'Play / pause'],
+    ['J / K / L', 'Back 2 s / pause / play (L again: +2 s)'],
+    ['← / →', 'Previous / next frame'],
+    ['Shift + ← / →', 'Back / forward 1 s'],
+    ['↑ / ↓', 'Previous / next edit point'],
+    ['Home / End', 'Start / end'],
+    ['\\', 'Toggle loop'],
+    ['F', 'Fullscreen preview'],
+  ]],
+  ['Editing', [
+    ['S  or  Ctrl + B', 'Split at playhead'],
+    ['Delete / Backspace', 'Delete selection'],
+    ['Shift + Delete', 'Ripple delete'],
+    ['Ctrl + C / X / V', 'Copy / cut / paste'],
+    ['Ctrl + D', 'Duplicate'],
+    ['Ctrl + A', 'Select all'],
+    ['Ctrl + G / Ctrl + Shift + G', 'Group / ungroup'],
+    ['Alt + ← / →', 'Nudge selection by a frame'],
+    ['M', 'Add marker'],
+    ['Ctrl+S', 'Save & sync to your account (opens on your other devices)'],
+    ['Ctrl+Shift+S', 'Save project to device (.capflow file)'],
+    ['T', 'Apply the default transition (selected clips, or the edge nearest the playhead)'],
+    ['Ctrl + Z', 'Undo'],
+    ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
+    ['Esc', 'Clear selection'],
+  ]],
+  ['Timeline', [
+    ['+ / -', 'Zoom in / out'],
+    ['Shift + Z', 'Fit timeline to window'],
+    ['N', 'Toggle snapping'],
+    ['Alt + C', 'Compact / normal track height'],
+    ['Alt + Shift + C', 'Collapse / expand all tracks'],
+    ['R', 'Toggle ripple editing'],
+  ]],
+  ['Help', [['?', 'Show this list']]],
+];
+
+export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      const t = e.target;
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return;
+      const s = useStudio.getState();
+      if (!s.doc) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const fps = s.doc.settings.fps || 30;
+      let action = null;
+      if (mod) {
+        action = {
+          KeyZ: e.shiftKey ? edit.redo : edit.undo,
+          KeyY: edit.redo,
+          KeyC: edit.copy,
+          KeyX: edit.cut,
+          KeyV: edit.paste,
+          KeyD: edit.duplicate,
+          KeyA: edit.selectAll,
+          KeyB: edit.split,
+          KeyG: e.shiftKey ? edit.ungroup : edit.group,
+          KeyS: e.shiftKey ? () => window.dispatchEvent(new Event('studio:save-project-file')) : () => syncCurrent(),
+        }[e.code];
+      } else if (e.altKey) {
+        action = {
+          ArrowLeft: () => edit.nudge(-1 / fps),
+          ArrowRight: () => edit.nudge(1 / fps),
+          KeyC: e.shiftKey
+            ? () => {
+                const fold = !s.doc.tracks.every((x) => x.collapsed);
+                s.mutate((d) => d.tracks.forEach((x) => (x.collapsed = fold)));
+              }
+            : () => s.setPref('trackSize', s.prefs.trackSize === 'compact' ? 'normal' : 'compact'),
+        }[e.code];
+      } else {
+        action = {
+          Space: playback.toggle,
+          KeyJ: () => playback.shuttle(-1),
+          KeyK: () => playback.shuttle(0),
+          KeyL: () => playback.shuttle(1),
+          ArrowLeft: () => (e.shiftKey ? playback.seekBy(-1) : playback.step(-1)),
+          ArrowRight: () => (e.shiftKey ? playback.seekBy(1) : playback.step(1)),
+          ArrowUp: playback.prevEdit,
+          ArrowDown: playback.nextEdit,
+          Home: playback.toStart,
+          End: playback.toEnd,
+          KeyS: edit.split,
+          Delete: () => edit.delete(e.shiftKey || s.prefs.ripple),
+          Backspace: () => edit.delete(e.shiftKey || s.prefs.ripple),
+          KeyM: () => edit.addMarker(),
+          KeyT: edit.defaultTransition,
+          Equal: () => s.setZoom(s.zoom * 1.25),
+          NumpadAdd: () => s.setZoom(s.zoom * 1.25),
+          Minus: () => s.setZoom(s.zoom / 1.25),
+          NumpadSubtract: () => s.setZoom(s.zoom / 1.25),
+          KeyZ: e.shiftKey ? onFit : null,
+          KeyN: () => s.setPref('snapping', !s.prefs.snapping),
+          KeyR: () => s.setPref('ripple', !s.prefs.ripple),
+          KeyF: onFullscreen,
+          Backslash: () => s.setPref('loop', !s.prefs.loop),
+          Escape: () => s.select([]),
+          Slash: e.shiftKey ? onHelp : null,
+        }[e.code];
+        if (e.key === '?') action = onHelp;
+      }
+      if (action) {
+        e.preventDefault();
+        action();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onFullscreen, onHelp, onFit]);
+}

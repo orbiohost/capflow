@@ -1,0 +1,11 @@
+{
+  "name": "@capflow/shared",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": "./src/index.js",
+  "peerDependencies": {
+    "zod": "^4.6.7"
+  },
+  "private": true
+}

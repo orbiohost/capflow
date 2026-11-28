@@ -1,0 +1,600 @@
+import { DEFAULT_STYLE as DEFAULT_CAPTION_STYLE } from '@capflow/shared';
+/*
+ * Studio project model. A project is one plain JSON document (no blobs), so it can be cloned
+ * for undo, saved to IndexedDB and turned into a template. Media bytes live in IndexedDB
+ * separately, keyed by media id (see db.js).
+ *
+ * Coordinates: clip.transform.x / y are offsets of the clip centre from the frame centre, as a
+ * fraction of the frame width / height. scale 1 = the media fitted to its box. Times are seconds.
+ */
+
+export const uid = (prefix = '') => `${prefix}${Math.random().toString(36).slice(2, 9)}${Date.now().toString(36).slice(-3)}`;
+
+export const ASPECTS = {
+  '16:9': [16, 9],
+  '9:16': [9, 16],
+  '1:1': [1, 1],
+  '4:5': [4, 5],
+  '21:9': [21, 9],
+};
+export const RESOLUTIONS = { '720p': 720, '1080p': 1080, '4K': 2160 };
+export const FRAME_RATES = [24, 25, 30, 60];
+
+/** Output size in pixels: the short side is the resolution (so 9:16 1080p = 1080x1920). */
+export function frameSize(settings) {
+  const [aw, ah] = ASPECTS[settings.aspect] || ASPECTS['16:9'];
+  const short = RESOLUTIONS[settings.resolution] || 1080;
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  if (aw >= ah) return { width: even((short * aw) / ah), height: even(short) };
+  return { width: even(short), height: even((short * ah) / aw) };
+}
+
+/**
+ * Two kinds of track, as in Premiere / Resolve: video tracks (V1, V2, …) hold every visual clip —
+ * footage, images, text, stickers, overlays, adjustment layers — and audio tracks hold sound.
+ * Older documents also had 'overlay', 'text' and 'adjust' tracks; those are read as video tracks.
+ */
+export const TRACK_TYPES = ['video', 'audio'];
+export const trackKind = (type) => (type === 'audio' ? 'audio' : 'video');
+
+export function makeTrack(type, extra = {}) {
+  const kind = trackKind(type);
+  return { id: uid('t_'), type: kind, name: kind === 'audio' ? 'Audio' : 'Video', locked: false, hidden: false, muted: false, solo: false, ...extra };
+}
+
+export const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false };
+export const DEFAULT_CROP = { l: 0, t: 0, r: 0, b: 0 };
+export const DEFAULT_COLOR = {
+  exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, tint: 0,
+  highlights: 0, shadows: 0, sharpness: 0, vignette: 0, hue: 0,
+  // per-colour HSL: 8 bands x [hue shift, saturation, lightness], -100..100
+  hsl: Array.from({ length: 8 }, () => [0, 0, 0]),
+  // curves: control points 0..1 per channel
+  curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
+  // colour wheels (lift / gamma / gain) as [r, g, b] offsets, -1..1
+  wheels: { lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0] },
+  lutId: null,
+  lutIntensity: 1,
+  filter: null, // a FILTERS id
+  filterIntensity: 1,
+};
+export const DEFAULT_AUDIO = {
+  volume: 1, fadeIn: 0, fadeOut: 0, pitch: 0, eq: { low: 0, mid: 0, high: 0 },
+  denoise: false, enhance: false, voice: 'none', duck: false, role: 'auto', // role: auto | voice | music
+};
+export const DEFAULT_TEXT = {
+  content: 'Your text', font: 'Montserrat', weight: 800, italic: false, size: 80, color: '#ffffff',
+  strokeColor: '#000000', strokeWidth: 0, shadow: true, shadowColor: 'rgba(0,0,0,0.6)', shadowBlur: 12,
+  background: false, bgColor: 'rgba(0,0,0,0.6)', bgPadding: 18, bgPad: null, bgRadius: 12,
+  letterSpacing: 0, lineHeight: 1.15, align: 'center', uppercase: false,
+  // text box: words wrap inside boxW x boxH (design units); boxFit 'shrink' | 'height' | 'none'
+  box: false, boxW: 800, boxH: 300, boxFit: 'shrink', vAlign: 'middle',
+  // After Effects style text animators (engine/textAnimator.js), used when `advanced` is on
+  advanced: false, animators: [],
+  anim: { in: 'none', out: 'none', loop: 'none', inDuration: 0.5, outDuration: 0.5 },
+};
+export const DEFAULT_MASK = { type: 'none', x: 0, y: 0, w: 0.6, h: 0.6, rotation: 0, feather: 0.02, invert: false, strokes: [] };
+export const DEFAULT_CHROMA = { enabled: false, color: '#00ff00', tolerance: 0.3, softness: 0.1, spill: 0.5 };
+export const DEFAULT_BG_FILL = { type: 'none', color: '#000000', blur: 30, mediaId: null };
+
+export const VISUAL_KINDS = ['video', 'image', 'gif', 'text', 'shape', 'sticker', 'motion', 'lottie', 'overlay', 'color', 'compound', 'placeholder'];
+export const hasAudio = (clip, media) => clip.kind === 'audio' || (clip.kind === 'video' && media?.hasAudio !== false);
+
+export function makeClip(kind, fields = {}) {
+  const base = {
+    id: uid('c_'),
+    kind,
+    trackId: null,
+    mediaId: null,
+    start: 0,
+    duration: 5,
+    in: 0, // source time where the clip starts
+    speed: 1,
+    reverse: false,
+    ramp: null, // speed ramp preset id or { points: [[u, speed, ease?]] } (ease: smooth | linear | hold)
+    interp: 'none', // retiming between source frames: none (frame sampling) | blend | flow (optical flow)
+    freeze: false, // shows the frame at `in` for the whole clip
+    transform: { ...DEFAULT_TRANSFORM },
+    crop: { ...DEFAULT_CROP },
+    box: { x: 0, y: 0, w: 1, h: 1 }, // the cell the media is fitted into (split screen), frame fractions
+    fit: 'contain',
+    kenBurns: null, // { from: { scale, x, y }, to: { scale, x, y } }
+    blend: 'normal',
+    color: structuredClone(DEFAULT_COLOR),
+    effects: [], // [{ id, type, intensity, params }]
+    mask: structuredClone(DEFAULT_MASK),
+    chroma: { ...DEFAULT_CHROMA },
+    cutout: false, // AI background removal
+    mosaic: [], // [{ id, x, y, w, h, kind: 'pixelate' | 'blur', size, track: [[t, x, y]] }]
+    bgFill: { ...DEFAULT_BG_FILL },
+    audio: structuredClone(DEFAULT_AUDIO),
+    keyframes: {}, // prop -> [{ t, v, ease }]
+    transitionIn: null, // { type, duration } with the clip before it on the same track
+    transitionOut: null, // { type, duration } at the clip's end when no clip follows (e.g. fade to black)
+    fade: { in: 0, out: 0 }, // opacity fade handles, seconds
+    label: null, // label colour (Premiere / Resolve style); null = the media's or the kind's colour
+    groupId: null,
+    name: '',
+  };
+  const clip = { ...base, ...fields };
+  if (kind === 'text') clip.text = { ...structuredClone(DEFAULT_TEXT), ...(fields.text || {}) };
+  return clip;
+}
+
+/** Timeline end of a clip. */
+export const clipEnd = (c) => c.start + c.duration;
+
+export function projectDuration(doc) {
+  return doc.clips.reduce((max, c) => Math.max(max, clipEnd(c)), 0);
+}
+
+/** How far the timeline goes: room after the last clip, as in Resolve. The playhead can go anywhere up to here. */
+export function timelineEnd(doc) {
+  return Math.max(projectDuration(doc) + 30, 60);
+}
+
+export function newProject({ name = 'Untitled project', aspect = '16:9', resolution = '1080p', fps = 30 } = {}) {
+  const now = Date.now();
+  const main = makeTrack('video', { name: 'Video 1', main: true });
+  return {
+    id: uid('p_'),
+    version: 1,
+    name,
+    createdAt: now,
+    updatedAt: now,
+    settings: { aspect, resolution, fps, background: '#000000', magnetic: true },
+    // top of the list = top of the stack (drawn last)
+    tracks: [makeTrack('video', { name: 'Video 3' }), makeTrack('video', { name: 'Video 2' }), main, makeTrack('audio', { name: 'Audio 1' })],
+    clips: [],
+    markers: [],
+    media: [], // media metadata (see media.js)
+    folders: [],
+    // CapFlow captions (see captions.js): transcript tied to a media item + a caption template style
+    captions: { mediaId: null, segments: [], style: { ...DEFAULT_CAPTION_STYLE }, presetId: 'hormozi', language: 'auto', engine: 'studio', capflowProjectId: null, enabled: true },
+    fonts: [], // { family, kind: 'google' | 'custom', mediaId }
+    luts: [], // { id, name, size, data: number[] }
+  };
+}
+
+// ---- speed ---------------------------------------------------------------------------------
+
+/** Speed-ramp presets as [position in clip 0..1, speed multiplier]. */
+export const SPEED_RAMPS = {
+  montage: [[0, 1], [0.3, 1], [0.4, 4], [0.6, 4], [0.7, 1], [1, 1]],
+  hero: [[0, 1], [0.35, 1], [0.45, 0.25], [0.65, 0.25], [0.75, 1], [1, 1]],
+  bullet: [[0, 3], [0.4, 3], [0.5, 0.2], [0.7, 0.2], [0.8, 3], [1, 3]],
+  jumpcut: [[0, 1], [0.45, 1], [0.5, 6], [0.6, 6], [0.65, 1], [1, 1]],
+  flashIn: [[0, 5], [0.3, 1], [1, 1]],
+  flashOut: [[0, 1], [0.7, 1], [1, 5]],
+};
+
+/**
+ * How the in-between frames of a retimed clip are made, as in Premiere / Resolve:
+ *   none  frame sampling (repeats / drops frames)
+ *   blend frame blending (cross-fades neighbouring frames)
+ *   flow  optical flow (estimates motion and draws new frames: smooth slow motion)
+ */
+export const RETIME_MODES = [
+  ['none', 'Frame sampling'],
+  ['blend', 'Frame blending'],
+  ['flow', 'Optical flow'],
+];
+/** Segment interpolation of a speed-curve point (applies from that point to the next). */
+export const RAMP_EASES = [
+  ['smooth', 'Smooth'],
+  ['linear', 'Linear'],
+  ['hold', 'Hold'],
+];
+export const MIN_RAMP_SPEED = 0.05;
+export const MAX_RAMP_SPEED = 20;
+
+export function rampPoints(clip) {
+  if (!clip.ramp) return null;
+  if (typeof clip.ramp === 'string') return SPEED_RAMPS[clip.ramp] || null;
+  return clip.ramp.points || null;
+}
+
+/*
+ * Speed curves, v2 (After Effects style). A point is { u, s, k, ii, io, si, so }:
+ *   u  position in the clip 0..1, s speed multiplier
+ *   k  auto   tangent follows the neighbours (monotone, never overshoots)
+ *      ease   flat tangent, eases in and out of the point
+ *      linear tangents aim at the neighbours (straight segments)
+ *      hold   keeps this speed until the next point (step)
+ *      free   handles set by hand: si / so slopes, ii / io influence
+ *   ii / io  handle length as a fraction of the segment on that side (0.02..1)
+ * Segments are cubic Beziers in (u, log10 speed), so what the graph draws is exactly what plays.
+ * Old curves ([u, s, ease] arrays) keep their old maths below.
+ */
+export const CURVE_KINDS = [
+  ['auto', 'Auto'],
+  ['ease', 'Ease'],
+  ['linear', 'Linear'],
+  ['hold', 'Hold'],
+];
+const LOG_MIN = Math.log10(MIN_RAMP_SPEED), LOG_MAX = Math.log10(MAX_RAMP_SPEED);
+const lg = (s) => Math.log10(Math.max(MIN_RAMP_SPEED, Math.min(MAX_RAMP_SPEED, s)));
+
+export const isCurveV2 = (points) => !!points?.length && !Array.isArray(points[0]);
+
+const P = (u, s, k = 'ease') => ({ u, s, k });
+/** Presets for the curve editor (stored on the clip as { v: 2, preset, points }). */
+export const CURVE_PRESETS = {
+  montage: [P(0, 1), P(0.3, 1), P(0.42, 4), P(0.58, 4), P(0.7, 1), P(1, 1)],
+  hero: [P(0, 1), P(0.33, 1), P(0.45, 0.25), P(0.63, 0.25), P(0.75, 1), P(1, 1)],
+  bullet: [P(0, 3), P(0.38, 3), P(0.5, 0.2), P(0.68, 0.2), P(0.8, 3), P(1, 3)],
+  jumpcut: [P(0, 1), P(0.44, 1), P(0.5, 6), P(0.6, 6), P(0.66, 1), P(1, 1)],
+  flashIn: [P(0, 5, 'auto'), P(0.3, 1), P(1, 1)],
+  flashOut: [P(0, 1), P(0.7, 1), P(1, 5, 'auto')],
+  speedUp: [P(0, 1), P(1, 4)],
+  slowDown: [P(0, 1), P(1, 0.3)],
+};
+
+/** Old [u, s, ease] points as v2 points that look about the same. */
+export function toCurveV2(points) {
+  if (!points?.length) return [{ u: 0, s: 1, k: 'auto' }, { u: 1, s: 1, k: 'auto' }];
+  if (isCurveV2(points)) return points.map((p) => ({ ...p }));
+  // smoothstep is a flat-tangent Bezier with 1/3 handles
+  return points.map(([u, s, ease]) => (ease === 'hold' || ease === 'linear' ? { u, s, k: ease } : { u, s, k: 'ease', ii: 1 / 3, io: 1 / 3 }));
+}
+
+/** In / out handles of every point: [{ mi, mo, ii, io }] (slopes in log10 speed per unit u). */
+export function curveHandles(points) {
+  const n = points.length;
+  const y = points.map((p) => lg(p.s));
+  const sec = [];
+  for (let i = 0; i < n - 1; i++) sec.push((y[i + 1] - y[i]) / Math.max(1e-6, points[i + 1].u - points[i].u));
+  return points.map((p, i) => {
+    const left = i > 0 ? sec[i - 1] : null, right = i < n - 1 ? sec[i] : null;
+    let mi = 0, mo = 0, ii = 1 / 3, io = 1 / 3;
+    if (p.k === 'free') {
+      mi = p.si ?? 0;
+      mo = p.so ?? mi;
+      ii = p.ii ?? 1 / 3;
+      io = p.io ?? 1 / 3;
+    } else if (p.k === 'linear') {
+      mi = left ?? 0;
+      mo = right ?? 0;
+    } else if (p.k === 'ease' || p.k === 'hold') {
+      ii = io = p.ii ?? 0.45;
+    } else if (left != null && right != null) {
+      // Fritsch-Carlson: flat at peaks and valleys, otherwise a weighted harmonic mean
+      if (left * right > 0) {
+        const h0 = p.u - points[i - 1].u, h1 = points[i + 1].u - p.u;
+        const w1 = 2 * h1 + h0, w2 = h1 + 2 * h0;
+        mi = mo = (w1 + w2) / (w1 / left + w2 / right);
+      }
+    }
+    return { mi, mo, ii, io };
+  });
+}
+
+const bez = (a, b, c, d, t) => {
+  const m = 1 - t;
+  return m * m * m * a + 3 * m * m * t * b + 3 * m * t * t * c + t * t * t * d;
+};
+
+/** One segment's Bezier control points in (u, log speed): [x0, y0, x1, y1, x2, y2, x3, y3]. */
+export function curveSegment(points, handles, i) {
+  const a = points[i], b = points[i + 1];
+  const du = b.u - a.u;
+  const ya = lg(a.s), yb = lg(b.s);
+  if (a.k === 'hold') return [a.u, ya, a.u + du / 3, ya, b.u - du / 3, ya, b.u, ya];
+  const ha = handles[i], hb = handles[i + 1];
+  const oa = Math.max(0.02, Math.min(1, ha.io)) * du, ib = Math.max(0.02, Math.min(1, hb.ii)) * du;
+  return [a.u, ya, a.u + oa, ya + ha.mo * oa, b.u - ib, yb - hb.mi * ib, b.u, yb];
+}
+
+function curveAt(points, u) {
+  if (u <= points[0].u) return points[0].s;
+  const n = points.length;
+  if (u >= points[n - 1].u) return points[n - 1].s;
+  let i = 0;
+  while (i < n - 2 && u > points[i + 1].u) i++;
+  if (points[i].k === 'hold') return points[i].s;
+  const [x0, y0, x1, y1, x2, y2, x3, y3] = curveSegment(points, curveHandles(points), i);
+  // u(t) is monotone (handles stay inside the segment): Newton steps with a bisection guard
+  let lo = 0, hi = 1, t = (u - x0) / Math.max(1e-9, x3 - x0);
+  for (let k = 0; k < 12; k++) {
+    const x = bez(x0, x1, x2, x3, t) - u;
+    if (Math.abs(x) < 1e-7) break;
+    if (x > 0) hi = t;
+    else lo = t;
+    const m = 1 - t;
+    const dx = 3 * m * m * (x1 - x0) + 6 * m * t * (x2 - x1) + 3 * t * t * (x3 - x2);
+    let nt = dx > 1e-9 ? t - x / dx : (lo + hi) / 2;
+    if (nt <= lo || nt >= hi) nt = (lo + hi) / 2;
+    t = nt;
+  }
+  const y = Math.max(LOG_MIN, Math.min(LOG_MAX, bez(y0, y1, y2, y3, t)));
+  return Math.pow(10, y);
+}
+
+/** Speed multiplier of a curve at clip position u (0..1). */
+export function rampAt(points, u) {
+  if (isCurveV2(points)) return curveAt(points, u);
+  if (u <= points[0][0]) return points[0][1];
+  for (let i = 1; i < points.length; i++) {
+    const [u1, s1] = points[i];
+    const [u0, s0, mode] = points[i - 1];
+    if (u <= u1) {
+      if (mode === 'hold') return s0;
+      const k = (u - u0) / Math.max(1e-6, u1 - u0);
+      // smooth (default): ease in and out between points, like a Bezier speed ramp
+      const e = mode === 'linear' ? k : k * k * (3 - 2 * k);
+      return s0 + (s1 - s0) * e;
+    }
+  }
+  return points[points.length - 1][1];
+}
+
+const rampCache = new WeakMap();
+/** Cumulative source-time table for a ramped clip: table[i] = source seconds at u = i / N. */
+function rampTable(clip, points) {
+  const key = clip.ramp;
+  const cached = rampCache.get(clip);
+  if (cached && cached.key === key && cached.duration === clip.duration && cached.speed === clip.speed) return cached.table;
+  const N = 256;
+  const table = new Float64Array(N + 1);
+  const dt = clip.duration / N;
+  for (let i = 1; i <= N; i++) {
+    const u = (i - 0.5) / N;
+    table[i] = table[i - 1] + dt * clip.speed * rampAt(points, u);
+  }
+  rampCache.set(clip, { key, duration: clip.duration, speed: clip.speed, table });
+  return table;
+}
+
+/** How many source seconds a clip consumes. */
+export function sourceLength(clip) {
+  if (clip.freeze) return 0;
+  const points = rampPoints(clip);
+  if (!points) return clip.duration * clip.speed;
+  const table = rampTable(clip, points);
+  return table[table.length - 1];
+}
+
+/** Timeline duration needed to play `srcLen` source seconds with the clip's speed settings. */
+export function durationForSource(clip, srcLen) {
+  const points = rampPoints(clip);
+  if (!points) return srcLen / clip.speed;
+  // average multiplier of the ramp
+  let sum = 0;
+  const N = 200;
+  for (let i = 0; i < N; i++) sum += rampAt(points, (i + 0.5) / N);
+  return srcLen / (clip.speed * (sum / N));
+}
+
+/** Source media time shown at clip-local time `local` (0..duration). */
+export function sourceTimeAt(clip, local) {
+  if (clip.freeze) return clip.in;
+  const len = sourceLength(clip);
+  let offset;
+  const points = rampPoints(clip);
+  if (!points) offset = local * clip.speed;
+  else {
+    const table = rampTable(clip, points);
+    const N = table.length - 1;
+    const f = Math.max(0, Math.min(N, (local / clip.duration) * N));
+    const i = Math.floor(f);
+    offset = i >= N ? table[N] : table[i] + (table[i + 1] - table[i]) * (f - i);
+  }
+  return clip.reverse ? clip.in + Math.max(0, len - offset) : clip.in + offset;
+}
+
+/** Playback rate the clip has at `local` (for <video>.playbackRate / audio). */
+export function rateAt(clip, local) {
+  if (clip.freeze) return 0;
+  const points = rampPoints(clip);
+  return clip.speed * (points ? rampAt(points, local / clip.duration) : 1);
+}
+
+// ---- keyframes -----------------------------------------------------------------------------
+
+export const ANIMATABLE = [
+  { key: 'x', label: 'Position X', get: (c) => c.transform.x },
+  { key: 'y', label: 'Position Y', get: (c) => c.transform.y },
+  { key: 'scale', label: 'Scale', get: (c) => c.transform.scale },
+  { key: 'rotation', label: 'Rotation', get: (c) => c.transform.rotation },
+  { key: 'opacity', label: 'Opacity', get: (c) => c.transform.opacity },
+  { key: 'crop.l', label: 'Crop left', get: (c) => c.crop.l },
+  { key: 'crop.t', label: 'Crop top', get: (c) => c.crop.t },
+  { key: 'crop.r', label: 'Crop right', get: (c) => c.crop.r },
+  { key: 'crop.b', label: 'Crop bottom', get: (c) => c.crop.b },
+  { key: 'volume', label: 'Volume', get: (c) => c.audio.volume },
+  { key: 'color.brightness', label: 'Brightness', get: (c) => c.color.brightness },
+  { key: 'color.contrast', label: 'Contrast', get: (c) => c.color.contrast },
+  { key: 'color.saturation', label: 'Saturation', get: (c) => c.color.saturation },
+  { key: 'color.exposure', label: 'Exposure', get: (c) => c.color.exposure },
+];
+
+/** Base (un-keyframed) value of an animatable property, including effect intensities `fx.<id>`. */
+export function baseValue(clip, key) {
+  if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
+  const def = ANIMATABLE.find((a) => a.key === key);
+  return def ? def.get(clip) : 0;
+}
+
+export function setBaseValue(clip, key, value) {
+  if (key.startsWith('fx.')) {
+    const fx = clip.effects.find((e) => e.id === key.slice(3));
+    if (fx) fx.intensity = value;
+    return;
+  }
+  if (key === 'volume') clip.audio.volume = value;
+  else if (key.startsWith('crop.')) clip.crop[key.slice(5)] = value;
+  else if (key.startsWith('color.')) clip.color[key.slice(6)] = value;
+  else clip.transform[key] = value;
+}
+
+export const EASINGS = {
+  linear: [0, 0, 1, 1],
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+  backOut: [0.34, 1.56, 0.64, 1],
+  hold: null,
+};
+
+/** Cubic-bezier easing (CSS semantics) solved with Newton + bisection. */
+export function bezier(x1, y1, x2, y2, x) {
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sx = (t) => ((ax * t + bx) * t + cx) * t;
+  const dsx = (t) => (3 * ax * t + 2 * bx) * t + cx;
+  let t = x;
+  for (let i = 0; i < 6; i++) {
+    const err = sx(t) - x;
+    const d = dsx(t);
+    if (Math.abs(err) < 1e-5 || Math.abs(d) < 1e-6) break;
+    t -= err / d;
+  }
+  if (t < 0 || t > 1 || Math.abs(sx(t) - x) > 1e-3) {
+    let lo = 0, hi = 1;
+    t = x;
+    for (let i = 0; i < 30; i++) {
+      if (sx(t) < x) lo = t;
+      else hi = t;
+      t = (lo + hi) / 2;
+    }
+  }
+  return ((ay * t + by) * t + cy) * t;
+}
+
+/**
+ * Easings no single cubic-bezier can draw (they overshoot several times), from Robert Penner's
+ * set (easings.net). Stored on a keyframe by name, like the presets above.
+ */
+const C4 = (2 * Math.PI) / 3;
+const C5 = (2 * Math.PI) / 4.5;
+const bounceOut = (x) => {
+  const n1 = 7.5625, d1 = 2.75;
+  if (x < 1 / d1) return n1 * x * x;
+  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
+  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
+  return n1 * (x -= 2.625 / d1) * x + 0.984375;
+};
+export const EASE_FUNCS = {
+  elasticIn: (x) => (x <= 0 ? 0 : x >= 1 ? 1 : -(2 ** (10 * x - 10)) * Math.sin((x * 10 - 10.75) * C4)),
+  elasticOut: (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 2 ** (-10 * x) * Math.sin((x * 10 - 0.75) * C4) + 1),
+  elasticInOut: (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x < 0.5
+    ? -(2 ** (20 * x - 10) * Math.sin((20 * x - 11.125) * C5)) / 2
+    : (2 ** (-20 * x + 10) * Math.sin((20 * x - 11.125) * C5)) / 2 + 1),
+  bounceIn: (x) => 1 - bounceOut(1 - x),
+  bounceOut,
+  bounceInOut: (x) => (x < 0.5 ? (1 - bounceOut(1 - 2 * x)) / 2 : (1 + bounceOut(2 * x - 1)) / 2),
+};
+
+export function ease(name, k) {
+  if (typeof name === 'string' && EASE_FUNCS[name]) return EASE_FUNCS[name](Math.max(0, Math.min(1, k)));
+  const curve = Array.isArray(name) ? name : EASINGS[name || 'linear'];
+  if (curve === null) return 0; // hold
+  if (!curve) return k;
+  return bezier(curve[0], curve[1], curve[2], curve[3], k);
+}
+
+/** Animated value of `key` at clip-local time `t`. */
+export function valueAt(clip, key, t) {
+  const frames = clip.keyframes?.[key];
+  if (!frames || frames.length === 0) return baseValue(clip, key);
+  if (t <= frames[0].t) return frames[0].v;
+  const last = frames[frames.length - 1];
+  if (t >= last.t) return last.v;
+  for (let i = 1; i < frames.length; i++) {
+    const b = frames[i];
+    if (t <= b.t) {
+      const a = frames[i - 1];
+      const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      return a.v + (b.v - a.v) * ease(a.ease, k);
+    }
+  }
+  return last.v;
+}
+
+/** The clip's transform / crop / opacity at a local time, with keyframes applied. */
+export function animatedState(clip, t) {
+  const tr = {
+    x: valueAt(clip, 'x', t),
+    y: valueAt(clip, 'y', t),
+    scale: valueAt(clip, 'scale', t),
+    rotation: valueAt(clip, 'rotation', t),
+    opacity: valueAt(clip, 'opacity', t),
+    flipH: clip.transform.flipH,
+    flipV: clip.transform.flipV,
+  };
+  const crop = { l: valueAt(clip, 'crop.l', t), t: valueAt(clip, 'crop.t', t), r: valueAt(clip, 'crop.r', t), b: valueAt(clip, 'crop.b', t) };
+  return { transform: tr, crop };
+}
+
+// ---- timeline helpers ----------------------------------------------------------------------
+
+export const clipsOnTrack = (doc, trackId) => doc.clips.filter((c) => c.trackId === trackId).sort((a, b) => a.start - b.start);
+
+/** Close gaps on the magnetic main track. */
+export function compactTrack(doc, trackId) {
+  let t = 0;
+  for (const clip of clipsOnTrack(doc, trackId)) {
+    clip.start = t;
+    t += clip.duration;
+  }
+}
+
+export function mainTrack(doc) {
+  return doc.tracks.find((t) => t.main) || doc.tracks.find((t) => t.type === 'video');
+}
+
+/** Clips the magnetic main track (V1) holds: footage only, the way the primary storyline works. */
+export const MAIN_KINDS = ['video', 'image', 'gif', 'color', 'compound', 'placeholder', 'lottie'];
+
+/**
+ * Can a clip of `kind` go on `track` (a track object, or a track type)? Every video track takes
+ * every visual clip, adjustment layers included; the magnetic main track takes footage only.
+ */
+export function fitsTrack(kind, track) {
+  const type = trackKind(typeof track === 'string' ? track : track?.type);
+  if (type === 'audio') return kind === 'audio';
+  if (typeof track === 'object' && track?.main) return MAIN_KINDS.includes(kind);
+  return kind === 'adjustment' || VISUAL_KINDS.includes(kind);
+}
+
+const DEFAULT_TRACK_NAME = /^(main|video|overlay|text|adjustment|audio)( \d+)?$/i;
+
+/** Older documents: turn 'overlay' / 'text' / 'adjust' tracks into video tracks and number them V1, V2, … / A1, A2, … */
+export function upgradeTracks(doc) {
+  const tracks = doc.tracks || [];
+  tracks.forEach((t) => (t.type = trackKind(t.type)));
+  // video tracks are listed top-first, so number them from the bottom up
+  const videos = tracks.filter((t) => t.type === 'video').reverse();
+  const main = videos.find((t) => t.main);
+  const ordered = main ? [main, ...videos.filter((t) => t !== main)] : videos;
+  ordered.forEach((t, i) => DEFAULT_TRACK_NAME.test(t.name || '') && (t.name = `Video ${i + 1}`));
+  tracks.filter((t) => t.type === 'audio').forEach((t, i) => DEFAULT_TRACK_NAME.test(t.name || '') && (t.name = `Audio ${i + 1}`));
+  return doc;
+}
+
+export function trackTypeFor(kind) {
+  return kind === 'audio' ? 'audio' : 'video';
+}
+
+/** Clip ids sharing a group with `id` (or just `id`). */
+export function groupOf(doc, id) {
+  const clip = doc.clips.find((c) => c.id === id);
+  if (!clip?.groupId) return [id];
+  return doc.clips.filter((c) => c.groupId === clip.groupId).map((c) => c.id);
+}
+
+export const MARKER_COLORS = ['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#0a84ff', '#bf5af2'];
+
+/** The frame a time falls on. */
+export const frameAt = (t, fps) => Math.floor(Math.max(0, t || 0) * fps + 1e-6);
+/** A time in the unit the timeline is set to show: 'time' (mm:ss:ff) or 'frames' (a frame number). */
+export const formatUnit = (t, fps, unit, withFrames = true) => (unit === 'frames' ? String(frameAt(t, fps)) : formatTime(t, fps, withFrames));
+
+export function formatTime(seconds, fps = 30, withFrames = true) {
+  const s = Math.max(0, seconds || 0);
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  const f = Math.floor((s - Math.floor(s)) * fps + 1e-6);
+  const base = `${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  return withFrames ? `${base}:${String(f).padStart(2, '0')}` : base;
+}

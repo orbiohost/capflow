@@ -1,0 +1,12 @@
+**/node_modules
+**/venv
+**/__pycache__
+**/*.py[cod]
+.env
+.env.*
+storage
+.work
+deploy
+api
+shared
+**/*.log
