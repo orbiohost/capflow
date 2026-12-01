@@ -22,12 +22,24 @@ import { TextAnimTab, TextStyleTab } from './TextInspector';
 import { VideoBasicTab, VideoSpeedTab } from './VideoInspector';
 import { ProjectSettings } from './ProjectInspector';
 import { MotionTab } from './MotionInspector';
+import { EffectControls } from '../../advanced/EffectControls';
+import { EssentialControls } from '../../advanced/EssentialControls';
 
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
 
-function tabsFor(clip) {
+function tabsFor(clip, advanced) {
+  const tabs = baseTabs(clip);
+  // Advanced mode: the layer's effect stack (engine/gfx), as After Effects' Effect Controls
+  if (advanced) tabs.splice(1, 0, ['gfx', 'Effect Controls']);
+  // a Motion Graphics template: its exposed controls come first, in both modes
+  if (clip.kind === 'compound' && clip.nested?.essentials?.length) tabs.unshift(['ess', 'Essential Graphics']);
+  return tabs;
+}
+
+function baseTabs(clip) {
   const k = clip.kind;
   if (k === 'audio') return [['audio', 'Audio'], ['speed', 'Speed'], ['anim', 'Animation']];
+  if (k === 'null' || k === 'camera' || k === 'light' || k === 'model') return [['video', 'Transform'], ['anim', 'Keyframes']];
   if (k === 'adjustment') return [['color', 'Color'], ['effects', 'Effects'], ['adjust', 'Layer']];
   if (k === 'text') return [['text', 'Text'], ['textanim', 'Animation'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
   if (k === 'motion') return [['motion', 'Motion'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
@@ -65,7 +77,8 @@ function ClipOrProjectInspector() {
   const clip = useStudio((s) => s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]) || null);
   const count = useStudio((s) => s.selection.length);
   const [tab, setTab] = useState('video');
-  const tabs = clip ? tabsFor(clip) : [];
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
+  const tabs = clip ? tabsFor(clip, advanced) : [];
   // a different kind of clip opens on its main tab (text -> Text, audio -> Audio...)
   const kind = clip?.kind;
   useEffect(() => {
@@ -99,6 +112,8 @@ function ClipInspector({ clip, tab }) {
     case 'element': return <ElementTab clip={clip} />;
     case 'motion': return <MotionTab clip={clip} />;
     case 'anim': return <KeyframesTab clip={clip} local={local} />;
+    case 'gfx': return <EffectControls clip={clip} />;
+    case 'ess': return <EssentialControls clip={clip} />;
     case 'adjust': return <Section title="Adjustment layer" info="Grades and effects on this layer apply to every track below it."><Prop clip={clip} k="opacity" label="Strength" min={0} max={1} local={local} /></Section>;
     default: return null;
   }

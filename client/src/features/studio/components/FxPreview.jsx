@@ -11,7 +11,7 @@ import { createFx, effectiveColor } from '../engine/gl';
 import { drawLensFlare, drawOverlay } from '../engine/draw';
 import { getPlayer } from '../engine/player';
 import { DEFAULT_COLOR } from '../model';
-import { EFFECTS } from '../engine/catalog';
+import { GL_EFFECTS, effectDefaults } from '../engine/catalog';
 
 export const THUMB_W = 192;
 export const THUMB_H = 108;
@@ -93,8 +93,6 @@ export function onBaseChange(fn) {
   return () => listeners.delete(fn);
 }
 
-const EFFECT_GL = new Set(EFFECTS.filter((e) => e.gl).map((e) => e.type));
-
 /** Draw one preview: kind is 'effect' | 'filter' | 'overlay'; t is the animation time. */
 export function renderThumb(ctx, kind, id, t) {
   if (!base) captureBase();
@@ -108,9 +106,9 @@ export function renderThumb(ctx, kind, id, t) {
   } else if (kind === 'overlay') {
     ctx.drawImage(base, 0, 0);
     drawOverlay(ctx, id, t, W, H);
-  } else if (EFFECT_GL.has(id)) {
-    const params = id === 'mirror' ? { mode: 'horizontal' } : {};
-    if (p) ctx.drawImage(p.process(base, W, H, { color: NEUTRAL, effects: { [id]: { intensity: id === 'vignette' ? 0.9 : 0.75, params, gl: true } }, time: t }), 0, 0);
+  } else if (GL_EFFECTS.has(id)) {
+    const { params, intensity } = effectDefaults(id);
+    if (p) ctx.drawImage(p.process(base, W, H, { color: NEUTRAL, effects: { [id]: { intensity: id === 'vignette' ? 0.9 : Math.max(0.75, intensity), params, gl: true } }, time: t }), 0, 0);
     else ctx.drawImage(base, 0, 0);
   } else if (id === 'blur') {
     ctx.filter = 'blur(3px)';

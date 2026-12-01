@@ -192,6 +192,79 @@ function effectChain(ctx, audio) {
 
 const VOICE_PITCH = { chipmunk: 7, deep: -5 };
 
+/** One chain after another ([in, out] pairs; [null, null] = nothing). */
+function joinChains([aIn, aOut], [bIn, bOut]) {
+  if (!aIn) return [bIn, bOut];
+  if (!bIn) return [aIn, aOut];
+  aOut.connect(bIn);
+  return [aIn, bOut];
+}
+
+/** A dry + wet pair around `wetIn -> wetOut`, mixed by `mix` (0..1). */
+function dryWet(ctx, wetIn, wetOut, mix) {
+  const input = ctx.createGain(), output = ctx.createGain(), dry = ctx.createGain(), wet = ctx.createGain();
+  dry.gain.value = 1 - mix * 0.5;
+  wet.gain.value = mix;
+  input.connect(dry).connect(output);
+  input.connect(wetIn);
+  wetOut.connect(wet).connect(output);
+  return [input, output];
+}
+
+/** Advanced mode audio effects (clip.gfx entries of the Audio group), top to bottom. */
+function audioFxChain(ctx, clip) {
+  if (clip.fxOff || !clip.gfx?.length) return [null, null];
+  let chain = [null, null];
+  const biquad = (type, f, gain = 0, q = 1) => {
+    const b = ctx.createBiquadFilter();
+    b.type = type;
+    b.frequency.value = f;
+    b.gain.value = gain;
+    b.Q.value = q;
+    return b;
+  };
+  const one = (node) => [node, node];
+  const series = (...nodes) => {
+    for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
+    return [nodes[0], nodes[nodes.length - 1]];
+  };
+  for (const e of clip.gfx) {
+    if (e.enabled === false) continue;
+    const v = e.params || {};
+    let part = null;
+    switch (e.type) {
+      case 'bassTreble': part = series(biquad('lowshelf', 200, v.bass || 0), biquad('highshelf', 4000, v.treble || 0)); break;
+      case 'highLowPass': part = one(biquad(v.mode ? 'lowpass' : 'highpass', v.cutoff || 2000, 0, 0.707)); break;
+      case 'parametricEq': part = series(biquad('peaking', v.f1 || 120, v.g1 || 0, v.q || 1), biquad('peaking', v.f2 || 1000, v.g2 || 0, v.q || 1), biquad('peaking', v.f3 || 6000, v.g3 || 0, v.q || 1)); break;
+      case 'audioDelay': {
+        const d = ctx.createDelay(2.5), fb = ctx.createGain();
+        d.delayTime.value = Math.max(0.01, Math.min(2.4, v.time ?? 0.3));
+        fb.gain.value = Math.max(0, Math.min(0.95, (v.feedback ?? 40) / 100));
+        d.connect(fb).connect(d);
+        part = dryWet(ctx, d, d, (v.mix ?? 35) / 100);
+        break;
+      }
+      case 'reverb': {
+        const conv = ctx.createConvolver();
+        conv.buffer = impulse(ctx, Math.max(0.1, v.size ?? 2), v.decay ?? 3);
+        part = dryWet(ctx, conv, conv, (v.mix ?? 30) / 100);
+        break;
+      }
+      case 'stereoMixer': {
+        const g = ctx.createGain();
+        g.gain.value = Math.max(0, (v.level ?? 100) / 100);
+        const pan = ctx.createStereoPanner();
+        pan.pan.value = Math.max(-1, Math.min(1, (v.pan || 0) / 100));
+        part = series(g, pan);
+        break;
+      }
+      default:
+    }
+    if (part) chain = joinChains(chain, part);
+  }
+  return chain;
+}
+
 /** RMS envelope of a buffer at `hop` seconds. */
 export function envelope(buffer, hop = 0.02) {
   const step = Math.max(1, Math.floor(buffer.sampleRate * hop));
@@ -268,20 +341,25 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination }) {
     if (!buffer) continue;
     const pitch = (clip.audio.pitch || 0) + (VOICE_PITCH[clip.audio.voice] || 0);
     if (pitch) buffer = pitchShift(buffer, pitch, `${clip.mediaId}:p${pitch}`);
-    if (clip.reverse) buffer = reversed(buffer, `${clip.mediaId}:r${pitch}`);
+    // the Backwards audio effect (Advanced mode) turns the sound around, the picture stays
+    const backwards = clip.gfx?.some((e) => e.type === 'backwards' && e.enabled !== false) && !clip.fxOff;
+    const rev = !!clip.reverse !== !!backwards;
+    if (rev) buffer = reversed(buffer, `${clip.mediaId}:r${pitch}`);
+    // time remapping drives the rate the way a speed ramp does
+    const curved = clip.ramp || clip.keyframes?.remap?.length;
 
     const playFrom = Math.max(from, start);
     const playTo = Math.min(to, end);
     const local0 = playFrom - start;
     const srcT = sourceTimeAt(clip, local0);
-    const offsetInBuffer = clip.reverse ? buffer.duration - srcT : srcT;
+    const offsetInBuffer = rev ? buffer.duration - srcT : srcT;
     if (offsetInBuffer < 0 || offsetInBuffer >= buffer.duration) continue;
     const at = when + (playFrom - from);
     const dur = playTo - playFrom;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
-    if (clip.ramp) {
+    if (curved) {
       const steps = Math.max(2, Math.ceil(dur * 20));
       const curve = new Float32Array(steps).map((_, i) => Math.max(0.0625, rateAt(clip, local0 + (i / (steps - 1)) * dur)));
       src.playbackRate.setValueCurveAtTime(curve, at, Math.max(0.01, dur));
@@ -303,12 +381,12 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination }) {
     gain.gain.setValueCurveAtTime(curve, at, Math.max(0.01, dur));
 
     src.connect(gain);
-    const [fxIn, fxOut] = effectChain(ctx, clip.audio);
+    const [fxIn, fxOut] = joinChains(effectChain(ctx, clip.audio), audioFxChain(ctx, clip));
     if (fxIn) {
       gain.connect(fxIn);
       fxOut.connect(destination);
     } else gain.connect(destination);
-    src.start(at, offsetInBuffer, clip.reverse || clip.ramp ? undefined : Math.max(0.01, dur * clip.speed));
+    src.start(at, offsetInBuffer, rev || curved ? undefined : Math.max(0.01, dur * clip.speed));
     src.stop(at + dur + 0.01);
     started.push(src);
   }

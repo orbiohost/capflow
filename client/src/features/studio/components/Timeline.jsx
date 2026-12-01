@@ -10,12 +10,13 @@ import { clipEnd, clipsOnTrack, fitsTrack, timelineEnd, formatTime, formatUnit, 
 import * as ops from '../ops';
 import { addClip, addMedia, dropOnClip, edit, importFiles, playback } from '../actions';
 import { PEAKS_PER_SECOND } from '../media';
-import { EFFECTS, FILTERS, SHAPES, TRANSITIONS, transitionWindow } from '../engine/catalog';
+import { EFFECTS, FILTERS, SHAPES, TRANSITIONS, effectDefaults, transitionWindow } from '../engine/catalog';
 import { useT } from '../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../captions';
 import { Btn, askText, openMenu } from './ui';
 import { thumbAt, usePeaks, useThumbs } from './timeline-media';
 import { drawShape } from '../engine/draw';
+import { RenderBar, RenderButton } from './CacheSettings';
 
 // track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
 let HEADER_W = 190;
@@ -45,9 +46,10 @@ function trackHeight(track, size) {
   return Math.max(MIN_TRACK_H, Math.min(MAX_TRACK_H, Math.round(base * (TRACK_SIZES[size] || 1) * TRACK_SCALE)));
 }
 /** Clip-type colours for the name bar: muted, as in Resolve, so they label the clip without tinting the picture. */
-const KIND_COLORS = {
+export const KIND_COLORS = {
   video: '#46648c', image: '#6a5a9c', gif: '#7a5a9c', audio: '#2f7a58', text: '#9a5a32', sticker: '#9c4a72', shape: '#9a7432', motion: '#2f7f86',
-  overlay: '#4f5b6b', adjustment: '#5c6573', compound: '#5e4f94', placeholder: '#3f3f46', color: '#3d4756', lottie: '#2f7482',
+  overlay: '#4f5b6b', adjustment: '#5c6573', compound: '#5e4f94', placeholder: '#3f3f46', color: '#3d4756', lottie: '#2f7482', null: '#7a6f52',
+  camera: '#6b5a2e', light: '#8a7a2a', model: '#2e6b5f',
 };
 const CLIP_HEAD_H = 15;
 
@@ -571,7 +573,7 @@ export function Timeline({ mobile = false } = {}) {
         s.select([s.commit((d) => ops.setTransition(d, target.id, side, transition, dur))]);
       } else applyTransitionAt(time, trackId, transition);
     } else if (effect && clipId) {
-      s.commit((d) => d.clips.find((c) => c.id === clipId)?.effects.push({ id: uid('fx_'), type: effect, intensity: 0.6, params: {} }));
+      s.commit((d) => d.clips.find((c) => c.id === clipId)?.effects.push({ id: uid('fx_'), ...effectDefaults(effect) }));
       s.select([clipId]);
     } else if (filter && clipId) {
       s.commit((d) => {
@@ -1119,10 +1121,13 @@ function Ruler({ timeAt, duration, scrollRef, mobile }) {
     <div className="flex sticky top-0 z-30" style={{ height: RULER_H }}>
       <div className="st-ruler-head sticky left-0 z-40 shrink-0 flex items-center px-2" style={{ width: HEADER_W, background: 'var(--s-ruler)', borderRight: '1px solid var(--s-line)', borderBottom: '1px solid var(--s-line)' }}>
         <TimeReadout />
+        <RenderButton />
         <FoldAllButton />
       </div>
       <div className="relative flex-1 cursor-pointer" style={{ background: 'var(--s-ruler)', borderBottom: '1px solid var(--s-line)' }} onPointerDown={onPointerDown}>
         <canvas ref={ref} className="absolute top-0 pointer-events-none" style={{ height: RULER_H }} />
+        {/* Premiere-style render bar: green rendered, red / yellow needs rendering, grey plays live */}
+        <RenderBar xOf={(t) => t * zoom} />
         {markers.map((m) => (
           <div
             key={m.id}
@@ -1387,6 +1392,8 @@ function clipMenu(e, clip) {
     clip.groupId && { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', onClick: edit.ungroup },
     sel.length > 1 && { label: 'Make compound clip', onClick: edit.compound },
     clip.kind === 'compound' && { label: 'Break apart compound clip', onClick: edit.breakCompound },
+    clip.kind === 'compound' && { label: 'Open in Advanced mode', onClick: () => (S().setPref('editorMode', 'advanced'), S().setCompPath([clip.id])) },
+    clip.hidden && { label: 'Show layer (hidden in Advanced mode)', onClick: () => edit.updateClip(clip.id, (c) => (c.hidden = false)) },
     clip.kind === 'video' && !clip.audioDetached && { label: 'Detach audio', onClick: edit.detachAudio },
     clip.kind === 'video' && { label: 'Freeze frame at playhead', onClick: edit.freezeFrame },
     ['video', 'audio'].includes(clip.kind) && { label: clip.reverse ? 'Play forward' : 'Reverse', onClick: () => edit.updateClip(clip.id, (c) => (c.reverse = !c.reverse)) },
@@ -1450,6 +1457,8 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
         background: clip.kind === 'placeholder' ? 'repeating-linear-gradient(45deg,#3f3f46 0 8px,#52525b 8px 16px)' : undefined,
         '--clip-c': color,
         cursor: locked ? 'not-allowed' : undefined,
+        // switched off in Advanced mode (eye), e.g. a track matte's source
+        opacity: clip.hidden ? 0.5 : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
       onContextMenu={(e) => clipMenu(e, clip)}

@@ -4,17 +4,28 @@
  *   frames.frame(clip, sourceTime) -> drawable | null      (video clips)
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
-import { animatedState, clipEnd, ease, sourceTimeAt, valueAt } from '../model';
+import { SHAPE_OPS, animatedState, clipEnd, ease, frameSize, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
-import { compositeOp, transitionWindow } from './catalog';
-import { drawLensFlare, drawOverlay, drawShape, drawSocial, drawText, drawTransition, hash, stickerAnim } from './draw';
+import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
+import { drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash, stickerAnim, tracePath } from './draw';
 import { drawCaptions, drawWatermark } from './captionRender';
 import { drawMotion } from './motion';
 import { CAPTIONS_ID } from '../captions';
 import { colorIsNeutral, effectiveColor } from './gl';
+import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
+import { exprText, restoreExprScope, setExprScope } from './expressions';
+import { drawShapeLayer } from './shapeOps';
+import { withEssentials } from '../advanced/essentials';
+import { gfxEngine } from './gfx/engine';
+import { GFX_BY_TYPE, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
+import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
 
 const MEDIA_KINDS = ['video', 'image', 'gif', 'lottie', 'compound', 'placeholder', 'color', 'overlay'];
+
+// offscreen canvases: each nesting depth (compound clips / pre-comps) gets its own block, so a
+// nested comp never draws into a canvas its parent is still using
+const slot = (depth, i) => depth * 16 + i;
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -24,14 +35,26 @@ function makeCanvas(w, h) {
 }
 
 export class Compositor {
-  constructor({ fx, frames, segment, luts }) {
+  constructor({ fx, frames, segment, luts, gfx }) {
     this.fx = fx;
+    // the effect engine: the preview shares one; export and RAM preview bring their own
+    this.gfx = gfx || gfxEngine;
     this.frames = frames;
     this.segment = segment || (() => null);
     this.luts = luts || (() => null);
     this.layers = [];
     this.scratch = null;
     this.smoothing = 'high';
+  }
+
+  /** Free the offscreen canvases (export / RAM preview are done with them). */
+  dispose() {
+    for (const r of this.r3ds || []) r?.dispose();
+    this.r3ds = [];
+    for (const c of this.layers) if (c) c.width = c.height = 0;
+    this.layers = [];
+    if (this.scratch) this.scratch.width = this.scratch.height = 0;
+    this.scratch = null;
   }
 
   layer(i, W, H) {
@@ -79,7 +102,30 @@ export class Compositor {
   }
 
   renderTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc) {
+    // parents and mattes are looked up among the layers of the composition being drawn
+    const outer = this.clips;
+    this.clips = clips;
+    // expressions see this composition's layers, in project pixels
+    const size = doc?.settings ? frameSize(doc.settings) : { width: W, height: H };
+    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [] });
+    try {
+      this.drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc);
+    } finally {
+      this.clips = outer;
+      restoreExprScope(exprScope);
+    }
+  }
+
+  drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc) {
     const solo = tracks.some((tr) => tr.solo && tr.type !== 'audio');
+    // layer solo (Advanced mode): only soloed layers draw
+    const layerSolo = clips.some((c) => c.solo && c.kind !== 'audio');
+    const skip = (c) => c.hidden || (c.guide && !opts.preview) || (layerSolo && !c.solo);
+    // a comp with 3D layers or a camera goes through the 3D path (Three.js, loaded on first use)
+    if (needs3D(clips)) {
+      if (threeReady()) return this.drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, solo, skip);
+      load3D();
+    }
     // bottom of the list draws first
     for (let i = tracks.length - 1; i >= 0; i--) {
       const track = tracks[i];
@@ -96,10 +142,10 @@ export class Compositor {
         const win = transitionWindow(B.start, tr);
         if (t >= win.from && t < win.to) {
           const p = (t - win.from) / tr.duration;
-          const la = this.layer(1 + depth * 3, W, H);
-          const lb = this.layer(2 + depth * 3, W, H);
-          this.drawClip(la.ctx, A, t, W, H, null, opts, depth, doc, true);
-          this.drawClip(lb.ctx, B, t, W, H, layout, opts, depth, doc, true);
+          const la = this.layer(slot(depth, 1), W, H);
+          const lb = this.layer(slot(depth, 2), W, H);
+          if (!skip(A)) this.drawLayer(la.ctx, A, t, W, H, null, opts, depth, doc, true);
+          if (!skip(B)) this.drawLayer(lb.ctx, B, t, W, H, layout, opts, depth, doc, true);
           ctx.save();
           ctx.globalCompositeOperation = compositeOp(B.blend);
           // live: playing in the preview, where weaker GPUs morph at a smaller size (paused + export: full)
@@ -112,32 +158,464 @@ export class Compositor {
       for (let k = 0; k < onTrack.length; k++) {
         const clip = onTrack[k];
         if (!(t >= clip.start && t < clipEnd(clip))) continue;
+        if (skip(clip)) continue;
         if (clip.kind === 'adjustment') {
-          this.applyAdjustment(ctx, clip, t - clip.start, W, H, doc);
+          this.applyAdjustment(ctx, clip, t - clip.start, W, H, doc, opts, depth);
           continue;
         }
         // a transition at the clip's own start / end with no clip on the other side (from / to black)
         const solo = soloTransition(clip, onTrack[k - 1], onTrack[k + 1], t);
         if (solo) {
-          const l = this.layer(1 + depth * 3, W, H);
-          this.drawClip(l.ctx, clip, t, W, H, layout, opts, depth, doc, true);
+          const l = this.layer(slot(depth, 1), W, H);
+          this.drawLayer(l.ctx, clip, t, W, H, layout, opts, depth, doc, true);
           ctx.save();
           ctx.globalCompositeOperation = compositeOp(clip.blend);
           if (solo.side === 'in') drawTransition(ctx, solo.type, null, l.canvas, solo.p, W, H, solo.tr);
           else drawTransition(ctx, solo.type, l.canvas, null, solo.p, W, H, solo.tr);
           ctx.restore();
-        } else this.drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, false);
+        } else this.drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc);
       }
     }
   }
 
+  /**
+   * A composition with 3D layers: layers draw bottom to top as usual, but each run of consecutive
+   * 3D layers is rendered together in one Three.js scene (so they sort and intersect in depth) and
+   * composited as one picture, the way After Effects groups 3D layers between 2D ones. The camera
+   * and lights affect every 3D run.
+   */
+  drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, solo, skip) {
+    const order = [];
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const track = tracks[i];
+      if (track.type === 'audio' || track.hidden || (solo && !track.solo)) continue;
+      for (const c of clips.filter((x) => x.trackId === track.id).sort((a, b) => a.start - b.start)) {
+        if (t >= c.start && t < clipEnd(c) && !skip(c)) order.push(c);
+      }
+    }
+    const size = doc?.settings ? frameSize(doc.settings) : { width: W, height: H };
+    // one scene per nesting depth: a 3D pre-comp inside a 3D comp renders while its parent's
+    // scene is being built
+    const r3d = ((this.r3ds ||= [])[depth] ||= new Renderer3D());
+    let block = [];
+    const flush = () => {
+      if (!block.length) return;
+      const out = r3d.render({
+        layers: block, all: clips, t, W, H, PW: size.width, PH: size.height,
+        view: opts.preview ? opts.view3d : null,
+        // each 3D layer's own picture: drawn untransformed, with its masks and effects
+        texture: (c) => {
+          const tex = r3d.texture(c.id, W, H);
+          // the flat draw reports where the content really is: that, not the whole plane, is what
+          // the viewer outlines and picks
+          const flat = [];
+          this.drawLayer(tex.ctx, flatLayer(c), t, W, H, flat, opts, depth, doc, true);
+          const e = flat.find((x) => x.id === c.id);
+          r3d.rects.set(c.id, e ? { x0: e.cx + Math.min(e.x0, e.x1) * Math.abs(e.sx), y0: e.cy + Math.min(e.y0, e.y1) * Math.abs(e.sy), x1: e.cx + Math.max(e.x0, e.x1) * Math.abs(e.sx), y1: e.cy + Math.max(e.y0, e.y1) * Math.abs(e.sy) } : null);
+          return tex.canvas;
+        },
+        // depth of field: a gaussian blur of that picture, on the effect engine
+        blur: (canvas, px) => {
+          const engine = this.gfx();
+          const def = GFX_BY_TYPE.gaussianBlur;
+          if (!engine || !def) return;
+          const out2 = engine.run(canvas, [{ def, values: { blurriness: px * 2, dims: 0 } }], { unit: 0.5 });
+          const c2 = canvas.getContext('2d');
+          c2.save();
+          c2.globalCompositeOperation = 'copy';
+          c2.drawImage(out2, 0, 0);
+          c2.restore();
+        },
+      });
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.drawImage(out, 0, 0);
+      ctx.restore();
+      // the viewer picks 3D layers by their projected outline and moves them with the gizmo
+      if (layout) {
+        for (const e of r3d.lastLayout) {
+          if (!e.bounds) continue;
+          const { x0, y0, x1, y1 } = e.bounds;
+          const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+          // quad: the content's four corners in perspective (outline + picking follow the shape)
+          layout.push({ id: e.id, cx, cy, rot: 0, sx: 1, sy: 1, x0: x0 - cx, y0: y0 - cy, x1: x1 - cx, y1: y1 - cy, quad: e.quad, three: { origin: e.origin, axes: e.axes } });
+        }
+      }
+      block = [];
+    };
+    for (const c of order) {
+      if (c.kind === 'camera' || c.kind === 'light') continue;
+      if (is3D(c)) {
+        block.push(c);
+        continue;
+      }
+      flush();
+      if (c.kind === 'adjustment') this.applyAdjustment(ctx, c, t - c.start, W, H, doc, opts, depth);
+      else this.drawLayer(ctx, c, t, W, H, layout, opts, depth, doc);
+    }
+    flush();
+    // where the camera is, for the camera tools
+    if (depth === 0) this.projection3d = r3d.projection;
+  }
+
+  /**
+   * One layer of an Advanced mode composition. Plain layers draw straight in; the rest go through
+   * an offscreen copy: drawn (averaged over the shutter for motion blur), cut by its masks, cut by
+   * its track matte, then composited with its blending mode.
+   */
+  drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition = false) {
+    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    const blur = clip.motionBlur && doc?.settings?.motionBlur && this.shutter(clip, t, doc);
+    const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
+    if (matte === 'hide') return;
+    const live = clip.fxOff ? [] : (clip.gfx || []).filter((e) => e.enabled !== false && GFX_BY_TYPE[e.type]);
+    const gfx = live.some((e) => isPictureFx(GFX_BY_TYPE[e.type]));
+    // time effects draw the layer at other moments: Posterize Time holds frames, Echo adds trails
+    const lt0 = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const post = live.find((e) => e.type === 'posterizeTime');
+    const echo = live.find((e) => e.type === 'echo');
+    if (post) {
+      const fr = Math.max(0.5, valueAt(clip, `gfx.${post.id}.fps`, lt0));
+      t = clip.start + Math.floor((t - clip.start) * fr + 1e-6) / fr;
+    }
+    const paint = clip.paint?.strokes?.length > 0;
+    if (!masks && !blur && !matte && !gfx && !echo && !paint) return this.drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
+    const a = this.layer(slot(depth, 8), W, H);
+    const local = [];
+    if (echo) this.drawEcho(a.ctx, clip, echo, t, W, H, local, opts, depth, doc);
+    else if (blur) this.drawBlurred(a.ctx, clip, blur, W, H, local, opts, depth, doc);
+    else this.drawClip(a.ctx, clip, t, W, H, local, opts, depth, doc, true);
+    const entry = local.find((e) => e.id === clip.id);
+    if (paint && entry) this.applyPaint(a.ctx, clip, t, entry, W, H, depth);
+    // Refine Edge looks at the picture as it was before the masks cut it
+    if (masks && live.some((e) => e.type === 'refineEdge')) {
+      const pre = this.layer(slot(depth, 3), W, H);
+      pre.ctx.drawImage(a.canvas, 0, 0);
+      this.preMask = pre.canvas;
+    }
+    if (masks && entry) this.applyMasks(a.ctx, clip, t, entry, W, H, depth);
+    if (gfx) this.applyEffects(a.ctx, clip, t, W, H, opts, depth, doc, false, entry);
+    this.preMask = null;
+    if (matte) this.applyMatte(a.ctx, clip, matte, t, W, H, opts, depth, doc);
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalCompositeOperation = inTransition ? 'source-over' : layerOp(clip);
+    ctx.drawImage(a.canvas, 0, 0);
+    ctx.restore();
+    if (layout) layout.push(...local);
+  }
+
+  /**
+   * The layer's GPU effect stack (engine/gfx), top to bottom, on the layer's offscreen copy.
+   * Consecutive shader effects run in one go; 2D-canvas effects (particles) draw in between.
+   */
+  applyEffects(lctx, clip, t, W, H, opts, depth, doc, adjustment = false, entry = null) {
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const size = doc?.settings ? frameSize(doc.settings) : { height: H };
+    const unit = H / size.height;
+    const info = { time: lt, unit, depth: doc?.settings?.bitDepth || 8, adjustment };
+    let batch = [];
+    const flush = () => {
+      if (!batch.length) return;
+      const engine = this.gfx();
+      if (engine) {
+        // playing: heavy effects (blurs, glows, shadows) run on a half-size copy, 4x less GPU
+        // work; paused frames and the export always run at full size
+        const draft = opts.playing && batch.some((b) => b.def.heavy);
+        let src = lctx.canvas;
+        if (draft) {
+          const half = this.layer(slot(depth, 14), Math.max(2, Math.round(W / 2)), Math.max(2, Math.round(H / 2)));
+          half.ctx.drawImage(lctx.canvas, 0, 0, half.canvas.width, half.canvas.height);
+          src = half.canvas;
+        }
+        // mesh effects (Puppet) place themselves with the layer's pose, at the canvas's scale
+        const items = draft ? batch.map((b) => ({ ...b, k: src.width / W })) : batch;
+        const out = engine.run(src, items, draft ? { ...info, unit: info.unit / 2 } : info);
+        lctx.save();
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.globalCompositeOperation = 'copy';
+        lctx.drawImage(out, 0, 0, W, H);
+        lctx.restore();
+      }
+      batch = [];
+    };
+    for (const e of clip.gfx) {
+      const def = GFX_BY_TYPE[e.type];
+      if (!isPictureFx(def) || e.enabled === false) continue;
+      const values = { ...e.params };
+      for (const p of def.params) if (isAnimatable(p)) for (const k of paramKeys(p)) values[k] = valueAt(clip, `gfx.${e.id}.${k}`, lt);
+      if (def.draw) {
+        flush();
+        def.draw(lctx, values, info);
+        continue;
+      }
+      // a layer parameter (Displacement Map): that layer drawn on its own
+      let map = null;
+      const lp = def.params.find((p) => p.type === 'layer');
+      const src = lp && values[lp.key] && this.clips?.find((c) => c.id === values[lp.key]);
+      if (src && t >= src.start && t < clipEnd(src)) {
+        const m = this.layer(slot(depth, 12), W, H);
+        this.drawClip(m.ctx, src, t, W, H, null, opts, depth, doc, true);
+        map = m.canvas;
+      }
+      if (def.type === 'refineEdge') map = this.preMask || null;
+      batch.push({ def, values, map, entry });
+    }
+    flush();
+  }
+
+  /** Echo: copies of the layer from `echoTime` apart, each weaker by `decay`. */
+  drawEcho(lctx, clip, e, t, W, H, layout, opts, depth, doc) {
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const v = (k) => valueAt(clip, `gfx.${e.id}.${k}`, lt);
+    const step = v('echoTime'), n = Math.max(0, Math.min(30, Math.round(v('echoes'))));
+    const intensity = v('intensity'), decay = v('decay');
+    const op = e.params.operator || 0;
+    const order = op === 3 ? [...Array(n + 1).keys()].reverse() : [...Array(n + 1).keys()];
+    for (const k of order) {
+      const tk = t + k * step;
+      // an echo only exists where the layer does
+      if (tk < clip.start || tk >= clipEnd(clip)) continue;
+      const one = this.layer(slot(depth, 10), W, H);
+      this.drawClip(one.ctx, clip, tk, W, H, k === 0 ? layout : null, opts, depth, doc, true);
+      lctx.globalAlpha = Math.max(0, Math.min(1, intensity * Math.pow(decay, k)));
+      lctx.globalCompositeOperation = ['lighter', 'lighten', 'destination-over', 'source-over'][op] || 'lighter';
+      lctx.drawImage(one.canvas, 0, 0);
+    }
+    lctx.globalAlpha = 1;
+    lctx.globalCompositeOperation = 'source-over';
+  }
+
+  /** The track matte layer to use now, 'hide' (an alpha matte with nothing on screen), or null. */
+  matteSource(clip, t) {
+    const src = this.clips?.find((c) => c.id === clip.matte.id);
+    if (!src) return null; // the matte layer was deleted: no matte
+    const live = t >= src.start && t < clipEnd(src);
+    if (live) return src;
+    // no matte on screen: an alpha matte hides everything, an inverted one hides nothing
+    return (clip.matte.mode || 'alpha').endsWith('Inv') ? null : 'hide';
+  }
+
+  /** Track matte: keep the layer only where the matte layer is opaque (alpha) or bright (luma). */
+  applyMatte(lctx, clip, src, t, W, H, opts, depth, doc) {
+    const mode = clip.matte.mode || 'alpha';
+    const b = this.layer(slot(depth, 9), W, H);
+    this.drawClip(b.ctx, src, t, W, H, null, opts, depth, doc, true);
+    lctx.save();
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.globalCompositeOperation = mode.endsWith('Inv') ? 'destination-out' : 'destination-in';
+    if (mode.startsWith('luma')) {
+      const f = lumaFilter();
+      if (f) lctx.filter = f;
+      else lumaToAlpha(b.canvas);
+    }
+    lctx.drawImage(b.canvas, 0, 0);
+    lctx.restore();
+  }
+
+  /**
+   * Paint strokes (brush, eraser, clone stamp) on the layer, in its own space so they move with it.
+   * A stroke shows from its start for its duration (or to the end), drawn on over `writeOn` seconds.
+   */
+  applyPaint(lctx, clip, t, e, W, H, depth) {
+    const lt = t - clip.start;
+    const w = e.x1 - e.x0, h = e.y1 - e.y0, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+    const place = (c) => {
+      c.translate(e.cx, e.cy);
+      c.rotate(e.rot);
+      c.scale(e.sx, e.sy);
+    };
+    let snapshot = null;
+    for (const s of clip.paint.strokes) {
+      if (lt < s.t0 - 1e-6 || (s.dur != null && lt >= s.t0 + s.dur)) continue;
+      const pts = s.points;
+      const reveal = s.writeOn > 0 ? Math.max(0, Math.min(1, (lt - s.t0) / s.writeOn)) : 1;
+      if (reveal <= 0) continue;
+      const trace = (c) => {
+        // the first `reveal` of the stroke's length
+        const P = pts.map(([x, y]) => [mx + x * w, my + y * h]);
+        let total = 0;
+        for (let i = 1; i < P.length; i++) total += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+        const stop = total * reveal;
+        c.beginPath();
+        c.moveTo(P[0][0], P[0][1]);
+        let run = 0;
+        for (let i = 1; i < P.length; i++) {
+          const d = Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+          if (run + d >= stop) {
+            const k = d ? (stop - run) / d : 0;
+            c.lineTo(P[i - 1][0] + (P[i][0] - P[i - 1][0]) * k, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * k);
+            break;
+          }
+          c.lineTo(P[i][0], P[i][1]);
+          run += d;
+        }
+        // a single dab
+        if (P.length === 1) c.lineTo(P[0][0] + 0.01, P[0][1]);
+        c.lineCap = 'round';
+        c.lineJoin = 'round';
+        c.lineWidth = Math.max(0.5, s.size * w);
+      };
+      if (s.tool === 'clone') {
+        // the layer as it was before the clone strokes, shifted by the clone offset, inside the stroke
+        if (!snapshot) {
+          snapshot = this.layer(slot(depth, 15), W, H);
+          snapshot.ctx.drawImage(lctx.canvas, 0, 0);
+        }
+        const m = this.layer(slot(depth, 7), W, H);
+        m.ctx.save();
+        place(m.ctx);
+        trace(m.ctx);
+        m.ctx.strokeStyle = '#fff';
+        m.ctx.stroke();
+        m.ctx.restore();
+        const [ox, oy] = s.offset || [0, 0];
+        const dx = ox * w * e.sx, dy = oy * h * e.sy;
+        const co = Math.cos(e.rot), si = Math.sin(e.rot);
+        m.ctx.globalCompositeOperation = 'source-in';
+        m.ctx.drawImage(snapshot.canvas, -(dx * co - dy * si), -(dx * si + dy * co));
+        lctx.save();
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.globalAlpha = s.opacity ?? 1;
+        lctx.drawImage(m.canvas, 0, 0);
+        lctx.restore();
+        continue;
+      }
+      lctx.save();
+      place(lctx);
+      trace(lctx);
+      lctx.globalAlpha = s.opacity ?? 1;
+      lctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over';
+      lctx.strokeStyle = s.color || '#ffffff';
+      lctx.stroke();
+      lctx.restore();
+    }
+  }
+
+  /**
+   * Layer masks, After Effects style: each mask path is drawn white (feathered, expanded) and
+   * combined with the ones before it by its mode; the result cuts the layer.
+   */
+  applyMasks(lctx, clip, t, e, W, H, depth) {
+    const masks = clip.masks.filter((m) => m.mode !== 'none' && m.points?.length > 2);
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const unit = H / 1080;
+    const acc = this.layer(slot(depth, 11), W, H);
+    // starting with Subtract / Intersect cuts out of the whole layer, as in AE
+    if (masks[0].mode === 'subtract' || masks[0].mode === 'intersect' || masks[0].mode === 'darken') {
+      acc.ctx.fillStyle = '#fff';
+      acc.ctx.fillRect(0, 0, W, H);
+    }
+    const w = e.x1 - e.x0, h = e.y1 - e.y0, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+    for (const m of masks) {
+      const one = this.layer(slot(depth, 10), W, H);
+      const c = one.ctx;
+      const pts = valueAt(clip, `mask.${m.id}.path`, lt);
+      if (!Array.isArray(pts) || pts.length < 3) continue;
+      const feather = Math.max(0, valueAt(clip, `mask.${m.id}.feather`, lt)) * unit * Math.abs(e.sx);
+      const grow = valueAt(clip, `mask.${m.id}.expansion`, lt) * unit;
+      const opacity = Math.max(0, Math.min(1, valueAt(clip, `mask.${m.id}.opacity`, lt)));
+      c.translate(e.cx, e.cy);
+      c.rotate(e.rot);
+      c.scale(e.sx, e.sy);
+      if (feather > 0.3) c.filter = `blur(${feather / 2}px)`;
+      c.beginPath();
+      tracePath(c, pts, true, w, h, mx, my);
+      c.fillStyle = '#fff';
+      c.strokeStyle = '#fff';
+      c.lineJoin = 'round';
+      c.fill();
+      if (Math.abs(grow) > 0.01) {
+        c.lineWidth = Math.abs(grow) * 2;
+        if (grow < 0) c.globalCompositeOperation = 'destination-out';
+        c.stroke();
+      }
+      if (m.inverted) {
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.filter = 'none';
+        c.globalCompositeOperation = 'xor';
+        c.fillRect(0, 0, W, H);
+      }
+      acc.ctx.globalAlpha = opacity;
+      acc.ctx.globalCompositeOperation = MASK_OPS[m.mode] || 'source-over';
+      acc.ctx.drawImage(one.canvas, 0, 0);
+      acc.ctx.globalAlpha = 1;
+    }
+    lctx.save();
+    lctx.setTransform(1, 0, 0, 1, 0, 0);
+    lctx.globalCompositeOperation = 'destination-in';
+    lctx.drawImage(acc.canvas, 0, 0);
+    lctx.restore();
+  }
+
+  /** The shutter for motion blur at t: { from, open } in comp seconds, or null when nothing moves. */
+  shutter(clip, t, doc) {
+    const fps = doc.settings.fps || 30;
+    const angle = doc.settings.shutterAngle ?? 180;
+    const open = angle / 360 / fps;
+    const from = t + (doc.settings.shutterPhase ?? -angle / 2) / 360 / fps;
+    return open > 0 && this.moving(clip, from, from + open, 0) ? { from, open, t } : null;
+  }
+
+  /**
+   * Motion blur: the layer drawn at several moments while the virtual shutter is open, averaged.
+   * Shutter angle 180° = open for half a frame, as in After Effects.
+   */
+  drawBlurred(lctx, clip, sh, W, H, layout, opts, depth, doc) {
+    const n = opts.playing ? 4 : Math.max(2, Math.min(32, doc.settings.shutterSamples || 12));
+    for (let i = 0; i < n; i++) {
+      const one = this.layer(slot(depth, 10), W, H);
+      const ti = sh.from + (sh.open * (i + 0.5)) / n;
+      this.drawClip(one.ctx, clip, Math.max(clip.start, Math.min(clipEnd(clip) - 1e-4, ti)), W, H, i === n >> 1 ? layout : null, opts, depth, doc, true);
+      lctx.globalCompositeOperation = 'lighter';
+      lctx.globalAlpha = 1 / n;
+      lctx.drawImage(one.canvas, 0, 0);
+    }
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.globalAlpha = 1;
+  }
+
+  /** Does the layer (or a parent) move between comp times a and b? */
+  moving(clip, a, b, depth) {
+    for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) {
+      if (Math.abs(valueAt(clip, k, a - clip.start) - valueAt(clip, k, b - clip.start)) > 1e-6) return true;
+    }
+    const p = clip.parentId && depth < 8 && this.clips?.find((c) => c.id === clip.parentId);
+    return !!p && this.moving(p, a, b, depth + 1);
+  }
+
+  /** Where the layer's anchor lands and how it is turned, with its parent chain applied. */
+  pose(clip, t, cx, cy, rot, sx, sy, W, H) {
+    if (!clip.parentId || !this.clips) return { cx, cy, rot, sx, sy };
+    const P = parentMatrix(this.clips, clip, t, W, H);
+    if (P === IDENTITY) return { cx, cy, rot, sx, sy };
+    const w = decompose(mul(P, trs(cx, cy, rot, sx, sy)));
+    return { cx: w.x, cy: w.y, rot: w.rot, sx: w.sx, sy: w.sy };
+  }
+
   /** Adjustment layer: grade / effect everything drawn so far. */
-  applyAdjustment(ctx, clip, local, W, H, doc) {
+  applyAdjustment(ctx, clip, local, W, H, doc, opts = {}, depth = 0) {
     const fx = this.fx;
     const color = effectiveColor(clip.color);
     const effects = effectMap(clip, local);
     const opacity = valueAt(clip, 'opacity', local);
-    if (!fx || opacity <= 0) return;
+    if (opacity <= 0) return;
+    // Advanced mode effects on an adjustment layer work on everything below it
+    if (!clip.fxOff && clip.gfx?.some((e) => e.enabled !== false && isPictureFx(GFX_BY_TYPE[e.type]))) {
+      const l = this.layer(slot(depth, 13), W, H);
+      l.ctx.drawImage(ctx.canvas, 0, 0);
+      this.applyEffects(l.ctx, clip, clip.start + local, W, H, opts, depth, doc, true);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = opacity;
+      ctx.globalCompositeOperation = opacity >= 0.999 ? 'copy' : 'source-over';
+      ctx.drawImage(l.canvas, 0, 0);
+      ctx.restore();
+    }
+    if (!fx) return;
+    // nothing else to do: skip the colour pass (it costs a full-frame copy)
+    if (colorIsNeutral(color) && !color.filter && !clip.color?.filter && !Object.keys(effects).length) return;
     const src = ctx.canvas;
     const snapshot = this.scratchCanvas(W, H);
     snapshot.getContext('2d').drawImage(src, 0, 0);
@@ -183,25 +661,26 @@ export class Compositor {
       }
       case 'compound': {
         if (depth > 3) return null;
-        const l = this.layer(4 + depth * 3, W, H);
-        this.renderTracks(l.ctx, clip.nested.tracks, clip.nested.clips, sourceTimeAt(clip, local) - clip.in, W, H, [], opts, depth + 1, doc);
+        const l = this.layer(slot(depth, 4), W, H);
+        // this use of the comp, with its Essential Graphics values applied
+        this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local) - clip.in, W, H, [], opts, depth + 1, doc);
         return { src: l.canvas, w: W, h: H };
       }
       case 'overlay': {
         // generated overlays (light leaks, dust, frames...)
-        const l = this.layer(6 + depth * 3, W, H);
+        const l = this.layer(slot(depth, 6), W, H);
         drawOverlay(l.ctx, clip.overlay, local, W, H);
         return { src: l.canvas, w: W, h: H };
       }
       case 'color': {
-        const c = this.layer(5 + depth * 3, 16, 16);
+        const c = this.layer(slot(depth, 5), 16, 16);
         c.ctx.fillStyle = clip.fill || '#222';
         c.ctx.fillRect(0, 0, 16, 16);
         return { src: c.canvas, w: W, h: H };
       }
       case 'placeholder': {
         if (!opts.preview) return null;
-        const c = this.layer(5 + depth * 3, Math.round(W / 2), Math.round(H / 2));
+        const c = this.layer(slot(depth, 5), Math.round(W / 2), Math.round(H / 2));
         const w = c.canvas.width, h = c.canvas.height;
         c.ctx.fillStyle = 'rgba(255,107,53,0.12)';
         c.ctx.fillRect(0, 0, w, h);
@@ -240,14 +719,12 @@ export class Compositor {
       oy += (from.y + (to.y - from.y) * k) * H;
     }
     const effects = effectMap(clip, lt);
-    const cx = bx + bw / 2 + ox;
-    const cy = by + bh / 2 + oy;
-    const rot = (tr.rotation * Math.PI) / 180;
-    const sx = scale * (tr.flipH ? -1 : 1);
-    const sy = scale * (tr.flipV ? -1 : 1);
+    const { cx, cy, rot, sx, sy } = this.pose(clip, t, bx + bw / 2 + ox, by + bh / 2 + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scale * (tr.flipV ? -1 : 1), W, H);
+    // anchor point: the spot of the layer that sits at its position and that it turns around
+    const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
 
     ctx.save();
-    ctx.globalCompositeOperation = inTransition ? 'source-over' : compositeOp(clip.blend);
+    ctx.globalCompositeOperation = inTransition ? 'source-over' : layerOp(clip);
     ctx.globalAlpha *= Math.max(0, Math.min(1, tr.opacity));
     const fullBox = box.x === 0 && box.y === 0 && box.w === 1 && box.h === 1;
     if (!fullBox) {
@@ -261,14 +738,23 @@ export class Compositor {
       ctx.translate(cx, cy);
       ctx.rotate(rot);
       ctx.scale(sx, sy);
+      ctx.translate(-ax, -ay);
       shakeOffset(ctx, effects, lt, unit);
       if (effects.blur?.intensity) ctx.filter = `blur(${effects.blur.intensity * 20 * unit}px)`;
       let size;
-      if (clip.kind === 'text') size = drawText(ctx, clip.text, lt, clip.duration, unit);
+      // a null object draws nothing: it only carries a transform for its children
+      if (clip.kind === 'null' || clip.kind === 'camera' || clip.kind === 'light') size = opts.preview ? { w: 100 * unit, h: 100 * unit } : null;
+      // a model shows only in 3D (Three.js still loading)
+      else if (clip.kind === 'model') size = null;
+      else if (clip.kind === 'text') {
+        // Source Text expression (data-driven titles, counters)
+        const content = clip.expr?.text ? exprText(clip, lt) : null;
+        size = drawText(ctx, content == null ? clip.text : { ...clip.text, content }, lt, clip.duration, unit);
+      }
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);
       ctx.restore();
-      if (layout && size) layout.push({ id: clip.id, cx, cy, rot, sx, sy, x0: -size.w / 2, y0: -size.h / 2, x1: size.w / 2, y1: size.h / 2 });
+      if (layout && size) layout.push({ id: clip.id, cx, cy, rot, sx, sy, x0: -size.w / 2 - ax, y0: -size.h / 2 - ay, x1: size.w / 2 - ax, y1: size.h / 2 - ay, null: clip.kind === 'null' || undefined });
       return;
     }
 
@@ -327,7 +813,7 @@ export class Compositor {
     const cl = Math.max(0, Math.min(0.95, crop.l)), ct = Math.max(0, Math.min(0.95, crop.t));
     const cr = Math.max(0, Math.min(0.95 - cl, crop.r)), cb = Math.max(0, Math.min(0.95 - ct, crop.b));
     const srcX = cl * pw, srcY = ct * ph, srcW = pw * (1 - cl - cr), srcH = ph * (1 - ct - cb);
-    const x0 = -dw / 2 + cl * dw, y0 = -dh / 2 + ct * dh;
+    const x0 = -dw / 2 + cl * dw - ax, y0 = -dh / 2 + ct * dh - ay;
     const w1 = dw * (1 - cl - cr), h1 = dh * (1 - ct - cb);
     ctx.drawImage(drawable, srcX, srcY, srcW, srcH, x0, y0, w1, h1);
     if (effects.glow?.intensity) {
@@ -351,8 +837,12 @@ export class Compositor {
     ctx.rotate((a.rotation * Math.PI) / 180);
     ctx.scale(a.scale, a.scale);
     if (clip.kind === 'shape') {
-      const w = (clip.shape.w || 300) * unit, h = (clip.shape.h || 300) * unit;
-      drawShape(ctx, { ...clip.shape, strokeWidth: (clip.shape.strokeWidth || 0) * unit }, w, h);
+      // size can be keyframed or driven by an expression (charts)
+      const w = Math.max(0, valueAt(clip, 'shape.w', t)) * unit, h = Math.max(0, valueAt(clip, 'shape.h', t)) * unit;
+      const shape = { ...clip.shape, strokeWidth: (clip.shape.strokeWidth || 0) * unit };
+      // Trim Paths / Repeater values can be keyframed
+      if (shape.trim || shape.repeat) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
+      drawShapeLayer(ctx, shape, w, h, unit);
       return { w, h };
     }
     const st = clip.sticker || {};
@@ -403,12 +893,19 @@ export function soloTransition(clip, prev, next, t) {
   return null;
 }
 
+// how a mask combines with the masks above it (canvas has no alpha min / max, so Darken and
+// Lighten use the closest operation)
+const MASK_OPS = { add: 'source-over', lighten: 'source-over', subtract: 'destination-out', intersect: 'destination-in', darken: 'destination-in', difference: 'xor' };
+
+/** How a layer composites onto what is below it. */
+export const layerOp = (clip) => (clip.preserve ? 'source-atop' : compositeOp(clip.blend));
+
 export function effectMap(clip, local) {
   const out = {};
-  for (const e of clip.effects || []) {
+  for (const e of clip.fxOff ? [] : clip.effects || []) {
     if (e.enabled === false) continue;
     const intensity = clip.keyframes?.[`fx.${e.id}`] ? valueAt(clip, `fx.${e.id}`, local) : e.intensity;
-    const gl = ['glitch', 'vhs', 'grain', 'oldFilm', 'mirror', 'rgbSplit', 'zoomBlur', 'pixelate', 'invert', 'flash', 'vignette'].includes(e.type);
+    const gl = GL_EFFECTS.has(e.type);
     const prev = out[e.type];
     out[e.type] = { intensity: Math.min(1.5, (prev?.intensity || 0) + intensity), params: e.params || {}, gl };
   }

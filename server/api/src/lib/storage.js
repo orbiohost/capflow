@@ -26,11 +26,13 @@ const EXT_TYPES = {
   image: ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.bmp'],
   gif: ['.gif'],
   lottie: ['.json', '.lottie'],
+  // 3D models for Advanced mode layers
+  model: ['.glb', '.gltf', '.obj'],
 };
 export const STORAGE_EXTENSIONS = Object.values(EXT_TYPES).flat();
 const MEDIA_TYPES = new Set([...Object.keys(EXT_TYPES), 'other']);
 
-/** video | audio | image | gif | lottie from a file name, or null when Storage doesn't take it. */
+/** video | audio | image | gif | lottie | model from a file name, or null when Storage doesn't take it. */
 export function fileTypeOf(name) {
   const ext = path.extname(String(name ?? '')).toLowerCase();
   return Object.entries(EXT_TYPES).find(([, exts]) => exts.includes(ext))?.[0] ?? null;

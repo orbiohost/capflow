@@ -1,0 +1,233 @@
+'use client';
+
+/*
+ * The Graph Editor (After Effects): one property's curve over time, drawn over the layer lanes so
+ * it lines up with the ruler.
+ *   Value graph: the value itself. Drag a keyframe to change its value (and time); drag a bezier
+ *     handle to shape the ease. Handles map 1:1 onto the stored cubic-bezier of each segment.
+ *   Speed graph: how fast the value changes. Drag a handle sideways to change its influence.
+ * Several keys of one property (Position X / Y) are drawn in their own colours and eased together.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { useStudio } from '../store';
+import { valueAt } from '../model';
+import { curveOf, normalizeCurve, setInfluence } from '../components/inspector/keyframes/ease';
+import { mutateComp, toCompTime } from './comp';
+
+const S = useStudio.getState;
+const COLORS = ['#ff6b6b', '#4cd964', '#5ab0ff'];
+const PAD = { t: 16, b: 18 };
+const near = (a, b) => Math.abs(a - b) < 1e-4;
+
+export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, fps, mode, keySel, setKeySel, seekComp }) {
+  const ref = useRef(null);
+  const [h, setH] = useState(200);
+  const ct = useStudio((s) => toCompTime(comp, s.time));
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const ro = new ResizeObserver(([e]) => setH(Math.max(80, e.contentRect.height)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  if (!clip || !prop) {
+    return (
+      <div ref={ref} className="ae-graph empty">
+        <span>Click a property's name to show its curve here. Keyframe it first with the stopwatch.</span>
+      </div>
+    );
+  }
+
+  const keys = prop.keys.filter((k) => clip.keyframes?.[k]?.length);
+  const us = Object.fromEntries(prop.keys.map((k) => [k, unitsOf(k)]));
+  const shown = (k, lt) => us[k].to(valueAt(clip, k, lt));
+  const t0 = Math.max(clip.start, tOf(0)), t1 = Math.min(clip.start + clip.duration, tOf(laneW));
+  const step = Math.max(1 / (fps * 4), (t1 - t0) / Math.max(20, laneW / 3));
+  const ts = [];
+  for (let t = t0; t <= t1 + 1e-9; t += step) ts.push(t);
+  for (const k of keys) for (const f of clip.keyframes[k]) if (clip.start + f.t >= t0 && clip.start + f.t <= t1) ts.push(clip.start + f.t, clip.start + f.t - 1e-4);
+  ts.sort((a, b) => a - b);
+
+  const dt = 1 / (fps * 2);
+  const speedAt = (lt) => {
+    if (keys.length > 1) return Math.hypot(...keys.map((k) => (shown(k, lt + dt) - shown(k, lt - dt)) / (2 * dt)));
+    return keys.length ? (shown(keys[0], lt + dt) - shown(keys[0], lt - dt)) / (2 * dt) : 0;
+  };
+  const series = mode === 'speed'
+    ? [{ key: 'speed', color: '#ffd60a', pts: ts.map((t) => [t, speedAt(t - clip.start)]) }]
+    : keys.map((k, i) => ({ key: k, color: keys.length > 1 ? COLORS[i] : '#ffd60a', pts: ts.map((t) => [t, shown(k, t - clip.start)]) }));
+
+  let lo = Infinity, hi = -Infinity;
+  for (const s of series) for (const [, v] of s.pts) {
+    lo = Math.min(lo, v);
+    hi = Math.max(hi, v);
+  }
+  if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
+  if (hi - lo < 1e-6) {
+    const m = Math.max(Math.abs(hi) * 0.2, 1);
+    lo -= m;
+    hi += m;
+  }
+  const pad = (hi - lo) * 0.12;
+  lo -= pad;
+  hi += pad;
+  const Y = (v) => PAD.t + ((hi - v) / (hi - lo)) * (h - PAD.t - PAD.b);
+  const V = (py) => hi - ((py - PAD.t) / (h - PAD.t - PAD.b)) * (hi - lo);
+
+  const box = () => ref.current.getBoundingClientRect();
+  const drag = (e, onMove) => {
+    e.preventDefault();
+    e.stopPropagation();
+    let first = true;
+    const move = (ev) => {
+      if (first) S().checkpoint();
+      first = false;
+      const r = box();
+      onMove(ev.clientX - r.left, ev.clientY - r.top, ev);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** Change the segment(s) of this property that start at local time `ta`. */
+  const editSegment = (ta, fn) =>
+    mutateComp(path, (cd) => {
+      const c = cd.clips.find((x) => x.id === clip.id);
+      for (const k of prop.keys) {
+        const frames = c?.keyframes?.[k];
+        const i = frames ? frames.findIndex((f) => near(f.t, ta)) : -1;
+        if (i >= 0 && i < frames.length - 1) fn(frames, i, k);
+      }
+    });
+
+  const selected = keySel.filter((s) => s.id === clip.id && s.prop === prop.id);
+  const handles = [];
+  for (const [ki, k] of keys.entries()) {
+    const frames = clip.keyframes[k];
+    for (let i = 0; i < frames.length; i++) {
+      if (!selected.some((s) => near(s.t, frames[i].t))) continue;
+      // out handle: first control point of the segment leaving i; in handle: second of the one arriving
+      for (const [seg, side] of [[i, 'out'], [i - 1, 'in']]) {
+        if (seg < 0 || seg >= frames.length - 1) continue;
+        const c = curveOf(frames[seg].ease);
+        if (!Array.isArray(c)) continue;
+        const a = frames[seg], b = frames[seg + 1];
+        const va = us[k].to(a.v), vb = us[k].to(b.v);
+        const segT = b.t - a.t;
+        if (mode === 'speed') {
+          if (ki > 0) continue;
+          const inf = side === 'out' ? c[0] : 1 - c[2];
+          const at = side === 'out' ? frames[i].t + 1e-3 : frames[i].t - 1e-3;
+          const sp = speedAt(at);
+          const hx = side === 'out' ? frames[i].t + inf * segT : frames[i].t - inf * segT;
+          handles.push({ key: k, side, seg, segStart: a.t, kx: clip.start + frames[i].t, ky: sp, hx: clip.start + hx, hy: sp, color: '#ffd60a', i, segT });
+        } else {
+          const hx = side === 'out' ? a.t + c[0] * segT : a.t + c[2] * segT;
+          const hy = side === 'out' ? va + c[1] * (vb - va) : va + c[3] * (vb - va);
+          handles.push({ key: k, side, seg, kx: clip.start + frames[i].t, ky: side === 'out' ? va : vb, hx: clip.start + hx, hy, color: keys.length > 1 ? COLORS[ki] : '#ffd60a', i, segT, va, vb, a });
+        }
+      }
+    }
+  }
+
+  const onHandle = (e, hd) =>
+    drag(e, (px, py) => {
+      const T = tOf(px) - clip.start;
+      if (mode === 'speed') {
+        const inf = Math.max(0.01, Math.min(1, Math.abs(T - (hd.kx - clip.start)) / hd.segT));
+        editSegment(hd.segStart, (frames, seg) => setInfluence(frames, hd.side === 'out' ? seg : seg + 1, hd.side, inf));
+        return;
+      }
+      const x = Math.max(0, Math.min(1, (T - hd.a.t) / hd.segT));
+      const dv = hd.vb - hd.va;
+      const y = Math.abs(dv) > 1e-9 ? (V(py) - hd.va) / dv : null;
+      editSegment(hd.a.t, (frames, seg) => {
+        const c = curveOf(frames[seg].ease);
+        const cur = Array.isArray(c) ? [...c] : [1 / 3, 1 / 3, 2 / 3, 2 / 3];
+        if (hd.side === 'out') {
+          cur[0] = x;
+          if (y != null) cur[1] = y;
+        } else {
+          cur[2] = x;
+          if (y != null) cur[3] = y;
+        }
+        frames[seg].ease = normalizeCurve(cur);
+      });
+    });
+
+  const onKey = (e, k, f) => {
+    const me = { id: clip.id, prop: prop.id, t: f.t };
+    const isSel = keySel.some((s) => s.id === me.id && s.prop === me.prop && near(s.t, me.t));
+    setKeySel(e.shiftKey ? (isSel ? keySel.filter((s) => !(s.id === me.id && s.prop === me.prop && near(s.t, me.t))) : [...keySel, me]) : [me]);
+    if (mode === 'speed' || clip.locked) return;
+    const t0k = f.t;
+    let cur = f.t;
+    drag(e, (px, py, ev) => {
+      const nt = ev.shiftKey ? t0k : Math.max(0, Math.min(clip.duration, Math.round((tOf(px)) * fps) / fps - clip.start));
+      const nv = us[k].from(V(py));
+      mutateComp(path, (cd) => {
+        const c = cd.clips.find((x) => x.id === clip.id);
+        const frames = c?.keyframes?.[k];
+        const fr = frames?.find((x) => near(x.t, cur));
+        if (!fr) return;
+        fr.v = nv;
+        // keep the other keys of the property at the same moment
+        for (const other of prop.keys) {
+          const of = other !== k && c.keyframes?.[other]?.find((x) => near(x.t, cur));
+          if (of) of.t = nt;
+        }
+        fr.t = nt;
+        for (const kk of prop.keys) c.keyframes?.[kk]?.sort((a, b) => a.t - b.t);
+      });
+      if (!near(nt, cur)) setKeySel([{ id: clip.id, prop: prop.id, t: nt }]);
+      cur = nt;
+    });
+  };
+
+  const grid = [];
+  const n = 4;
+  for (let i = 0; i <= n; i++) grid.push(lo + ((hi - lo) * i) / n);
+  const fmt = (v) => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+  const suffix = mode === 'speed' ? `${us[prop.keys[0]]?.suffix || ' px'}/s` : us[prop.keys[0]]?.suffix || '';
+
+  return (
+    <div ref={ref} className="ae-graph" onPointerDown={(e) => {
+      if (e.button !== 0) return;
+      const r = box();
+      seekComp(Math.round(tOf(e.clientX - r.left) * fps) / fps);
+    }}>
+      <svg width={laneW} height={h}>
+        {grid.map((v) => (
+          <g key={v}>
+            <line x1={0} x2={laneW} y1={Y(v)} y2={Y(v)} className="ae-graph-grid" />
+            <text x={4} y={Y(v) - 3} className="ae-graph-label">{fmt(v)}{suffix}</text>
+          </g>
+        ))}
+        <line x1={xOf(ct)} x2={xOf(ct)} y1={0} y2={h} className="ae-graph-cti" />
+        {series.map((s) => (
+          <polyline key={s.key} fill="none" stroke={s.color} strokeWidth="1.6" points={s.pts.map(([t, v]) => `${xOf(t).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')} />
+        ))}
+        {handles.map((hd, i) => (
+          <g key={i}>
+            <line x1={xOf(hd.kx)} y1={Y(hd.ky)} x2={xOf(hd.hx)} y2={Y(hd.hy)} stroke={hd.color} strokeOpacity="0.7" />
+            <circle cx={xOf(hd.hx)} cy={Y(hd.hy)} r="4.5" fill="var(--s-panel)" stroke={hd.color} strokeWidth="1.5" className="ae-graph-handle" onPointerDown={(e) => onHandle(e, hd)} />
+          </g>
+        ))}
+        {keys.map((k, ki) => clip.keyframes[k].map((f) => {
+          const sel = keySel.some((s) => s.id === clip.id && s.prop === prop.id && near(s.t, f.t));
+          const y = mode === 'speed' ? Y(speedAt(f.t)) : Y(us[k].to(f.v));
+          if (mode === 'speed' && ki > 0) return null;
+          return (
+            <rect key={`${k}${f.t}`} x={xOf(clip.start + f.t) - 4} y={y - 4} width="8" height="8" className="ae-graph-key" data-sel={sel || undefined} style={{ stroke: keys.length > 1 && mode !== 'speed' ? COLORS[ki] : undefined }} onPointerDown={(e) => onKey(e, k, f)} />
+          );
+        }))}
+      </svg>
+      <span className="ae-graph-title">{prop.label} · {mode === 'speed' ? 'Speed graph' : 'Value graph'}</span>
+    </div>
+  );
+}

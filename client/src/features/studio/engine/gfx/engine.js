@@ -1,0 +1,410 @@
+/*
+ * The Advanced mode effect engine: one WebGL2 context that runs a layer's effect stack.
+ *
+ * Every effect is a list of passes (see effects.js). Each pass is a fragment shader that reads
+ *   u_tex  the previous pass's result (for the first pass: the effect's input)
+ *   u_in   the effect's input (the layer as it was before this effect)
+ *   u_map  another layer, for effects with a layer parameter (Displacement Map)
+ * and the effect's parameters as uniforms u_<param>. Passes ping-pong between two framebuffers.
+ * Pixels stay premultiplied the whole way, which is what makes blurs keep clean edges. With a
+ * 16 / 32 bit project the framebuffers are float, so glows can go past white before the end.
+ *
+ * Coordinates in shaders: `px` is the pixel position with (0, 0) at the top left, like the comp;
+ * at(tex, px) samples there. Pixel-sized parameters are in project pixels: multiply by u_unit.
+ */
+
+import { glPowerPreference } from '../perf';
+
+const VS = `#version 300 es
+in vec2 a_pos;
+out vec2 v_uv;
+void main() {
+  v_uv = a_pos * 0.5 + 0.5;
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}`;
+
+export const COMMON = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex, u_in, u_map, u_lut;
+uniform vec2 u_res;
+uniform float u_time, u_unit;
+in vec2 v_uv;
+out vec4 o;
+#define PI 3.14159265359
+vec2 pxOf() { return vec2(v_uv.x, 1.0 - v_uv.y) * u_res; }
+vec4 at(sampler2D s, vec2 p) { return texture(s, vec2(p.x / u_res.x, 1.0 - p.y / u_res.y)); }
+vec4 unp(vec4 c) { return c.a > 1e-5 ? vec4(c.rgb / c.a, c.a) : vec4(0.0); }
+vec4 pre(vec4 c) { return vec4(c.rgb * c.a, c.a); }
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+// fractal noise in 0..1; evolution moves through the noise without sliding it
+float fbm(vec2 p, float octaves, float evo) {
+  float sum = 0.0, amp = 0.5, norm = 0.0;
+  for (int i = 0; i < 10; i++) {
+    if (float(i) >= octaves) break;
+    float e = evo + float(i) * 13.7;
+    sum += amp * mix(vnoise(p + floor(e) * 17.13), vnoise(p + (floor(e) + 1.0) * 17.13), smoothstep(0.0, 1.0, fract(e)));
+    norm += amp;
+    amp *= 0.5;
+    p = p * 2.03 + vec2(5.2, 1.3);
+  }
+  return sum / norm;
+}
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+`;
+
+const COPY = `${COMMON}
+void main() { o = texture(u_tex, v_uv); }`;
+
+// meshes (Puppet): vertices in canvas pixels with a depth, sampling the effect's input
+export const MESH_VS = `#version 300 es
+in vec3 a_p;
+in vec2 a_uv;
+uniform vec2 u_res;
+out vec2 v_uv;
+void main() {
+  v_uv = a_uv;
+  gl_Position = vec4(a_p.x / u_res.x * 2.0 - 1.0, 1.0 - a_p.y / u_res.y * 2.0, a_p.z, 1.0);
+}`;
+export const MESH_FS = `#version 300 es
+precision highp float;
+uniform sampler2D u_tex;
+in vec2 v_uv;
+out vec4 o;
+void main() { o = texture(u_tex, v_uv); }`;
+
+const hexToRgb = (hex) => {
+  const h = String(hex || '#000000').replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h.slice(0, 6), 16) || 0;
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+
+class GfxEngine {
+  constructor() {
+    this.canvas = document.createElement('canvas');
+    // the same GPU the rest of the studio renders on (the fast one on dual-GPU laptops)
+    const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: true, powerPreference: glPowerPreference() });
+    if (!gl) throw new Error('WebGL2 is not available');
+    // the browser can take the GPU context away (driver reset, too many contexts, a phone
+    // backgrounding the tab): this engine is then dead and the next frame builds a new one
+    this.lost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    this.gl = gl;
+    this.float = !!gl.getExtension('EXT_color_buffer_float');
+    gl.getExtension('OES_texture_float_linear');
+    this.programs = new Map();
+    this.failed = new Set();
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    this.input = this.texture();
+    this.map = this.texture();
+    this.lut = this.texture();
+    this.targets = [];
+    this.size = { w: 0, h: 0, depth: 8 };
+  }
+
+  texture() {
+    const gl = this.gl;
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return t;
+  }
+
+  /** Framebuffers at this size: two to ping-pong plus one to keep an effect's input. */
+  resize(w, h, depth) {
+    if (this.size.w === w && this.size.h === h && this.size.depth === depth) return;
+    const gl = this.gl;
+    for (const t of this.targets) {
+      gl.deleteTexture(t.tex);
+      gl.deleteFramebuffer(t.fb);
+    }
+    const float = this.float && depth > 8;
+    const fmt = float ? (depth >= 32 ? gl.RGBA32F : gl.RGBA16F) : gl.RGBA8;
+    const type = float ? (depth >= 32 ? gl.FLOAT : gl.HALF_FLOAT) : gl.UNSIGNED_BYTE;
+    // one depth buffer, shared by the ping-pong targets (meshes that fold over themselves)
+    if (this.depthRb) gl.deleteRenderbuffer(this.depthRb);
+    this.depthRb = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, this.depthRb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, w, h);
+    this.targets = [0, 1, 2].map((n) => {
+      const tex = this.texture();
+      gl.texImage2D(gl.TEXTURE_2D, 0, fmt, w, h, 0, gl.RGBA, type, null);
+      const fb = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      if (n < 2) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.depthRb);
+      return { tex, fb };
+    });
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.size = { w, h, depth };
+  }
+
+  program(fs) {
+    let p = this.programs.get(fs);
+    if (p) return p;
+    const gl = this.gl;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(prog, 0, 'a_pos');
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const uniforms = new Map();
+    const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+    for (let i = 0; i < n; i++) {
+      const info = gl.getActiveUniform(prog, i);
+      uniforms.set(info.name, gl.getUniformLocation(prog, info.name));
+    }
+    p = { prog, uniforms };
+    this.programs.set(fs, p);
+    return p;
+  }
+
+  upload(tex, source) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  }
+
+  /**
+   * Run effects on `source` (a canvas) and return the engine canvas with the result.
+   * items: [{ def, values: { param: number | string }, map?: canvas }]
+   */
+  run(source, items, { time = 0, unit = 1, depth = 8 } = {}) {
+    const gl = this.gl;
+    const w = source.width, h = source.height;
+    // some effects keep values outside 0..1 between passes (Refine Edge): they need float buffers
+    if (items.some((i) => i.def.float)) depth = Math.max(depth, 16);
+    this.resize(w, h, depth);
+    this.upload(this.input, source);
+    gl.viewport(0, 0, w, h);
+    gl.bindVertexArray(this.vao);
+    gl.disable(gl.BLEND);
+    let cur = this.input; // texture holding the image so far
+    let flip = 0;
+    for (const item of items) {
+      const { def } = item;
+      if (this.failed.has(def.type)) continue;
+      if (item.map) this.upload(this.map, item.map);
+      // lookup tables an effect computes from its settings (Curves)
+      const textures = def.textures?.(item.values);
+      if (textures?.u_lut) {
+        const { width, height, data } = textures.u_lut;
+        gl.bindTexture(gl.TEXTURE_2D, this.lut);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      }
+      // the effect's input is kept in target 2 while its passes ping-pong between 0 and 1
+      const keep = this.targets[2];
+      this.blit(cur, keep.fb);
+      let src = keep.tex;
+      try {
+        if (def.mesh) {
+          // a bent mesh drawn with the effect's input as its texture
+          const target = this.targets[flip];
+          flip = 1 - flip;
+          this.drawMesh(def.mesh(item.values, { w, h, unit, entry: item.entry, k: item.k ?? 1 }), keep.tex, target.fb, w, h);
+          gl.bindVertexArray(this.vao);
+          src = target.tex;
+        } else def.passes.forEach((pass, i) => {
+          const target = this.targets[flip];
+          flip = 1 - flip;
+          const { prog, uniforms } = this.program(pass.fs);
+          gl.useProgram(prog);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, target.fb);
+          this.bind(uniforms, 'u_tex', 0, i === 0 ? keep.tex : src);
+          this.bind(uniforms, 'u_in', 1, keep.tex);
+          this.bind(uniforms, 'u_map', 2, item.map ? this.map : keep.tex);
+          this.bind(uniforms, 'u_lut', 3, this.lut);
+          set(gl, uniforms, 'u_res', [w, h]);
+          set(gl, uniforms, 'u_time', time);
+          set(gl, uniforms, 'u_unit', unit);
+          for (const p of def.params) {
+            if (p.type === 'point') {
+              set(gl, uniforms, `u_${p.key}X`, Number(item.values[`${p.key}X`]) || 0);
+              set(gl, uniforms, `u_${p.key}Y`, Number(item.values[`${p.key}Y`]) || 0);
+              continue;
+            }
+            if (p.type === 'curve') continue;
+            const v = item.values[p.key];
+            set(gl, uniforms, `u_${p.key}`, p.type === 'color' ? hexToRgb(v) : p.type === 'layer' ? (item.map ? 1 : 0) : Number(v) || 0);
+          }
+          if (pass.uniforms) for (const [k, v] of Object.entries(pass.uniforms(item.values, { w, h, unit }))) set(gl, uniforms, k, v);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          src = target.tex;
+        });
+      } catch (e) {
+        // a shader that doesn't compile on this GPU: skip that effect from now on
+        console.error(`[effects] ${def.name} failed`, e);
+        this.failed.add(def.type);
+        src = keep.tex;
+      }
+      cur = src;
+    }
+    // to the canvas (the default framebuffer), 8 bit
+    const { prog, uniforms } = this.program(COPY);
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.bind(uniforms, 'u_tex', 0, cur);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return this.canvas;
+  }
+
+  drawMesh({ pos, uv, idx }, tex, fb, w, h) {
+    const gl = this.gl;
+    if (!this.mesh) {
+      const sh = (type, src) => {
+        const x = gl.createShader(type);
+        gl.shaderSource(x, src);
+        gl.compileShader(x);
+        if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x));
+        return x;
+      };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, MESH_VS));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, MESH_FS));
+      gl.bindAttribLocation(prog, 0, 'a_p');
+      gl.bindAttribLocation(prog, 1, 'a_uv');
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      const pb = gl.createBuffer(), ub = gl.createBuffer(), ib = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, pb);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, ub);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      this.mesh = { prog, vao, pb, ub, ib, res: gl.getUniformLocation(prog, 'u_res'), tex: gl.getUniformLocation(prog, 'u_tex') };
+    }
+    const m = this.mesh;
+    gl.useProgram(m.prog);
+    gl.bindVertexArray(m.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.pb);
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, m.ub);
+    gl.bufferData(gl.ARRAY_BUFFER, uv, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.DYNAMIC_DRAW);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.uniform1i(m.tex, 0);
+    gl.uniform2f(m.res, w, h);
+    gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
+    gl.disable(gl.DEPTH_TEST);
+  }
+
+  bind(uniforms, name, unit, tex) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const loc = uniforms.get(name);
+    if (loc) gl.uniform1i(loc, unit);
+  }
+
+  blit(tex, fb) {
+    const gl = this.gl;
+    const { prog, uniforms } = this.program(COPY);
+    gl.useProgram(prog);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    this.bind(uniforms, 'u_tex', 0, tex);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+}
+
+function set(gl, uniforms, name, v) {
+  const loc = uniforms.get(name);
+  if (!loc) return;
+  if (Array.isArray(v)) {
+    if (v.length === 2) gl.uniform2f(loc, v[0], v[1]);
+    else if (v.length === 3) gl.uniform3f(loc, v[0], v[1], v[2]);
+    else gl.uniform4f(loc, v[0], v[1], v[2], v[3]);
+  } else gl.uniform1f(loc, v);
+}
+
+let engine = null;
+let unavailable = false;
+/** The preview's engine, or null where WebGL2 isn't there. Rebuilt after a lost GPU context. */
+export function gfxEngine() {
+  if (engine?.lost) engine = null;
+  if (engine || unavailable || typeof document === 'undefined') return engine;
+  try {
+    engine = new GfxEngine();
+  } catch (e) {
+    console.warn('[effects] GPU effects are off:', e.message);
+    unavailable = true;
+  }
+  return engine;
+}
+
+/**
+ * An engine of its own (export, RAM preview), so its frame size doesn't fight the preview's.
+ * Returns a getter that also survives a lost context.
+ */
+export function createGfxEngine() {
+  let own = null;
+  const get = () => {
+    if (own?.lost) own = null;
+    if (!own && !unavailable && typeof document !== 'undefined') {
+      try {
+        own = new GfxEngine();
+      } catch {
+        return null;
+      }
+    }
+    return own;
+  };
+  get.dispose = () => {
+    own?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    own = null;
+  };
+  return get;
+}

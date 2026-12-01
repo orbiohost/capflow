@@ -16,7 +16,7 @@ import { useT } from '../../i18n';
 import { LABEL_COLORS, MEDIA_MIME } from '../Timeline';
 import { InfoTip, askConfirm, askText, openMenu, pickFiles } from '../ui';
 
-const ACCEPT = 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp';
+const ACCEPT = 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp,.glb,.gltf,.obj';
 const VIEW_KEY = 'capflow:studio:media-view';
 
 const TYPES = [

@@ -6,7 +6,7 @@ import { useStudio } from '../../store';
 import { clipEnd, makeClip, projectDuration, uid } from '../../model';
 import * as ops from '../../ops';
 import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask, selectedClip } from '../../actions';
-import { EFFECTS, EMOJIS, FILTERS, MUSIC, OVERLAYS, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
+import { EFFECTS, EFFECT_CATEGORIES, EMOJIS, FILTERS, MUSIC, effectDefaults, effectsByCategory, OVERLAYS, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { FxThumb, captureBase } from '../FxPreview';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
@@ -647,7 +647,10 @@ const FX_TABS = [
   ['filters', 'Filters', FILTERS.length],
   ['overlays', 'Overlays', OVERLAYS.length],
 ];
-const FX_GROUPS = ['All', ...new Set(EFFECTS.map((e) => e.group))];
+// chips over the effects grid: All (sectioned by category), Trending, then each category
+const FX_GROUPS = [['All', 'All'], ['Trending', 'Trending'], ...EFFECT_CATEGORIES];
+const FX_OPEN_KEY = 'studio.fxOpen';
+const newEffect = (type) => ({ id: uid('fx_'), ...effectDefaults(type) });
 
 function addOverlay(o) {
   const clip = makeClip('overlay', { overlay: o.id, blend: o.blend, duration: 5, name: o.name });
@@ -661,7 +664,7 @@ function addOverlay(o) {
   S().notify(`${o.name} added on an overlay track`);
 }
 
-function FxTile({ kind, id, name, tag, applied, hovered, setHovered, onApply, dragMime, actionLabel = 'Apply' }) {
+function FxTile({ kind, id, name, tag, hot, applied, hovered, setHovered, onApply, dragMime, actionLabel = 'Apply' }) {
   return (
     <button
       type="button"
@@ -678,7 +681,8 @@ function FxTile({ kind, id, name, tag, applied, hovered, setHovered, onApply, dr
     >
       <span className="st-fx-frame">
         <FxThumb kind={kind} id={id} playing={hovered === id} />
-        {applied && <span className="st-fx-check" aria-label="Applied"><Check className="w-3 h-3" strokeWidth={3} /></span>}
+        {hot && !applied && <span className="st-tr-hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>}
+        {applied &&<span className="st-fx-check" aria-label="Applied"><Check className="w-3 h-3" strokeWidth={3} /></span>}
         <span className="st-fx-add"><Plus className="w-2.5 h-2.5" />{actionLabel}</span>
       </span>
       <span className="st-fx-name">
@@ -696,6 +700,15 @@ export function EffectsPanel() {
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState(null);
   const [sample, setSample] = useState(true);
+  // collapsed categories in the All view (remembered); everything starts open
+  const [closed, setClosed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(FX_OPEN_KEY)) || {}; } catch { return {}; }
+  });
+  const toggleCat = (id) => setClosed((c) => {
+    const next = { ...c, [id]: !c[id] };
+    try { localStorage.setItem(FX_OPEN_KEY, JSON.stringify(next)); } catch {}
+    return next;
+  });
   // what a click applies to, and what the last selected clip already has (primitives for stable selectors)
   const targets = useStudio((s) => s.selection.filter((id) => s.doc?.clips.some((c) => c.id === id && c.kind !== 'audio')).length);
   const appliedKey = useStudio((s) => {
@@ -722,7 +735,23 @@ export function EffectsPanel() {
 
   const q = query.trim().toLowerCase();
   const match = (name) => !q || name.toLowerCase().includes(q);
-  const effects = EFFECTS.filter((e) => (group === 'All' || e.group === group) && match(e.name));
+  const effects = EFFECTS.filter((e) => (group === 'All' || (group === 'Trending' ? e.hot : e.group === group)) && match(e.name));
+  // All: one section per category (searching flattens nothing, it just hides empty sections)
+  const sections = group === 'All' ? effectsByCategory(effects) : null;
+  const fxTile = (e) => (
+    <FxTile
+      key={e.type}
+      {...tile}
+      kind="effect"
+      id={e.type}
+      name={e.name}
+      hot={e.hot && group !== 'Trending'}
+      tag={group === 'Trending' ? EFFECT_CATEGORIES.find(([id]) => id === e.group)?.[1].split(' ')[0] : null}
+      applied={has.has(e.type)}
+      dragMime={EFFECT_MIME}
+      onApply={() => applyToSelectionOrAdjustment((c) => c.effects.push(newEffect(e.type)), e.name)}
+    />
+  );
   const filters = FILTERS.filter((f) => match(f.name));
   const overlays = OVERLAYS.filter((o) => match(o.name));
   const tile = { hovered, setHovered };
@@ -757,27 +786,34 @@ export function EffectsPanel() {
       {tab === 'effects' && (
         <Section>
           <div className="flex flex-wrap gap-1 mb-2.5">
-            {FX_GROUPS.map((g) => (
-              <button key={g} type="button" className="st-chip" aria-pressed={group === g} onClick={() => setGroup(g)}>{g}</button>
+            {FX_GROUPS.map(([id, label]) => (
+              <button key={id} type="button" className="st-chip" aria-pressed={group === id} onClick={() => setGroup(id)} title={label}>
+                {id === 'Trending' && <Flame className="w-3 h-3 inline -mt-0.5 mr-0.5" style={{ color: '#ff9f0a' }} />}
+                {id === 'All' || id === 'Trending' ? label : label.split(' ')[0]}
+              </button>
             ))}
           </div>
-          {effects.length ? (
-            <div className="st-fx-grid">
-              {effects.map((e) => (
-                <FxTile
-                  key={e.type}
-                  {...tile}
-                  kind="effect"
-                  id={e.type}
-                  name={e.name}
-                  tag={group === 'All' ? e.group : null}
-                  applied={has.has(e.type)}
-                  dragMime={EFFECT_MIME}
-                  onApply={() => applyToSelectionOrAdjustment((c) => c.effects.push({ id: uid('fx_'), type: e.type, intensity: e.type === 'vignette' ? 0.5 : 0.6, params: e.type === 'mirror' ? { mode: 'horizontal' } : {} }), e.name)}
-                />
-              ))}
-            </div>
-          ) : empty}
+          {!effects.length ? empty : sections ? (
+            sections.map((g) => {
+              const isOpen = q ? true : !closed[g.id];
+              return (
+                <div key={g.id} className="st-acc" data-open={isOpen || undefined}>
+                  <button type="button" className="st-acc-head" aria-expanded={isOpen} onClick={() => !q && toggleCat(g.id)}>
+                    <ChevronRight className="st-acc-chev w-3.5 h-3.5" />
+                    <span className="flex-1 text-left">{g.label}</span>
+                    <span className="st-acc-count">{g.items.length}</span>
+                  </button>
+                  {isOpen && (
+                    <div className="st-acc-body">
+                      <div className="st-fx-grid">{g.items.map(fxTile)}</div>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="st-fx-grid">{effects.map(fxTile)}</div>
+          )}
           <button type="button" className="st-fx-adjust" onClick={() => addClip('adjustment', { duration: 5, name: 'Adjustment layer' })}>
             <Layers className="w-4 h-4 shrink-0" />
             <span className="flex-1 text-left">

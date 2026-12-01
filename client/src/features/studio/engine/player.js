@@ -2,11 +2,16 @@
  * The preview player: owns the preview canvas, keeps <video> elements and audio in step with
  * the store's playhead, and redraws when anything changes. One instance per editor.
  */
-import { useStudio } from '../store';
+import { useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
 import { ensureAssets, registerFonts } from './assets';
 import { AudioPlayer } from './audio';
 import { Compositor } from './compositor';
+import { compAt, toCompTime } from '../advanced/comp';
+import { cachedFrame, invalidateEdit, reportRenderCost } from './ramPreview';
+import { startAutoCache } from './autoCache';
+import { on3DReady } from './three/scene3d';
+import { channelFilter } from './layerMath';
 import { PreviewFrames } from './frames';
 import { getFx } from './gl';
 import { onAiModelReady, segmentFrame } from './ai';
@@ -71,8 +76,14 @@ export class Player {
     const s = useStudio.getState();
     this.audio.setMonitor(s.prefs.monitorVolume, s.prefs.monitorMuted);
     this.onDoc(s.doc, null);
+    // Three.js or a 3D model finished loading: draw again
+    this.off3d = on3DReady(() => this.invalidate());
     this.unsub = useStudio.subscribe((state, prev) => {
-      if (state.doc !== prev.doc) this.onDoc(state.doc, prev.doc);
+      if (state.doc !== prev.doc) {
+        this.onDoc(state.doc, prev.doc);
+        // an edit makes the cached frames it can change stale (saving a thumbnail doesn't)
+        invalidateEdit(prev.doc, state.doc);
+      }
       if (state.playing !== prev.playing) state.playing ? this.startPlayback() : this.stopPlayback();
       else if (state.playing && state.time !== prev.time && Math.abs(state.time - this.lastSetTime) > 1e-6) {
         // a seek while playing (click / scrub on the timeline): move the clock there right away,
@@ -85,15 +96,23 @@ export class Player {
       if (state.prefs.monitorVolume !== prev.prefs.monitorVolume || state.prefs.monitorMuted !== prev.prefs.monitorMuted) this.audio.setMonitor(state.prefs.monitorVolume, state.prefs.monitorMuted);
       // while playing the loop itself decides when a new frame is due
       if (state.prefs.previewFps !== prev.prefs.previewFps) this.rateCap = Infinity;
+      if (state.compPath !== prev.compPath || state.prefs.editorMode !== prev.prefs.editorMode || state.prefs.view3d !== prev.prefs.view3d || state.prefs.channel !== prev.prefs.channel || state.prefs.transparencyGrid !== prev.prefs.transparencyGrid) this.invalidate();
+      // paused and the playhead moved: a scrub (cached frames show at once while it goes on)
+      if (state.time !== prev.time && !state.playing) this.lastScrub = performance.now();
       if ((state.time !== prev.time && !state.playing) || state.prefs.quality !== prev.prefs.quality || state.prefs.proxies !== prev.prefs.proxies || state.prefs.previewFps !== prev.prefs.previewFps) this.invalidate();
     });
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
+    // cache frames in the background when the editor is idle (After Effects style)
+    this.stopAutoCache = startAutoCache(this);
   }
 
   destroy() {
     cancelAnimationFrame(this.raf);
+    this.stopAutoCache?.();
+    clearTimeout(this.refineTimer);
     this.unsub?.();
+    this.off3d?.();
     this.offPerf?.();
     this.offAi?.();
     this.audio.stop();
@@ -291,14 +310,16 @@ export class Player {
     const { doc, playing, prefs } = state;
     if (!doc) return;
     if (playing) {
-      const end = projectDuration(doc);
+      const range = workRange(state);
+      const from = range ? range.start : 0;
+      const end = range ? Math.min(range.end, projectDuration(doc)) : projectDuration(doc);
       let t = this.audio.now();
       if (t >= end) {
-        if (prefs.loop && end > 0) {
-          this.lastSetTime = 0;
-          state.setTime(0);
-          this.audio.play(doc, 0, end + 1);
-          t = 0;
+        if (prefs.loop && end > from) {
+          this.lastSetTime = from;
+          state.setTime(from);
+          this.audio.play(doc, from, end + 1);
+          t = from;
         } else {
           this.lastSetTime = end;
           state.setTime(end);
@@ -339,7 +360,19 @@ export class Player {
   }
 
   draw() {
-    const { doc, time, playing, prefs } = useStudio.getState();
+    const state = useStudio.getState();
+    const { playing, prefs } = state;
+    // Advanced mode inside a pre-comp: the viewer shows that composition, at its own time
+    let { doc, time } = state;
+    let nested = false;
+    if (prefs.editorMode === 'advanced' && state.compPath.length) {
+      const comp = compAt(doc, state.compPath);
+      if (!comp.root) {
+        doc = { ...doc, tracks: comp.tracks, clips: comp.clips };
+        time = Math.max(0, toCompTime(comp, time));
+        nested = true;
+      }
+    }
     const { width, height } = this.renderSize(playing);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
@@ -350,12 +383,35 @@ export class Player {
     const fps = doc.settings.fps || 30;
     const t = playing ? time : Math.floor(time * fps + 1e-6) / fps;
     this.frames.maxSide = Math.max(640, Math.min(perfProfile().previewMax, Math.max(width, height)));
+    // preview cache: a frame rendered ahead of time (the project view only); no decoding needed.
+    // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
+    // playhead settles the frame is drawn live again (full quality, and the handles' layout)
+    let cached = nested ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
+    if (cached && !playing) {
+      if (performance.now() - (this.lastScrub || 0) > 200 || cached.width < width * 0.7) cached = null;
+      else {
+        clearTimeout(this.refineTimer);
+        this.refineTimer = setTimeout(() => this.invalidate(), 220);
+      }
+    }
     const t0 = performance.now();
-    this.frames.sync(doc, t, playing, prefs.proxies);
+    if (!cached) this.frames.sync(doc, t, playing, prefs.proxies);
+    if (cached) {
+      this.ctx.save();
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.drawImage(cached, 0, 0, width, height);
+      this.ctx.restore();
+      this.layoutSize = { w: width, h: height };
+      return;
+    }
     try {
       // full-quality scaling unless the device is already on reduced resolution
       const smoothing = !playing || (this.playbackScale() >= 0.75 && perfProfile().tier !== 'low') ? 'high' : 'medium';
-      this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing });
+      this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid });
+      if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
+      if (nested) for (const e of this.layout) e.nested = true;
+      // how long a full preview frame takes on this device: decides if the timeline is "heavy"
+      if (!playing && !nested) reportRenderCost(performance.now() - t0);
     } catch (e) {
       console.error('[studio] render failed', e);
     }
@@ -371,6 +427,30 @@ export class Player {
     // the frame size the layout boxes are measured in (the align tools need it)
     this.layoutSize = { w: width, h: height };
     for (const fn of this.listeners) fn(this.layout, width, height);
+  }
+
+  /** Channel view: one channel of the frame as greys (Alpha: white = opaque). */
+  showChannel(ch, w, h) {
+    const f = channelFilter(ch);
+    this.chScratch ||= document.createElement('canvas');
+    const c = this.chScratch;
+    if (c.width !== w || c.height !== h) (c.width = w), (c.height = h);
+    const cx = c.getContext('2d');
+    cx.clearRect(0, 0, w, h);
+    cx.drawImage(this.canvas, 0, 0);
+    if (f) {
+      this.ctx.save();
+      this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+      this.ctx.globalCompositeOperation = 'copy';
+      this.ctx.filter = f;
+      this.ctx.drawImage(c, 0, 0);
+      this.ctx.restore();
+      return;
+    }
+    const img = cx.getImageData(0, 0, w, h);
+    const d = img.data, k = { r: 0, g: 1, b: 2, alpha: 3 }[ch];
+    for (let i = 0; i < d.length; i += 4) (d[i] = d[i + 1] = d[i + 2] = d[i + k]), (d[i + 3] = 255);
+    this.ctx.putImageData(img, 0, 0);
   }
 
   /** The drawable currently shown for a clip (for auto colour, colour picking). */

@@ -2,7 +2,7 @@
  * Media import and the runtime caches the preview / export read from.
  *
  * A media entry (stored in project.media) is metadata only:
- *   { id, name, type: 'video' | 'audio' | 'image' | 'gif' | 'lottie', mime, size, duration, width, height,
+ *   { id, name, type: 'video' | 'audio' | 'image' | 'gif' | 'lottie' | 'model', mime, size, duration, width, height,
  *     hasAudio, fps, thumb (small data URL), folder, createdAt, proxy: 'none' | 'making' | 'ready' | 'failed' }
  * Its bytes live in IndexedDB under the same id.
  */
@@ -18,6 +18,7 @@ export function mediaTypeOf(file) {
   const name = file.name.toLowerCase();
   if (file.type === 'image/gif' || name.endsWith('.gif')) return 'gif';
   if (name.endsWith('.json') || name.endsWith('.lottie')) return 'lottie';
+  if (/\.(glb|gltf|obj)$/.test(name)) return 'model';
   if (IMAGE_TYPES.test(file.type) || /\.(png|jpe?g|webp|bmp|avif|svg|heic|heif)$/.test(name)) return 'image';
   if (file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|3gp|ts|mts|m2ts|ogv)$/.test(name)) return 'video';
   if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba)$/.test(name)) return 'audio';
@@ -176,6 +177,7 @@ export async function importFile(file, folder = '', { id } = {}) {
     : type === 'audio' ? await probeAudio(file)
     : type === 'gif' ? await probeGif(file)
     : type === 'lottie' ? await probeLottie(file)
+    : type === 'model' ? { width: 1024, height: 1024, duration: 10, thumb: null }
     : await probeImage(file);
   // a converted copy (scaled-down / HEIC photo) is stored instead of the original
   const stored = meta.blob || file;

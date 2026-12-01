@@ -316,18 +316,27 @@ export function ungroupClips(doc, ids) {
 }
 
 /** Collapse clips into one compound clip that renders them as a nested timeline. */
-export function makeCompound(doc, ids) {
+export function makeCompound(doc, ids, name) {
   const clips = ids.map((id) => byId(doc, id)).filter(Boolean);
-  if (clips.length < 2) return null;
+  if (!clips.length) return null;
   const start = Math.min(...clips.map((c) => c.start));
   const end = Math.max(...clips.map(clipEnd));
   const trackIds = [...new Set(clips.map((c) => c.trackId))];
   const tracks = doc.tracks.filter((t) => trackIds.includes(t.id)).map((t) => ({ ...t, main: false }));
-  const nested = { tracks, clips: clips.map((c) => ({ ...structuredClone(c), start: c.start - start, groupId: null })) };
+  // links to layers left outside the new composition can't follow along
+  const inside = new Set(ids);
+  const nested = {
+    tracks,
+    clips: clips.map((c) => ({
+      ...structuredClone(c), start: c.start - start, groupId: null,
+      parentId: inside.has(c.parentId) ? c.parentId : null,
+      matte: c.matte && inside.has(c.matte.id) ? c.matte : null,
+    })),
+  };
   const onMain = clips.some((c) => trackOf(doc, c.trackId)?.main);
   doc.clips = doc.clips.filter((c) => !ids.includes(c.id));
   if (onMain && doc.settings.magnetic) compactTrack(doc, mainTrack(doc).id);
-  const compound = makeClip('compound', { name: 'Compound clip', duration: end - start, nested });
+  const compound = makeClip('compound', { name: name || 'Compound clip', duration: end - start, nested });
   if (onMain) placeClip(doc, compound, { trackId: mainTrack(doc).id, start });
   else {
     compound.start = start;

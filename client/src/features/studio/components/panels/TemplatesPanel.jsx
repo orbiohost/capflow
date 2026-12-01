@@ -7,6 +7,8 @@ import { useStudio } from '../../store';
 import { db } from '../../db';
 import { PROJECT_TEMPLATES, fillPlaceholder, instantiate, placeholdersOf, projectToTemplate } from '../../templates';
 import { useT } from '../../i18n';
+import * as ops from '../../ops';
+import { clipFromTemplate } from '../../advanced/essentials';
 import { Btn, Section, Select, askText } from '../ui';
 
 const S = () => useStudio.getState();
@@ -23,6 +25,7 @@ export function TemplatesPanel() {
   const [mine, setMine] = useState([]);
   const media = useStudio((s) => s.doc.media);
   const placeholders = useStudio((s) => placeholdersOf(s.doc));
+  const mogrts = useStudio((s) => s.prefs.mogrts || []);
   const refresh = () => db.listTemplates().then((l) => setMine(l.sort((a, b) => b.createdAt - a.createdAt)));
   useEffect(() => {
     refresh();
@@ -79,6 +82,20 @@ export function TemplatesPanel() {
               await db.deleteTemplate(tpl.id);
               refresh();
             }}><Trash2 className="w-3.5 h-3.5" /></Btn>
+          </div>
+        ))}
+      </Section>
+      <Section title="Motion graphics templates" info="Titles and lower thirds made in Advanced mode: add one, then change its text, colours and settings in the Inspector (Essential Graphics).">
+        {mogrts.length === 0 && <p className="st-label">None yet. In Advanced mode, right-click a pre-comp → Save as Motion Graphics template.</p>}
+        {mogrts.map((tpl) => (
+          <div key={tpl.id} className="st-row">
+            <span className="flex-1 truncate">{tpl.name} <span className="st-badge">{tpl.clip.nested?.essentials?.length || 0} controls</span></span>
+            <Btn size="sm" onClick={() => {
+              const clip = clipFromTemplate(tpl);
+              const id = S().commit((d) => ops.placeClip(d, clip, { start: S().time }).id);
+              S().select([id]);
+            }}>Add</Btn>
+            <Btn icon size="sm" variant="ghost" title={t('Delete')} onClick={() => S().setPref('mogrts', mogrts.filter((x) => x.id !== tpl.id))}><Trash2 className="w-3.5 h-3.5" /></Btn>
           </div>
         ))}
       </Section>

@@ -5,7 +5,7 @@ import { BoxSelect, Brush, Eraser, PenTool, Pipette, Plus, ScanFace, Trash2 } fr
 import { useStudio } from '../../store';
 import { DEFAULT_MASK, uid, valueAt } from '../../model';
 import { edit, runTask } from '../../actions';
-import { EFFECTS } from '../../engine/catalog';
+import { EFFECTS, effectDefaults, effectsByCategory } from '../../engine/catalog';
 import { loadSegmenter, segmenterReady, trackFaces } from '../../engine/ai';
 import { getPlayer } from '../../engine/player';
 import { getImage } from '../../media';
@@ -15,7 +15,7 @@ import { keyframeNav, upd } from './common';
 
 export function EffectsTab({ clip, local }) {
   const t = useT();
-  const add = (type) => upd(clip, (c) => c.effects.push({ id: uid('fx_'), type, intensity: 0.6, params: type === 'mirror' ? { mode: 'horizontal' } : {} }));
+  const add = (type) => upd(clip, (c) => c.effects.push({ id: uid('fx_'), ...effectDefaults(type) }));
   return (
     <div>
       <Section title={`${t('Effects')} (${clip.effects.length})`} info="Add one below, or drag one from the Effects panel onto a clip.">
@@ -42,20 +42,30 @@ export function EffectsTab({ clip, local }) {
                 keyframe={keyframeNav(clip, key, local)}
               />
               {def?.params?.mode && (
-                <Select label="Mode" value={fx.params?.mode || def.params.mode[0]} options={def.params.mode.map((m) => [m, m])} onChange={(v) => upd(clip, (c) => (c.effects.find((x) => x.id === fx.id).params = { mode: v }))} />
+                <Select
+                  label={fx.type === 'duotone' ? 'Palette' : fx.type === 'colorPop' ? 'Keep colour' : fx.type === 'kaleidoscope' ? 'Segments' : fx.type === 'motionBlur' ? 'Direction' : 'Mode'}
+                  value={fx.params?.mode || def.params.mode[0]}
+                  options={def.params.mode.map((m) => [m, m[0].toUpperCase() + m.slice(1)])}
+                  onChange={(v) => upd(clip, (c) => (c.effects.find((x) => x.id === fx.id).params = { ...c.effects.find((x) => x.id === fx.id).params, mode: v }))}
+                />
               )}
             </div>
           );
         })}
       </Section>
       <Section title="Add effect">
-        <div className="st-grid grid-cols-3">
-          {EFFECTS.map((e) => (
-            <div key={e.type} className="st-tile !p-1.5 text-[11px]" onClick={() => add(e.type)}>
-              <Plus className="w-3 h-3 inline -mt-0.5" /> {e.name}
+        {effectsByCategory(EFFECTS).map((g) => (
+          <div key={g.id} className="mb-2">
+            <p className="st-label mb-1">{t(g.label)}</p>
+            <div className="st-grid grid-cols-3">
+              {g.items.map((e) => (
+                <div key={e.type} className="st-tile !p-1.5 text-[11px]" onClick={() => add(e.type)} title={`Add ${e.name}`}>
+                  <Plus className="w-3 h-3 inline -mt-0.5" /> {e.name}
+                </div>
+              ))}
             </div>
-          ))}
-        </div>
+          </div>
+        ))}
       </Section>
     </div>
   );

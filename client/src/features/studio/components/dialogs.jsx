@@ -159,7 +159,8 @@ export function ExportDialog({ onClose }) {
   const vcodec = codecs.find(([c]) => c === codec && codecOk[c] !== false)?.[0] || codecs.find(([c]) => codecOk[c] !== false)?.[0] || codecs[0]?.[0];
   const hasAudio = content === 'all' && fmt.kind !== 'gif' && fmt.id !== 'wav';
   const aKbps = hasAudio ? audioKbps : 0;
-  const span = range === 'all' ? [0, total] : [from, to];
+  const wa = doc.workArea?.end > doc.workArea?.start ? doc.workArea : null;
+  const span = range === 'all' || (range === 'work' && !wa) ? [0, total] : range === 'work' ? [wa.start, Math.min(total, wa.end)] : [from, to];
   const length = Math.max(0, span[1] - span[0]);
   const suggested = Math.round(suggestedBitrate(outSize.width, outSize.height, fps) * QUALITY_PRESETS[quality] * (CODEC_EFFICIENCY[vcodec] || 1) * 10) / 10;
   const mbps = sizeMode === 'size' ? bitrateForSize(targetMb, length, aKbps) : sizeMode === 'bitrate' ? bitrate : suggested;
@@ -421,7 +422,7 @@ export function ExportDialog({ onClose }) {
                 <section className="st-xp-sec">
                   <div className="st-xp-sech">Range</div>
                   <Field label="Export">
-                    <Seg label="Range" value={range} onChange={setRange} options={[['all', `Whole timeline · ${formatTime(total, doc.settings.fps, false)}`], ['custom', 'In to out']]} />
+                    <Seg label="Range" value={range} onChange={setRange} options={[['all', `Whole timeline · ${formatTime(total, doc.settings.fps, false)}`], ...(wa ? [['work', 'Work area']] : []), ['custom', 'In to out']]} />
                   </Field>
                   {range === 'custom' && (
                     <Field label="In / out">

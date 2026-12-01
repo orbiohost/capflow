@@ -19,32 +19,101 @@ export const FILTERS = [
   { id: 'film', name: 'Film Stock', color: { contrast: 8, saturation: -8, wheels: { lift: [0.03, 0.02, 0.0], gamma: [0.0, 0.02, 0.0] }, vignette: 18 } },
 ];
 
-/** Effects. `gl` ones run in the shader, the others are 2D passes in the compositor. */
+/** Effect categories, in the order the library and the inspector show them. */
+export const EFFECT_CATEGORIES = [
+  ['Blur', 'Blur & focus'],
+  ['Distort', 'Distort & warp'],
+  ['Stylize', 'Stylize & art'],
+  ['Color', 'Colour FX'],
+  ['Retro', 'Retro & film'],
+  ['Light', 'Light & glow'],
+  ['Motion', 'Motion & beat'],
+];
+
+/**
+ * Effects. `gl` ones run in the shader (engine/gl.js), the others are 2D passes in the compositor.
+ * `group` is the category, `hot` also lists it under Trending, `params` are option lists
+ * (the first entry is the default), `intensity` overrides the default strength.
+ */
 export const EFFECTS = [
-  { type: 'blur', name: 'Blur', group: 'Basic' },
-  { type: 'glitch', name: 'Glitch', group: 'Distort', gl: true },
-  { type: 'vhs', name: 'VHS', group: 'Retro', gl: true },
+  // blur & focus
+  { type: 'blur', name: 'Blur', group: 'Blur' },
+  { type: 'zoomBlur', name: 'Zoom blur', group: 'Blur', gl: true, hot: true },
+  { type: 'spinBlur', name: 'Spin blur', group: 'Blur', gl: true },
+  { type: 'motionBlur', name: 'Motion blur', group: 'Blur', gl: true, params: { mode: ['horizontal', 'vertical', 'diagonal'] } },
+  { type: 'tiltShift', name: 'Tilt-shift', group: 'Blur', gl: true, hot: true },
+  // distort & warp
+  { type: 'glitch', name: 'Glitch', group: 'Distort', gl: true, hot: true },
+  { type: 'rgbSplit', name: 'RGB split', group: 'Distort', gl: true },
+  { type: 'chromatic', name: 'Chromatic aberration', group: 'Distort', gl: true, hot: true },
+  { type: 'mirror', name: 'Mirror', group: 'Distort', gl: true, params: { mode: ['horizontal', 'vertical', 'quad'] } },
+  { type: 'kaleidoscope', name: 'Kaleidoscope', group: 'Distort', gl: true, hot: true, params: { mode: ['6 segments', '4 segments', '8 segments', '12 segments'] } },
+  { type: 'pixelate', name: 'Pixelate', group: 'Distort', gl: true },
+  { type: 'fisheye', name: 'Fisheye', group: 'Distort', gl: true, hot: true },
+  { type: 'swirl', name: 'Swirl', group: 'Distort', gl: true },
+  { type: 'wave', name: 'Wave', group: 'Distort', gl: true },
+  { type: 'ripple', name: 'Water ripple', group: 'Distort', gl: true },
+  { type: 'jelly', name: 'Jelly wobble', group: 'Distort', gl: true },
+  // stylize & art
+  { type: 'neonEdges', name: 'Neon edges', group: 'Stylize', gl: true, hot: true },
+  { type: 'sketch', name: 'Pencil sketch', group: 'Stylize', gl: true, hot: true },
+  { type: 'comic', name: 'Comic', group: 'Stylize', gl: true },
+  { type: 'halftone', name: 'Halftone', group: 'Stylize', gl: true },
+  { type: 'posterize', name: 'Posterize', group: 'Stylize', gl: true },
+  { type: 'emboss', name: 'Emboss', group: 'Stylize', gl: true },
+  // colour fx
+  { type: 'duotone', name: 'Duotone', group: 'Color', gl: true, hot: true, intensity: 0.85, params: { mode: ['sunset', 'ocean', 'neon', 'forest', 'mono'] } },
+  { type: 'colorPop', name: 'Colour pop', group: 'Color', gl: true, hot: true, intensity: 0.9, params: { mode: ['red', 'yellow', 'green', 'blue'] } },
+  { type: 'rainbow', name: 'Rainbow shift', group: 'Color', gl: true },
+  { type: 'thermal', name: 'Thermal camera', group: 'Color', gl: true, intensity: 0.9 },
+  { type: 'nightVision', name: 'Night vision', group: 'Color', gl: true, intensity: 0.9 },
+  { type: 'invert', name: 'Invert', group: 'Color', gl: true },
+  // retro & film
+  { type: 'vhs', name: 'VHS', group: 'Retro', gl: true, hot: true },
+  { type: 'crt', name: 'CRT screen', group: 'Retro', gl: true, hot: true },
   { type: 'grain', name: 'Film grain', group: 'Retro', gl: true },
   { type: 'oldFilm', name: 'Old film', group: 'Retro', gl: true },
-  { type: 'shake', name: 'Shake', group: 'Motion' },
-  { type: 'mirror', name: 'Mirror', group: 'Distort', gl: true, params: { mode: ['horizontal', 'vertical', 'quad'] } },
-  { type: 'rgbSplit', name: 'RGB split', group: 'Distort', gl: true },
-  { type: 'zoomBlur', name: 'Zoom blur', group: 'Motion', gl: true },
-  { type: 'lensFlare', name: 'Lens flare', group: 'Light' },
-  { type: 'pixelate', name: 'Pixelate', group: 'Distort', gl: true },
-  { type: 'invert', name: 'Invert', group: 'Basic', gl: true },
-  { type: 'flash', name: 'Flash', group: 'Light', gl: true },
+  { type: 'dither', name: '8-bit dither', group: 'Retro', gl: true },
+  // light & glow
   { type: 'glow', name: 'Glow', group: 'Light' },
-  { type: 'vignette', name: 'Vignette', group: 'Light', gl: true },
+  { type: 'bloom', name: 'Bloom', group: 'Light', gl: true, hot: true },
+  { type: 'shine', name: 'Shine sweep', group: 'Light', gl: true },
+  { type: 'lensFlare', name: 'Lens flare', group: 'Light' },
+  { type: 'flash', name: 'Flash', group: 'Light', gl: true },
+  { type: 'vignette', name: 'Vignette', group: 'Light', gl: true, intensity: 0.5 },
+  // motion & beat
+  { type: 'shake', name: 'Shake', group: 'Motion' },
+  { type: 'zoomPulse', name: 'Beat zoom', group: 'Motion', gl: true, hot: true },
+  { type: 'strobe', name: 'Strobe', group: 'Motion', gl: true },
 ];
+
+/** Effects the shader runs. */
+export const GL_EFFECTS = new Set(EFFECTS.filter((e) => e.gl).map((e) => e.type));
+export const effectDef = (type) => EFFECTS.find((e) => e.type === type);
+/** Starting strength and options for a newly added effect (everything but its id). */
+export function effectDefaults(type) {
+  const def = effectDef(type);
+  const params = {};
+  for (const [k, list] of Object.entries(def?.params || {})) params[k] = list[0];
+  return { type, intensity: def?.intensity ?? 0.6, params };
+}
+/** Effects by category, in category order (`Trending` first when `withTrending`). */
+export function effectsByCategory(list = EFFECTS, withTrending = false) {
+  const out = EFFECT_CATEGORIES.map(([id, label]) => ({ id, label, items: list.filter((e) => e.group === id) }));
+  if (withTrending) out.unshift({ id: 'Trending', label: 'Trending', items: list.filter((e) => e.hot) });
+  return out.filter((g) => g.items.length);
+}
 
 export const BLEND_MODES = [
   ['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['darken', 'Darken'],
   ['lighten', 'Lighten'], ['color-dodge', 'Color dodge'], ['color-burn', 'Color burn'], ['hard-light', 'Hard light'],
   ['soft-light', 'Soft light'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['hue', 'Hue'],
   ['saturation', 'Saturation'], ['color', 'Color'], ['luminosity', 'Luminosity'],
+  ['add', 'Add (linear dodge)'], ['stencilAlpha', 'Stencil alpha'], ['silhouetteAlpha', 'Silhouette alpha'],
 ];
-export const compositeOp = (blend) => (!blend || blend === 'normal' ? 'source-over' : blend);
+// After Effects names that canvas spells differently
+const OPS = { add: 'lighter', stencilAlpha: 'destination-in', silhouetteAlpha: 'destination-out' };
+export const compositeOp = (blend) => (!blend || blend === 'normal' ? 'source-over' : OPS[blend] || blend);
 
 /** Transition packs, in the order the library shows them. */
 export const TRANSITION_CATEGORIES = [

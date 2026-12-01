@@ -57,6 +57,14 @@ export const useStudio = create((set, get) => ({
   // an interaction on the preview canvas: { type: 'box' | 'brush' | 'pick', clipId, ... }
   canvasTool: null,
   cropMode: false,
+  // Advanced mode: the composition open in the layer timeline, as a path of compound clip ids ([] = the project)
+  compPath: [],
+  setCompPath: (compPath) => set({ compPath, selection: [], activeMask: null }),
+  // the mask whose path the viewer edits: { clipId, maskId }
+  activeMask: null,
+  // 3D Camera Tracker points picked in the viewer: { clipId, ids: [point index] }
+  trackPick: null,
+  setActiveMask: (activeMask) => set({ activeMask }),
   setCanvasTool: (canvasTool) => set({ canvasTool }),
   setCropMode: (cropMode) => set({ cropMode }),
 
@@ -107,17 +115,29 @@ export const useStudio = create((set, get) => ({
     viewerZoom: 'fit',
     // the viewer backdrop around the frame: 'dark' | 'black' | 'grey' (mid grey for judging colour)
     viewerBg: readPref('viewerBg', 'dark'),
+    // viewer: show transparent areas as a checkerboard; show one channel ('rgb' | 'r' | 'g' | 'b' | 'alpha')
+    transparencyGrid: false,
+    channel: 'rgb',
     // the transition the T key / "Apply default transition" uses (Premiere: Ctrl+D)
     defaultTransition: readPref('defaultTransition', { type: 'dissolve', duration: 0.5 }),
+    // 'basic' = the editing timeline (tracks and clips), 'advanced' = the After Effects style layer timeline
+    editorMode: readPref('editorMode', 'basic'),
+    compOutlineW: readPref('compOutlineW', 560), // Advanced timeline: width of the layer outline
+    fxPresets: readPref('fxPresets', []), // Advanced mode: the user's saved effect presets
+    mogrts: readPref('mogrts', []), // Motion Graphics templates (compositions with Essential Graphics)
+    scripts: readPref('scripts', []), // the user's saved scripts (advanced/scripting.js)
+    workspaces: readPref('workspaces', []), // the user's saved panel layouts
+    // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
+    view3d: { kind: 'active' },
   },
 
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets'].includes(key)) writePref(key, value);
+    else if (['quality', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt }),
+  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [] }),
   unload: () => set({ doc: null, past: [], future: [], selection: [] }),
 
   /** Record the current document for undo (call once at the start of a drag). */
@@ -171,7 +191,10 @@ export const useStudio = create((set, get) => ({
     get().pruneSelection();
   },
   pruneSelection: () => {
-    const ids = new Set(get().doc.clips.map((c) => c.id));
+    // layers inside compositions count too (Advanced mode selects them)
+    const ids = new Set();
+    const walk = (clips) => clips.forEach((c) => (ids.add(c.id), c.nested && walk(c.nested.clips)));
+    walk(get().doc.clips);
     set((s) => ({ selection: s.selection.filter((id) => ids.has(id)) }));
   },
 
@@ -245,5 +268,12 @@ export const mediaResolver = () => {
   const media = useStudio.getState().doc?.media || [];
   return (id) => media.find((m) => m.id === id) || null;
 };
+
+/** The part of the timeline playback stays in: the work area in Advanced mode, otherwise null. */
+export function workRange(s = useStudio.getState()) {
+  const w = s.doc?.workArea;
+  if (s.prefs.editorMode !== 'advanced' || !w || !(w.end > w.start)) return null;
+  return w;
+}
 
 export const selectedClips = (s) => (s.doc ? s.selection.map((id) => s.doc.clips.find((c) => c.id === id)).filter(Boolean) : []);

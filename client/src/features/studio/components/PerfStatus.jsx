@@ -16,6 +16,7 @@ import {
 } from '../engine/perf';
 import { Segmented, Switch } from './inspector/controls';
 import { InfoTip } from './ui';
+import { CacheSettings } from './CacheSettings';
 
 const TIER_LABEL = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' };
 const STATE_COLOR = { fast: 'var(--s-ok, #30d158)', ok: 'var(--s-ok, #30d158)', slow: '#ffb340', software: 'var(--s-danger, #ef4444)' };
@@ -200,6 +201,8 @@ function PerfPanel({ p, live, advice, busy, onClose }) {
           <RefreshCw className={`w-3.5 h-3.5 ${benching ? 'animate-spin' : ''}`} />Re-test this GPU
         </button>
       </div>
+
+      <CacheSettings />
 
       {advice.tips.length > 0 && (
         <div className="mt-2 pt-2 border-t flex flex-col gap-2" style={{ borderColor: 'var(--s-line)' }}>

@@ -2,7 +2,7 @@
  * Editor commands. Keyboard shortcuts, menus and panels all go through these, so behaviour is
  * the same wherever a command is triggered from.
  */
-import { useStudio, mediaResolver } from './store';
+import { useStudio, mediaResolver, workRange } from './store';
 import * as ops from './ops';
 import { clipEnd, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
 import { importFile, makeProxy, wantsProxy, primeAudioBuffer } from './media';
@@ -30,7 +30,12 @@ const editPoints = () => {
 };
 
 export const playback = {
-  toggle: () => S().setPlaying(!S().playing),
+  toggle: () => {
+    // Advanced mode previews the work area: start at its beginning when the playhead is outside it
+    const r = workRange();
+    if (!S().playing && r && (S().time < r.start || S().time >= r.end - 1e-3)) S().setTime(r.start);
+    S().setPlaying(!S().playing);
+  },
   play: () => S().setPlaying(true),
   pause: () => S().setPlaying(false),
   seek: (t) => S().scrubTo(t),

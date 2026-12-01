@@ -14,6 +14,8 @@ import { Compositor } from './compositor';
 import { ExportFrames } from './frames';
 import { GifEncoder } from './gif';
 import { createFx } from './gl';
+import { createGfxEngine } from './gfx/engine';
+import { ensureModels, load3D, needs3D } from './three/scene3d';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
 
@@ -79,7 +81,7 @@ class Cancelled extends Error {
   }
 }
 
-function lutResolver(doc) {
+export function lutResolver(doc) {
   return (id) => doc.luts?.find((l) => l.id === id) || null;
 }
 
@@ -89,7 +91,8 @@ const isSubjectCut = (tr) => !!tr?.type && tr.type.startsWith('cutout');
 const usesSubjectCut = (clips) => clips.some((c) => isSubjectCut(c.transitionIn) || isSubjectCut(c.transitionOut) || (c.nested && usesSubjectCut(c.nested.clips)));
 const usesCutout = (clips) => clips.some((c) => c.cutout || (c.nested && usesCutout(c.nested.clips)));
 
-async function prepare(doc) {
+/** Fonts, images and AI models a render needs, loaded before the first frame. */
+export async function prepare(doc) {
   await registerFonts(doc.fonts);
   await ensureAssets(doc);
   await document.fonts.ready;
@@ -98,6 +101,11 @@ async function prepare(doc) {
   if (usesMorph(doc.clips)) await loadFaceLandmarker().catch(() => {});
   // cutout transitions find the subject with on-device models: load them before frame one
   if (usesSubjectCut(doc.clips)) await loadSubjectModels().catch(() => {});
+  // 3D layers: Three.js and every model file before frame one
+  if (needs3D(doc.clips)) {
+    await load3D();
+    await ensureModels(doc.clips);
+  }
 }
 
 /** Render a single frame at time t as a PNG / JPEG blob. */
@@ -180,7 +188,8 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: fmt.kind === 'gif' });
-  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc) });
+  const gfx = createGfxEngine();
+  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc), gfx });
 
   try {
     if (fmt.kind === 'gif') {
@@ -262,6 +271,8 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   } finally {
     clearActivity('export');
     frames.destroy();
+    comp.dispose();
+    gfx.dispose();
   }
 }
 

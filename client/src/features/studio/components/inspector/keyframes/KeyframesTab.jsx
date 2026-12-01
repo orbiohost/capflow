@@ -34,7 +34,8 @@ export function KeyframesTab({ clip, local }) {
   const t = useT();
   const fps = useStudio((s) => s.doc?.settings.fps || 30);
   const linked = useStudio((s) => s.prefs.kfLinked ?? true);
-  const keys = Object.keys(clip.keyframes || {}).filter((k) => clip.keyframes[k]?.length);
+  // mask paths (Advanced mode) hold shapes, not numbers: they are edited in the layer timeline
+  const keys = Object.keys(clip.keyframes || {}).filter((k) => clip.keyframes[k]?.length && !k.endsWith('.path'));
   const [sel, setSel] = useState(null); // { key, t } — by time, so it survives re-sorting
   const [graphKey, setGraphKey] = useState(null);
   const [graphMode, setGraphMode] = useState('curve');

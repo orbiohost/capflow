@@ -7,7 +7,7 @@ import {
   Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, HelpCircle, Keyboard, LayoutTemplate,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
   AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, Crosshair,
-  Cloud, CloudOff, CloudUpload, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Moon, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Sun, Type, Undo2, WandSparkles, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  Cloud, CloudOff, CloudUpload, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Moon, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Sun, Type, Undo2, WandSparkles, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
@@ -21,13 +21,15 @@ import { edit, ensureProxies } from '../actions';
 import { getPlayer } from '../engine/player';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
-import { ContextMenuHost, Resizer, Btn, openMenu, pickFiles } from './ui';
+import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles } from './ui';
+import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
 import { ASPECTS, VISUAL_KINDS, upgradeTracks } from '../model';
 import { align, distribute } from '../align';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
+import { CompTimeline } from '../advanced/CompTimeline';
 import { AudioMeters } from './AudioMeters';
 import { Inspector } from './inspector/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
@@ -42,6 +44,7 @@ import { ExportDialog, SaveProjectDialog, ShortcutsDialog, Tour } from './dialog
 import { PROJECT_EXT, importProjectFile } from '../projectFile';
 import '../studio.css';
 import { PerfStatus } from './PerfStatus';
+import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 
 const TOOLS = [
@@ -670,6 +673,10 @@ function Workspace() {
 
   // panel sizes (dragged, then remembered)
   const [sizes, setSizes] = useState({ left: prefs.leftWidth, right: prefs.rightWidth, bottom: prefs.timelineHeight });
+  // a workspace was picked: take its panel sizes
+  useEffect(() => {
+    setSizes({ left: prefs.leftWidth, right: prefs.rightWidth, bottom: prefs.timelineHeight });
+  }, [prefs.leftWidth, prefs.rightWidth, prefs.timelineHeight]);
   const sizesRef = useRef(sizes);
   sizesRef.current = sizes;
   const baseRef = useRef(sizes);
@@ -829,7 +836,7 @@ function Workspace() {
           {/* timeline with the audio meters on its right, as in Premiere / Resolve */}
           <div className="shrink-0 gap-1" style={{ height: bottomH, display: prefs.showTimeline ? 'flex' : 'none' }}>
             <div className="st-panel flex-1 min-w-0 flex flex-col">
-              <Timeline key={mode} />
+              {prefs.editorMode === 'advanced' ? <CompTimeline /> : <Timeline key={mode} />}
             </div>
             {mode === 'desktop' && (
               <div className="st-panel shrink-0 flex flex-col" style={{ width: 72 }}>
@@ -918,6 +925,58 @@ async function openProjectFile(router) {
   }
 }
 
+/**
+ * Workspaces (After Effects): saved panel layouts. Built-in ones for editing, animation, effects,
+ * 3D / tracking and a minimal view; the user's own are kept in prefs.workspaces.
+ */
+const WORKSPACE_KEYS = ['editorMode', 'showLeft', 'showRight', 'showTimeline', 'leftWidth', 'rightWidth', 'timelineHeight'];
+const vh = () => (typeof window === 'undefined' ? 900 : window.innerHeight);
+const WORKSPACES = [
+  ['Editing', () => ({ editorMode: 'basic', showLeft: true, showRight: true, showTimeline: true, leftWidth: 320, rightWidth: 320, timelineHeight: Math.round(vh() * 0.32) })],
+  ['Animation', () => ({ editorMode: 'advanced', showLeft: false, showRight: true, showTimeline: true, rightWidth: 320, timelineHeight: Math.round(vh() * 0.48) })],
+  ['Effects', () => ({ editorMode: 'advanced', showLeft: true, showRight: true, showTimeline: true, leftWidth: 300, rightWidth: 380, timelineHeight: Math.round(vh() * 0.34) })],
+  ['3D & Tracking', () => ({ editorMode: 'advanced', showLeft: false, showRight: true, showTimeline: true, rightWidth: 340, timelineHeight: Math.round(vh() * 0.3) })],
+  ['Minimal', () => ({ showLeft: false, showRight: false, showTimeline: true, timelineHeight: Math.round(vh() * 0.26) })],
+];
+function applyWorkspace(values) {
+  const s = useStudio.getState();
+  for (const [k, v] of Object.entries(values)) if (WORKSPACE_KEYS.includes(k) && v != null) s.setPref(k, v);
+}
+function workspaceItems() {
+  const s = useStudio.getState();
+  const mine = s.prefs.workspaces || [];
+  return [
+    ...WORKSPACES.map(([name, make]) => ({ label: name, onClick: () => applyWorkspace(make()) })),
+    mine.length > 0 && '-',
+    ...mine.map((w) => ({ label: w.name, items: [{ label: 'Use', onClick: () => applyWorkspace(w.values) }, { label: 'Delete', danger: true, onClick: () => s.setPref('workspaces', mine.filter((x) => x.name !== w.name)) }] })),
+    '-',
+    { label: 'Save current layout as a workspace…', onClick: async () => {
+      const name = await askText({ title: 'Save workspace', label: 'Name', value: 'My workspace' });
+      if (!name) return;
+      const values = Object.fromEntries(WORKSPACE_KEYS.map((k) => [k, s.prefs[k]]));
+      s.setPref('workspaces', [...mine.filter((w) => w.name !== name), { name, values }]);
+    } },
+  ].filter(Boolean);
+}
+
+/** Remove media nothing in the edit uses (their files are cleaned up with the storage clean-up). */
+async function reduceProject() {
+  const s = useStudio.getState();
+  const gone = unusedMedia(s.doc, s.prefs.mogrts || []);
+  if (!gone.length) return s.notify('Every media file in this project is used');
+  const mb = gone.reduce((n, m) => n + (m.size || 0), 0) / 1048576;
+  const ok = await askConfirm({
+    title: 'Reduce project',
+    message: `Remove ${gone.length} unused media file${gone.length === 1 ? '' : 's'} (${mb.toFixed(1)} MB) from this project? Undo brings them back until you leave the editor.`,
+    confirmLabel: 'Remove unused',
+    danger: true,
+  });
+  if (!ok) return;
+  const ids = new Set(gone.map((m) => m.id));
+  s.commit((d) => (d.media = d.media.filter((m) => !ids.has(m.id))));
+  s.notify(`Removed ${gone.length} unused media file${gone.length === 1 ? '' : 's'}`);
+}
+
 function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }) {
   const t = useT();
   const name = useStudio((s) => s.doc.name);
@@ -946,6 +1005,7 @@ function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }
     openMenu(e, [
       { label: `Save project to device (${PROJECT_EXT})…`, shortcut: 'Ctrl+Shift+S', onClick: onSaveFile },
       { label: 'Open project file…', onClick: () => openProjectFile(router) },
+      { label: 'Reduce project (remove unused media)…', onClick: reduceProject },
       '-',
       { label: 'Export video…', onClick: onExport },
     ]);
@@ -956,6 +1016,8 @@ function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }
       { label: prefs.theme === 'dark' ? `${t('Light')} theme` : `${t('Dark')} theme`, onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
       { label: t('Keyboard shortcuts'), shortcut: '?', onClick: onShortcuts },
       { label: t('Tour'), onClick: onTour },
+      '-',
+      { label: 'Workspace', items: workspaceItems() },
     ]);
   // phones: put the built-in section sizes back
   const resetLayout = () => {
@@ -988,6 +1050,7 @@ function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }
 
       {/* centre: find anything + one toolbar for canvas, history and layout */}
       <div className="flex items-center gap-2">
+        {!mobile && <ModeSwitch />}
         <button type="button" onClick={onPalette} className="st-hsearch w-[240px] xl:w-[320px]" title="Search every tool and action (Ctrl+K)">
           <Search className="w-3.5 h-3.5 shrink-0" />
           <span className="flex-1 text-left truncate">Search tools &amp; actions…</span>
@@ -1105,6 +1168,31 @@ function AlignBar() {
   );
 }
 
+/**
+ * Basic = the editing timeline (tracks and clips). Advanced = the After Effects style layer
+ * timeline: layers, switches, parenting, track mattes, keyframes. Same project, two views.
+ */
+function ModeSwitch() {
+  const mode = useStudio((s) => s.prefs.editorMode || 'basic');
+  const S = useStudio.getState;
+  const pick = (m) => {
+    if (m === mode) return;
+    S().setPref('editorMode', m);
+    if (!S().prefs.showTimeline) S().setPref('showTimeline', true);
+    if (m === 'basic') S().setCompPath([]);
+  };
+  return (
+    <div className="st-modeswitch" role="group" aria-label="Editor mode">
+      <button type="button" data-mode="basic" aria-pressed={mode === 'basic'} onClick={() => pick('basic')} title="Basic: the editing timeline with tracks and clips">
+        <Film className="w-3.5 h-3.5" />Basic
+      </button>
+      <button type="button" data-mode="advanced" aria-pressed={mode === 'advanced'} onClick={() => pick('advanced')} title="Advanced: After Effects style layers, parenting, track mattes and keyframes">
+        <Layers3 className="w-3.5 h-3.5" />Advanced
+      </button>
+    </div>
+  );
+}
+
 function LayoutToggle({ on, onClick, title, children }) {
   return (
     <button
@@ -1134,6 +1222,7 @@ function StatusBar() {
     <div data-busy={tasks.length ? '' : undefined} className="st-status h-7 shrink-0 flex items-center gap-3 px-3 text-[11px] border-t" style={{ borderColor: 'var(--s-line)', background: 'var(--s-panel)', color: 'var(--s-dim)' }}>
       <span className="shrink-0">{settings.aspect} · {settings.resolution} · {settings.fps} fps · {clips} clips</span>
       <PerfStatus />
+      <RenderStatus />
       {/* running jobs (import, proxies, analysis…): they shrink to fit, phones show the first one + a count */}
       <div className="st-tasks flex-1 min-w-0 flex items-center justify-end gap-3 overflow-hidden">
         {tasks.map((task) => (

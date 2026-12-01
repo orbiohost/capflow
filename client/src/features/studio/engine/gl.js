@@ -39,9 +39,59 @@ uniform int u_mosaicCount;
 uniform vec4 u_mosaic[4];
 uniform float u_mosaicSize[4];
 uniform float u_glitch, u_vhs, u_grain, u_mirror, u_rgb, u_old, u_zoomBlur, u_pixel, u_invertFx, u_flash;
+// effect pack 2: blur, warp, stylize, colour, retro, light and beat effects
+uniform float u_spinBlur, u_motionBlur, u_motionDir, u_tiltShift;
+uniform float u_chromatic, u_kaleido, u_kaleidoN, u_fisheye, u_swirl, u_wave, u_ripple, u_jelly;
+uniform float u_neon, u_sketch, u_comic, u_halftone, u_posterize, u_emboss;
+uniform float u_duotone, u_duoMode, u_colorPop, u_popHue, u_rainbow, u_thermal, u_nightVision;
+uniform float u_crt, u_dither, u_bloom, u_shine, u_zoomPulse, u_strobe;
 
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+const float PI = 3.14159265;
+vec2 aspectVec() { return vec2(u_res.x / u_res.y, 1.0); }
+
+// Sobel edge strength of the source around uv (0 flat .. ~1 hard edge)
+float edges(vec2 uv, float width) {
+  vec2 px = width / u_res;
+  float tl = luma(texture(u_tex, uv + px * vec2(-1.0, -1.0)).rgb), t = luma(texture(u_tex, uv + px * vec2(0.0, -1.0)).rgb), tr = luma(texture(u_tex, uv + px * vec2(1.0, -1.0)).rgb);
+  float l = luma(texture(u_tex, uv + px * vec2(-1.0, 0.0)).rgb), r = luma(texture(u_tex, uv + px * vec2(1.0, 0.0)).rgb);
+  float bl = luma(texture(u_tex, uv + px * vec2(-1.0, 1.0)).rgb), b = luma(texture(u_tex, uv + px * vec2(0.0, 1.0)).rgb), br = luma(texture(u_tex, uv + px * vec2(1.0, 1.0)).rgb);
+  float gx = -tl - 2.0 * l - bl + tr + 2.0 * r + br;
+  float gy = -tl - 2.0 * t - tr + bl + 2.0 * b + br;
+  return clamp(length(vec2(gx, gy)), 0.0, 1.5);
+}
+
+vec3 duoPalette(float l) {
+  vec3 a = vec3(0.0), b = vec3(1.0);
+  if (u_duoMode < 0.5) { a = vec3(0.24, 0.05, 0.35); b = vec3(1.0, 0.62, 0.28); }
+  else if (u_duoMode < 1.5) { a = vec3(0.02, 0.1, 0.28); b = vec3(0.35, 0.95, 0.92); }
+  else if (u_duoMode < 2.5) { a = vec3(0.12, 0.0, 0.32); b = vec3(1.0, 0.25, 0.75); }
+  else if (u_duoMode < 3.5) { a = vec3(0.04, 0.16, 0.1); b = vec3(0.86, 0.95, 0.55); }
+  else { a = vec3(0.06); b = vec3(0.96, 0.93, 0.86); }
+  return mix(a, b, smoothstep(0.02, 0.98, l));
+}
+
+vec3 thermalRamp(float l) {
+  vec3 c = mix(vec3(0.02, 0.0, 0.25), vec3(0.45, 0.0, 0.7), smoothstep(0.0, 0.25, l));
+  c = mix(c, vec3(0.95, 0.1, 0.25), smoothstep(0.2, 0.45, l));
+  c = mix(c, vec3(1.0, 0.6, 0.0), smoothstep(0.45, 0.7, l));
+  return mix(c, vec3(1.0, 1.0, 0.75), smoothstep(0.7, 1.0, l));
+}
+
+float bayer4(vec2 p) {
+  int x = int(mod(p.x, 4.0)), y = int(mod(p.y, 4.0));
+  int i = x + y * 4;
+  float m[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+  return (m[i] + 0.5) / 16.0;
+}
+
+// screen curvature of an old tube: uv bent outwards from the centre
+vec2 crtBend(vec2 uv, float k) {
+  vec2 p = uv * 2.0 - 1.0;
+  p *= 1.0 + k * 0.12 * dot(p.yx, p.yx);
+  return p * 0.5 + 0.5;
+}
 
 vec3 rgb2hsv(vec3 c) {
   vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -60,6 +110,51 @@ vec2 srcUv(vec2 uv) {
   if (u_mirror > 0.5) {
     if (u_mirror < 1.5 || u_mirror > 2.5) uv.x = uv.x > 0.5 ? 1.0 - uv.x : uv.x;
     if (u_mirror > 1.5) uv.y = uv.y > 0.5 ? 1.0 - uv.y : uv.y;
+  }
+  vec2 asp = aspectVec();
+  if (u_crt > 0.0) uv = crtBend(uv, u_crt);
+  if (u_zoomPulse > 0.0) {
+    // a punch-in on every beat (120 bpm) that eases back out
+    float beat = exp(-fract(u_time * 2.0) * 5.0);
+    uv = (uv - 0.5) / (1.0 + u_zoomPulse * 0.14 * beat) + 0.5;
+  }
+  if (u_kaleido > 0.0) {
+    vec2 p = (uv - 0.5) * asp;
+    float r = length(p);
+    float seg = PI * 2.0 / u_kaleidoN;
+    float a = atan(p.y, p.x) + u_time * 0.25 * u_kaleido;
+    a = mod(a, seg);
+    a = abs(a - seg * 0.5);
+    vec2 k = vec2(cos(a), sin(a)) * r / asp + 0.5;
+    uv = mix(uv, k, smoothstep(0.0, 0.25, u_kaleido));
+  }
+  if (u_fisheye > 0.0) {
+    vec2 p = uv - 0.5;
+    float r = length(p * asp) / length(asp);
+    uv = 0.5 + p * (1.0 - u_fisheye * 0.45 + u_fisheye * 1.8 * r * r);
+  }
+  if (u_swirl > 0.0) {
+    vec2 p = (uv - 0.5) * asp;
+    float r = length(p);
+    float k = max(0.0, 1.0 - r / 0.6);
+    float a = u_swirl * 4.0 * k * k * (0.85 + 0.15 * sin(u_time * 1.3));
+    float cs = cos(a), sn = sin(a);
+    uv = vec2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / asp + 0.5;
+  }
+  if (u_wave > 0.0) {
+    uv.x += sin(uv.y * 14.0 + u_time * 3.0) * 0.025 * u_wave;
+    uv.y += sin(uv.x * 9.0 + u_time * 2.2) * 0.012 * u_wave;
+  }
+  if (u_ripple > 0.0) {
+    vec2 p = (uv - 0.5) * asp;
+    float d = length(p);
+    uv += (p / max(d, 1e-3)) / asp * sin(d * 46.0 - u_time * 7.0) * 0.009 * u_ripple * smoothstep(0.9, 0.0, d);
+  }
+  if (u_jelly > 0.0) {
+    float j = sin(u_time * 7.0) * 0.5 + sin(u_time * 4.3) * 0.5;
+    uv.x += sin(uv.y * 7.0 + u_time * 6.0) * 0.012 * u_jelly * j;
+    uv.y += sin(uv.x * 6.0 + u_time * 5.0) * 0.012 * u_jelly;
+    uv = (uv - 0.5) * (1.0 - 0.03 * u_jelly * j) + 0.5;
   }
   if (u_glitch > 0.0) {
     float band = floor(uv.y * 24.0);
@@ -94,11 +189,49 @@ vec4 fetch(vec2 uv) {
     c.r = texture(u_tex, uv + vec2(split, 0.0)).r;
     c.b = texture(u_tex, uv - vec2(split, 0.0)).b;
   }
+  if (u_chromatic > 0.0) {
+    // lens fringing: stronger towards the edges, red pushed out and blue pulled in
+    vec2 off = (uv - 0.5) * u_chromatic * 0.065;
+    c.r = texture(u_tex, uv + off).r;
+    c.g = texture(u_tex, uv + off * 0.35).g;
+    c.b = texture(u_tex, uv - off * 0.6).b;
+  }
   if (u_zoomBlur > 0.0) {
     vec4 acc = c;
     vec2 dir = (vec2(0.5) - uv) * u_zoomBlur * 0.12;
     for (int i = 1; i < 12; i++) acc += texture(u_tex, uv + dir * float(i) / 12.0);
     c = acc / 12.0;
+  }
+  if (u_spinBlur > 0.0) {
+    vec2 asp = aspectVec();
+    vec2 p = (uv - 0.5) * asp;
+    vec4 acc = c;
+    for (int i = 1; i < 12; i++) {
+      float a = (float(i) / 11.0 - 0.5) * u_spinBlur * 0.18;
+      float cs = cos(a), sn = sin(a);
+      acc += texture(u_tex, vec2(cs * p.x - sn * p.y, sn * p.x + cs * p.y) / asp + 0.5);
+    }
+    c = acc / 12.0;
+  }
+  if (u_motionBlur > 0.0) {
+    vec2 dir = u_motionDir < 0.5 ? vec2(1.0, 0.0) : u_motionDir < 1.5 ? vec2(0.0, 1.0) : vec2(0.7071);
+    dir *= u_motionBlur * 0.08 / aspectVec();
+    vec4 acc = vec4(0.0);
+    for (int i = 0; i < 14; i++) acc += texture(u_tex, uv + dir * (float(i) / 13.0 - 0.5));
+    c = acc / 14.0;
+  }
+  if (u_tiltShift > 0.0) {
+    // sharp band through the middle, blur growing above and below it (miniature look)
+    float amt = smoothstep(0.05, 0.38, abs(uv.y - 0.5)) * u_tiltShift * 0.05;
+    if (amt > 0.0) {
+      vec4 acc = c;
+      for (int i = 0; i < 12; i++) {
+        float a = float(i) * 2.39996;
+        float rr = sqrt(float(i + 1) / 12.0);
+        acc += texture(u_tex, uv + vec2(cos(a), sin(a)) * rr * amt / aspectVec());
+      }
+      c = acc / 13.0;
+    }
   }
   if (u_sharp != 0.0) {
     vec2 px = 1.0 / u_res;
@@ -214,6 +347,96 @@ void main() {
 
   c = grade(c);
 
+  // ---- stylize ----
+  if (u_posterize > 0.0 || u_comic > 0.0) {
+    float lv = mix(14.0, 3.0, clamp(max(u_posterize, u_comic * 0.8), 0.0, 1.0));
+    vec3 pc = floor(c * lv + 0.5) / lv;
+    c = mix(c, pc, clamp(max(u_posterize, u_comic), 0.0, 1.0));
+  }
+  if (u_comic > 0.0) {
+    float e = smoothstep(0.25, 0.6, edges(uv, 1.5));
+    c = mix(c, mix(vec3(1.0), c, 1.0 + 0.4 * u_comic) * (1.0 - e), u_comic);
+  }
+  if (u_halftone > 0.0) {
+    float cell = mix(4.0, 11.0, u_halftone) * u_res.y / 540.0;
+    vec2 p = v_uv * u_res;
+    p = vec2(p.x + p.y, p.y - p.x) * 0.7071 / cell;
+    float d = length(fract(p) - 0.5);
+    float rad = (1.0 - luma(c)) * 0.72;
+    float ink = 1.0 - smoothstep(rad - 0.06, rad + 0.06, d);
+    vec3 paper = clamp(c * 1.15 + 0.12, 0.0, 1.0);
+    c = mix(c, mix(paper, c * 0.18, ink), u_halftone);
+  }
+  if (u_emboss > 0.0) {
+    vec2 px = 1.5 / u_res;
+    float e = luma(texture(u_tex, uv - px).rgb) - luma(texture(u_tex, uv + px).rgb);
+    vec3 em = vec3(0.5 + e * 2.5) * mix(vec3(1.0), c * 1.3, 0.25);
+    c = mix(c, clamp(em, 0.0, 1.0), u_emboss);
+  }
+  if (u_sketch > 0.0) {
+    float e = edges(uv, 1.0);
+    float l = luma(c);
+    // pencil strokes plus a light cross-hatch in the shadows
+    vec2 p = v_uv * u_res;
+    float hatch = l < 0.45 ? step(0.5, fract((p.x + p.y) / 5.0)) * 0.18 : 0.0;
+    hatch += l < 0.25 ? step(0.5, fract((p.x - p.y) / 5.0)) * 0.18 : 0.0;
+    float g = clamp(1.0 - e * 2.2 - hatch, 0.0, 1.0) * mix(0.9, 1.0, l);
+    vec3 paperC = vec3(0.97, 0.95, 0.9) * (0.97 + 0.03 * hash(floor(p / 2.0)));
+    c = mix(c, paperC * g, u_sketch);
+  }
+  if (u_neon > 0.0) {
+    float e = smoothstep(0.08, 0.5, edges(uv, 1.0)) + smoothstep(0.1, 0.6, edges(uv, 3.0)) * 0.5;
+    vec3 hue = hsv2rgb(vec3(fract(v_uv.x * 0.6 + v_uv.y * 0.3 + u_time * 0.12), 0.85, 1.0));
+    vec3 neon = c * 0.12 + hue * e * 1.6;
+    c = mix(c, neon, u_neon);
+  }
+
+  // ---- colour fx ----
+  if (u_duotone > 0.0) c = mix(c, duoPalette(luma(c)), u_duotone);
+  if (u_colorPop > 0.0) {
+    vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+    float d = abs(hsv.x - u_popHue);
+    d = min(d, 1.0 - d);
+    float keep = (1.0 - smoothstep(0.05, 0.11, d)) * smoothstep(0.12, 0.3, hsv.y);
+    vec3 gray = vec3(luma(c));
+    c = mix(c, mix(gray, c * 1.1, keep), u_colorPop);
+  }
+  if (u_rainbow > 0.0) {
+    vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+    hsv.x = fract(hsv.x + u_time * 0.25 + v_uv.x * 0.35);
+    hsv.y = max(hsv.y, 0.35 * u_rainbow);
+    c = mix(c, hsv2rgb(hsv), u_rainbow);
+  }
+  if (u_thermal > 0.0) c = mix(c, thermalRamp(luma(c)), u_thermal);
+  if (u_nightVision > 0.0) {
+    float l = luma(c) * 1.6 + (hash(v_uv * u_res + fract(u_time * 13.0) * 50.0) - 0.5) * 0.22;
+    vec3 nv = vec3(0.1, 1.0, 0.25) * l;
+    nv *= 0.85 + 0.15 * sin(v_uv.y * u_res.y * 2.0);
+    nv *= 1.0 - smoothstep(0.3, 0.75, distance(v_uv * aspectVec(), vec2(0.5) * aspectVec()));
+    c = mix(c, nv, u_nightVision);
+  }
+
+  // ---- light ----
+  if (u_bloom > 0.0) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 16; i++) {
+      float a = float(i) * 2.39996;
+      float rr = sqrt(float(i + 1) / 16.0) * 0.035;
+      vec3 sm = texture(u_tex, uv + vec2(cos(a), sin(a)) * rr / aspectVec()).rgb;
+      acc += max(sm - 0.68, 0.0);
+    }
+    c += acc / 16.0 * u_bloom * 3.0;
+  }
+  if (u_shine > 0.0) {
+    float x = fract(u_time * 0.35 + 0.35) * 2.2 - 0.6;
+    float band = exp(-pow((v_uv.x + v_uv.y * 0.45 - x) * 9.0, 2.0));
+    c += band * u_shine * 0.55 * (0.6 + 0.4 * luma(c));
+  }
+  if (u_strobe > 0.0) {
+    float on = step(0.5, fract(u_time * 6.0));
+    c = mix(c, on > 0.5 ? c * 1.6 + 0.15 : c * 0.35, u_strobe * 0.8);
+  }
+
   if (u_grain > 0.0) c += (hash(uv * u_res + fract(u_time * 7.3) * 100.0) - 0.5) * u_grain * 0.3;
   if (u_vhs > 0.0) {
     c *= 1.0 - 0.18 * u_vhs * (0.5 + 0.5 * sin(v_uv.y * u_res.y * 1.4));
@@ -228,6 +451,26 @@ void main() {
     if (abs(v_uv.x - sx) < 0.0015 && hash(vec2(floor(u_time * 24.0), 9.0)) > 0.4) c *= 1.0 - 0.6 * u_old;
     c += (hash(v_uv * u_res + u_time) - 0.5) * 0.15 * u_old;
     c *= 1.0 - u_old * 0.5 * smoothstep(0.35, 0.85, distance(v_uv, vec2(0.5)));
+  }
+  if (u_crt > 0.0) {
+    vec2 bent = crtBend(v_uv, u_crt);
+    vec2 p = v_uv * u_res;
+    // RGB phosphor stripes, scanlines, a slow rolling band and a dark curved bezel
+    float m = mod(p.x, 3.0);
+    vec3 mask = vec3(m < 1.0 ? 1.0 : 0.55, m >= 1.0 && m < 2.0 ? 1.0 : 0.55, m >= 2.0 ? 1.0 : 0.55);
+    vec3 tube = c * mix(vec3(1.0), mask * 1.35, 0.6);
+    tube *= 0.78 + 0.22 * sin(p.y * PI * 0.5);
+    tube *= 1.0 + 0.06 * smoothstep(0.1, 0.0, abs(fract(v_uv.y - u_time * 0.12) - 0.5));
+    vec2 e2 = smoothstep(vec2(0.0), vec2(0.015), bent) * smoothstep(vec2(0.0), vec2(0.015), 1.0 - bent);
+    tube *= e2.x * e2.y * (1.0 - 0.35 * smoothstep(0.3, 0.75, distance(v_uv, vec2(0.5))));
+    c = mix(c, tube, u_crt);
+  }
+  if (u_dither > 0.0) {
+    float scale = max(1.0, floor(u_res.y / 270.0));
+    float th = bayer4(floor(v_uv * u_res / scale)) - 0.5;
+    float lv = mix(8.0, 2.0, u_dither);
+    vec3 dc = floor(c * lv + th + 0.5) / lv;
+    c = mix(c, dc, smoothstep(0.0, 0.2, u_dither));
   }
   if (u_invertFx > 0.0) c = mix(c, 1.0 - c, u_invertFx);
   if (u_flash > 0.0) c += u_flash * pow(max(0.0, sin(u_time * 6.2831 * 1.5)), 8.0);
@@ -628,6 +871,21 @@ class GLFx {
     gl.uniform1f(u.u_flash, val('flash'));
     const mirrorMode = { horizontal: 1, vertical: 2, quad: 3 }[fx.mirror?.params?.mode || 'horizontal'];
     gl.uniform1f(u.u_mirror, fx.mirror && val('mirror') > 0 ? mirrorMode : 0);
+    // effect pack 2 (intensities up to 1.5 when the same effect is stacked)
+    const set = (name, type) => u[name] && gl.uniform1f(u[name], Math.min(1.5, val(type)));
+    for (const [name, type] of [
+      ['u_spinBlur', 'spinBlur'], ['u_motionBlur', 'motionBlur'], ['u_tiltShift', 'tiltShift'],
+      ['u_chromatic', 'chromatic'], ['u_kaleido', 'kaleidoscope'], ['u_fisheye', 'fisheye'], ['u_swirl', 'swirl'],
+      ['u_wave', 'wave'], ['u_ripple', 'ripple'], ['u_jelly', 'jelly'],
+      ['u_neon', 'neonEdges'], ['u_sketch', 'sketch'], ['u_comic', 'comic'], ['u_halftone', 'halftone'], ['u_posterize', 'posterize'], ['u_emboss', 'emboss'],
+      ['u_duotone', 'duotone'], ['u_colorPop', 'colorPop'], ['u_rainbow', 'rainbow'], ['u_thermal', 'thermal'], ['u_nightVision', 'nightVision'],
+      ['u_crt', 'crt'], ['u_dither', 'dither'], ['u_bloom', 'bloom'], ['u_shine', 'shine'], ['u_zoomPulse', 'zoomPulse'], ['u_strobe', 'strobe'],
+    ]) set(name, type);
+    const mode = (type, list, dflt) => Math.max(0, list.indexOf(fx[type]?.params?.mode ?? dflt));
+    if (u.u_motionDir) gl.uniform1f(u.u_motionDir, mode('motionBlur', ['horizontal', 'vertical', 'diagonal'], 'horizontal'));
+    if (u.u_kaleidoN) gl.uniform1f(u.u_kaleidoN, parseInt(fx.kaleidoscope?.params?.mode, 10) || 6);
+    if (u.u_duoMode) gl.uniform1f(u.u_duoMode, mode('duotone', ['sunset', 'ocean', 'neon', 'forest', 'mono'], 'sunset'));
+    if (u.u_popHue) gl.uniform1f(u.u_popHue, [0.0, 0.14, 0.33, 0.6][mode('colorPop', ['red', 'yellow', 'green', 'blue'], 'red')]);
 
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);

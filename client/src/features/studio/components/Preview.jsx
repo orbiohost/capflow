@@ -7,6 +7,9 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
+import { invert, parentMatrix } from '../engine/layerMath';
+import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
+import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
 import { addClip, playback, queueProxy, saveFrame } from '../actions';
 import { Player, getPlayer } from '../engine/player';
@@ -24,6 +27,25 @@ export function Preview() {
   const settings = useStudio((s) => s.doc.settings);
   const prefs = useStudio((s) => s.prefs);
   const { width: FW, height: FH } = frameSize(settings);
+  // Info: the pixel under the pointer, in project pixels (Advanced mode)
+  const [info, setInfo] = useState(null);
+  const infoRaf = useRef(0);
+  const readPixel = (e) => {
+    const c = canvasRef.current;
+    if (!c || infoRaf.current) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    infoRaf.current = requestAnimationFrame(() => {
+      infoRaf.current = 0;
+      if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return setInfo(null);
+      try {
+        const d = c.getContext('2d').getImageData(Math.min(c.width - 1, Math.floor(fx * c.width)), Math.min(c.height - 1, Math.floor(fy * c.height)), 1, 1).data;
+        setInfo({ x: Math.round(fx * FW), y: Math.round(fy * FH), c: [d[0], d[1], d[2], d[3]] });
+      } catch {
+        setInfo(null);
+      }
+    });
+  };
 
   useEffect(() => {
     const player = new Player(canvasRef.current);
@@ -62,11 +84,18 @@ export function Preview() {
   return (
     <div ref={wrapRef} className="flex flex-col h-full min-h-0" style={{ background: 'var(--s-panel)' }} data-tour="preview">
       <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}>
-        <div className="relative m-auto shrink-0 st-frame" style={{ width: box.w, height: box.h }}>
-          <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" style={{ background: '#000' }} />
+        <div className="relative m-auto shrink-0 st-frame" style={{ width: box.w, height: box.h }}
+          onPointerMove={prefs.editorMode === 'advanced' ? (e) => readPixel(e) : undefined} onPointerLeave={() => setInfo(null)}>
+          <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide aspect={settings.aspect} />}
           <Interaction cssW={box.w} cssH={box.h} />
+          {info && (
+            <div className="st-info" aria-live="off">
+              <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
+              X {info.x} Y {info.y} · R {info.c[0]} G {info.c[1]} B {info.c[2]} A {info.c[3]}
+            </div>
+          )}
         </div>
       </div>
       <Transport fitScale={box.fit} />
@@ -110,6 +139,8 @@ function SafeGuide({ aspect }) {
 
 /** Corners of a layout entry in canvas pixels. */
 function corners(e) {
+  // 3D layers: their content's corners projected in perspective
+  if (e.quad) return e.quad;
   const pts = [[e.x0, e.y0], [e.x1, e.y0], [e.x1, e.y1], [e.x0, e.y1]];
   const c = Math.cos(e.rot), s = Math.sin(e.rot);
   return pts.map(([x, y]) => {
@@ -125,6 +156,15 @@ function toLocal(e, px, py) {
 }
 
 function hit(e, px, py) {
+  if (e.quad) {
+    // inside the projected outline (any quad: even-odd crossing test)
+    let inside = false;
+    for (let i = 0, j = e.quad.length - 1; i < e.quad.length; j = i++) {
+      const [xi, yi] = e.quad[i], [xj, yj] = e.quad[j];
+      if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi || 1e-9) + xi) inside = !inside;
+    }
+    return inside;
+  }
   const [x, y] = toLocal(e, px, py);
   return x >= Math.min(e.x0, e.x1) && x <= Math.max(e.x0, e.x1) && y >= Math.min(e.y0, e.y1) && y <= Math.max(e.y0, e.y1);
 }
@@ -177,6 +217,21 @@ function pathD(pts, closed) {
  * a pen mask in the clip's uv space, or a custom shape in its own -0.5..0.5 box.
  */
 function pathSpace(kind, e, clip) {
+  if (kind === 'layer') {
+    // Advanced mode masks and paint: -0.5..0.5 of the layer's drawn content, around its centre
+    const w = e.x1 - e.x0 || 1, h = e.y1 - e.y0 || 1, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+    const co = Math.cos(e.rot), si = Math.sin(e.rot);
+    return {
+      toCanvas: (x, y) => {
+        const X = (mx + x * w) * e.sx, Y = (my + y * h) * e.sy;
+        return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
+      },
+      fromCanvas: (px, py) => {
+        const [lx, ly] = toLocal(e, px, py);
+        return [(lx - mx) / w, (ly - my) / h];
+      },
+    };
+  }
   if (kind === 'mask') {
     return {
       toCanvas: (x, y) => uvToCanvas(e, clip, x, y),
@@ -203,10 +258,15 @@ function Interaction({ cssW, cssH }) {
   const tool = useStudio((s) => s.canvasTool);
   const cropMode = useStudio((s) => s.cropMode);
   const doc = useStudio((s) => s.doc);
+  const activeMask = useStudio((s) => s.activeMask);
+  const trackPick = useStudio((s) => s.trackPick);
+  const [, setDrawn] = useState(0);
   const ref = useRef(null);
   const [draft, setDraft] = useState(null);
   // the path being drawn with the pen tool, in canvas pixels
   const [pen, setPen] = useState(null);
+  // the paint stroke being drawn (canvas px) for live feedback
+  const [stroke, setStroke] = useState(null);
   const penRef = useRef(null);
   penRef.current = pen;
   const S = useStudio.getState;
@@ -244,6 +304,9 @@ function Interaction({ cssW, cssH }) {
   const selected = layout.entries.filter((e) => selection.includes(e.id));
   const primary = selected[selected.length - 1];
   const clip = primary && doc.clips.find((c) => c.id === primary.id);
+  // 3D track points move with the camera: redraw them whenever the viewer draws a frame
+  const hasTrack = !!clip?.track3d?.points?.length;
+  useEffect(() => (hasTrack ? getPlayer()?.subscribe(() => setDrawn((n) => (n + 1) % 1e6)) : undefined), [hasTrack]);
   const local = () => S().time - (clip?.start || 0);
 
   const drag = (e, onMove, onUp) => {
@@ -275,6 +338,17 @@ function Interaction({ cssW, cssH }) {
     if (e.button !== 0) return;
     const [px, py] = toCanvas(e);
     if (tool) return startTool(e, px, py);
+    // 3D Camera Tracker points of the selected clip: click picks one, Shift adds
+    const tp = trackPointsShown();
+    if (tp) {
+      const near = tp.pts.filter((p) => Math.hypot(p.x - px, p.y - py) < 7 / k).sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py))[0];
+      if (near) {
+        const cur = S().trackPick?.clipId === tp.clipId ? S().trackPick.ids : [];
+        const ids = e.shiftKey ? (cur.includes(near.i) ? cur.filter((x) => x !== near.i) : [...cur, near.i]) : [near.i];
+        useStudio.setState({ trackPick: { clipId: tp.clipId, ids } });
+        return;
+      }
+    }
     // topmost first (layout is in draw order)
     const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
     if (!target) return S().select([]);
@@ -282,8 +356,11 @@ function Interaction({ cssW, cssH }) {
       S().select([CAPTIONS_ID]);
       return startCaptionMove(e);
     }
-    const track = S().doc.tracks.find((t) => t.id === S().doc.clips.find((c) => c.id === target.id)?.trackId);
-    if (track?.locked) return;
+    const hitClip = S().doc.clips.find((c) => c.id === target.id);
+    // a layer inside a pre-comp (Advanced mode): select it, edit it in the layer timeline
+    if (!hitClip) return S().select([target.id], e.shiftKey);
+    const track = S().doc.tracks.find((t) => t.id === hitClip?.trackId);
+    if (track?.locked || hitClip?.locked) return;
     if (!S().selection.includes(target.id)) S().select([target.id], e.shiftKey);
     startMove(e, target.id);
   };
@@ -293,16 +370,243 @@ function Interaction({ cssW, cssH }) {
     const lt = S().time - c0.start;
     const x0 = valueAt(c0, 'x', lt), y0 = valueAt(c0, 'y', lt);
     const [sx, sy] = toCanvas(e);
+    // a layer with a parent (Advanced mode) moves in its parent's space
+    const inv = c0.parentId ? invert(parentMatrix(S().doc.clips, c0, S().time, layout.w, layout.h)) : null;
     drag(e, (ev) => {
       const [px, py] = toCanvas(ev);
-      let nx = x0 + (px - sx) / layout.w;
-      let ny = y0 + (py - sy) / layout.h;
+      let dx = px - sx, dy = py - sy;
+      if (inv) [dx, dy] = [inv[0] * dx + inv[2] * dy, inv[1] * dx + inv[3] * dy];
+      let nx = x0 + dx / layout.w;
+      let ny = y0 + dy / layout.h;
       // snap to centre lines
       if (Math.abs(nx) < 0.01) nx = 0;
       if (Math.abs(ny) < 0.01) ny = 0;
       S().mutate((d) => {
         ops.setAnimated(d, id, 'x', nx, lt);
         ops.setAnimated(d, id, 'y', ny, lt);
+      });
+    });
+  };
+
+  /**
+   * Camera tools (After Effects): Orbit turns the camera around its point of interest, Track XY
+   * slides camera and point of interest sideways, Track Z dollies in and out. In the Custom 3D
+   * view they move that view instead of the camera.
+   */
+  const startCameraTool = (e, mode) => {
+    const [sx, sy] = toCanvas(e);
+    const view = S().prefs.view3d;
+    if (view && view.kind !== 'active' && view.kind !== 'custom') return S().notify('Switch the 3D view to Active Camera or Custom View to use the camera tools');
+    if (view?.kind === 'custom') {
+      const v0 = { yaw: -30, pitch: 20, dist: 1.6, ...view };
+      drag(e, (ev) => {
+        const [px, py] = toCanvas(ev);
+        const dx = px - sx, dy = py - sy;
+        const next = { ...v0 };
+        if (mode === 'orbit') {
+          next.yaw = v0.yaw - dx * 0.3;
+          next.pitch = Math.max(-89, Math.min(89, v0.pitch + dy * 0.3));
+        } else if (mode === 'dolly') next.dist = Math.max(0.1, v0.dist * Math.exp(dy * 0.005));
+        S().setPref('view3d', next);
+      });
+      return;
+    }
+    const d = S().doc;
+    const { width: PW, height: PH } = frameSize(d.settings);
+    const t = S().time;
+    const find = (doc) => layersOf(compAt(doc, [])).map((l) => l.clip).find((c) => c.kind === 'camera' && !c.hidden && t >= c.start && t < c.start + c.duration);
+    let cam = find(d);
+    if (!cam) {
+      // no camera yet: make one where the default view is, then move that
+      commitComp([], (cd, comp, dd) => newLayer(cd, comp, 'camera', dd.workArea, { W: PW, H: PH }));
+      cam = find(S().doc);
+      if (!cam) return;
+      S().notify('Added a camera layer for the camera tools');
+    }
+    const lt = Math.max(0, Math.min(cam.duration, t - cam.start));
+    const pos0 = [PW / 2 + valueAt(cam, 'x', lt) * PW, PH / 2 + valueAt(cam, 'y', lt) * PH, valueAt(cam, 'z', lt)];
+    const poi0 = [valueAt(cam, 'cam.poiX', lt) || PW / 2, valueAt(cam, 'cam.poiY', lt) || PH / 2, valueAt(cam, 'cam.poiZ', lt)];
+    const rot0 = [valueAt(cam, 'rx', lt), valueAt(cam, 'ry', lt)];
+    const zoom = valueAt(cam, 'cam.zoom', lt) || PW * 1.38889;
+    const twoNode = (cam.cam?.twoNode ?? 1) !== 0;
+    const sub = (a, b) => a.map((x, i) => x - b[i]);
+    const add = (a, b) => a.map((x, i) => x + b[i]);
+    const scale = (a, k) => a.map((x) => x * k);
+    const norm = (a) => scale(a, 1 / (Math.hypot(...a) || 1));
+    const v0 = sub(pos0, poi0);
+    const r = Math.hypot(...v0) || zoom;
+    const f = norm(scale(v0, -1)); // towards the point of interest
+    const right = norm([f[2], 0, -f[0]]);
+    const down = [f[1] * right[2] - f[2] * right[1], f[2] * right[0] - f[0] * right[2], f[0] * right[1] - f[1] * right[0]];
+    // a screen pixel at the point of interest, in comp pixels
+    const px2 = (PW / layout.w) * (r / zoom);
+    S().checkpoint();
+    drag(e, (ev) => {
+      const [px, py] = toCanvas(ev);
+      const dx = px - sx, dy = py - sy;
+      let pos = pos0, poi = poi0, rot = rot0;
+      if (mode === 'orbit') {
+        if (twoNode) {
+          const az = Math.atan2(v0[0], -v0[2]) - dx * 0.006;
+          const el = Math.max(-1.5, Math.min(1.5, Math.atan2(-v0[1], Math.hypot(v0[0], v0[2])) + dy * 0.006));
+          pos = add(poi0, [r * Math.cos(el) * Math.sin(az), -r * Math.sin(el), -r * Math.cos(el) * Math.cos(az)]);
+        } else rot = [rot0[0] - dy * 0.3, rot0[1] + dx * 0.3];
+      } else if (mode === 'track') {
+        const delta = add(scale(right, -dx * px2), scale(down, -dy * px2));
+        pos = add(pos0, delta);
+        poi = add(poi0, delta);
+      } else {
+        const dist = Math.max(10, r + dy * px2 * 2);
+        pos = twoNode ? add(poi0, scale(norm(v0), dist)) : add(pos0, scale(f, -dy * px2 * 2));
+      }
+      S().mutate((dd) => {
+        ops.setAnimated(dd, cam.id, 'x', (pos[0] - PW / 2) / PW, lt);
+        ops.setAnimated(dd, cam.id, 'y', (pos[1] - PH / 2) / PH, lt);
+        ops.setAnimated(dd, cam.id, 'z', pos[2], lt);
+        if (mode === 'track' && twoNode) {
+          ops.setAnimated(dd, cam.id, 'cam.poiX', poi[0], lt);
+          ops.setAnimated(dd, cam.id, 'cam.poiY', poi[1], lt);
+          ops.setAnimated(dd, cam.id, 'cam.poiZ', poi[2], lt);
+        }
+        if (!twoNode && mode === 'orbit') {
+          ops.setAnimated(dd, cam.id, 'rx', rot[0], lt);
+          ops.setAnimated(dd, cam.id, 'ry', rot[1], lt);
+        }
+      });
+    });
+  };
+
+  // ---- Puppet pins, in the layer's own space: click to add (the pin type picked in the toolbar),
+  // drag to move (keyframed at the playhead), Shift+drag turns and Ctrl+drag scales Advanced / Bend
+  // pins, Alt+click removes one
+  const PW = frameSize(doc.settings).width;
+  const toProj = (v) => (v * PW) / layout.w;
+  const puppetCtx = () => {
+    const c = S().doc.clips.find((x) => x.id === tool?.clipId);
+    const fx = c?.gfx?.find((g) => g.id === tool?.effectId);
+    const entry = layout.entries.find((x) => x.id === tool?.clipId);
+    if (!c || !fx || !entry) return null;
+    const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+    const values = { ...fx.params };
+    for (const k of Object.keys(values)) if (typeof values[k] === 'number') values[k] = valueAt(c, `gfx.${fx.id}.${k}`, lt);
+    const space = pathSpace('layer', entry, c);
+    const cw = entry.x1 - entry.x0, ch = entry.y1 - entry.y0;
+    const pins = pinsOf(values).map((pin) => {
+      const at = pinShownAt(values, pin, cw, ch);
+      return { ...pin, at, canvas: space.toCanvas(at[0], at[1]) };
+    });
+    return { c, fx, entry, lt, space, pins };
+  };
+  const pinsNow = () => puppetCtx()?.pins || [];
+  const puppetDown = (e, px, py) => {
+    const P = puppetCtx();
+    if (!P) return S().notify('Move the playhead over the layer to pin it', 'error');
+    const { c, fx, lt, space } = P;
+    const hitPin = P.pins.find((p) => Math.hypot(p.canvas[0] - px, p.canvas[1] - py) < 10 / k);
+    if (hitPin && (e.altKey || e.button === 2)) return S().commit((d) => removePin(d, c.id, fx.id, hitPin.i));
+    if (!hitPin) {
+      if (!hit(P.entry, px, py)) return S().notify('Put pins on the layer itself');
+      const [x, y] = space.fromCanvas(px, py);
+      S().commit((d) => addPin(d, c.id, fx.id, Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000, lt, tool.pinType || 'position'));
+      return;
+    }
+    const key = (name) => `gfx.${fx.id}.${name}${hitPin.i}`;
+    const turns = hitPin.type === 'bend' || hitPin.type === 'advanced';
+    const mode = turns && e.shiftKey ? 'rotate' : turns && (e.ctrlKey || e.metaKey) ? 'scale' : hitPin.type === 'position' || hitPin.type === 'advanced' ? 'move' : null;
+    if (!mode) return S().notify('Starch and Overlap pins are set with their Amount and Extent in the timeline. Alt+click removes one.');
+    const [ox, oy] = hitPin.canvas;
+    const a0 = Math.atan2(py - oy, px - ox), d0 = Math.hypot(px - ox, py - oy) || 1;
+    const [sx0, sy0] = space.fromCanvas(px, py);
+    S().checkpoint();
+    drag(e, (ev) => {
+      const [qx, qy] = toCanvas(ev);
+      S().mutate((d) => {
+        if (mode === 'move') {
+          const [x, y] = space.fromCanvas(qx, qy);
+          ops.setAnimated(d, c.id, `${key('p')}X`, Math.round((hitPin.cur[0] + x - sx0) * 10000) / 10000, lt);
+          ops.setAnimated(d, c.id, `${key('p')}Y`, Math.round((hitPin.cur[1] + y - sy0) * 10000) / 10000, lt);
+        } else if (mode === 'rotate') {
+          const r = hitPin.rot + ((Math.atan2(qy - oy, qx - ox) - a0) * 180) / Math.PI;
+          ops.setAnimated(d, c.id, key('rot'), Math.round(r * 10) / 10, lt);
+        } else {
+          ops.setAnimated(d, c.id, key('scl'), Math.max(0.05, Math.round(hitPin.scl * (Math.hypot(qx - ox, qy - oy) / d0) * 1000) / 1000), lt);
+        }
+      });
+    });
+  };
+
+  // ---- Paint: brush / eraser / clone stamp strokes, in the layer's own space ----
+  const paintDown = (e, px, py) => {
+    const target = layout.entries.find((x) => x.id === tool.clipId);
+    const c = S().doc.clips.find((x) => x.id === tool.clipId);
+    if (!target || !c) return S().notify('Move the playhead over the layer to paint on it', 'error');
+    const sp = pathSpace('layer', target, c);
+    const b = tool.brush || {};
+    if (b.tool === 'clone' && e.altKey) {
+      S().setCanvasTool({ ...tool, cloneFrom: sp.fromCanvas(px, py) });
+      return S().notify('Clone source set: paint to copy from there');
+    }
+    if (b.tool === 'clone' && !tool.cloneFrom) return S().notify('Alt+click to pick where to clone from first');
+    const first = sp.fromCanvas(px, py);
+    const pts = [first];
+    const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+    // the brush size is in project pixels; strokes keep it as a share of the layer's width
+    const wProj = toProj(target.x1 - target.x0) * Math.abs(target.sx);
+    setStroke({ pts: [[px, py]], size: (b.size || 20) / (PW / layout.w), color: b.color, tool: b.tool });
+    drag(e, (ev) => {
+      const [qx, qy] = toCanvas(ev);
+      const p = sp.fromCanvas(qx, qy);
+      const last = pts[pts.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.002) return;
+      pts.push(p);
+      setStroke((cur) => cur && { ...cur, pts: [...cur.pts, [qx, qy]] });
+    }, () => {
+      setStroke(null);
+      const r = (v) => Math.round(v * 10000) / 10000;
+      S().commit((d) => addStroke(d, c.id, {
+        tool: b.tool || 'brush', color: b.color || '#ffffff', size: (b.size || 20) / Math.max(1, wProj), opacity: b.opacity ?? 1,
+        t0: b.single ? lt : b.fromStart ? 0 : lt, dur: b.single ? 1 / (S().doc.settings.fps || 30) : null, writeOn: b.writeOn || 0,
+        points: pts.map(([x, y]) => [r(x), r(y)]),
+        ...(b.tool === 'clone' ? { offset: [r(tool.cloneFrom[0] - first[0]), r(tool.cloneFrom[1] - first[1])] } : {}),
+      }));
+    });
+  };
+
+  /** The selected clip's 3D track points as the camera sees them now (canvas px), or null. */
+  function trackPointsShown() {
+    const c = clip?.track3d?.points?.length ? clip : null;
+    const proj = getPlayer()?.compositor?.projection3d;
+    if (!c || !proj) return null;
+    const pts = [];
+    c.track3d.points.forEach((P, i) => {
+      const q = proj.project(P[0], P[1], P[2]);
+      if (q[2] < 1 && q[2] > -1) pts.push({ i, x: q[0], y: q[1] });
+    });
+    return { clipId: c.id, pts };
+  }
+
+  /** 3D gizmo: drag an arrow to move the layer along that world axis (After Effects' axis mode). */
+  const startAxis = (e, entry, axis) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const c0 = S().doc.clips.find((c) => c.id === entry.id);
+    if (!c0 || c0.locked) return;
+    const { width: PW, height: PH } = frameSize(S().doc.settings);
+    const lt = Math.max(0, Math.min(c0.duration, S().time - c0.start));
+    const o = entry.three.origin, end = entry.three.axes[axis];
+    const dir = [end[0] - o[0], end[1] - o[1]];
+    const len2 = dir[0] * dir[0] + dir[1] * dir[1] || 1;
+    const start = { x: valueAt(c0, 'x', lt), y: valueAt(c0, 'y', lt), z: valueAt(c0, 'z', lt) };
+    const [sx, sy] = toCanvas(e);
+    S().checkpoint();
+    drag(e, (ev) => {
+      const [px, py] = toCanvas(ev);
+      // how far along the arrow the pointer went; the arrow is 150 comp pixels long
+      const amount = (((px - sx) * dir[0] + (py - sy) * dir[1]) / len2) * 150;
+      S().mutate((d) => {
+        if (axis === 'x') ops.setAnimated(d, c0.id, 'x', start.x + amount / PW, lt);
+        else if (axis === 'y') ops.setAnimated(d, c0.id, 'y', start.y + amount / PH, lt);
+        else ops.setAnimated(d, c0.id, 'z', start.z + amount, lt);
       });
     });
   };
@@ -378,6 +682,9 @@ function Interaction({ cssW, cssH }) {
 
   const startTool = (e, px, py) => {
     if (tool.type === 'pen') return penDown(e, px, py);
+    if (tool.type === 'puppet') return puppetDown(e, px, py);
+    if (tool.type === 'paint') return paintDown(e, px, py);
+    if (tool.type === 'camera3d') return startCameraTool(e, tool.mode);
     const target = layout.entries.find((x) => x.id === tool.clipId);
     const tclip = S().doc.clips.find((c) => c.id === tool.clipId);
     if (!target || !tclip) return S().notify('Move the playhead over the clip first', 'error');
@@ -456,6 +763,23 @@ function Interaction({ cssW, cssH }) {
     setPen(null);
     S().setCanvasTool(null);
     if (!t0) return;
+    if (t0.mode === 'layerMask') {
+      // an Advanced mode mask: points in the layer's own -0.5..0.5 box
+      const target = layout.entries.find((x) => x.id === t0.clipId);
+      const tclip = S().doc.clips.find((c) => c.id === t0.clipId);
+      if (!target || !tclip) return S().notify('Move the playhead over the layer to draw its mask', 'error');
+      if (pts.length < 3) return S().notify('A mask needs at least 3 points', 'error');
+      const sp = pathSpace('layer', target, tclip);
+      const points = pts.map((p) => {
+        const [x, y] = sp.fromCanvas(p.x, p.y);
+        const [ix, iy] = sp.fromCanvas(p.x + p.ix, p.y + p.iy);
+        const [ox, oy] = sp.fromCanvas(p.x + p.ox, p.y + p.oy);
+        return { x, y, ix: ix - x, iy: iy - y, ox: ox - x, oy: oy - y };
+      });
+      const maskId = S().commit((d) => addMask(d, tclip.id, points));
+      if (maskId) S().setActiveMask({ clipId: tclip.id, maskId });
+      return;
+    }
     if (t0.mode === 'mask') {
       const target = layout.entries.find((x) => x.id === t0.clipId);
       const tclip = S().doc.clips.find((c) => c.id === t0.clipId);
@@ -491,6 +815,14 @@ function Interaction({ cssW, cssH }) {
     });
   };
 
+  // Esc leaves the puppet / paint tools
+  useEffect(() => {
+    if (tool?.type !== 'puppet' && tool?.type !== 'paint') return undefined;
+    const onKey = (e) => e.key === 'Escape' && S().setCanvasTool(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [tool?.type, S]);
+
   // pen keys: Enter finishes, Shift+Enter leaves a shape open, Backspace removes the last point, Esc cancels
   const finishRef = useRef(finishPen);
   finishRef.current = finishPen;
@@ -519,13 +851,35 @@ function Interaction({ cssW, cssH }) {
   // ---- editing an existing path: drag points and handles ----
   const editing = (() => {
     if (!primary || !clip || tool) return null;
+    // the mask picked in the Advanced layer timeline
+    const am = activeMask?.clipId === clip.id && clip.masks?.find((m) => m.id === activeMask.maskId);
+    if (am) {
+      const pts = valueAt(clip, `mask.${am.id}.path`, S().time - clip.start);
+      if (pts?.length) return { kind: 'layerMask', points: pts, closed: true, maskId: am.id };
+    }
     if (clip.kind === 'shape' && clip.shape?.type === 'path' && clip.shape.points?.length) return { kind: 'shape', points: clip.shape.points, closed: clip.shape.closed !== false };
     if (clip.mask?.type === 'path' && clip.mask.points?.length) return { kind: 'mask', points: clip.mask.points, closed: true };
     return null;
   })();
-  const space = editing && pathSpace(editing.kind, primary, clip);
+  const space = editing && pathSpace(editing.kind === 'layerMask' ? 'layer' : editing.kind, primary, clip);
   const writePoints = (d, fn) => {
     const c = d.clips.find((x) => x.id === clip.id);
+    if (editing.kind === 'layerMask') {
+      // an animated mask path: edit (or add) the keyframe at the playhead, as After Effects does
+      const m = c.masks?.find((x) => x.id === editing.maskId);
+      if (!m) return;
+      const key = `mask.${m.id}.path`;
+      const frames = c.keyframes?.[key];
+      if (!frames?.length) return fn(m.points);
+      const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+      let f = frames.find((x) => Math.abs(x.t - lt) < 1 / 120);
+      if (!f) {
+        f = { t: lt, v: structuredClone(valueAt(c, key, lt)), ease: 'linear' };
+        frames.push(f);
+        frames.sort((a, b) => a.t - b.t);
+      }
+      return fn(f.v);
+    }
     const list = editing.kind === 'mask' ? c.mask.points : c.shape.points;
     fn(list);
   };
@@ -615,13 +969,28 @@ function Interaction({ cssW, cssH }) {
             </g>
           );
         })()}
+        {tool?.type === 'puppet' && pinsNow().map((p) => (
+          <g key={p.i}>
+            {p.type !== 'position' && <circle cx={p.canvas[0] * k} cy={p.canvas[1] * k} r={Math.max(4, p.ext * (layout.entries.find((x) => x.id === tool.clipId)?.x1 - layout.entries.find((x) => x.id === tool.clipId)?.x0 || 0) * Math.abs(layout.entries.find((x) => x.id === tool.clipId)?.sx || 1) * k)} className={`st-pin-extent ${p.type}`} />}
+            <circle cx={p.canvas[0] * k} cy={p.canvas[1] * k} r="6" className={`st-pin ${p.type}`} />
+          </g>
+        ))}
+        {(() => {
+          const tp = !tool && trackPointsShown();
+          if (!tp) return null;
+          const picked = new Set(trackPick?.clipId === tp.clipId ? trackPick.ids : []);
+          return tp.pts.map((p) => <circle key={p.i} cx={p.x * k} cy={p.y * k} r={picked.has(p.i) ? 5 : 3} className={picked.has(p.i) ? 'st-tp on' : 'st-tp'} />);
+        })()}
+        {stroke && (
+          <polyline points={stroke.pts.map(([x, y]) => `${x * k},${y * k}`).join(' ')} fill="none" stroke={stroke.tool === 'eraser' ? 'rgba(255,255,255,0.5)' : stroke.tool === 'clone' ? 'rgba(100,210,255,0.6)' : stroke.color || '#fff'} strokeWidth={Math.max(1, stroke.size * k)} strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
+        )}
         {pen && (() => {
           const pts = pen.points.map((p) => ({ x: p.x * k, y: p.y * k, ix: p.ix * k, iy: p.iy * k, ox: p.ox * k, oy: p.oy * k }));
           const last = pts[pts.length - 1];
           const nearFirst = pen.hover && pts.length >= 3 && Math.hypot(pen.hover[0] - pen.points[0].x, pen.hover[1] - pen.points[0].y) * k < 9;
           return (
             <g>
-              {pts.length > 0 && <path d={pathD(pts, false)} fill={tool?.mode === 'mask' ? 'rgba(100,210,255,0.12)' : 'rgba(255,154,60,0.15)'} stroke={tool?.mode === 'mask' ? '#64d2ff' : '#ff9a3c'} strokeWidth="1.5" />}
+              {pts.length > 0 && <path d={pathD(pts, false)} fill={/mask/i.test(tool?.mode || '') ? 'rgba(100,210,255,0.12)' : 'rgba(255,154,60,0.15)'} stroke={/mask/i.test(tool?.mode || '') ? '#64d2ff' : '#ff9a3c'} strokeWidth="1.5" />}
               {last && pen.hover && <line x1={last.x} y1={last.y} x2={pen.hover[0] * k} y2={pen.hover[1] * k} stroke="rgba(255,255,255,0.55)" strokeDasharray="4 4" />}
               {pts.map((p, i) => (
                 <g key={i}>
@@ -660,7 +1029,29 @@ function Interaction({ cssW, cssH }) {
           </div>
         );
       }))()}
-      {primary && clip && !tool && (() => {
+      {primary && clip && !tool && primary.three && (() => {
+        const o = css(primary.three.origin);
+        const AX = [['x', '#ff453a'], ['y', '#30d158'], ['z', '#0a84ff']];
+        return (
+          <svg className="absolute inset-0 w-full h-full overflow-visible" style={{ pointerEvents: 'none' }}>
+            {AX.map(([a, color]) => {
+              const p = primary.three.axes[a];
+              if (!p || p[2] >= 1) return null;
+              const q = css(p);
+              return (
+                <g key={a} style={{ pointerEvents: 'auto', cursor: 'move' }} onPointerDown={(e) => startAxis(e, primary, a)}>
+                  <line x1={o[0]} y1={o[1]} x2={q[0]} y2={q[1]} stroke={color} strokeWidth="3" />
+                  <line x1={o[0]} y1={o[1]} x2={q[0]} y2={q[1]} stroke="transparent" strokeWidth="14" />
+                  <circle cx={q[0]} cy={q[1]} r="6" fill={color} />
+                  <text x={q[0] + 8} y={q[1] - 6} fill={color} fontSize="11" fontWeight="700">{a.toUpperCase()}</text>
+                </g>
+              );
+            })}
+            <circle cx={o[0]} cy={o[1]} r="4" fill="#fff" stroke="#000" />
+          </svg>
+        );
+      })()}
+      {primary && clip && !tool && !primary.three && (() => {
         const pts = corners(primary).map(css);
         const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
         const c = [primary.cx * k, primary.cy * k];
@@ -856,11 +1247,14 @@ function Transport({ fitScale }) {
     '-',
     { label: `${prefs.proxies ? '✓  ' : '    '}Proxy playback${proxiesMaking ? ' (making…)' : ''}`, onClick: toggleProxies },
   ]);
-  const guidesOn = cropMode || prefs.safeArea || prefs.grid;
+  const guidesOn = cropMode || prefs.safeArea || prefs.grid || prefs.transparencyGrid || (prefs.channel && prefs.channel !== 'rgb');
   const guidesMenu = (e) => openMenu(e, [
     { label: `${cropMode ? '✓  ' : '    '}${t('Crop')} on canvas`, onClick: () => S().setCropMode(!cropMode) },
     { label: `${prefs.safeArea ? '✓  ' : '    '}${t('Safe area')}`, onClick: () => S().setPref('safeArea', !prefs.safeArea) },
     { label: `${prefs.grid ? '✓  ' : '    '}${t('Grid')}`, onClick: () => S().setPref('grid', !prefs.grid) },
+    '-',
+    { label: `${prefs.transparencyGrid ? '✓  ' : '    '}Transparency grid`, onClick: () => S().setPref('transparencyGrid', !prefs.transparencyGrid) },
+    { label: `Channel: ${{ rgb: 'RGB', r: 'Red', g: 'Green', b: 'Blue', alpha: 'Alpha' }[prefs.channel || 'rgb']}`, items: [['rgb', 'RGB'], ['r', 'Red'], ['g', 'Green'], ['b', 'Blue'], ['alpha', 'Alpha']].map(([v, l]) => ({ label: `${(prefs.channel || 'rgb') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('channel', v) })) },
   ]);
 
   return (

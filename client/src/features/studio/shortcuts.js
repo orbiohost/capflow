@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { edit, playback } from './actions';
 import { useStudio } from './store';
 import { syncCurrent } from './sync';
+import { renderTimeline } from './engine/autoCache';
+import { getPlayer } from './engine/player';
 
 /** Shown in the shortcuts screen; keep in sync with the handler below. */
 export const SHORTCUTS = [
@@ -13,6 +15,7 @@ export const SHORTCUTS = [
     ['↑ / ↓', 'Previous / next edit point'],
     ['Home / End', 'Start / end'],
     ['\\', 'Toggle loop'],
+    ['Enter', 'Render the timeline (work area in Advanced mode) and play it; again to stop'],
     ['F', 'Fullscreen preview'],
   ]],
   ['Editing', [
@@ -39,6 +42,19 @@ export const SHORTCUTS = [
     ['Alt + C', 'Compact / normal track height'],
     ['Alt + Shift + C', 'Collapse / expand all tracks'],
     ['R', 'Toggle ripple editing'],
+  ]],
+  ['Advanced mode (layer timeline)', [
+    ['P / S / R / T / A', 'Show Position / Scale / Rotation / Opacity / Anchor Point (Shift: add)'],
+    ['U', 'Show only animated properties'],
+    ['J / K', 'Previous / next keyframe or layer edge'],
+    ['B / N', 'Work area start / end at the playhead'],
+    ['I / O', 'Go to the layer in / out point'],
+    ['[ / ]', 'Move the layer so its in / out point is at the playhead'],
+    ['Alt + [ / ]', 'Trim the in / out point to the playhead'],
+    ['F9 / Shift+F9 / Ctrl+Shift+F9', 'Easy ease / ease in / ease out the selected keyframes'],
+    ['Ctrl + Shift + C', 'Precompose'],
+    ['Ctrl + Shift + D', 'Split layer'],
+    ['Ctrl + ] / [', 'Bring forward / send backward (Shift: to front / back)'],
   ]],
   ['Help', [['?', 'Show this list']]],
 ];
@@ -80,6 +96,9 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
       } else {
         action = {
           Space: playback.toggle,
+          // Premiere: Render In to Out (not while a button has focus or a canvas tool such as the pen uses Enter)
+          Enter: t.closest?.('button, a, [role="button"], [role="menuitem"]') || s.canvasTool ? null : () => renderTimeline(getPlayer()),
+          NumpadEnter: t.closest?.('button, a, [role="button"], [role="menuitem"]') || s.canvasTool ? null : () => renderTimeline(getPlayer()),
           KeyJ: () => playback.shuttle(-1),
           KeyK: () => playback.shuttle(0),
           KeyL: () => playback.shuttle(1),

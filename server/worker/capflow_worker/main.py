@@ -162,8 +162,15 @@ def process(job):
 
 def check_engines():
     """Warn (don't exit) if the cloud engines aren't reachable: renders still work without them."""
+    from . import cueito
     from .transcription import check_cloud_engines
 
+    if cueito.enabled():
+        try:
+            cueito.check()
+            print("[Worker] Cueito transcription reachable (primary; Modal is the fallback).")
+        except Exception as e:  # noqa: BLE001
+            print(f"[Worker] WARNING: {e}. Transcription will fall back to Modal.")
     try:
         check_cloud_engines()
         print("[Worker] Cloud speech engines reachable (GPUs start on demand).")

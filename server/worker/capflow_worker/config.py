@@ -39,6 +39,16 @@ for _key in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"):
     if not os.environ.get(_key, "").strip():
         os.environ.pop(_key, None)
 
+# Cueito hosted transcription (https://cueito.com/docs). When CUEITO_API_KEY is set, it is
+# tried first, and the Modal engines above are the fallback when it fails or is unreachable.
+CUEITO_API_KEY = os.environ.get("CUEITO_API_KEY", "").strip()
+CUEITO_BASE_URL = os.environ.get("CUEITO_BASE_URL", "https://api.cueito.com/v1").rstrip("/")
+CUEITO_MODEL = os.environ.get("CUEITO_MODEL", "wapi-v1")
+# Audio is sent in chunks of about this many seconds, each ending at a pause. Shorter chunks keep
+# Whisper from skipping speech in long-form decoding and stay well inside the 120 s request limit.
+CUEITO_CHUNK_SECONDS = float(os.environ.get("CUEITO_CHUNK_SECONDS", "300"))
+CUEITO_TIMEOUT_SECONDS = float(os.environ.get("CUEITO_TIMEOUT_SECONDS", "150"))
+
 # Caption translation (Hindi <-> English): NLLB-200 converted for CTranslate2
 TRANSLATION_MODEL = os.environ.get("TRANSLATION_MODEL", "JustFrederik/nllb-200-distilled-600M-ct2-int8")
 TRANSLATION_DEVICE = os.environ.get("TRANSLATION_DEVICE", "cpu")

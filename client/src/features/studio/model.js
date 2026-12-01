@@ -42,7 +42,8 @@ export function makeTrack(type, extra = {}) {
   return { id: uid('t_'), type: kind, name: kind === 'audio' ? 'Audio' : 'Video', locked: false, hidden: false, muted: false, solo: false, ...extra };
 }
 
-export const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false };
+// ax / ay: anchor point, an offset from the layer's centre as a fraction of the frame (Advanced mode)
+export const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false, ax: 0, ay: 0 };
 export const DEFAULT_CROP = { l: 0, t: 0, r: 0, b: 0 };
 export const DEFAULT_COLOR = {
   exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, tint: 0,
@@ -77,7 +78,7 @@ export const DEFAULT_MASK = { type: 'none', x: 0, y: 0, w: 0.6, h: 0.6, rotation
 export const DEFAULT_CHROMA = { enabled: false, color: '#00ff00', tolerance: 0.3, softness: 0.1, spill: 0.5 };
 export const DEFAULT_BG_FILL = { type: 'none', color: '#000000', blur: 30, mediaId: null };
 
-export const VISUAL_KINDS = ['video', 'image', 'gif', 'text', 'shape', 'sticker', 'motion', 'lottie', 'overlay', 'color', 'compound', 'placeholder'];
+export const VISUAL_KINDS = ['video', 'image', 'gif', 'text', 'shape', 'sticker', 'motion', 'lottie', 'overlay', 'color', 'compound', 'placeholder', 'null', 'camera', 'light', 'model'];
 export const hasAudio = (clip, media) => clip.kind === 'audio' || (clip.kind === 'video' && media?.hasAudio !== false);
 
 export function makeClip(kind, fields = {}) {
@@ -115,6 +116,24 @@ export function makeClip(kind, fields = {}) {
     label: null, // label colour (Premiere / Resolve style); null = the media's or the kind's colour
     groupId: null,
     name: '',
+    // Advanced mode (After Effects style) layer settings; Basic mode leaves them alone
+    parentId: null, // layer this one is linked to: it follows the parent's position, scale and rotation
+    matte: null, // { id, mode: 'alpha' | 'alphaInv' | 'luma' | 'lumaInv' } track matte from another layer
+    hidden: false, // video switch (eye)
+    solo: false,
+    locked: false,
+    shy: false,
+    fxOff: false, // effects switch
+    preserve: false, // preserve underlying transparency
+    guide: false, // guide layer: shown while editing, never exported
+    motionBlur: false, // needs the project's motion blur switch too
+    expr: null, // { [property]: { code, on } } expressions (engine/expressions.js)
+    controls: null, // [{ id, type: 'slider' | 'angle' | 'checkbox' | 'point', name, value }] expression controls
+    masks: null, // [{ id, name, mode, inverted, points, feather, opacity, expansion }] layer masks (Advanced mode)
+    gfx: null, // [{ id, type, enabled, params }] GPU effect stack (engine/gfx), keys gfx.<id>.<param>
+    threeD: false, // 3D layer switch (engine/three): z position, x / y rotation, cameras and lights
+    material: null, // 3D material options (casts / accepts shadows and lights, specular…)
+    extrude: null, // { depth, bevel, sideColor }: extruded 3D layer (traced from its outline)
   };
   const clip = { ...base, ...fields };
   if (kind === 'text') clip.text = { ...structuredClone(DEFAULT_TEXT), ...(fields.text || {}) };
@@ -143,6 +162,7 @@ export function newProject({ name = 'Untitled project', aspect = '16:9', resolut
     createdAt: now,
     updatedAt: now,
     settings: { aspect, resolution, fps, background: '#000000', magnetic: true },
+    workArea: null, // { start, end }: the part Advanced mode previews (B / N)
     // top of the list = top of the stack (drawn last)
     tracks: [makeTrack('video', { name: 'Video 3' }), makeTrack('video', { name: 'Video 2' }), main, makeTrack('audio', { name: 'Audio 1' })],
     clips: [],
@@ -348,6 +368,7 @@ function rampTable(clip, points) {
 /** How many source seconds a clip consumes. */
 export function sourceLength(clip) {
   if (clip.freeze) return 0;
+  if (clip.keyframes?.remap?.length) return Math.max(0, ...clip.keyframes.remap.map((f) => f.v)) - (clip.in || 0);
   const points = rampPoints(clip);
   if (!points) return clip.duration * clip.speed;
   const table = rampTable(clip, points);
@@ -368,6 +389,8 @@ export function durationForSource(clip, srcLen) {
 /** Source media time shown at clip-local time `local` (0..duration). */
 export function sourceTimeAt(clip, local) {
   if (clip.freeze) return clip.in;
+  // time remapping (Advanced mode): keyframes say which source second shows when
+  if (clip.keyframes?.remap?.length) return Math.max(0, valueAt(clip, 'remap', local));
   const len = sourceLength(clip);
   let offset;
   const points = rampPoints(clip);
@@ -385,6 +408,10 @@ export function sourceTimeAt(clip, local) {
 /** Playback rate the clip has at `local` (for <video>.playbackRate / audio). */
 export function rateAt(clip, local) {
   if (clip.freeze) return 0;
+  if (clip.keyframes?.remap?.length) {
+    const h = 1 / 60;
+    return Math.min(MAX_RAMP_SPEED, Math.abs(valueAt(clip, 'remap', local + h) - valueAt(clip, 'remap', local - h)) / (2 * h));
+  }
   const points = rampPoints(clip);
   return clip.speed * (points ? rampAt(points, local / clip.duration) : 1);
 }
@@ -397,6 +424,12 @@ export const ANIMATABLE = [
   { key: 'scale', label: 'Scale', get: (c) => c.transform.scale },
   { key: 'rotation', label: 'Rotation', get: (c) => c.transform.rotation },
   { key: 'opacity', label: 'Opacity', get: (c) => c.transform.opacity },
+  { key: 'ax', label: 'Anchor X', get: (c) => c.transform.ax ?? 0 },
+  // Advanced mode 3D: z in comp pixels (positive = away from the viewer), rotations in degrees
+  { key: 'z', label: 'Position Z', get: (c) => c.transform.z ?? 0 },
+  { key: 'rx', label: 'X Rotation', get: (c) => c.transform.rx ?? 0 },
+  { key: 'ry', label: 'Y Rotation', get: (c) => c.transform.ry ?? 0 },
+  { key: 'ay', label: 'Anchor Y', get: (c) => c.transform.ay ?? 0 },
   { key: 'crop.l', label: 'Crop left', get: (c) => c.crop.l },
   { key: 'crop.t', label: 'Crop top', get: (c) => c.crop.t },
   { key: 'crop.r', label: 'Crop right', get: (c) => c.crop.r },
@@ -408,9 +441,48 @@ export const ANIMATABLE = [
   { key: 'color.exposure', label: 'Exposure', get: (c) => c.color.exposure },
 ];
 
+/** Shape operators (Advanced mode): Trim Paths and Repeater settings on a shape layer, and their defaults. */
+export const SHAPE_OPS = {
+  trimStart: 0, trimEnd: 1, trimOffset: 0,
+  repCopies: 3, repX: 120, repY: 0, repRot: 0, repScale: 1, repOpacity: 1,
+};
+
+// numeric 3D settings that can be keyframed, and where they live on the clip
+const THREE_GROUPS = {
+  cam: { field: 'cam', defaults: { poiZ: 0, aperture: 25, blur: 100 } },
+  light: { field: 'light', defaults: { intensity: 100, cone: 90, feather: 50 } },
+  ex: { field: 'extrude', defaults: { depth: 0 } },
+};
+
 /** Base (un-keyframed) value of an animatable property, including effect intensities `fx.<id>`. */
 export function baseValue(clip, key) {
   if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
+  if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
+  if (key.startsWith('ctrl.')) {
+    const [, id, axis] = key.split('.');
+    const c = clip.controls?.find((x) => x.id === id);
+    if (!c) return 0;
+    return axis ? (c.value?.[axis === 'x' ? 0 : 1] ?? 0) : (c.value ?? 0);
+  }
+  // time remapping: which second of the source shows; untouched it is the clip's in point
+  if (key === 'remap') return clip.in || 0;
+  if (key.startsWith('gfx.')) {
+    const [, id, param] = key.split('.');
+    const v = clip.gfx?.find((x) => x.id === id)?.params?.[param];
+    return typeof v === 'number' ? v : 0;
+  }
+  // 3D: camera (cam.zoom, cam.poiX…), light (light.intensity…) and extrusion (ex.depth) settings
+  const group = THREE_GROUPS[key.split('.')[0]];
+  if (group) {
+    const v = clip[group.field]?.[key.slice(key.indexOf('.') + 1)];
+    return typeof v === 'number' ? v : group.defaults[key.slice(key.indexOf('.') + 1)] ?? 0;
+  }
+  if (key.startsWith('mask.')) {
+    const [, id, field] = key.split('.');
+    const m = clip.masks?.find((x) => x.id === id);
+    if (!m) return field === 'path' ? [] : 0;
+    return field === 'path' ? m.points : m[field] ?? MASK_DEFAULTS[field] ?? 0;
+  }
   const def = ANIMATABLE.find((a) => a.key === key);
   return def ? def.get(clip) : 0;
 }
@@ -419,6 +491,36 @@ export function setBaseValue(clip, key, value) {
   if (key.startsWith('fx.')) {
     const fx = clip.effects.find((e) => e.id === key.slice(3));
     if (fx) fx.intensity = value;
+    return;
+  }
+  if (key.startsWith('shape.')) {
+    if (clip.shape) clip.shape[key.slice(6)] = value;
+    return;
+  }
+  if (key.startsWith('ctrl.')) {
+    const [, id, axis] = key.split('.');
+    const c = clip.controls?.find((x) => x.id === id);
+    if (!c) return;
+    if (axis) c.value = axis === 'x' ? [value, c.value?.[1] ?? 0] : [c.value?.[0] ?? 0, value];
+    else c.value = value;
+    return;
+  }
+  if (key === 'remap') return;
+  if (key.startsWith('mask.')) {
+    const [, id, field] = key.split('.');
+    const m = clip.masks?.find((x) => x.id === id);
+    if (m) m[field === 'path' ? 'points' : field] = value;
+    return;
+  }
+  if (key.startsWith('gfx.')) {
+    const [, id, param] = key.split('.');
+    const e = clip.gfx?.find((x) => x.id === id);
+    if (e) e.params[param] = value;
+    return;
+  }
+  const group = THREE_GROUPS[key.split('.')[0]];
+  if (group) {
+    clip[group.field] = { ...(clip[group.field] || {}), [key.slice(key.indexOf('.') + 1)]: value };
     return;
   }
   if (key === 'volume') clip.audio.volume = value;
@@ -493,8 +595,21 @@ export function ease(name, k) {
   return bezier(curve[0], curve[1], curve[2], curve[3], k);
 }
 
-/** Animated value of `key` at clip-local time `t`. */
+// expressions (engine/expressions.js) plug in here, so every animatable property can have one
+let expressionHook = null;
+export const setExpressionHook = (fn) => (expressionHook = fn);
+
+/** Animated value of `key` at clip-local time `t`, with its expression applied. */
 export function valueAt(clip, key, t) {
+  if (expressionHook && clip.expr) {
+    const v = expressionHook(clip, key, t);
+    if (v !== undefined) return v;
+  }
+  return rawValueAt(clip, key, t);
+}
+
+/** Keyframed value of `key` at clip-local time `t` (no expression). */
+export function rawValueAt(clip, key, t) {
   const frames = clip.keyframes?.[key];
   if (!frames || frames.length === 0) return baseValue(clip, key);
   if (t <= frames[0].t) return frames[0].v;
@@ -505,11 +620,29 @@ export function valueAt(clip, key, t) {
     if (t <= b.t) {
       const a = frames[i - 1];
       const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
+      if (typeof a.v !== 'number') return lerpPath(a.v, b.v, ease(a.ease, k));
       return a.v + (b.v - a.v) * ease(a.ease, k);
     }
   }
   return last.v;
 }
+
+/** Mask paths morph point by point (same number of points), otherwise they hold. */
+function lerpPath(a, b, k) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return k < 1 ? a : b;
+  const m = (p, q, f) => (p[f] || 0) + ((q[f] || 0) - (p[f] || 0)) * k;
+  return a.map((p, i) => ({ x: m(p, b[i], 'x'), y: m(p, b[i], 'y'), ix: m(p, b[i], 'ix'), iy: m(p, b[i], 'iy'), ox: m(p, b[i], 'ox'), oy: m(p, b[i], 'oy') }));
+}
+
+/**
+ * Advanced mode masks: bezier paths in the layer's own box (-0.5..0.5, like pen shapes). Keys:
+ * mask.<id>.path (keyframes hold point lists), mask.<id>.feather / opacity / expansion.
+ */
+export const MASK_MODES = [
+  ['add', 'Add'], ['subtract', 'Subtract'], ['intersect', 'Intersect'], ['lighten', 'Lighten'],
+  ['darken', 'Darken'], ['difference', 'Difference'], ['none', 'None'],
+];
+export const MASK_DEFAULTS = { feather: 0, opacity: 1, expansion: 0 };
 
 /** The clip's transform / crop / opacity at a local time, with keyframes applied. */
 export function animatedState(clip, t) {
@@ -519,6 +652,8 @@ export function animatedState(clip, t) {
     scale: valueAt(clip, 'scale', t),
     rotation: valueAt(clip, 'rotation', t),
     opacity: valueAt(clip, 'opacity', t),
+    ax: valueAt(clip, 'ax', t),
+    ay: valueAt(clip, 'ay', t),
     flipH: clip.transform.flipH,
     flipV: clip.transform.flipV,
   };

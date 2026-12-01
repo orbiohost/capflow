@@ -1,5 +1,8 @@
 """
-Speech-to-text via the cloud GPU engines on Modal, plus Hinglish transliteration and titles.
+Speech-to-text, plus Hinglish transliteration and titles.
+
+Cueito (cueito.py, hosted API) is tried first when CUEITO_API_KEY is set. If it fails or is
+unreachable, the cloud GPU engines on Modal are used:
 
   studio -> faster-whisper large-v3   (studio.py, runs on Modal)
   nova   -> Qwen3-ASR + forced aligner (nova.py, runs on Modal)
@@ -12,6 +15,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from . import cueito
 from .config import ENGINE_NOVA, ENGINE_STUDIO, MODAL_APP_NAME, engine_id
 from .hinglish import devanagari_to_hinglish
 
@@ -56,8 +60,25 @@ def transcribe(audio_path, language, engine=ENGINE_STUDIO, on_progress=None):
     """
     language = (language or "auto").lower()
     engine = engine_id(engine)
-    wav = Path(audio_path).read_bytes()
 
+    segments, detected = None, None
+    if cueito.enabled():
+        try:
+            segments, detected = cueito.transcribe(audio_path, language, on_progress=on_progress)
+            print(f"[Worker] Transcribed with Cueito ({len(segments)} segments)")
+        except Exception as e:  # noqa: BLE001 - any Cueito problem falls back to Modal
+            print(f"[Worker] Cueito transcription failed, falling back to Modal ({engine}): {e}")
+            segments = None
+    if segments is None:
+        segments, detected = _transcribe_modal(audio_path, language, engine, on_progress)
+
+    if language == "hinglish":
+        segments = romanize_segments(segments)
+    return segments, detected
+
+
+def _transcribe_modal(audio_path, language, engine, on_progress):
+    wav = Path(audio_path).read_bytes()
     result = None
     for event in _remote_engine(engine).transcribe.remote_gen(wav, language):
         if "progress" in event:
@@ -67,11 +88,7 @@ def transcribe(audio_path, language, engine=ENGINE_STUDIO, on_progress=None):
             result = event
     if result is None:
         raise CloudEngineError("The cloud speech engine finished without returning a transcript")
-
-    segments = result["segments"]
-    if language == "hinglish":
-        segments = romanize_segments(segments)
-    return segments, result["language"]
+    return result["segments"], result["language"]
 
 
 def romanize_segments(segments):
