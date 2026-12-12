@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, ArrowUpRight, Check, Loader2, LogOut, Upload } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Check, Copy, Loader2, LogOut, Upload } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { AVATAR_SHAPES, ShapeAvatar } from '@/components/account/avatars';
 import { Avatar } from '@/components/account/UserMenu';
@@ -11,6 +11,7 @@ import { toast } from '@/components/ui/dialogs';
 import { accountApi, fmtDate } from '@/features/account/api';
 import { ErrorNote, inputClass } from '@/features/account/ui';
 import { cn } from '@/lib/cn';
+import { APP_VERSION, BUILD_DATE, BUILD_SHA, EDITOR_VERSION } from '@/lib/version';
 
 const btn = {
   primary: 'h-9 px-4 rounded-[10px] text-[13px] font-semibold bg-white text-black hover:bg-white/90 disabled:opacity-40 disabled:cursor-not-allowed',
@@ -336,6 +337,43 @@ function DeleteAccount() {
   );
 }
 
+function AboutVersion() {
+  const built = BUILD_DATE ? new Date(BUILD_DATE) : null;
+  const rows = [
+    ['Framity', `v${APP_VERSION}`],
+    ['Studio editor', `v${EDITOR_VERSION}`],
+    ['Build', BUILD_SHA],
+    ['Released', built && !Number.isNaN(built.getTime()) ? fmtDate(built) : '—'],
+  ];
+  const copy = async () => {
+    const text = `Framity v${APP_VERSION} · Editor v${EDITOR_VERSION} · build ${BUILD_SHA}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Version info copied');
+    } catch {
+      toast.error('Could not copy');
+    }
+  };
+  return (
+    <div className="p-4 rounded-[14px] border border-white/[0.08] bg-white/[0.02]">
+      <dl className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-[13px]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="min-w-0">
+            <dt className="text-white/40">{k}</dt>
+            <dd className="mt-0.5 font-semibold text-white tabular-nums truncate font-mono text-[12.5px]">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <div className="mt-4 pt-4 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-[12px] text-white/40">Include these when you contact support about a problem.</p>
+        <button type="button" onClick={copy} className={cn(btn.secondary, 'shrink-0 inline-flex items-center gap-1.5')}>
+          <Copy className="w-3.5 h-3.5" /> Copy version info
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function AccountPage() {
   const { patchUser, usage } = useAuth();
   const [data, setData] = useState(null);
@@ -432,6 +470,10 @@ export default function AccountPage() {
             </Link>
           </div>
         </div>
+      </Section>
+
+      <Section title="About" description="The version of Framity and of the Studio editor you are using.">
+        <AboutVersion />
       </Section>
 
       <Section title="Delete account" description="Permanently removes your account, projects and videos." danger>

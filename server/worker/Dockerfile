@@ -26,7 +26,7 @@ RUN pip install -r worker/requirements.txt
 COPY assets ./assets
 COPY worker ./worker
 # .work is per-job scratch space (files come from S3, get processed, and go back to S3)
-RUN mkdir -p .work /models && chown -R capflow:framity .work /models
+RUN mkdir -p .work /models && chown -R framity:framity .work /models
 
 USER framity
 CMD ["python", "worker/worker.py"]

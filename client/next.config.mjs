@@ -1,7 +1,28 @@
+import fs from 'fs';
 import path from 'path';
+import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const clientDir = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(clientDir, '..');
+
+// Build info shown under Settings → About. The versions live in client/package.json
+// ("version" for the app, "editorVersion" for the Studio editor); the commit and date come from
+// the CI/deploy (BUILD_SHA / BUILD_DATE build args) or, in a local checkout, from git.
+const pkg = JSON.parse(fs.readFileSync(path.join(clientDir, 'package.json'), 'utf8'));
+const gitSha = () => {
+  try {
+    return execSync('git rev-parse --short HEAD', { cwd: repoRoot, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return '';
+  }
+};
+const buildEnv = {
+  NEXT_PUBLIC_APP_VERSION: pkg.version,
+  NEXT_PUBLIC_EDITOR_VERSION: pkg.editorVersion || pkg.version,
+  NEXT_PUBLIC_BUILD_SHA: (process.env.BUILD_SHA || gitSha() || 'dev').slice(0, 12),
+  NEXT_PUBLIC_BUILD_DATE: process.env.BUILD_DATE || new Date().toISOString(),
+};
 
 // Where the API server lives. The browser only ever talks to this app; /api/* is forwarded
 // server-side, so cookies stay first-party and there's no CORS to configure.
@@ -32,6 +53,7 @@ const nextConfig = {
   reactStrictMode: false,
   poweredByHeader: false,
   output: 'standalone',
+  env: buildEnv,
   // @framity/shared is plain ES modules with no build step
   transpilePackages: ['@framity/shared'],
   outputFileTracingRoot: repoRoot,

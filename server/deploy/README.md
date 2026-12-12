@@ -206,3 +206,51 @@ Change the GPU type or the spend cap with `FRAMITY_GPU` / `FRAMITY_MAX_CONTAINER
 **Uploads fail with "Something went wrong".** `docker compose logs api` shows the S3 error. Usually wrong credentials, a typo in the bucket name, or a missing `s3:PutObject` permission.
 
 **nginx keeps restarting.** Its certificate files don't exist yet. Run `./deploy/init-ssl.sh` first, or set `COMPOSE_PROFILES=""` in `.env` until you do.
+
+---
+
+## CI/CD (automatic deploys from GitHub)
+
+`.github/workflows/ci-cd.yml` runs on every push and pull request:
+
+| Job | What it checks |
+| :--- | :--- |
+| Client build | `npm ci` + `next build` of the UI |
+| API + worker checks | `npm ci` (Prisma generate validates the schema), `node --check` on the API, `compileall` on the worker |
+| Deploy to VPS | only on a push to `main`, or **Actions → CI/CD → Run workflow**, and only if both checks pass |
+
+The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy/remote-deploy.sh` on the server, which:
+
+1. backs up `/opt/capflow` to `/opt/capflow-prev-ci-<timestamp>` (keeps the newest 3; your own `/opt/capflow-prev-<timestamp>` backups are left alone),
+2. copies the new code in, keeping `server/.env`, `server/storage`, certificates and `node_modules`,
+3. runs `deploy/deploy.sh` (build images, update the database, restart, wait until healthy),
+4. **if anything fails, restores the backup and redeploys it**, so the site stays up. The log is in `/opt/capflow-deploy.log`.
+
+### One-time setup
+
+1. Make a deploy key on your own computer (no passphrase):
+   ```bash
+   ssh-keygen -t ed25519 -f framity_deploy -N "" -C "github-deploy"
+   ```
+2. Put the public half on the server:
+   ```bash
+   ssh-copy-id -i framity_deploy.pub root@<server>     # or append it to /root/.ssh/authorized_keys
+   ```
+3. In GitHub → **Settings → Secrets and variables → Actions** add:
+   - Secrets: `VPS_HOST` (server address), `VPS_USER` (`root`), `VPS_SSH_KEY` (contents of `framity_deploy`), optionally `VPS_PORT` and `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <server>`).
+   - Variables: `APP_URL` (e.g. `https://cap.example.com`, checked after each deploy), optionally `VPS_PATH` (default `/opt/capflow`).
+4. Optional: under **Settings → Environments → production** add yourself as a required reviewer, so every deploy waits for a click.
+
+`server/.env` is never uploaded: it stays only on the server. The first install is still done by hand (above); CI/CD handles every update after that.
+
+### Releasing a new version
+
+Bump `"version"` (the app) and, when the Studio editor changed, `"editorVersion"` in `client/package.json`, commit and push to `main`. Users see both, plus the build commit and date, under **Settings → About**.
+
+### Rolling back by hand
+
+```bash
+ls -dt /opt/capflow-prev-*                    # newest first (the pipeline's are -prev-ci-*)
+rsync -a --delete --exclude=/server/.env /opt/capflow-prev-<timestamp>/ /opt/capflow/
+cd /opt/capflow/server && ./deploy/deploy.sh
+```

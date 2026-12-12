@@ -37,6 +37,9 @@ services:
       args:
         API_URL: http://api:4000
         APP_URL: ${APP_URL:-http://localhost:3000}
+        # set by deploy/deploy.sh (or the CI deploy): shown under Settings -> About
+        BUILD_SHA: ${BUILD_SHA:-}
+        BUILD_DATE: ${BUILD_DATE:-}
     image: framity-client:latest
     ports:
       - "${PORT_BINDING:-127.0.0.1:3000}:3000"

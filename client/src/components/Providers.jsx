@@ -7,12 +7,15 @@ import { DialogHost } from './ui/dialogs';
 import { UpgradeProvider } from '@/features/billing/UpgradeDialog';
 import { PwaRuntime } from '@/features/install/PwaRuntime';
 
-// Admin accounts only ever see the admin console, never the creator app
+// Admin accounts only see the admin console, never the creator app. The one exception is the
+// Studio editor (/studio/<id>): reel templates are built and edited there from Admin → Reel templates.
+const ADMIN_PATHS = ['/admin', '/studio/'];
+
 function AdminOnly({ children }) {
   const { user } = useAuth();
   const pathname = usePathname() || '';
   const router = useRouter();
-  const misplaced = user?.role === 'admin' && !pathname.startsWith('/admin');
+  const misplaced = user?.role === 'admin' && !ADMIN_PATHS.some((p) => pathname.startsWith(p));
 
   useEffect(() => {
     if (misplaced) router.replace('/admin');

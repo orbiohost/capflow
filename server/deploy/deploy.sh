@@ -38,7 +38,15 @@ env_value() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- | sed -e 's/^"//' -e 
   || die "Set SESSION_SECRET in .env to 32+ characters (generate one with: openssl rand -base64 32)."
 
 # --- 2. Build ------------------------------------------------------------------
-step "Building images"
+# Build info for Settings -> About. The CI deploy passes BUILD_SHA; a git checkout works it out;
+# a copied folder can carry it in a BUILD_SHA file next to docker-compose.yml.
+if [ -z "${BUILD_SHA:-}" ]; then
+  BUILD_SHA="$(git rev-parse --short HEAD 2>/dev/null || cat BUILD_SHA 2>/dev/null || echo manual)"
+fi
+export BUILD_SHA
+export BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
+
+step "Building images (build $BUILD_SHA)"
 docker compose build
 
 # --- 3. Storage permissions + database ----------------------------------------
