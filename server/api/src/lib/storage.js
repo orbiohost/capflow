@@ -14,6 +14,7 @@ import path from 'path';
 import { prisma } from '../db.js';
 import { badRequest, notFound } from './errors.js';
 import { deleteKeys, toKey } from './s3.js';
+import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from './video.js';
 
 export const MAX_FOLDERS = 200;
 const MAX_THUMB_CHARS = 120_000;
@@ -21,9 +22,10 @@ const MAX_THUMB_CHARS = 120_000;
 const ATTACH_GRACE_MS = 10 * 60 * 1000;
 
 const EXT_TYPES = {
-  video: ['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.avi', '.mts', '.m2ts', '.3gp'],
-  audio: ['.mp3', '.wav', '.m4a', '.aac', '.ogg', '.opus', '.flac'],
-  image: ['.jpg', '.jpeg', '.png', '.webp', '.avif', '.heic', '.heif', '.bmp'],
+  // GIFs are their own type here, so they come out of the image list
+  video: VIDEO_EXTENSIONS,
+  audio: AUDIO_EXTENSIONS,
+  image: IMAGE_EXTENSIONS.filter((e) => e !== '.gif'),
   gif: ['.gif'],
   lottie: ['.json', '.lottie'],
   // 3D models for Advanced mode layers
@@ -84,7 +86,7 @@ export async function keysInUse(keys) {
   const list = [...new Set(keys.filter(Boolean))];
   if (!list.length) return new Set();
   const urls = list.map((k) => `/api/media/${k}`);
-  const [projects, thumbs, studio, files, brand] = await Promise.all([
+  const [projects, thumbs, studio, files, brand, templates] = await Promise.all([
     // an expired project's video, preview and audio are gone already
     prisma.project.findMany({
       where: { isExpired: false, OR: [{ videoPath: { in: [...list, ...list.map((k) => `storage/${k}`)] } }, { previewPath: { in: urls } }, { audioPath: { in: urls } }] },
@@ -94,11 +96,14 @@ export async function keysInUse(keys) {
     prisma.studioMedia.findMany({ where: { key: { in: list } }, select: { key: true } }),
     prisma.storageFile.findMany({ where: { key: { in: list } }, select: { key: true } }),
     prisma.brandAsset.findMany({ where: { key: { in: list } }, select: { key: true } }),
+    // files bundled with a reel template
+    prisma.reelTemplate.findMany({ where: { mediaKeys: { hasSome: list } }, select: { mediaKeys: true } }),
   ]);
   const used = new Set();
   for (const p of projects) for (const v of [p.videoPath, p.previewPath, p.audioPath]) if (v) used.add(toKey(v));
   for (const p of thumbs) used.add(toKey(p.thumbnailPath));
   for (const r of [...studio, ...files, ...brand]) used.add(r.key);
+  for (const t of templates) for (const k of t.mediaKeys) if (list.includes(k)) used.add(k);
   return used;
 }
 

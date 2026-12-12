@@ -8,7 +8,8 @@ import { ensureAssets, registerFonts } from './assets';
 import { AudioPlayer } from './audio';
 import { Compositor } from './compositor';
 import { compAt, toCompTime } from '../advanced/comp';
-import { cachedFrame, invalidateEdit, reportRenderCost } from './ramPreview';
+import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
+import { onMediaArrived } from '../media';
 import { startAutoCache } from './autoCache';
 import { on3DReady } from './three/scene3d';
 import { channelFilter } from './layerMath';
@@ -63,6 +64,14 @@ export class Player {
     probePerformance();
     // a model finishing its download (e.g. the cutout transitions'): redraw so its result shows
     this.offAi = onAiModelReady(() => this.invalidate());
+    // a file that wasn't on this device yet (cloud download, import) just arrived: show it now
+    this.offArrived = onMediaArrived((mediaId) => {
+      this.frames.retry(mediaId);
+      invalidateMediaFrames([mediaId]);
+      const doc = useStudio.getState().doc;
+      if (doc) ensureAssets(doc, () => this.invalidate());
+      this.invalidate();
+    });
     this.offPerf = onPerfChange((next, prev) => {
       // battery saver / a slower verdict: drop right away; a better one: let auto climb by itself
       if (TIER_RANK[next.tier] < TIER_RANK[prev.tier]) this.autoScale = Math.min(this.autoScale, next.startScale);
@@ -115,6 +124,7 @@ export class Player {
     this.off3d?.();
     this.offPerf?.();
     this.offAi?.();
+    this.offArrived?.();
     this.audio.stop();
     this.frames.destroy();
     if (current === this) current = null;

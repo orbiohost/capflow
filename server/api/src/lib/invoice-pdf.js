@@ -2,7 +2,7 @@
 // Helvetica has no ₹ glyph, so amounts are labelled INR; only the grand total uses Inter for the ₹ sign.
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
-import { amountInWords, stateName } from '@capflow/shared';
+import { amountInWords, stateName } from '@framity/shared';
 import { config } from '../config.js';
 
 const A4_WIDTH = 595.28;

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
-import { DEFAULT_STYLE, frameSize, readFraming, withoutFraming } from '@capflow/shared';
+import { DEFAULT_STYLE, frameSize, readFraming, withoutFraming } from '@framity/shared';
 import * as transcript from './transcript';
 
 const MAX_UNDO_STEPS = 20;

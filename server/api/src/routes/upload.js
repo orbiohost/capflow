@@ -18,7 +18,7 @@ import {
   isUnlimitedUpload,
   normalizeEngine,
   resolveLanguageChoice,
-} from '@capflow/shared';
+} from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
@@ -34,8 +34,9 @@ import {
   signedPartUrl,
   signedUploadForm,
   startMultipartUpload,
+  userKey,
 } from '../lib/s3.js';
-import { looksLikeVideo, VIDEO_EXTENSIONS } from '../lib/video.js';
+import { AUDIO_EXTENSIONS, looksLikeAudio, looksLikeVideo, SNIFF_BYTES, transcribableKind, VIDEO_EXTENSIONS } from '../lib/video.js';
 import { cleanLanguage, cleanTitle } from '../lib/validate.js';
 import { ensureCaptionFolder } from '../lib/storage.js';
 
@@ -91,20 +92,23 @@ router.post(
     const { filename, size, title, language, spoken, writing, engine, template } = req.body ?? {};
 
     const ext = path.extname(String(filename ?? '')).toLowerCase();
-    if (!VIDEO_EXTENSIONS.includes(ext)) {
-      throw badRequest(`Unsupported file type. Use one of: ${VIDEO_EXTENSIONS.join(', ')}`);
+    // videos, and audio on its own (podcasts, songs, voice notes): both are transcribed the same way
+    const kind = transcribableKind(ext);
+    if (!kind) {
+      throw badRequest(`Unsupported file type${ext ? ` (${ext})` : ''}. Use a video (${VIDEO_EXTENSIONS.join(', ')}) or audio (${AUDIO_EXTENSIONS.join(', ')}).`);
     }
     if (!Number.isFinite(size) || size <= 0) throw badRequest('Invalid file size');
     const { limit, plan } = await checkQuota(req.user);
     if (size > limit) throw tooBig(plan, limit);
     await assertStorageFor(req.user.id, plan, size);
 
-    const key = `uploads/upload_${crypto.randomUUID()}${ext}`;
+    const key = userKey(req.user.id, 'uploads', `upload_${crypto.randomUUID()}${ext}`);
     // newer clients send the spoken language + writing system; older ones a single language code
     const choice = spoken !== undefined ? resolveLanguageChoice(cleanLanguage(spoken), writing) : { language: cleanLanguage(language), translateTo: null };
     const chosenEngine = normalizeEngine(engine);
     const details = {
       key,
+      kind,
       title: cleanTitle(title || String(filename).replace(/\.[^.]+$/, '')),
       language: choice.language,
       ...(choice.translateTo ? { translateTo: choice.translateTo } : {}),
@@ -192,9 +196,17 @@ router.post('/finish', async (req, res) => {
     await deleteKeys([details.key]);
     throw err;
   }
-  if (!looksLikeVideo(await readStart(details.key))) {
+  // tokens from before audio uploads existed carry no kind: those were all videos
+  const kind = details.kind || transcribableKind(path.extname(details.key).toLowerCase()) || 'video';
+  const head = await readStart(details.key, Math.min(SNIFF_BYTES, size));
+  // an .m4a / .webm can hold video and an .mp4 only sound, so either check passing is enough
+  if (!(looksLikeVideo(head) || (kind === 'audio' && looksLikeAudio(head)))) {
     await deleteKeys([details.key]);
-    throw badRequest('This file is not a valid video');
+    throw badRequest(
+      kind === 'audio'
+        ? 'This file does not look like audio (it may be damaged, or renamed from another format). Try exporting it again as MP3 or M4A.'
+        : 'This file does not look like a video (it may be damaged, or renamed from another format). Try exporting it again as MP4.',
+    );
   }
 
   const chosen = details.template ? findTemplate(details.template) : null;

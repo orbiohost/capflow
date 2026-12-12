@@ -26,7 +26,7 @@ function AspectGlyph({ aspect, on }) {
   const k = 26 / Math.max(w, h);
   return (
     <span className="h-[30px] flex items-center justify-center">
-      <span className="rounded-[4px]" style={{ width: w * k, height: h * k, background: on ? 'linear-gradient(135deg, #ff9466, #ff6f96)' : 'transparent', border: on ? 'none' : '1.5px solid var(--s-dim)' }} />
+      <span className="rounded-[4px]" style={{ width: w * k, height: h * k, background: on ? 'var(--s-accent)' : 'transparent', border: on ? 'none' : '1.5px solid var(--s-dim)' }} />
     </span>
   );
 }
@@ -54,7 +54,7 @@ export function ProjectSettings() {
   return (
     <div className="p-3 flex flex-col">
       {/* name + summary */}
-      <div className="rounded-xl p-3 mb-2" style={{ background: 'linear-gradient(135deg, rgba(255,148,102,0.12), rgba(255,111,150,0.08))', border: '1px solid var(--s-line)' }}>
+      <div className="rounded-xl p-3 mb-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
         <input
           className="w-full bg-transparent outline-none text-[15px] font-semibold rounded-md px-1.5 py-1 -mx-1.5 transition-colors hover:bg-[var(--s-hover)] focus:bg-[var(--s-raised)]"
           value={doc.name}

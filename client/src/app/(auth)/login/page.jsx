@@ -39,7 +39,7 @@ export default function LoginPage() {
     <>
       <div className="mb-9">
         <h1 className="text-[32px] leading-tight font-bold tracking-[-0.035em] text-white">Welcome back</h1>
-        <p className="mt-2 text-[15px] text-white/55">Log in to your CapFlow studio.</p>
+        <p className="mt-2 text-[15px] text-white/55">Log in to your Framity studio.</p>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -74,7 +74,7 @@ export default function LoginPage() {
 
       <div className="my-8 flex items-center gap-3 text-[12px] text-white/30">
         <span className="h-px flex-1 bg-white/[0.08]" />
-        New to CapFlow?
+        New to Framity?
         <span className="h-px flex-1 bg-white/[0.08]" />
       </div>
 

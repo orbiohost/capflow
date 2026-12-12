@@ -1,8 +1,8 @@
 import { FinalCta, Footer, PageHero, Pricing } from '@/features/landing/sections';
 
 export const metadata = {
-  title: 'Pricing - CapFlow',
-  description: 'Simple CapFlow plans priced in rupees. Start free with 2 minutes of captions, no credit card required. GST invoice with every payment.',
+  title: 'Pricing - Framity',
+  description: 'Simple Framity plans priced in rupees. Start free with 2 minutes of captions, no credit card required. GST invoice with every payment.',
 };
 
 export default function PricingPage() {

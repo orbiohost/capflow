@@ -1,6 +1,6 @@
 // Plan comparison data: what each plan includes, built from the limits the app enforces, so the
 // pricing page stays right when an admin changes a plan.
-import { formatMb, formatUploadLimit } from '@capflow/shared';
+import { formatMb, formatUploadLimit } from '@framity/shared';
 
 const RES_LONG = { '720p': '720p HD', '1080p': '1080p Full HD', original: 'Up to 4K' };
 const RES_SHORT = { '720p': '720p', '1080p': '1080p', original: '4K' };
@@ -37,7 +37,7 @@ export function planPoints(p) {
 }
 
 /** A limit worth saying plainly on the card, not as a ticked feature. */
-export const planCaveat = (p) => (p.watermark ? 'Exports carry a small CapFlow watermark.' : null);
+export const planCaveat = (p) => (p.watermark ? 'Exports carry a small Framity watermark.' : null);
 
 /**
  * Comparison rows, grouped. value(plan) -> string | YES | NO; short(plan) is used in the

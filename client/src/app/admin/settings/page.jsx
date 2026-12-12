@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
-import { GST_STATES, isValidGstin } from '@capflow/shared';
+import { GST_STATES, isValidGstin } from '@framity/shared';
 import { adminApi } from '@/features/admin/api';
 import { Button, Card, ErrorNote, Field, Input, NumberInput, PageHeader, Select, Spinner, Textarea, Toggle } from '@/features/admin/components/ui';
 

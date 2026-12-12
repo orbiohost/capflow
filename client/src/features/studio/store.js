@@ -59,7 +59,25 @@ export const useStudio = create((set, get) => ({
   cropMode: false,
   // Advanced mode: the composition open in the layer timeline, as a path of compound clip ids ([] = the project)
   compPath: [],
-  setCompPath: (compPath) => set({ compPath, selection: [], activeMask: null }),
+  // set when a compound clip was opened from Basic mode: leaving the comp goes back there
+  compReturn: null, // { mode, selection }
+  setCompPath: (compPath) => {
+    const st = get();
+    const back = !compPath.length ? st.compReturn : null;
+    set({ compPath, selection: back?.selection || [], activeMask: null, compReturn: compPath.length ? st.compReturn : null });
+    if (back && st.prefs.editorMode !== back.mode) st.setPref('editorMode', back.mode);
+  },
+  // Basic mode: the clip whose keyframe lane is open under its track, and the keyframes picked there ([{ key, t }])
+  kfLane: null,
+  kfLaneSel: [],
+  setKfLane: (kfLane) => set({ kfLane, kfLaneSel: [] }),
+  setKfLaneSel: (kfLaneSel) => set({ kfLaneSel }),
+  // ask the Inspector to show a tab: { tab, n } (n changes on every request)
+  inspectorTabReq: null,
+  setInspectorTab: (tab) => set((s) => ({ inspectorTabReq: { tab, n: (s.inspectorTabReq?.n || 0) + 1 } })),
+  // the Anchor Point aligner window (Ctrl+Alt+A): { x, y } on screen, or null
+  anchorTool: null,
+  setAnchorTool: (anchorTool) => set({ anchorTool }),
   // the mask whose path the viewer edits: { clipId, maskId }
   activeMask: null,
   // 3D Camera Tracker points picked in the viewer: { clipId, ids: [point index] }
@@ -72,6 +90,7 @@ export const useStudio = create((set, get) => ({
     // playback resolution: 'auto' | 1 | 0.5 | 0.25 (a paused frame always renders in full)
     quality: readPref('quality', 'auto'),
     safeArea: false,
+    pixelInfo: false, // Advanced mode: X/Y and colour readout under the pointer in the viewer
     grid: false,
     loop: false,
     snapping: true,
@@ -137,8 +156,21 @@ export const useStudio = create((set, get) => ({
     else if (['quality', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [] }),
+  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null }),
   unload: () => set({ doc: null, past: [], future: [], selection: [] }),
+  /**
+   * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening
+   * the editor: it becomes one undo step, and it is already saved, so nothing is marked unsaved.
+   */
+  applyRemote: (doc) => set((s) => ({
+    doc,
+    past: s.doc ? [...s.past.slice(-MAX_HISTORY + 1), s.doc] : s.past,
+    future: [],
+    dirty: false,
+    lastCommit: null,
+    savedAt: doc.updatedAt,
+    selection: s.selection.filter((id) => doc.clips.some((c) => c.id === id)),
+  })),
 
   /** Record the current document for undo (call once at the start of a drag). */
   checkpoint: () => {
@@ -269,10 +301,14 @@ export const mediaResolver = () => {
   return (id) => media.find((m) => m.id === id) || null;
 };
 
-/** The part of the timeline playback stays in: the work area in Advanced mode, otherwise null. */
+/**
+ * The part of the timeline playback stays in: the In / Out points (Advanced mode's work area).
+ * Basic mode plays the whole timeline unless Loop is on, then it loops In → Out.
+ */
 export function workRange(s = useStudio.getState()) {
   const w = s.doc?.workArea;
-  if (s.prefs.editorMode !== 'advanced' || !w || !(w.end > w.start)) return null;
+  if (!w || !(w.end > w.start)) return null;
+  if (s.prefs.editorMode !== 'advanced' && !s.prefs.loop) return null;
   return w;
 }
 

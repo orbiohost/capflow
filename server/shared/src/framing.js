@@ -7,7 +7,7 @@
  *   videoOffsetX  how far the video's centre moves, in % of the frame width  (-100..100)
  *   videoOffsetY  how far the video's centre moves, in % of the frame height (-100..100)
  *
- * The worker (capflow_worker/framing.py) uses the same maths, so the preview matches the export.
+ * The worker (framity_worker/framing.py) uses the same maths, so the preview matches the export.
  */
 
 export const FRAME_ASPECTS = [

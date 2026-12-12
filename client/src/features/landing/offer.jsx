@@ -7,7 +7,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Timer, X } from 'lucide-react';
-import { DEFAULT_PLANS } from '@capflow/shared';
+import { DEFAULT_PLANS } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { useSite } from '@/lib/site';
 

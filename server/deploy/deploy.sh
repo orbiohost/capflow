@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# CapFlow one-command deploy / update. Safe to re-run any time (e.g. after git pull).
+# Framity one-command deploy / update. Safe to re-run any time (e.g. after git pull).
 #
 #   ./deploy/deploy.sh      (from server/)
 #
@@ -58,7 +58,7 @@ for _ in $(seq 1 60); do
   status="$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q api)" 2>/dev/null || true)"
   if [ "$status" = "healthy" ]; then
     docker compose ps
-    printf '\n\033[1;32mCapFlow is up: %s\033[0m\n' "$(env_value APP_URL)"
+    printf '\n\033[1;32mFramity is up: %s\033[0m\n' "$(env_value APP_URL)"
     echo "Transcription runs on Modal: deploy it once with 'cd server/worker && modal deploy modal_app.py' and set MODAL_TOKEN_ID/MODAL_TOKEN_SECRET in .env"
     exit 0
   fi

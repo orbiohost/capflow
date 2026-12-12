@@ -1,17 +1,34 @@
 /* Filmstrip thumbnails for video clips on the timeline (decoded once per media item). */
 import { useEffect, useState } from 'react';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import { getBlob, getPeaks } from '../media';
+import { getBlob, getPeaks, onMediaArrived } from '../media';
 
 const THUMB_H = 48;
 const cache = new Map(); // mediaId -> { times, frames, done }
 const listeners = new Map();
+
+const ping = (id) => listeners.get(id)?.forEach((fn) => fn());
+
+// a file that wasn't on the device (cloud download, import in progress) or whose length wasn't
+// known yet: forget the empty strip once it arrives, so the clip fills in without a reload
+if (typeof window !== 'undefined') {
+  onMediaArrived((mediaId, key) => {
+    if (key !== mediaId) return;
+    const e = cache.get(mediaId);
+    if (e && e.done && !e.frames.length) {
+      cache.delete(mediaId);
+      ping(mediaId);
+    }
+  });
+}
 
 async function build(media) {
   const entry = { times: [], frames: [], done: false };
   cache.set(media.id, entry);
   try {
     const blob = await getBlob(media.id);
+    if (!blob) return; // not here yet: rebuilt when it arrives
+    if (!(media.duration > 0)) return;
     const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) return;
@@ -31,14 +48,16 @@ async function build(media) {
         entry.frames.push(c);
       }
       i++;
-      if (i % 8 === 0) listeners.get(media.id)?.forEach((fn) => fn());
+      if (i % 8 === 0) ping(media.id);
     }
     input.dispose?.();
   } catch (e) {
     console.warn('[studio] thumbnails failed', e);
   } finally {
     entry.done = true;
-    listeners.get(media.id)?.forEach((fn) => fn());
+    // nothing decoded (no file yet, unknown length, a failed read): let the next look try again
+    if (!entry.frames.length && cache.get(media.id) === entry) entry.retry = true;
+    ping(media.id);
   }
 }
 
@@ -50,10 +69,15 @@ export function useThumbs(media) {
     const fn = () => force((n) => n + 1);
     if (!listeners.has(media.id)) listeners.set(media.id, new Set());
     listeners.get(media.id).add(fn);
-    if (!cache.has(media.id)) build(media);
+    const e = cache.get(media.id);
+    if (!e || (e.retry && media.duration > 0)) build(media);
     return () => listeners.get(media.id)?.delete(fn);
-  }, [media?.id]);
-  return media ? cache.get(media.id) : null;
+    // the length arrives after import on some files: that is worth a second try
+  }, [media?.id, media?.duration > 0]);
+  const e = media ? cache.get(media.id) : null;
+  // re-rendered after the cache dropped an empty strip: start it again
+  if (media?.type === 'video' && !e) queueMicrotask(() => !cache.has(media.id) && build(media));
+  return e;
 }
 
 export function thumbAt(strip, t) {
@@ -66,6 +90,11 @@ export function thumbAt(strip, t) {
 /** Peaks for a media item's waveform (null until decoded). */
 export function usePeaks(mediaId, enabled = true) {
   const [peaks, setPeaks] = useState(null);
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    if (!mediaId || !enabled) return;
+    return onMediaArrived((id, key) => id === mediaId && key === id && setArrived((n) => n + 1));
+  }, [mediaId, enabled]);
   useEffect(() => {
     if (!mediaId || !enabled) return;
     let alive = true;
@@ -73,6 +102,6 @@ export function usePeaks(mediaId, enabled = true) {
     return () => {
       alive = false;
     };
-  }, [mediaId, enabled]);
+  }, [mediaId, enabled, arrived]);
   return peaks;
 }

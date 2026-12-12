@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { DesignMetaSchema, createDesign, parseDesign } from '@capflow/shared';
+import { DesignMetaSchema, createDesign, parseDesign } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { clearDesignCache } from '../designs.js';

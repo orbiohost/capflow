@@ -3,18 +3,39 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { AlertTriangle, ChevronRight, Clapperboard, Cloud, CloudOff, CloudUpload, Copy, FileVideo, FolderOpen, LayoutGrid, List, Loader2, Subtitles, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowDownUp,
+  Check,
+  ChevronDown,
+  Clapperboard,
+  Cloud,
+  CloudOff,
+  CloudUpload,
+  Copy,
+  FileVideo,
+  FolderOpen,
+  LayoutGrid,
+  List,
+  Loader2,
+  MoreVertical,
+  SquareArrowOutUpRight,
+  Subtitles,
+  Trash2,
+} from 'lucide-react';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { db, duplicateProject } from '@/features/studio/db';
 import { uid } from '@/features/studio/model';
 import { deleteRemote, projectSyncState, syncAll } from '@/features/studio/sync';
 import { useStudio } from '@/features/studio/store';
-import { PROJECT_EXT, importProjectFile, isProjectFile } from '@/features/studio/projectFile';
+import { PROJECT_ACCEPT, PROJECT_EXT, importProjectFile, isProjectFile } from '@/features/studio/projectFile';
 import { getLanguageLabel } from '@/lib/languages';
 import { cn } from '@/lib/cn';
 
 const SHOWN = 12;
 const VIEW_KEY = 'capflow:home-view';
+const SORT_KEY = 'capflow:home-sort';
 
 function ago(ms) {
   const s = Math.max(0, (Date.now() - ms) / 1000);
@@ -22,7 +43,8 @@ function ago(ms) {
   if (s < 3600) return `${Math.floor(s / 60)} min ago`;
   if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
   const d = Math.floor(s / 86400);
-  return d < 30 ? `${d} day${d === 1 ? '' : 's'} ago` : new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+  if (d === 1) return 'yesterday';
+  return d < 30 ? `${d} days ago` : new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 const fmtDuration = (sec) => {
@@ -68,10 +90,12 @@ function toItems(projects, edits, account) {
     kind: 'studio',
     href: `/studio/${p.id}`,
     thumb: p.thumb,
-    contain: true, // Studio thumbs keep the project's own shape
     title: p.name,
     detail: [p.settings?.aspect, `${p.clipCount} clip${p.clipCount === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+    clips: `${p.clipCount} clip${p.clipCount === 1 ? '' : 's'}`,
     aspect: p.settings?.aspect,
+    resolution: p.settings?.resolution,
+    length: fmtDuration(p.duration),
     sync: syncBadgeState(projectSyncState(p), account),
     updated: p.updatedAt || 0,
   }));
@@ -87,12 +111,12 @@ function syncBadgeState(state, account) {
 }
 
 const SYNC_BADGE = {
-  server: { icon: Cloud, color: 'text-ios-green', label: 'Saved in your account' },
-  synced: { icon: Cloud, color: 'text-ios-green', label: 'Synced to your account' },
-  syncing: { icon: Loader2, color: 'text-white/80', label: 'Syncing to your account…', spin: true },
+  server: { icon: Cloud, color: 'text-white/35', label: 'Saved in your account' },
+  synced: { icon: Cloud, color: 'text-white/35', label: 'Synced to your account' },
+  syncing: { icon: Loader2, color: 'text-white/60', label: 'Syncing to your account…', spin: true },
   pending: { icon: CloudUpload, color: 'text-brand-amber', label: 'Not synced yet: the latest changes are only on this device' },
   local: { icon: CloudOff, color: 'text-brand-amber', label: 'Only on this device: not synced to your account yet' },
-  signedOut: { icon: CloudOff, color: 'text-white/60', label: 'Only on this device: sign in to sync it' },
+  signedOut: { icon: CloudOff, color: 'text-white/50', label: 'Only on this device: sign in to sync it' },
   conflict: { icon: AlertTriangle, color: 'text-ios-red', label: 'Changed on two devices: open it and click Sync to choose a version' },
 };
 
@@ -107,7 +131,12 @@ function SyncBadge({ state, className }) {
   );
 }
 
-/** Opens a .capflow file as a new Studio project, then goes to it. */
+// --- toolbar -------------------------------------------------------------------------
+
+const TOOL_BTN =
+  'inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-[12.5px] font-medium text-white/70 bg-white/[0.05] border border-white/[0.07] hover:text-white hover:bg-white/[0.09] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60';
+
+/** Opens a .framity file as a new Studio project, then goes to it. */
 function OpenProjectFile() {
   const router = useRouter();
   const input = useRef(null);
@@ -132,36 +161,65 @@ function OpenProjectFile() {
         onClick={() => input.current?.click()}
         disabled={progress !== null}
         title={`Open a ${PROJECT_EXT} project saved from the Studio`}
-        className="inline-flex items-center gap-1.5 h-[34px] px-3 rounded-[11px] text-[13px] font-medium text-white/70 bg-white/[0.05] border border-white/[0.07] hover:text-white hover:bg-white/[0.09] transition-colors disabled:opacity-70"
+        aria-label="Open project file"
+        className={cn(TOOL_BTN, 'disabled:opacity-70')}
       >
         {progress !== null ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderOpen className="w-4 h-4" />}
-        <span className="hidden sm:inline">{progress !== null ? `Opening… ${Math.round(progress * 100)}%` : 'Open project file'}</span>
+        <span className="hidden md:inline">{progress !== null ? `Opening… ${Math.round(progress * 100)}%` : 'Open file'}</span>
       </button>
-      <input ref={input} type="file" accept={`${PROJECT_EXT},application/zip`} className="hidden" onChange={(e) => (open(e.target.files[0]), (e.target.value = ''))} />
+      <input ref={input} type="file" accept={PROJECT_ACCEPT} className="hidden" onChange={(e) => (open(e.target.files[0]), (e.target.value = ''))} />
     </>
   );
 }
 
-function useView() {
-  const [view, setView] = useState('grid');
+/** A choice kept in this browser between visits. */
+function useSaved(key, initial, allowed) {
+  const [value, setValue] = useState(initial);
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(VIEW_KEY);
-      if (saved === 'grid' || saved === 'list') setView(saved);
+      const saved = localStorage.getItem(key);
+      if (allowed.includes(saved)) setValue(saved);
     } catch {}
   }, []);
   const change = (next) => {
-    setView(next);
+    setValue(next);
     try {
-      localStorage.setItem(VIEW_KEY, next);
+      localStorage.setItem(key, next);
     } catch {}
   };
-  return [view, change];
+  return [value, change];
+}
+
+const SORTS = {
+  edited: { label: 'Last edited', sort: (a, b) => b.updated - a.updated },
+  name: { label: 'Name', sort: (a, b) => (a.title || '').localeCompare(b.title || '', undefined, { sensitivity: 'base', numeric: true }) },
+  type: { label: 'Type', sort: (a, b) => a.kind.localeCompare(b.kind) || b.updated - a.updated },
+};
+
+function SortMenu({ value, onChange }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className={TOOL_BTN} aria-label={`Sort by ${SORTS[value].label}`}>
+        <ArrowDownUp className="w-3.5 h-3.5 sm:hidden" />
+        <span className="hidden sm:inline">{SORTS[value].label}</span>
+        <ChevronDown className="hidden sm:block w-3.5 h-3.5 text-white/45" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[10rem]">
+        <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+        {Object.entries(SORTS).map(([id, s]) => (
+          <DropdownMenuItem key={id} onSelect={() => onChange(id)}>
+            <Check className={cn(value === id ? 'opacity-100' : 'opacity-0')} />
+            {s.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function ViewToggle({ value, onChange }) {
   return (
-    <div role="radiogroup" aria-label="Layout" className="inline-flex p-[3px] rounded-[11px] bg-white/[0.05] border border-white/[0.07]">
+    <div role="radiogroup" aria-label="Layout" className="inline-flex p-[2px] rounded-lg bg-white/[0.05] border border-white/[0.07]">
       {[
         ['grid', LayoutGrid, 'Grid view'],
         ['list', List, 'List view'],
@@ -175,124 +233,134 @@ function ViewToggle({ value, onChange }) {
           title={label}
           onClick={() => onChange(id)}
           className={cn(
-            'w-7 h-7 rounded-[8px] inline-flex items-center justify-center transition-all',
-            value === id ? 'bg-white/[0.14] text-white shadow-[0_1px_3px_rgba(0,0,0,0.35)]' : 'text-white/55 hover:text-white',
+            'w-7 h-[26px] rounded-md inline-flex items-center justify-center transition-colors',
+            value === id ? 'bg-white/[0.12] text-white' : 'text-white/45 hover:text-white',
           )}
         >
-          <Icon className="w-4 h-4" />
+          <Icon className="w-[15px] h-[15px]" />
         </button>
       ))}
     </div>
   );
 }
 
-function KindTag({ kind, className }) {
-  const { label, icon: Icon } = KIND[kind];
+// --- shared bits ---------------------------------------------------------------------
+
+/** Open / duplicate / delete behind a ⋮ button. */
+function ItemMenu({ item, duplicate, remove, className }) {
+  const router = useRouter();
   return (
-    <span className={cn('inline-flex items-center gap-1', className)}>
-      <Icon className="w-3 h-3" />
-      {label}
-    </span>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        aria-label={`More actions for ${item.title}`}
+        className={cn(
+          'w-7 h-7 shrink-0 rounded-md inline-flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.08] data-[state=open]:text-white data-[state=open]:bg-white/[0.08] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60',
+          className,
+        )}
+      >
+        <MoreVertical className="w-4 h-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="min-w-[11rem]">
+        <DropdownMenuItem onSelect={() => router.push(item.href)}>
+          <SquareArrowOutUpRight />
+          Open
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => duplicate(item)}>
+          <Copy />
+          Duplicate
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem destructive onSelect={() => remove(item)}>
+          <Trash2 />
+          Delete
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
-// hover actions; duplicate / remove get the whole item and act on its kind
-function Actions({ item, duplicate, remove, className, btnClass }) {
+/** A project's picture: kept whole (most are vertical) over a blurred copy that fills the frame. */
+function Thumb({ item, className, icon = 'w-7 h-7', zoom }) {
+  const Fallback = item.kind === 'studio' ? Clapperboard : FileVideo;
   return (
-    <div className={className}>
-      <button type="button" onClick={() => duplicate(item)} title="Duplicate" aria-label={`Duplicate ${item.title}`} className={btnClass}>
-        <Copy className="w-3.5 h-3.5" />
-      </button>
-      <button type="button" onClick={() => remove(item)} title="Delete" aria-label={`Delete ${item.title}`} className={cn(btnClass, 'hover:text-ios-red')}>
-        <Trash2 className="w-3.5 h-3.5" />
-      </button>
+    <div className={cn('relative overflow-hidden bg-[#141212]', className)}>
+      {item.thumb ? (
+        <>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={item.thumb} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-40" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={item.thumb} alt="" loading="lazy" className={cn('relative w-full h-full object-contain', zoom && 'transition-transform duration-300 group-hover:scale-[1.03]')} />
+        </>
+      ) : (
+        <div className="w-full h-full flex items-center justify-center bg-[radial-gradient(circle_at_50%_40%,rgba(255,255,255,0.05),transparent_70%)]">
+          <Fallback className={cn(icon, 'text-white/20')} strokeWidth={1.6} />
+        </div>
+      )}
     </div>
   );
 }
 
 // --- grid --------------------------------------------------------------------------
 
-const TILE_GRID = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3.5';
-const CHIP = 'px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold bg-black/65 text-white/90 backdrop-blur-md tabular-nums';
-const TILE_BTN = 'w-7 h-7 rounded-lg flex items-center justify-center bg-black/65 backdrop-blur-md text-white/80 hover:text-white hover:bg-black/85 transition-colors';
+const CARD_GRID = 'grid grid-cols-1 min-[520px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-x-4 gap-y-6';
+const CHIP = 'inline-flex items-center gap-1.5 h-5 px-1.5 rounded-[5px] text-[10.5px] font-semibold bg-black/70 text-white/90 backdrop-blur-md tabular-nums';
 
-function Tile({ item, duplicate, remove }) {
-  const Fallback = item.kind === 'studio' ? Clapperboard : FileVideo;
+function Card({ item, duplicate, remove }) {
+  const tag = item.status ? (
+    <span className={CHIP}>
+      <span className={cn('w-1.5 h-1.5 rounded-full', item.status.dot)} />
+      {item.status.label}
+    </span>
+  ) : item.aspect ? (
+    <span className={CHIP}>{item.aspect}</span>
+  ) : null;
+
   return (
-    <div className="group relative min-w-0">
-      <Link href={item.href} className="block">
-        <div className="relative aspect-[4/5] rounded-[16px] overflow-hidden bg-white/[0.04] border border-white/[0.07] group-hover:border-white/[0.2] transition-colors">
-          {item.thumb ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={item.thumb}
-              alt=""
-              className={cn('w-full h-full transition-transform duration-300 group-hover:scale-[1.04]', item.contain ? 'object-contain bg-black/60' : 'object-cover')}
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Fallback className="w-7 h-7 text-white/20" />
-            </div>
-          )}
-          <div className="absolute top-2 left-2">
-            {item.status ? (
-              <span className={cn(CHIP, 'inline-flex items-center gap-1.5')}>
-                <span className={cn('w-1.5 h-1.5 rounded-full', item.status.dot)} />
-                {item.status.label}
-              </span>
-            ) : (
-              <KindTag kind={item.kind} className={CHIP} />
-            )}
-          </div>
-          <SyncBadge state={item.sync} className={cn(CHIP, 'absolute bottom-2 left-2 !px-1')} />
-          {(item.length || item.aspect) && <span className={cn(CHIP, 'absolute bottom-2 right-2')}>{item.length || item.aspect}</span>}
-        </div>
-        <div className="mt-2 px-0.5">
-          <div className="text-[13.5px] font-medium text-white/90 truncate group-hover:text-white">{item.title}</div>
-          <div className="text-[11.5px] text-white/40 truncate">
-            {KIND[item.kind].label} · {ago(item.updated)}
-          </div>
+    <div className="group min-w-0">
+      <Link href={item.href} className="block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-brand/60" tabIndex={-1}>
+        <div className="relative aspect-video rounded-xl overflow-hidden ring-1 ring-white/[0.07] group-hover:ring-white/[0.18] transition-shadow">
+          <Thumb item={item} className="w-full h-full" zoom />
+          {tag && <div className="absolute top-2 left-2">{tag}</div>}
+          {item.length && <span className={cn(CHIP, 'absolute bottom-2 right-2')}>{item.length}</span>}
         </div>
       </Link>
-      <Actions
-        item={item}
-        duplicate={duplicate}
-        remove={remove}
-        btnClass={TILE_BTN}
-        className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity"
-      />
+      <div className="mt-2.5 flex items-start gap-2">
+        <Link href={item.href} className="min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-brand/60">
+          <div className="text-[14px] font-medium text-white/90 group-hover:text-white truncate">{item.title}</div>
+          <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-white/45 min-w-0">
+            <span className="truncate">
+              {KIND[item.kind].label} · Edited {ago(item.updated)}
+              {item.clips ? ` · ${item.clips}` : ''}
+            </span>
+            <SyncBadge state={item.sync} className="shrink-0" />
+          </div>
+        </Link>
+        <ItemMenu item={item} duplicate={duplicate} remove={remove} className="-mr-1" />
+      </div>
     </div>
   );
 }
 
 // --- list --------------------------------------------------------------------------
 
-const ROW_BTN = 'p-1.5 rounded-lg text-white/45 hover:text-white/85 hover:bg-white/[0.08] transition-colors';
-
 function Row({ item, duplicate, remove }) {
-  const Fallback = item.kind === 'studio' ? Clapperboard : FileVideo;
+  const { label, icon: KindIcon } = KIND[item.kind];
   return (
-    <li className="group flex items-center gap-4 px-2.5 py-2 rounded-[12px] hover:bg-white/[0.05] transition-colors">
-      <Link href={item.href} className="flex items-center gap-3.5 flex-1 min-w-0">
-        <div className="shrink-0 w-[52px] h-10 rounded-[8px] overflow-hidden bg-black/50 border border-white/[0.06]">
-          {item.thumb ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={item.thumb} alt="" className={cn('w-full h-full', item.contain ? 'object-contain' : 'object-cover')} />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Fallback className="w-4 h-4 text-white/25" />
-            </div>
-          )}
-        </div>
+    <li className="group flex items-center gap-4 px-2 py-2 rounded-lg hover:bg-white/[0.04] transition-colors">
+      <Link href={item.href} className="flex items-center gap-3.5 flex-1 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-brand/60 rounded-md">
+        <Thumb item={item} className="shrink-0 w-[72px] aspect-video rounded-md ring-1 ring-white/[0.06]" icon="w-4 h-4" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[14px] font-medium text-white truncate group-hover:text-brand-soft transition-colors">{item.title}</span>
+            <span className="text-[14px] font-medium text-white/90 group-hover:text-white truncate">{item.title}</span>
             <SyncBadge state={item.sync} className="shrink-0" />
           </div>
           <div className="text-[12px] text-white/45 truncate">{item.detail}</div>
         </div>
       </Link>
-      <KindTag kind={item.kind} className="hidden sm:inline-flex w-20 shrink-0 text-[12.5px] text-white/55" />
+      <span className="hidden sm:inline-flex items-center gap-1.5 w-24 shrink-0 text-[12.5px] text-white/55">
+        <KindIcon className="w-3.5 h-3.5 text-white/40" />
+        {label}
+      </span>
       <div className="hidden sm:block w-24 shrink-0 text-[12.5px]">
         {item.status ? (
           <span className={cn('inline-flex items-center gap-1.5', item.status.text)}>
@@ -300,51 +368,44 @@ function Row({ item, duplicate, remove }) {
             {item.status.label}
           </span>
         ) : (
-          <span className="text-white/30">—</span>
+          <span className="text-white/25">—</span>
         )}
       </div>
-      <div className="hidden md:block w-12 shrink-0 text-right text-[12.5px] text-white/50 tabular-nums">{item.length || '—'}</div>
+      <div className="hidden md:block w-14 shrink-0 text-right text-[12.5px] text-white/50 tabular-nums">{item.length || '—'}</div>
       <div className="hidden lg:block w-28 shrink-0 text-right text-[12.5px] text-white/45">{ago(item.updated)}</div>
-      <div className="w-[54px] shrink-0 flex justify-end">
-        <Actions
-          item={item}
-          duplicate={duplicate}
-          remove={remove}
-          btnClass={ROW_BTN}
-          className="flex items-center gap-0.5 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity"
-        />
-      </div>
+      <ItemMenu item={item} duplicate={duplicate} remove={remove} />
     </li>
   );
 }
 
 function ListView({ items, duplicate, remove }) {
   return (
-    <>
-      <div className="hidden sm:flex items-center gap-4 px-2.5 pb-2 mb-1 border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-wider text-white/35">
-        <div className="flex-1 pl-[66px]">Name</div>
-        <div className="w-20">Type</div>
+    <div className="rounded-xl border border-white/[0.07] bg-[#131111] p-1.5">
+      <div className="hidden sm:flex items-center gap-4 px-2 pt-1.5 pb-2.5 mb-1 border-b border-white/[0.06] text-[12px] font-medium text-white/40">
+        <div className="flex-1 pl-[86px]">Name</div>
+        <div className="w-24">Type</div>
         <div className="w-24">Status</div>
-        <div className="hidden md:block w-12 text-right">Length</div>
+        <div className="hidden md:block w-14 text-right">Length</div>
         <div className="hidden lg:block w-28 text-right">Edited</div>
-        <div className="w-[54px]" />
+        <div className="w-7" />
       </div>
-      <ul className="space-y-0.5">
+      <ul className="space-y-px">
         {items.map((item) => (
           <Row key={item.key} item={item} duplicate={duplicate} remove={remove} />
         ))}
       </ul>
-    </>
+    </div>
   );
 }
 
 function Skeletons() {
   return (
-    <div className={TILE_GRID}>
-      {Array.from({ length: 5 }, (_, i) => (
+    <div className={CARD_GRID}>
+      {Array.from({ length: 6 }, (_, i) => (
         <div key={i}>
-          <div className="aspect-[4/5] rounded-[16px] bg-white/[0.04] animate-pulse" />
-          <div className="mt-2 h-3.5 w-3/4 rounded bg-white/[0.05] animate-pulse" />
+          <div className="aspect-video rounded-xl bg-white/[0.04] animate-pulse" />
+          <div className="mt-3 h-3.5 w-3/5 rounded bg-white/[0.05] animate-pulse" />
+          <div className="mt-2 h-3 w-2/5 rounded bg-white/[0.04] animate-pulse" />
         </div>
       ))}
     </div>
@@ -353,9 +414,13 @@ function Skeletons() {
 
 // --- section -------------------------------------------------------------------------
 
-/** All recent work in one place: caption projects and Studio edits together, newest first. */
-export function RecentProjects({ projects, loading, duplicate: duplicateCaption, remove: removeCaption, onUpload }) {
-  const [view, setView] = useView();
+/**
+ * All recent work in one place: caption projects and Studio edits together.
+ * `query` filters by name; `onCount` hears how many projects there are in all.
+ */
+export function RecentProjects({ projects, loading, duplicate: duplicateCaption, remove: removeCaption, onUpload, query = '', onCount }) {
+  const [view, setView] = useSaved(VIEW_KEY, 'grid', ['grid', 'list']);
+  const [sort, setSort] = useSaved(SORT_KEY, 'edited', Object.keys(SORTS));
   const [edits, setEdits] = useState(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -401,59 +466,75 @@ export function RecentProjects({ projects, loading, duplicate: duplicateCaption,
   // re-reads every card's sync state when a sync starts or ends
   const account = useStudio((s) => s.sync?.state);
   const syncedAt = useStudio((s) => s.sync?.at);
-  const items = useMemo(() => toItems(projects, edits || [], account), [projects, edits, account, syncedAt]);
+  const all = useMemo(() => toItems(projects, edits || [], account), [projects, edits, account, syncedAt]);
   const ready = !loading && edits !== null;
-  const shown = showAll ? items : items.slice(0, SHOWN);
+
+  useEffect(() => {
+    if (ready) onCount?.(all.length);
+  }, [ready, all.length]);
+
+  const q = query.trim().toLowerCase();
+  const items = useMemo(() => {
+    const found = q ? all.filter((i) => (i.title || '').toLowerCase().includes(q)) : all;
+    return [...found].sort(SORTS[sort].sort);
+  }, [all, q, sort]);
+  // a search shows every match, not just the first page
+  const shown = showAll || q ? items : items.slice(0, SHOWN);
 
   let body;
   if (!ready) body = <Skeletons />;
-  else if (!items.length)
+  else if (!all.length)
     body = (
-      <div className="py-8 rounded-[16px] border border-dashed border-white/[0.1] text-center text-[14px] text-white/40">
-        Nothing here yet.{' '}
-        <button type="button" onClick={() => onUpload()} className="text-brand-soft font-medium hover:underline">
-          Upload your first video
+      <div className="py-14 px-6 rounded-xl border border-dashed border-white/[0.1] text-center">
+        <div className="text-[14px] font-medium text-white/80">No projects yet</div>
+        <p className="mt-1 text-[13px] text-white/45">Caption a video or start a blank edit above, and it shows up here.</p>
+        <button
+          type="button"
+          onClick={() => onUpload()}
+          className="mt-4 inline-flex items-center h-9 px-4 rounded-lg bg-brand text-white text-[13px] font-semibold hover:brightness-110 transition"
+        >
+          Upload a video
         </button>
       </div>
     );
+  else if (!items.length)
+    body = <div className="py-12 rounded-xl border border-dashed border-white/[0.1] text-center text-[13.5px] text-white/45">No projects match “{query.trim()}”</div>;
   else if (view === 'list') body = <ListView items={shown} duplicate={duplicate} remove={remove} />;
   else
     body = (
-      <div className={TILE_GRID}>
+      <div className={CARD_GRID}>
         {shown.map((item) => (
-          <Tile key={item.key} item={item} duplicate={duplicate} remove={remove} />
+          <Card key={item.key} item={item} duplicate={duplicate} remove={remove} />
         ))}
       </div>
     );
 
   return (
-    <section className="mt-9" aria-labelledby="recent-heading">
-      <div className="flex items-center gap-2.5 mb-4">
-        <h2 id="recent-heading" className="text-[18px] font-bold tracking-[-0.02em] text-white mr-auto">
+    <section className="mt-10" aria-labelledby="recent-heading">
+      <div className="flex items-center gap-2 mb-4">
+        <h2 id="recent-heading" className="flex items-center gap-2 text-[15px] font-semibold text-white mr-auto">
           Recent
-          {ready && items.length > 0 && <span className="ml-2 text-[13px] font-medium text-white/35 tabular-nums">{items.length}</span>}
+          {ready && all.length > 0 && (
+            <span className="inline-flex items-center h-5 px-1.5 rounded-[5px] bg-white/[0.07] text-[11px] font-medium text-white/55 tabular-nums">
+              {q ? `${items.length} of ${all.length}` : all.length}
+            </span>
+          )}
         </h2>
         <OpenProjectFile />
+        <SortMenu value={sort} onChange={setSort} />
         <ViewToggle value={view} onChange={setView} />
       </div>
 
       {body}
 
-      {ready && items.length > SHOWN && (
-        <div className="mt-5 flex justify-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowAll((v) => !v)}
-            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-[13px] font-medium text-white/70 bg-white/[0.05] border border-white/[0.07] hover:text-white hover:bg-white/[0.09] transition-colors"
-          >
+      {ready && !q && items.length > SHOWN && (
+        <div className="mt-6 flex items-center justify-center gap-2">
+          <button type="button" onClick={() => setShowAll((v) => !v)} className={cn(TOOL_BTN, 'h-9 px-4')}>
             {showAll ? 'Show less' : `Show all ${items.length}`}
-            <ChevronRight className={cn('w-4 h-4 transition-transform', showAll ? '-rotate-90' : 'rotate-90')} />
+            <ChevronDown className={cn('w-4 h-4 transition-transform', showAll && 'rotate-180')} />
           </button>
-          <Link
-            href="/projects"
-            className="inline-flex items-center gap-1 h-9 px-4 rounded-full text-[13px] font-medium text-white/55 hover:text-white transition-colors"
-          >
-            Caption projects & folders <ChevronRight className="w-4 h-4" />
+          <Link href="/projects" className="inline-flex items-center h-9 px-3 rounded-lg text-[12.5px] font-medium text-white/50 hover:text-white transition-colors">
+            Caption projects & folders
           </Link>
         </div>
       )}

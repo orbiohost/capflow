@@ -1,11 +1,11 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { BILLING_CYCLES, GST_STATES, isValidGstin } from '@capflow/shared';
+import { BILLING_CYCLES, GST_STATES, isValidGstin } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { currentUsage, listPlans, storageUsage } from '../../lib/plans.js';
 import { deleteProjectFiles } from '../../lib/projects.js';
-import { deleteKeys } from '../../lib/s3.js';
+import { deleteKeys, deletePrefix, userPrefix } from '../../lib/s3.js';
 import { storageKeysOf } from '../../lib/storage.js';
 
 const router = Router();
@@ -164,6 +164,8 @@ router.delete('/:id', async (req, res) => {
     await deleteProjectFiles(project, project.jobs).catch((err) => console.error('admin delete user: S3 cleanup failed', err.message));
   }
   await deleteKeys([...studioMedia.map((m) => m.key), ...brandAssets.map((a) => a.key), ...storageKeys]);
+  // and whatever else is left in the user's own folder (outputs, half-finished uploads)
+  await deletePrefix(userPrefix(user.id)).catch((err) => console.error('admin delete user: folder cleanup failed', err.message));
   res.json({ ok: true });
 });
 

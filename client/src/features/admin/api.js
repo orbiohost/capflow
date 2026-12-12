@@ -9,6 +9,17 @@ const qs = (params = {}) => {
 export const adminApi = {
   overview: () => api('/api/admin/overview'),
 
+  // reel templates (made in the Studio editor, published here)
+  reelTemplates: () => api('/api/admin/reel-templates').then((d) => d.templates || []),
+  reelTemplate: (id) => api(`/api/admin/reel-templates/${id}`),
+  createReelTemplate: (body) => api('/api/admin/reel-templates', { method: 'POST', body }).then((d) => d.template),
+  replaceReelTemplate: (id, body) => api(`/api/admin/reel-templates/${id}`, { method: 'PUT', body }).then((d) => d.template),
+  updateReelTemplate: (id, body) => api(`/api/admin/reel-templates/${id}`, { method: 'PATCH', body }).then((d) => d.template),
+  publishReelTemplate: (id) => api(`/api/admin/reel-templates/${id}/publish`, { method: 'POST' }).then((d) => d.template),
+  unpublishReelTemplate: (id) => api(`/api/admin/reel-templates/${id}/unpublish`, { method: 'POST' }).then((d) => d.template),
+  orderReelTemplates: (ids) => api('/api/admin/reel-templates/order', { method: 'PUT', body: { ids } }),
+  deleteReelTemplate: (id) => api(`/api/admin/reel-templates/${id}`, { method: 'DELETE' }),
+
   users: (params) => api(`/api/admin/users${qs(params)}`),
   user: (id) => api(`/api/admin/users/${id}`),
   updateUser: (id, body) => api(`/api/admin/users/${id}`, { method: 'PATCH', body }),
@@ -22,6 +33,9 @@ export const adminApi = {
   settings: () => api('/api/admin/settings'),
   saveBilling: (body) => api('/api/admin/settings/billing', { method: 'PUT', body }),
   saveCosts: (body) => api('/api/admin/settings/costs', { method: 'PUT', body }),
+
+  transcription: () => api('/api/admin/transcription'),
+  saveTranscription: (settings) => api('/api/admin/transcription', { method: 'PUT', body: settings }),
 
   customization: () => api('/api/admin/customization').then((d) => d.site),
   saveCustomization: (site) => api('/api/admin/customization', { method: 'PUT', body: site }).then((d) => d.site),

@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { ArrowRight, Eye, IndianRupee, Languages, ShieldCheck } from 'lucide-react';
-import { TEMPLATES } from '@capflow/shared';
+import { TEMPLATES } from '@framity/shared';
 import { BrandMark } from '@/components/Brand';
 import { GlassSpotlight } from '@/features/account/ui';
 import { BRAND } from '@/lib/theme';
@@ -56,7 +56,7 @@ export function About() {
           </p>
           <p>
             Making them by hand is slow, and most tools are built English-first, priced in dollars and blind to Hindi and Hinglish.
-            CapFlow was built to fix that: upload a video, get word-perfect animated captions in the language your audience reads, and
+            Framity was built to fix that: upload a video, get word-perfect animated captions in the language your audience reads, and
             post it in minutes.
           </p>
         </div>
@@ -98,12 +98,12 @@ export function About() {
             <div className="grid md:grid-cols-[auto_1fr] gap-8 items-center">
               <BrandMark className="w-20 h-20" />
               <div>
-                <div className="text-[13px] font-semibold text-brand-soft">The company behind CapFlow</div>
+                <div className="text-[13px] font-semibold text-brand-soft">The company behind Framity</div>
                 <h2 className="mt-2 text-[30px] sm:text-[38px] leading-[1.08] font-bold tracking-[-0.035em] text-white">
-                  CapFlow is a product of Orbio.
+                  Framity is a product of Orbio.
                 </h2>
                 <p className="mt-4 text-[16px] leading-relaxed text-white/65 max-w-2xl">
-                  CapFlow is designed, built and run by Orbio, with one goal: great captions, fast, in the languages people
+                  Framity is designed, built and run by Orbio, with one goal: great captions, fast, in the languages people
                   actually speak.
                 </p>
               </div>

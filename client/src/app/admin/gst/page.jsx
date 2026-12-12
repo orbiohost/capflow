@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
-import { financialYear, stateName } from '@capflow/shared';
+import { financialYear, stateName } from '@framity/shared';
 import { adminApi, downloadCsv, fmtDate, fmtMonth, inr } from '@/features/admin/api';
 import { Button, Card, ErrorNote, Field, Input, PageHeader, Select, Spinner, StatusBadge, Table } from '@/features/admin/components/ui';
 

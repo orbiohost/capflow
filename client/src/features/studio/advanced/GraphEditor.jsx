@@ -22,6 +22,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-4;
 export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, fps, mode, keySel, setKeySel, seekComp }) {
   const ref = useRef(null);
   const [h, setH] = useState(200);
+  const [marquee, setMarquee] = useState(null); // box selection: { x, y, w, h } in graph pixels
   const ct = useStudio((s) => toCompTime(comp, s.time));
   useEffect(() => {
     const el = ref.current;
@@ -160,11 +161,120 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
       });
     });
 
+  /** Where each keyframe is drawn (graph pixels), for box selection. */
+  const keyPoints = () => {
+    const out = [];
+    for (const [ki, k] of keys.entries()) {
+      if (mode === 'speed' && ki > 0) continue;
+      for (const f of clip.keyframes[k]) out.push({ t: f.t, x: xOf(clip.start + f.t), y: mode === 'speed' ? Y(speedAt(f.t)) : Y(us[k].to(f.v)) });
+    }
+    return out;
+  };
+
+  /** Empty graph: drag a box to select keyframes (Shift adds, Ctrl/Cmd toggles); a click moves the playhead. */
+  const onBackground = (e) => {
+    if (e.button !== 0) return;
+    const r = box();
+    const x0 = e.clientX - r.left, y0 = e.clientY - r.top;
+    const pts = keyPoints();
+    const additive = e.shiftKey, toggle = e.ctrlKey || e.metaKey;
+    const base = additive || toggle ? keySel : keySel.filter((s) => !(s.id === clip.id && s.prop === prop.id));
+    let moved = false;
+    e.preventDefault();
+    const move = (ev) => {
+      const rr = box();
+      const x1 = ev.clientX - rr.left, y1 = ev.clientY - rr.top;
+      if (!moved && Math.hypot(x1 - x0, y1 - y0) < 4) return;
+      moved = true;
+      const bx = Math.min(x0, x1), by = Math.min(y0, y1), bw = Math.abs(x1 - x0), bh = Math.abs(y1 - y0);
+      setMarquee({ x: bx, y: by, w: bw, h: bh });
+      const hit = [];
+      for (const p of pts) if (p.x >= bx - 4 && p.x <= bx + bw + 4 && p.y >= by - 4 && p.y <= by + bh + 4 && !hit.some((t) => near(t, p.t))) hit.push(p.t);
+      let next = [...base];
+      for (const t of hit) {
+        const i = next.findIndex((s) => s.id === clip.id && s.prop === prop.id && near(s.t, t));
+        if (i >= 0) { if (toggle && keySel.some((s) => s.id === clip.id && s.prop === prop.id && near(s.t, t))) next.splice(i, 1); }
+        else next.push({ id: clip.id, prop: prop.id, t });
+      }
+      setKeySel(next);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setMarquee(null);
+      if (!moved) {
+        if (!additive && !toggle) setKeySel(base);
+        seekComp(Math.round(tOf(x0) * fps) / fps);
+      }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** Drag several selected keyframes together: all move in time; in the value graph the dragged curve's values move too. */
+  const dragGroup = (e, k, f) => {
+    const times = selected.map((s) => s.t);
+    const sel0 = keySel;
+    const r0 = box();
+    const px0 = e.clientX - r0.left, py0 = e.clientY - r0.top;
+    const minT = Math.min(...times), maxT = Math.max(...times);
+    const orig = [];
+    for (const kk of prop.keys) for (const fr of clip.keyframes?.[kk] || []) if (times.some((t) => near(t, fr.t))) orig.push({ kk, t: fr.t, v: fr.v });
+    let applied = 0;
+    drag(e, (px, py, ev) => {
+      let d = ev.shiftKey ? 0 : Math.round((tOf(px) - tOf(px0)) * fps) / fps;
+      d = Math.max(-minT, Math.min(clip.duration - maxT, d));
+      const dv = mode === 'speed' || ev.altKey ? 0 : V(py) - V(py0);
+      mutateComp(path, (cd) => {
+        const c = cd.clips.find((x) => x.id === clip.id);
+        if (!c) return;
+        for (const o of orig) {
+          const fr = c.keyframes?.[o.kk]?.find((x) => near(x.t, o.t + applied));
+          if (!fr) continue;
+          fr.t = o.t + d;
+          if (o.kk === k && typeof o.v === 'number') fr.v = us[k].from(us[k].to(o.v) + dv);
+        }
+        for (const kk of prop.keys) c.keyframes?.[kk]?.sort((a, b) => a.t - b.t);
+      });
+      if (!near(d, applied)) setKeySel(sel0.map((s) => (s.id === clip.id && s.prop === prop.id && times.some((t) => near(t, s.t)) ? { ...s, t: s.t + d } : s)));
+      applied = d;
+    });
+  };
+
   const onKey = (e, k, f) => {
+    if (e.button !== 0) return;
     const me = { id: clip.id, prop: prop.id, t: f.t };
     const isSel = keySel.some((s) => s.id === me.id && s.prop === me.prop && near(s.t, me.t));
-    setKeySel(e.shiftKey ? (isSel ? keySel.filter((s) => !(s.id === me.id && s.prop === me.prop && near(s.t, me.t))) : [...keySel, me]) : [me]);
-    if (mode === 'speed' || clip.locked) return;
+    const toggle = e.shiftKey || e.ctrlKey || e.metaKey;
+    // a selected key in a multi-selection: drag them all
+    if (!toggle && isSel && selected.length > 1) {
+      if (!clip.locked) dragGroup(e, k, f);
+      else e.stopPropagation();
+      return;
+    }
+    setKeySel(toggle ? (isSel ? keySel.filter((s) => !(s.id === me.id && s.prop === me.prop && near(s.t, me.t))) : [...keySel, me]) : [me]);
+    if (toggle) return e.stopPropagation();
+    if (clip.locked) return e.stopPropagation();
+    if (mode === 'speed') {
+      // the speed graph shows when keys happen: drag sideways to retime
+      const cur0 = f.t;
+      let cur = f.t;
+      drag(e, (px, py, ev) => {
+        const nt = ev.shiftKey ? cur0 : Math.max(0, Math.min(clip.duration, Math.round(tOf(px) * fps) / fps - clip.start));
+        if (near(nt, cur)) return;
+        mutateComp(path, (cd) => {
+          const c = cd.clips.find((x) => x.id === clip.id);
+          for (const kk of prop.keys) {
+            const fr = c?.keyframes?.[kk]?.find((x) => near(x.t, cur));
+            if (fr) fr.t = nt;
+            c?.keyframes?.[kk]?.sort((a, b) => a.t - b.t);
+          }
+        });
+        setKeySel([{ id: clip.id, prop: prop.id, t: nt }]);
+        cur = nt;
+      });
+      return;
+    }
     const t0k = f.t;
     let cur = f.t;
     drag(e, (px, py, ev) => {
@@ -196,11 +306,7 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
   const suffix = mode === 'speed' ? `${us[prop.keys[0]]?.suffix || ' px'}/s` : us[prop.keys[0]]?.suffix || '';
 
   return (
-    <div ref={ref} className="ae-graph" onPointerDown={(e) => {
-      if (e.button !== 0) return;
-      const r = box();
-      seekComp(Math.round(tOf(e.clientX - r.left) * fps) / fps);
-    }}>
+    <div ref={ref} className="ae-graph" onPointerDown={onBackground}>
       <svg width={laneW} height={h}>
         {grid.map((v) => (
           <g key={v}>
@@ -227,6 +333,7 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
           );
         }))}
       </svg>
+      {marquee && <div className="ae-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
       <span className="ae-graph-title">{prop.label} · {mode === 'speed' ? 'Speed graph' : 'Value graph'}</span>
     </div>
   );

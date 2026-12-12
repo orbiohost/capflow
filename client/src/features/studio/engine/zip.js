@@ -166,7 +166,7 @@ export async function writeZip(entries, { onProgress, signal, type = 'applicatio
 // ---- reading -----------------------------------------------------------------------------------
 
 const read64 = (view, at) => view.getUint32(at, true) + view.getUint32(at + 4, true) * 2 ** 32;
-const bad = (msg = 'This is not a CapFlow project file, or it is damaged.') => new Error(msg);
+const bad = (msg = 'This is not a Framity project file, or it is damaged.') => new Error(msg);
 
 /**
  * List a zip's entries without reading their contents.
@@ -237,7 +237,7 @@ export async function readZip(file) {
       path,
       size,
       async blob(type = '') {
-        if (method !== 0) throw bad(`"${path}" is compressed. Save the project from CapFlow again rather than re-zipping it.`);
+        if (method !== 0) throw bad(`"${path}" is compressed. Save the project from Framity again rather than re-zipping it.`);
         const lh = new DataView(await file.slice(local, local + 30).arrayBuffer());
         if (lh.getUint32(0, true) !== 0x04034b50) throw bad();
         const start = local + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);

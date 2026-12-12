@@ -52,7 +52,7 @@ export const RenderOptionsSchema = z.object({
   transparentWebm: z.boolean().default(false),
   greenScreen: z.boolean().default(false),
   watermark: z.boolean().default(false),
-  watermarkText: z.string().default('CapFlow'),
+  watermarkText: z.string().default('Framity'),
 });
 
 export const WordSchema = z.object({

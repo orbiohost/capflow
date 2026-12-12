@@ -1,7 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
-import { EASE_PRESETS } from '@capflow/shared';
+import { EASE_PRESETS } from '@framity/shared';
 import { curveOf, easeFn } from '@/features/motion/engine/easing';
 import { SelectField } from './controls';
 

@@ -5,7 +5,10 @@ import { useRouter } from 'next/navigation';
 import { LayoutTemplate, Save, Trash2 } from 'lucide-react';
 import { useStudio } from '../../store';
 import { db } from '../../db';
-import { PROJECT_TEMPLATES, fillPlaceholder, instantiate, placeholdersOf, projectToTemplate } from '../../templates';
+import { PROJECT_TEMPLATES, fillPlaceholder, instantiate, isAudioSlot, placeholdersOf, projectToTemplate } from '../../templates';
+import { projectFromTemplate, reelTemplatesApi } from '@/features/reelTemplates/api';
+import { useAuth } from '@/components/AuthProvider';
+import { SaveReelTemplateDialog } from '../SaveReelTemplate';
 import { useT } from '../../i18n';
 import * as ops from '../../ops';
 import { clipFromTemplate } from '../../advanced/essentials';
@@ -24,12 +27,32 @@ export function TemplatesPanel() {
   const router = useRouter();
   const [mine, setMine] = useState([]);
   const media = useStudio((s) => s.doc.media);
-  const placeholders = useStudio((s) => placeholdersOf(s.doc));
+  const doc = useStudio((s) => s.doc);
+  const placeholders = placeholdersOf(doc);
   const mogrts = useStudio((s) => s.prefs.mogrts || []);
   const refresh = () => db.listTemplates().then((l) => setMine(l.sort((a, b) => b.createdAt - a.createdAt)));
   useEffect(() => {
     refresh();
   }, []);
+  // the admin's published reel templates
+  const [reels, setReels] = useState(null);
+  const [opening, setOpening] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const isAdmin = useAuth().user?.role === 'admin';
+  useEffect(() => {
+    reelTemplatesApi.list().then(setReels).catch(() => setReels([]));
+  }, []);
+  const useReel = async (tpl) => {
+    if (opening) return;
+    setOpening(tpl.id);
+    try {
+      const created = await projectFromTemplate(tpl.id, { name: tpl.name });
+      router.push(`/studio/${created.id}`);
+    } catch (e) {
+      setOpening(null);
+      S().notify(e.message || 'Could not open the template', 'error');
+    }
+  };
 
   const use = async (doc, name) => {
     const created = await createFromTemplate(doc, name);
@@ -46,11 +69,29 @@ export function TemplatesPanel() {
               <Select className="!w-36" value="" onChange={(id) => {
                 const m = media.find((x) => x.id === id);
                 if (m) S().commit((d) => fillPlaceholder(d, p.id, m));
-              }} options={[['', 'Fill with…'], ...media.filter((m) => ['video', 'image', 'gif'].includes(m.type)).map((m) => [m.id, m.name])]} />
+              }} options={[['', 'Fill with…'], ...media.filter((m) => (isAudioSlot(doc, p) ? ['audio', 'video'] : ['video', 'image', 'gif']).includes(m.type)).map((m) => [m.id, m.name])]} />
             </div>
           ))}
         </Section>
       )}
+      <Section title="Reel templates" info="Trending reels you can start from. Each opens as a new project: drop your clips on the striped placeholders and your sound on the audio slot." right={
+        isAdmin && <Btn size="sm" onClick={() => setSaving(true)} title="Admins only: users see it once you publish it in Admin → Reel templates"><Save className="w-3.5 h-3.5" />{doc.templateSource?.id ? 'Update reel template' : 'Save as reel template'}</Btn>
+      }>
+        {reels === null && <p className="st-label">Loading…</p>}
+        {reels?.length === 0 && <p className="st-label">No reel templates yet.</p>}
+        <div className="grid grid-cols-2 gap-2">
+          {(reels || []).map((tpl) => (
+            <button key={tpl.id} type="button" className="st-tile !p-1.5 !text-left flex flex-col gap-1" onClick={() => useReel(tpl)} disabled={!!opening} title={tpl.description}>
+              <div className="w-full aspect-[9/16] rounded-md overflow-hidden bg-black/30 flex items-center justify-center">
+                {tpl.cover ? <img src={tpl.cover} alt="" className="w-full h-full object-cover" /> : <LayoutTemplate className="w-5 h-5 opacity-50" />}
+              </div>
+              <div className="font-medium text-[11.5px] leading-tight line-clamp-2">{opening === tpl.id ? 'Opening…' : tpl.name}</div>
+              <div className="st-label text-[10.5px]">{tpl.slots} clips · {tpl.seconds}s</div>
+            </button>
+          ))}
+        </div>
+      </Section>
+      {saving && <SaveReelTemplateDialog onClose={() => setSaving(false)} />}
       <Section title={t('Templates')} info="A template opens as a new project with placeholders for your clips.">
         <div className="flex flex-col gap-2">
           {PROJECT_TEMPLATES.map((tpl) => (

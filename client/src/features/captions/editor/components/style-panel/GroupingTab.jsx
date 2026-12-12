@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { AlertTriangle, Gauge, RotateCcw, Rows3, Scissors, Timer } from 'lucide-react';
-import { GROUPING_DEFAULTS, groupingOptions, regroupSegments } from '@capflow/shared';
+import { GROUPING_DEFAULTS, groupingOptions, regroupSegments } from '@framity/shared';
 import { useEditorStore } from '../../store';
 import { RangeField, ToggleField } from '../fields';
 

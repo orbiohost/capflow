@@ -1,19 +1,19 @@
 /**
  * Speech engines users can pick. Only these branded names are ever shown in the UI;
- * which model runs behind each id is a worker detail (server/worker/capflow_worker/config.py).
+ * which model runs behind each id is a worker detail (server/worker/framity_worker/config.py).
  * The id is stored on Project.modelQuality.
  */
 export const ENGINES = [
   {
     id: 'studio',
-    name: 'CapFlow Studio',
+    name: 'Framity Studio',
     tagline: 'Precise word timing',
     description: 'Best for Hindi, Hinglish and talking-head videos.',
     badge: 'RECOMMENDED',
   },
   {
     id: 'nova',
-    name: 'CapFlow Nova',
+    name: 'Framity Nova',
     tagline: 'Next-gen recognition',
     description: 'Great with music, songs, fast speech and noisy audio.',
     badge: 'NEW',

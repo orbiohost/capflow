@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { CaptionStyleSchema } from '@capflow/shared';
+import { CaptionStyleSchema } from '@framity/shared';
 import { builtInPresets, prisma } from '../db.js';
 import { badRequest } from '../lib/errors.js';
 import { requireUser } from '../middleware/auth.js';

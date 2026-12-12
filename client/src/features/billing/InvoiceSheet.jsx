@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { amountInWords, stateName } from '@capflow/shared';
+import { amountInWords, stateName } from '@framity/shared';
 import { fmtDate } from '@/features/admin/api';
 
 const money = (n) => (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });

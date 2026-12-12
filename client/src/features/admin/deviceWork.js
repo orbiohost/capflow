@@ -1,5 +1,5 @@
 /*
- * What CapFlow runs on the viewer's own device (Admin -> On-device processing).
+ * What Framity runs on the viewer's own device (Admin -> On-device processing).
  * Kept by hand next to the code it describes; each entry names the file that does the work, so
  * update this list when a feature moves between the browser and the servers.
  *
@@ -225,9 +225,9 @@ export const DEVICE_WORK = [
   },
 ];
 
-/** For contrast: what still runs on CapFlow's servers (and costs money per use). */
+/** For contrast: what still runs on Framity's servers (and costs money per use). */
 export const SERVER_WORK = [
-  { name: 'Speech-to-text', what: 'CapFlow Studio and CapFlow Nova transcription.', where: 'Modal GPU workers', code: 'server/worker/transcription.py, nova.py' },
+  { name: 'Speech-to-text', what: 'Framity Studio and Framity Nova transcription.', where: 'Modal GPU workers', code: 'server/worker/transcription.py, nova.py' },
   { name: 'Caption translation', what: 'English / Hindi / Hinglish caption translation.', where: 'Worker', code: 'server/worker/translation.py' },
   { name: 'Caption video export', what: 'Burning captions into the video in the caption editor.', where: 'Worker (ffmpeg)', code: 'server/worker/exports.py' },
   { name: 'Upload processing', what: 'Optimising uploaded videos and creating the editor preview.', where: 'Worker (ffmpeg)', code: 'server/worker/media.py' },

@@ -4,14 +4,14 @@ import { Navbar } from '@/components/Navbar';
 import { PWA_BOOT_SCRIPT } from '@/features/install/bootScript';
 
 export const metadata = {
-  title: 'CapFlow - Free AI Caption Generator for Reels & Shorts',
+  title: 'Framity - Free AI Caption Generator for Reels & Shorts',
   description:
-    'Generate viral word-by-word animated captions for TikTok, YouTube Shorts, and Instagram Reels. Runs fully offline with the CapFlow Studio and CapFlow Nova speech engines.',
+    'Generate viral word-by-word animated captions for TikTok, YouTube Shorts, and Instagram Reels. Runs fully offline with the Framity Studio and Framity Nova speech engines.',
   keywords: ['AI captions', 'lyric video captions', 'reels subtitles', 'shorts captions', 'hindi caption generator', 'caption translator'],
-  applicationName: 'CapFlow',
+  applicationName: 'Framity',
   // the installable app: app/manifest.js, public/sw.js, features/install
   icons: { apple: '/icons/apple-touch-icon.png' },
-  appleWebApp: { capable: true, title: 'CapFlow', statusBarStyle: 'black' },
+  appleWebApp: { capable: true, title: 'Framity', statusBarStyle: 'black' },
   formatDetection: { telephone: false },
 };
 

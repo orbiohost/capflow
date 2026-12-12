@@ -64,7 +64,7 @@ module.exports = {
         border: '#292524',
         input: '#292524',
         ring: '#FF6B35',
-        // CapFlow "Ember" brand. Values live in globals.css (:root) so the theme changes in one place.
+        // Framity "Ember" brand. Values live in globals.css (:root) so the theme changes in one place.
         brand: {
           DEFAULT: 'rgb(var(--brand) / <alpha-value>)',
           pink: 'rgb(var(--brand-pink) / <alpha-value>)',

@@ -2,7 +2,7 @@
 
 import { useRef } from 'react';
 import { Pause, Play, Repeat, SkipBack } from 'lucide-react';
-import { MOTION_PROPS, MOTION_TRIGGERS } from '@capflow/shared';
+import { MOTION_PROPS, MOTION_TRIGGERS } from '@framity/shared';
 import { sampleTrack } from '@/features/motion/engine/renderDesign';
 import { cn } from '@/lib/cn';
 import { IconButton } from './controls';

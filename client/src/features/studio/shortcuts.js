@@ -4,6 +4,7 @@ import { useStudio } from './store';
 import { syncCurrent } from './sync';
 import { renderTimeline } from './engine/autoCache';
 import { getPlayer } from './engine/player';
+import { toggleAnchorTool } from './advanced/AnchorAligner';
 
 /** Shown in the shortcuts screen; keep in sync with the handler below. */
 export const SHORTCUTS = [
@@ -15,7 +16,7 @@ export const SHORTCUTS = [
     ['↑ / ↓', 'Previous / next edit point'],
     ['Home / End', 'Start / end'],
     ['\\', 'Toggle loop'],
-    ['Enter', 'Render the timeline (work area in Advanced mode) and play it; again to stop'],
+    ['Enter', 'Render the timeline (In → Out when set) and play it; again to stop'],
     ['F', 'Fullscreen preview'],
   ]],
   ['Editing', [
@@ -28,8 +29,12 @@ export const SHORTCUTS = [
     ['Ctrl + G / Ctrl + Shift + G', 'Group / ungroup'],
     ['Alt + ← / →', 'Nudge selection by a frame'],
     ['M', 'Add marker'],
+    ['I / O', 'Mark In / Out point at the playhead (Basic mode)'],
+    ['Shift + I / O', 'Go to the In / Out point'],
+    ['Alt + I / O / X', 'Clear In / Out / both'],
+    ['; / \'', 'Lift / extract In → Out (extract closes the gap)'],
     ['Ctrl+S', 'Save & sync to your account (opens on your other devices)'],
-    ['Ctrl+Shift+S', 'Save project to device (.capflow file)'],
+    ['Ctrl+Shift+S', 'Save project to device (.framity file)'],
     ['T', 'Apply the default transition (selected clips, or the edge nearest the playhead)'],
     ['Ctrl + Z', 'Undo'],
     ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
@@ -52,7 +57,9 @@ export const SHORTCUTS = [
     ['[ / ]', 'Move the layer so its in / out point is at the playhead'],
     ['Alt + [ / ]', 'Trim the in / out point to the playhead'],
     ['F9 / Shift+F9 / Ctrl+Shift+F9', 'Easy ease / ease in / ease out the selected keyframes'],
+    ['Ctrl + Alt + A', 'Anchor Point aligner (snap the anchor to a corner, edge or centre)'],
     ['Ctrl + Shift + C', 'Precompose'],
+    ['Esc / Alt + ↑', 'Leave the open composition (back to its parent)'],
     ['Ctrl + Shift + D', 'Split layer'],
     ['Ctrl + ] / [', 'Bring forward / send backward (Shift: to front / back)'],
   ]],
@@ -69,7 +76,8 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
       const mod = e.ctrlKey || e.metaKey;
       const fps = s.doc.settings.fps || 30;
       let action = null;
-      if (mod) {
+      if (mod && e.altKey && e.code === 'KeyA') action = toggleAnchorTool;
+      else if (mod) {
         action = {
           KeyZ: e.shiftKey ? edit.redo : edit.undo,
           KeyY: edit.redo,
@@ -86,6 +94,9 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
         action = {
           ArrowLeft: () => edit.nudge(-1 / fps),
           ArrowRight: () => edit.nudge(1 / fps),
+          KeyI: () => edit.clearInOut('in'),
+          KeyO: () => edit.clearInOut('out'),
+          KeyX: () => edit.clearInOut('both'),
           KeyC: e.shiftKey
             ? () => {
                 const fold = !s.doc.tracks.every((x) => x.collapsed);
@@ -109,6 +120,11 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
           Home: playback.toStart,
           End: playback.toEnd,
           KeyS: edit.split,
+          // In / Out points (Premiere): I / O mark, Shift+I / Shift+O go there, ; lift, ' extract
+          KeyI: e.shiftKey ? () => s.doc.workArea && playback.seek(s.doc.workArea.start) : () => edit.markIn(),
+          KeyO: e.shiftKey ? () => s.doc.workArea && playback.seek(s.doc.workArea.end) : () => edit.markOut(),
+          Semicolon: edit.lift,
+          Quote: edit.extract,
           Delete: () => edit.delete(e.shiftKey || s.prefs.ripple),
           Backspace: () => edit.delete(e.shiftKey || s.prefs.ripple),
           KeyM: () => edit.addMarker(),

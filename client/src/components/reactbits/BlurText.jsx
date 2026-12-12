@@ -1,7 +1,7 @@
 'use client';
 
 // BlurText from React Bits (https://reactbits.dev, JS + Tailwind variant).
-// MIT + Commons Clause: fine to use inside CapFlow, not to resell as a component.
+// MIT + Commons Clause: fine to use inside Framity, not to resell as a component.
 
 import { motion, MotionConfig } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';

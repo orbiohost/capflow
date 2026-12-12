@@ -12,7 +12,7 @@ export function generateStaticParams() {
 
 export async function generateMetadata({ params }) {
   const guide = findGuide((await params).slug);
-  return guide ? { title: `${guide.title} - CapFlow Guides`, description: guide.summary } : {};
+  return guide ? { title: `${guide.title} - Framity Guides`, description: guide.summary } : {};
 }
 
 export default async function GuidePage({ params }) {

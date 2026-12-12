@@ -5,7 +5,7 @@ import { AlignCenter, AlignLeft, AlignRight, Plus, Trash2, X } from 'lucide-reac
 import {
   CAPTION_FONTS, FONT_WEIGHT_LABELS, MOTION_PROPS, MOTION_SCOPES, MOTION_TRIGGERS, STAGGER_ORDERS, TEMPLATE_CATEGORIES,
   WORD_STATES, WORD_TARGETS, fontWeightsFor,
-} from '@capflow/shared';
+} from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { ColorField, IconButton, NumberField, Row, Section, Segmented, SelectField, SliderField, Switch, TextField } from './controls';
 import { CurveEditor } from './CurveEditor';

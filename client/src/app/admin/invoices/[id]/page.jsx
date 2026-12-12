@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { ArrowLeft, Ban, CheckCircle2, Download, Printer, Undo2 } from 'lucide-react';
-import { PAYMENT_METHODS } from '@capflow/shared';
+import { PAYMENT_METHODS } from '@framity/shared';
 import { adminInvoicePdfUrl } from '@/features/billing/api';
 import { InvoiceSheet } from '@/features/billing/InvoiceSheet';
 import { adminApi, fmtDate, inr } from '@/features/admin/api';

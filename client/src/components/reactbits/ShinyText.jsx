@@ -1,7 +1,7 @@
 'use client';
 
 // ShinyText from React Bits (https://reactbits.dev, JS + Tailwind variant).
-// MIT + Commons Clause: fine to use inside CapFlow, not to resell as a component.
+// MIT + Commons Clause: fine to use inside Framity, not to resell as a component.
 
 import { useEffect, useRef } from 'react';
 

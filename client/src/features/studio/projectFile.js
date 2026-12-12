@@ -1,5 +1,5 @@
 /*
- * Project files (.capflow): a whole Studio project in one file, to keep on a device, move to
+ * Project files (.framity): a whole Studio project in one file, to keep on a device, move to
  * another computer or hand to someone else. Inside it is a plain zip whose single folder is
  * named after the project:
  *
@@ -17,9 +17,13 @@ import { db, remapMedia, unlinkCaptions } from './db';
 import { uid } from './model';
 import { readZip, writeZip } from './engine/zip';
 
-export const PROJECT_EXT = '.capflow';
-export const PROJECT_MIME = 'application/x-capflow-project';
-const FORMAT = 'capflow-project';
+export const PROJECT_EXT = '.framity';
+// files saved before the rename to Framity (.capflow) still open
+const OLD_EXT = '.capflow';
+export const PROJECT_ACCEPT = `${PROJECT_EXT},${OLD_EXT},application/zip`;
+export const PROJECT_MIME = 'application/x-framity-project';
+const FORMAT = 'framity-project';
+const OLD_FORMAT = 'capflow-project';
 const VERSION = 1;
 
 const FOLDERS = { video: 'Media/Video', audio: 'Media/Audio', image: 'Media/Images', gif: 'Media/Images', lottie: 'Media/Animations' };
@@ -65,7 +69,7 @@ export async function planProjectFile(doc) {
   return { files, missing, bytes: files.reduce((n, f) => n + f.blob.size, 0) };
 }
 
-/** Build the .capflow file. withMedia: false keeps only the edit (a small file). */
+/** Build the .framity file. withMedia: false keeps only the edit (a small file). */
 export async function buildProjectFile(doc, { withMedia = true, onProgress, signal } = {}) {
   const root = safeFileName(doc.name);
   const plan = withMedia ? await planProjectFile(doc) : { files: [], missing: [] };
@@ -93,7 +97,7 @@ export async function buildProjectFile(doc, { withMedia = true, onProgress, sign
   const manifest = {
     format: FORMAT,
     version: VERSION,
-    app: 'CapFlow Studio',
+    app: 'Framity Studio',
     exportedAt: new Date().toISOString(),
     name: doc.name,
     files: paths,
@@ -105,8 +109,8 @@ export async function buildProjectFile(doc, { withMedia = true, onProgress, sign
   entries.push({
     path: `${root}/README.txt`,
     blob: new Blob([
-      `${doc.name}\n\nA CapFlow Studio project${withMedia ? ' with its media' : ''}, saved ${new Date().toLocaleString()}.\n` +
-        `To keep editing, open CapFlow, go to Home and choose "Open project file", then pick this .capflow file.\n` +
+      `${doc.name}\n\nA Framity Studio project${withMedia ? ' with its media' : ''}, saved ${new Date().toLocaleString()}.\n` +
+        `To keep editing, open Framity, go to Home and choose "Open project file", then pick this .framity file.\n` +
         (withMedia ? '' : '\nThis copy holds only the edit. Videos, audio and images have to be added again.\n'),
     ], { type: 'text/plain' }),
   });
@@ -127,7 +131,7 @@ export async function chooseSaveTarget(fileName) {
   try {
     const handle = await window.showSaveFilePicker({
       suggestedName: fileName,
-      types: [{ description: 'CapFlow project', accept: { [PROJECT_MIME]: [PROJECT_EXT] } }],
+      types: [{ description: 'Framity project', accept: { [PROJECT_MIME]: [PROJECT_EXT] } }],
     });
     return {
       name: handle.name,
@@ -155,22 +159,22 @@ function download(blob, name) {
 }
 
 /**
- * Open a .capflow file as a new project on this device. onProgress(label, fraction).
+ * Open a .framity file as a new project on this device. onProgress(label, fraction).
  * Resolves to { id, name, missing } (missing: files the project uses that the file didn't hold).
  */
 export async function importProjectFile(file, onProgress) {
   onProgress?.('Reading project file', 0);
   const entries = await readZip(file);
   const manifestEntry = entries.find((e) => /^[^/]+\/project\.json$/.test(e.path)) || entries.find((e) => e.path === 'project.json');
-  if (!manifestEntry) throw new Error('This file has no CapFlow project in it.');
+  if (!manifestEntry) throw new Error('This file has no Framity project in it.');
   let manifest;
   try {
     manifest = JSON.parse(await (await manifestEntry.blob()).text());
   } catch {
     throw new Error('The project in this file is damaged.');
   }
-  if (manifest.format !== FORMAT || !manifest.doc?.clips) throw new Error('This file has no CapFlow project in it.');
-  if (manifest.version > VERSION) throw new Error('This project was saved by a newer version of CapFlow. Reload the page and try again.');
+  if ((manifest.format !== FORMAT && manifest.format !== OLD_FORMAT) || !manifest.doc?.clips) throw new Error('This file has no Framity project in it.');
+  if (manifest.version > VERSION) throw new Error('This project was saved by a newer version of Framity. Reload the page and try again.');
 
   const root = manifestEntry.path.includes('/') ? manifestEntry.path.slice(0, manifestEntry.path.indexOf('/') + 1) : '';
   const byPath = new Map(entries.map((e) => [e.path, e]));
@@ -223,4 +227,4 @@ export async function importProjectFile(file, onProgress) {
   return { id: doc.id, name: doc.name, missing };
 }
 
-export const isProjectFile = (file) => /\.capflow$/i.test(file?.name || '');
+export const isProjectFile = (file) => /\.(framity|capflow)$/i.test(file?.name || '');

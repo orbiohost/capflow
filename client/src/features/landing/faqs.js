@@ -7,11 +7,11 @@ export const FAQS = [
   },
   {
     q: 'Which platforms is it made for?',
-    a: 'CapFlow is tuned for 9:16 short-form video (Instagram Reels, YouTube Shorts and similar), and handles 16:9 widescreen and 1:1 square videos too.',
+    a: 'Framity is tuned for 9:16 short-form video (Instagram Reels, YouTube Shorts and similar), and handles 16:9 widescreen and 1:1 square videos too.',
   },
   {
     q: 'How does Hindi and Hinglish transcription work?',
-    a: 'CapFlow transcribes Hindi audio in native Devanagari script. Choose Hinglish to get phonetic Roman letters instead, or translate finished captions between Hindi, English and Hinglish in one click, with the word timing kept.',
+    a: 'Framity transcribes Hindi audio in native Devanagari script. Choose Hinglish to get phonetic Roman letters instead, or translate finished captions between Hindi, English and Hinglish in one click, with the word timing kept.',
   },
   {
     q: 'Can I use the captions in Premiere Pro or After Effects?',
@@ -35,10 +35,10 @@ export const MORE_FAQS = [
   },
   {
     q: 'Which languages can it transcribe?',
-    a: 'Hindi, English and many more, including Bengali, Marathi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi and Urdu, plus Auto-detect. CapFlow Studio handles the full list; CapFlow Nova covers Hindi, English and major world languages.',
+    a: 'Hindi, English and many more, including Bengali, Marathi, Tamil, Telugu, Gujarati, Kannada, Malayalam, Punjabi and Urdu, plus Auto-detect. Framity Studio handles the full list; Framity Nova covers Hindi, English and major world languages.',
   },
   {
-    q: 'What is the difference between CapFlow Studio and CapFlow Nova?',
+    q: 'What is the difference between Framity Studio and Framity Nova?',
     a: 'Studio gives the most precise word timing and is best for Hindi, Hinglish and talking-head videos. Nova is better with music, songs, fast speech and noisy audio.',
   },
   {

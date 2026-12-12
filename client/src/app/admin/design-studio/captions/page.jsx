@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ChevronLeft, Copy, EyeOff, MoreHorizontal, Pencil, Plus, Search, Trash2, UploadCloud } from 'lucide-react';
-import { TEMPLATE_CATEGORIES } from '@capflow/shared';
+import { TEMPLATE_CATEGORIES } from '@framity/shared';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';

@@ -38,39 +38,90 @@ async function useFile(file, studioId, mediaId) {
   }
 }
 
-async function download(file) {
-  const res = await fetch(`${file.url}?via=app`, { credentials: 'same-origin' });
+/** Fetch a Storage file, reporting bytes as they arrive: onBytes(received, total). */
+async function download(file, onBytes, signal) {
+  const res = await fetch(`${file.url}?via=app`, { credentials: 'same-origin', signal });
   if (!res.ok) throw new Error(`Could not download ${file.name} (${res.status})`);
-  const blob = await res.blob();
+  const total = Number(res.headers.get('content-length')) || file.size || 0;
+  let blob;
+  if (res.body && onBytes) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.byteLength;
+      onBytes(got, total);
+    }
+    blob = new Blob(chunks, { type: res.headers.get('content-type') || '' });
+  } else blob = await res.blob();
   return new File([blob], file.name, { type: file.mime || blob.type || '' });
 }
 
-/** Take Storage files into the open project's media library. Returns the new media entries. */
+/**
+ * Take Storage files (this project's folder, the user's folders, other projects' media) into the
+ * open project's media library. Shows a task with byte progress per file and overall, which the
+ * status bar and the Media panel display; it can be cancelled. Returns the new media entries.
+ */
 export async function importFromStorage(files, folder = '', { folderReady = false } = {}) {
   const doc = S().doc;
   if (!doc || !files.length) return [];
   const taskId = uid('task_');
   const added = [];
-  S().addTask({ id: taskId, label: `Importing ${files.length} file${files.length > 1 ? 's' : ''} from Storage`, progress: 0 });
+  const abort = new AbortController();
+  // downloading is 95% of a file's share, decoding it the last 5%
+  const items = files.map((f) => ({ id: f.id, name: f.name, size: f.size || 0, got: 0, state: 'waiting' }));
+  const share = (x) => x.size || 1;
+  const fileProgress = (x) => (x.state === 'done' || x.state === 'failed' ? 1 : x.state === 'processing' ? 0.95 : x.size ? Math.min(0.95, (x.got / x.size) * 0.95) : 0);
+  const label = (i) => (files.length > 1 ? `Importing ${i + 1} of ${files.length} from Storage` : `Importing ${files[0].name}`);
+  let last = 0;
+  const report = (i, force) => {
+    const now = performance.now();
+    if (!force && now - last < 120) return; // at most ~8 updates a second
+    last = now;
+    const total = items.reduce((n, x) => n + share(x), 0);
+    S().updateTask(taskId, {
+      label: label(i),
+      progress: Math.min(1, items.reduce((n, x) => n + share(x) * fileProgress(x), 0) / total),
+      items: items.map((x) => ({ id: x.id, name: x.name, state: x.state, progress: fileProgress(x) })),
+    });
+  };
+  S().addTask({ id: taskId, kind: 'import', label: label(0), progress: 0, items: [], cancel: () => abort.abort() });
+  report(0, true);
   try {
     // the project's folder has to exist before files can be listed in it
     if (!folderReady) await readFolder({ studioId: doc.id, name: doc.name, captionId: doc.captions?.capflowProjectId });
-    let i = 0;
-    for (const file of files) {
+    for (let i = 0; i < files.length && !abort.signal.aborted; i++) {
+      const file = files[i], item = items[i];
+      item.state = 'downloading';
+      report(i, true);
       try {
         const mediaId = uid('m_');
         if (await useFile(file, doc.id, mediaId)) {
-          const entry = await importFile(await download(file), folder, { id: mediaId });
+          const blob = await download(file, (got, total) => {
+            if (total && !item.size) item.size = total;
+            item.got = got;
+            report(i);
+          }, abort.signal);
+          item.state = 'processing';
+          report(i, true);
+          const entry = await importFile(blob, folder, { id: mediaId });
           if (S().doc?.id !== doc.id) break;
           S().commit((d) => d.media.push(entry));
           autoProxy(entry);
           added.push(entry);
         }
+        item.state = 'done';
       } catch (e) {
+        item.state = 'failed';
+        if (abort.signal.aborted) break;
         S().notify(e.message || `Could not import ${file.name}`, 'error');
       }
-      S().updateTask(taskId, { progress: ++i / files.length });
+      report(i, true);
     }
+    if (abort.signal.aborted) S().notify(added.length ? `Import stopped: ${added.length} of ${files.length} imported` : 'Import cancelled');
   } catch (e) {
     S().notify(e.status === 401 ? 'Sign in to use your Storage.' : e.message || 'Could not reach your Storage', 'error');
   } finally {

@@ -19,8 +19,8 @@ export const GUIDES = [
         steps: [
           'Create a free account. You get 2 free minutes straight away, with no card needed.',
           'In Projects, click New Project and choose your video. 9:16, 1:1 and 16:9 all work.',
-          'Pick the spoken language (or leave Auto-detect) and a speech engine. CapFlow Studio is the recommended default.',
-          'Wait while CapFlow transcribes. You can leave the page; the project keeps processing and shows its progress on the card.',
+          'Pick the spoken language (or leave Auto-detect) and a speech engine. Framity Studio is the recommended default.',
+          'Wait while Framity transcribes. You can leave the page; the project keeps processing and shows its progress on the card.',
           'Open the project. Pick a template from the Templates tab and play the video to see it.',
           'Fix any word in the transcript by clicking it, then click Export.',
         ],
@@ -39,7 +39,7 @@ export const GUIDES = [
       { p: 'You choose the engine when you upload a video. Both create word-level timing, so every caption animation works with either.' },
       {
         table: {
-          head: ['', 'CapFlow Studio', 'CapFlow Nova'],
+          head: ['', 'Framity Studio', 'Framity Nova'],
           rows: [
             ['Best for', 'Hindi, Hinglish, talking heads', 'Music, songs, fast speech, noisy audio'],
             ['Strength', 'Precise word timing', 'Next-gen recognition'],

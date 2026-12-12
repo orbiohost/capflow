@@ -123,7 +123,7 @@ function PerfPanel({ p, live, advice, busy, onClose }) {
       aria-label="GPU and performance"
     >
       <div className="flex items-start gap-2 mb-2">
-        <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'linear-gradient(135deg, #ff9466, #ff6f96)', color: '#fff' }}>
+        <span className="w-8 h-8 rounded-lg flex items-center justify-center shrink-0" style={{ background: 'var(--s-accent)', color: '#fff' }}>
           {p.mobile ? <Smartphone className="w-4 h-4" /> : <Cpu className="w-4 h-4" />}
         </span>
         <div className="flex-1 min-w-0">

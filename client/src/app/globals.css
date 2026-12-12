@@ -304,7 +304,7 @@ body {
 }
 
 /* --- Installed app (PWA) ----------------------------------------------------------------------
-   html.app-standalone is set when CapFlow runs in its own app window (features/install/bootScript.js).
+   html.app-standalone is set when Framity runs in its own app window (features/install/bootScript.js).
    Drops the "web page" tells: rubber-band / pull-to-refresh, tap flashes, selectable UI chrome. */
 html.app-standalone,
 html.app-standalone body {

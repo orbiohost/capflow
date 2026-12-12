@@ -9,14 +9,14 @@ const clientDir = path.resolve(serverDir, '../client');
 module.exports = {
   apps: [
     {
-      name: 'capflow-api',
+      name: 'framity-api',
       cwd: serverDir,
       script: 'api/src/index.js',
       instances: 1, // rate limits live in memory, so keep a single instance
       env: { NODE_ENV: 'production', PORT: 4000 },
     },
     {
-      name: 'capflow-client',
+      name: 'framity-client',
       cwd: clientDir,
       script: 'node_modules/next/dist/bin/next',
       args: 'start -p 3000',
@@ -24,7 +24,7 @@ module.exports = {
       env: { NODE_ENV: 'production', PORT: 3000 },
     },
     {
-      name: 'capflow-worker',
+      name: 'framity-worker',
       cwd: serverDir,
       script: 'worker/venv/bin/python', // 'worker/venv/Scripts/python.exe' on Windows
       args: 'worker/worker.py',

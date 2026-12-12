@@ -1,4 +1,4 @@
-import { DEFAULT_PLANS, formatMb, isUnlimitedUpload, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@capflow/shared';
+import { DEFAULT_PLANS, formatMb, isUnlimitedUpload, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { HttpError } from './errors.js';

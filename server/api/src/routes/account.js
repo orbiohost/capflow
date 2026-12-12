@@ -8,8 +8,9 @@ import { currentUsage, storageUsage } from '../lib/plans.js';
 import { deleteProjectFiles } from '../lib/projects.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { endSession, startSession } from '../lib/session.js';
-import { deleteKeys } from '../lib/s3.js';
+import { deleteKeys, deletePrefix, userPrefix } from '../lib/s3.js';
 import { storageKeysOf } from '../lib/storage.js';
+import { cleanScopes, issueToken, listConnections, revokeToken } from '../lib/mcp/tokens.js';
 
 const router = Router();
 
@@ -212,8 +213,29 @@ router.delete('/', passwordLimit, async (req, res) => {
   }
 
   await deleteKeys([...studioMedia.map((m) => m.key), ...brandAssets.map((a) => a.key), ...storageKeys]);
+  // and whatever else is left in the account's own folder (outputs, half-finished uploads)
+  await deletePrefix(userPrefix(user.id)).catch((err) => console.error('delete account: folder cleanup failed', err.message));
 
   endSession(res);
+  res.json({ ok: true });
+});
+
+// ---- AI connectors (MCP): personal access tokens and connected apps ------------------------------
+router.get('/mcp', async (req, res) => {
+  res.json(await listConnections(req.user.id));
+});
+
+router.post('/mcp/tokens', rateLimit({ name: 'mcp-token', limit: 20, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }), async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 80) || 'AI assistant';
+  const count = await prisma.mcpToken.count({ where: { userId: req.user.id, kind: 'pat' } });
+  if (count >= 20) throw badRequest('You have 20 tokens already. Revoke one you no longer use first.');
+  const { token, record } = await issueToken({ userId: req.user.id, name, kind: 'pat', scopes: cleanScopes(req.body?.scopes) });
+  // the only time the token itself is sent
+  res.status(201).json({ token, id: record.id, name: record.name, prefix: record.prefix, scopes: record.scopes, createdAt: record.createdAt });
+});
+
+router.delete('/mcp/:id', async (req, res) => {
+  if (!(await revokeToken(req.user.id, String(req.params.id)))) throw new HttpError(404, 'Not found');
   res.json({ ok: true });
 });
 

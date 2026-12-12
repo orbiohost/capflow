@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Check, Search } from 'lucide-react';
-import { animationLabel, designStyle, TEMPLATE_CATEGORIES, TEMPLATES } from '@capflow/shared';
+import { animationLabel, designStyle, TEMPLATE_CATEGORIES, TEMPLATES } from '@framity/shared';
 import { DesignPreview } from '@/features/motion/DesignPreview';
 import { useDesigns } from '@/features/motion/registry';
 import { TemplatePreview } from '../../../TemplatePreview';
@@ -8,7 +8,7 @@ import { useCustomPresets } from '../../hooks/useCustomPresets';
 import { useEditorStore } from '../../store';
 
 const BASE_CATEGORIES = [{ id: 'all', name: 'All', emoji: '✨' }, ...TEMPLATE_CATEGORIES];
-const STUDIO_CATEGORY = { id: 'studio', name: 'Studio', emoji: '🎨', description: 'Animated styles made by the CapFlow design team.' };
+const STUDIO_CATEGORY = { id: 'studio', name: 'Studio', emoji: '🎨', description: 'Animated styles made by the Framity design team.' };
 
 const designMatches = (d, query) =>
   !query || [d.name, d.description, ...(d.tags || [])].join(' ').toLowerCase().includes(query.toLowerCase());

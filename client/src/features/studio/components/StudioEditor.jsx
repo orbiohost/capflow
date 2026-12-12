@@ -12,9 +12,9 @@ import {
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
 import { CAPTIONS_ID, upgradeCaptions } from '../captions';
-import { captionsFromProject, fetchCapflowProject } from '../capflow';
+import { captionsFromProject, fetchFramityProject } from '../framity';
 import { startCaptionSync } from '../captionSync';
-import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent } from '../sync';
+import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent, takeRemote } from '../sync';
 import { syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { edit, ensureProxies } from '../actions';
@@ -25,7 +25,7 @@ import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
-import { ASPECTS, VISUAL_KINDS, upgradeTracks } from '../model';
+import { VISUAL_KINDS, upgradeTracks } from '../model';
 import { align, distribute } from '../align';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
@@ -41,8 +41,13 @@ import { AiPanel } from './panels/AiPanel';
 import { TemplatesPanel } from './panels/TemplatesPanel';
 import { BrandPanel } from './panels/BrandPanel';
 import { ExportDialog, SaveProjectDialog, ShortcutsDialog, Tour } from './dialogs';
-import { PROJECT_EXT, importProjectFile } from '../projectFile';
+import { SaveReelTemplateDialog } from './SaveReelTemplate';
+import { useAuth } from '@/components/AuthProvider';
+import { PROJECT_ACCEPT, PROJECT_EXT, importProjectFile } from '../projectFile';
 import '../studio.css';
+import '../advanced/advanced.css';
+import { AnchorAligner } from '../advanced/AnchorAligner';
+import '../refresh.css';
 import { PerfStatus } from './PerfStatus';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
@@ -70,6 +75,18 @@ export function StudioEditor({ id }) {
   const [opening, setOpening] = useState(null); // { label, fraction } while fetching from the account
   const [meta, setMeta] = useState(null); // { name, thumb } of the project being opened
   const theme = useStudio((s) => s.prefs.theme);
+
+  // ?mode=advanced | basic (a reel template opened with "Advanced" or "Edit" on Home): open in
+  // that editor, then drop the parameter so a reload keeps whatever the user switches to
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const mode = params.get('mode');
+    if (mode !== 'advanced' && mode !== 'basic') return;
+    useStudio.getState().setPref('editorMode', mode);
+    params.delete('mode');
+    const rest = params.toString();
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : ''));
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -106,7 +123,7 @@ export function StudioEditor({ id }) {
         if (p.captions.capflowProjectId && !p.captions.mediaId) {
           const clip = p.clips.find((c) => c.id === oldClipId) || p.clips.find((c) => c.kind === 'video');
           try {
-            if (clip) p.captions = captionsFromProject(await fetchCapflowProject(p.captions.capflowProjectId), clip.mediaId);
+            if (clip) p.captions = captionsFromProject(await fetchFramityProject(p.captions.capflowProjectId), clip.mediaId);
           } catch (e) {
             console.warn('[studio] could not reload captions from the server', e);
           }
@@ -314,6 +331,57 @@ function useLiveSync() {
     };
     const onVisible = () => document.visibilityState === 'visible' && check();
     const interval = setInterval(check, CHECK_EVERY_MS);
+    // the project's live feed: another device saved, or an AI assistant (MCP connector) edited it
+    let es = null;
+    let feedId = null;
+    let pending = false;
+    const applyAiEdit = async () => {
+      const s = useStudio.getState();
+      if (!s.doc) return;
+      // editing right now: wait for the save; if those edits were not synced yet, Sync asks which to keep
+      if (s.dirty || s.saving) {
+        pending = true;
+        return;
+      }
+      pending = false;
+      const id = s.doc.id;
+      try {
+        const doc = await takeRemote(id);
+        const now = useStudio.getState();
+        if (!doc || now.doc?.id !== id) return;
+        if (now.dirty) {
+          pending = true;
+          return;
+        }
+        now.applyRemote(doc);
+        now.notify('Your AI assistant changed this project. Ctrl+Z undoes it.');
+      } catch (e) {
+        console.warn('[studio] could not take the assistant\'s change', e);
+      }
+    };
+    const parse = (e) => {
+      try {
+        return JSON.parse(e.data) || {};
+      } catch {
+        return {};
+      }
+    };
+    const connect = (id) => {
+      es?.close();
+      es = null;
+      feedId = id;
+      if (!id || typeof EventSource === 'undefined') return;
+      es = new EventSource(`/api/studio/projects/${encodeURIComponent(id)}/events`, { withCredentials: true });
+      es.addEventListener('saved', (e) => (parse(e).source === 'mcp' ? applyAiEdit() : check()));
+      es.addEventListener('export', (e) => window.dispatchEvent(new CustomEvent('studio:export-request', { detail: parse(e).options || {} })));
+      // signed out (401) or offline: EventSource retries by itself; the minute check covers the gap
+    };
+    connect(useStudio.getState().doc?.id);
+    const unsubFeed = useStudio.subscribe((st, prev) => {
+      if (st.doc?.id !== feedId) connect(st.doc?.id);
+      // an assistant's change waited for a save: take it now
+      if (pending && !st.dirty && !st.saving && (prev.dirty || prev.saving)) applyAiEdit();
+    });
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', check);
     return () => {
@@ -321,6 +389,8 @@ function useLiveSync() {
       clearTimeout(pushTimer);
       clearTimeout(first);
       clearInterval(interval);
+      unsubFeed();
+      es?.close();
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', check);
     };
@@ -634,11 +704,22 @@ function Workspace() {
   useStudioShortcuts({ onFullscreen, onHelp, onFit });
   const router = useRouter();
   const commands = useMemo(() => buildCommands({ setTool, openModal: setModal, startTour: () => setTour(true), router }), [router]);
-  // Ctrl + Shift + S (and the project menu) save the project as a .capflow file
+  // Ctrl + Shift + S (and the project menu) save the project as a .framity file
   useEffect(() => {
     const open = () => setModal('saveFile');
     window.addEventListener('studio:save-project-file', open);
     return () => window.removeEventListener('studio:save-project-file', open);
+  }, []);
+  // an AI assistant asked for an export (MCP request_export): open Export with its choices; the user starts it
+  const [exportDefaults, setExportDefaults] = useState(null);
+  useEffect(() => {
+    const ask = (e) => {
+      setExportDefaults(e.detail || {});
+      setModal('export');
+      useStudio.getState().notify('Your AI assistant asked to export this video. Check the settings and press Export.');
+    };
+    window.addEventListener('studio:export-request', ask);
+    return () => window.removeEventListener('studio:export-request', ask);
   }, []);
   // Ctrl / ⌘ + K opens the command palette from anywhere, even while typing
   useEffect(() => {
@@ -711,7 +792,7 @@ function Workspace() {
 
   return (
     <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || e.preventDefault()}>
-      <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
+      <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
       {landscape ? (
         /* phones in landscape: the screen is only ~350px tall, so the right column shows ONE thing at
            full height: the timeline, a tool panel or the clip's settings (like CapCut / LumaFusion).
@@ -759,7 +840,7 @@ function Workspace() {
             )}
             {/* kept mounted while a panel covers it, so the timeline keeps its scroll and zoom */}
             <div className="st-panel min-h-[110px] flex-col" style={{ flex: landPanel ? `${1 - landSplit} 1 0` : '1 1 auto', display: landTimeline ? 'flex' : 'none' }}>
-              <Timeline key={`l${halfW}`} mobile />
+              {prefs.editorMode === 'advanced' ? <CompTimeline mobile /> : <Timeline key={`l${halfW}`} mobile />}
             </div>
           </div>
           {/* tool rail on the outer edge, always reachable: Timeline and the clip's settings first, then the tools */}
@@ -788,7 +869,7 @@ function Workspace() {
             <Resizer dir="h" {...mResize('t', 'mTimelineH', () => mTlRef.current?.offsetHeight || 240, (b, d) => Math.round(Math.max(130, Math.min(vh * 0.72, b - d))))} />
           )}
           <div ref={mTlRef} className="st-panel shrink-0 flex-col" style={{ height: mTimelineH ?? 'clamp(170px, 34vh, 300px)', display: prefs.showTimeline ? 'flex' : 'none' }}>
-            <Timeline key={`m${halfW}`} mobile />
+            {prefs.editorMode === 'advanced' ? <CompTimeline mobile /> : <Timeline key={`m${halfW}`} mobile />}
           </div>
         </div>
       ) : (
@@ -892,11 +973,13 @@ function Workspace() {
       )}
       <StatusBar />
       <Toast />
+      <AnchorAligner />
       <LeaveOverlay />
       <ContextMenuHost />
       <CaptionFontFaces />
-      {modal === 'export' && <ExportDialog onClose={() => setModal(null)} />}
+      {modal === 'export' && <ExportDialog defaults={exportDefaults} onClose={() => (setModal(null), setExportDefaults(null))} />}
       {modal === 'saveFile' && <SaveProjectDialog onClose={() => setModal(null)} />}
+      {modal === 'reelTemplate' && <SaveReelTemplateDialog onClose={() => setModal(null)} />}
       {modal === 'shortcuts' && <ShortcutsDialog onClose={() => setModal(null)} />}
       {modal === 'palette' && <CommandPalette commands={commands} onClose={() => setModal(null)} />}
       {tour && mode !== 'mobile' && <Tour onDone={() => {
@@ -907,9 +990,9 @@ function Workspace() {
   );
 }
 
-/** Open a .capflow file as a new project and switch to it (this one is saved on the way out). */
+/** Open a .framity file as a new project and switch to it (this one is saved on the way out). */
 async function openProjectFile(router) {
-  const [file] = await pickFiles({ accept: `${PROJECT_EXT},application/zip`, multiple: false });
+  const [file] = await pickFiles({ accept: PROJECT_ACCEPT, multiple: false });
   if (!file) return;
   const s = useStudio.getState();
   const task = `open_${Date.now()}`;
@@ -977,10 +1060,10 @@ async function reduceProject() {
   s.notify(`Removed ${gone.length} unused media file${gone.length === 1 ? '' : 's'}`);
 }
 
-function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }) {
+function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onTour, onPalette }) {
+  const isAdmin = useAuth().user?.role === 'admin';
   const t = useT();
   const name = useStudio((s) => s.doc.name);
-  const aspect = useStudio((s) => s.doc.settings.aspect);
   const dirty = useStudio((s) => s.dirty);
   const saving = useStudio((s) => s.saving);
   const canUndo = useStudio((s) => s.past.length > 0);
@@ -996,16 +1079,13 @@ function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }
     leaveEditor(router);
   };
 
-  const aspectMenu = (e) =>
-    openMenu(e, Object.keys(ASPECTS).map((a) => ({
-      label: `${a === aspect ? '✓  ' : '    '}${a}  ·  ${{ '9:16': 'Reels / TikTok', '16:9': 'YouTube', '1:1': 'Square', '4:5': 'Portrait post', '21:9': 'Cinema' }[a]}`,
-      onClick: () => S().commit((d) => (d.settings.aspect = a)),
-    })));
   const projectMenu = (e) =>
     openMenu(e, [
       { label: `Save project to device (${PROJECT_EXT})…`, shortcut: 'Ctrl+Shift+S', onClick: onSaveFile },
       { label: 'Open project file…', onClick: () => openProjectFile(router) },
       { label: 'Reduce project (remove unused media)…', onClick: reduceProject },
+      // admins make the reel templates users start from (Admin → Reel templates publishes them)
+      ...(isAdmin ? ['-', { label: S().doc?.templateSource?.id ? 'Update reel template…' : 'Save as reel template…', onClick: onSaveTemplate }] : []),
       '-',
       { label: 'Export video…', onClick: onExport },
     ]);
@@ -1050,17 +1130,13 @@ function Header({ mobile, onExport, onSaveFile, onShortcuts, onTour, onPalette }
 
       {/* centre: find anything + one toolbar for canvas, history and layout */}
       <div className="flex items-center gap-2">
-        {!mobile && <ModeSwitch />}
+        <ModeSwitch compact={mobile} />
         <button type="button" onClick={onPalette} className="st-hsearch w-[240px] xl:w-[320px]" title="Search every tool and action (Ctrl+K)">
           <Search className="w-3.5 h-3.5 shrink-0" />
           <span className="flex-1 text-left truncate">Search tools &amp; actions…</span>
           <kbd className="st-hkbd">Ctrl K</kbd>
         </button>
-        <div className="st-htools" role="toolbar" aria-label="Canvas, history and layout">
-          <button type="button" className="st-htool !w-auto px-2 gap-1.5 font-semibold st-hide-sm" onClick={aspectMenu} title="Canvas size">
-            <AspectIcon aspect={aspect} />{aspect}<ChevronDown className="w-3 h-3 opacity-60" />
-          </button>
-          <span className="st-hsep st-hide-sm" />
+        <div className="st-htools" role="toolbar" aria-label="History and layout">
           <button type="button" className="st-htool" title={`${t('Undo')} (Ctrl+Z)`} aria-label={t('Undo')} disabled={!canUndo} onClick={edit.undo}><Undo2 className="w-4 h-4" /></button>
           <button type="button" className="st-htool" title={`${t('Redo')} (Ctrl+Y)`} aria-label={t('Redo')} disabled={!canRedo} onClick={edit.redo}><Redo2 className="w-4 h-4" /></button>
           <span className="st-hsep st-hide-sm" />
@@ -1172,7 +1248,7 @@ function AlignBar() {
  * Basic = the editing timeline (tracks and clips). Advanced = the After Effects style layer
  * timeline: layers, switches, parenting, track mattes, keyframes. Same project, two views.
  */
-function ModeSwitch() {
+function ModeSwitch({ compact = false }) {
   const mode = useStudio((s) => s.prefs.editorMode || 'basic');
   const S = useStudio.getState;
   const pick = (m) => {
@@ -1182,12 +1258,12 @@ function ModeSwitch() {
     if (m === 'basic') S().setCompPath([]);
   };
   return (
-    <div className="st-modeswitch" role="group" aria-label="Editor mode">
-      <button type="button" data-mode="basic" aria-pressed={mode === 'basic'} onClick={() => pick('basic')} title="Basic: the editing timeline with tracks and clips">
-        <Film className="w-3.5 h-3.5" />Basic
+    <div className="st-modeswitch" role="group" aria-label="Editor mode" data-compact={compact || undefined}>
+      <button type="button" data-mode="basic" aria-pressed={mode === 'basic'} aria-label="Basic editor" onClick={() => pick('basic')} title="Basic: the editing timeline with tracks and clips">
+        <Film className="w-3.5 h-3.5" />{!compact && 'Basic'}
       </button>
-      <button type="button" data-mode="advanced" aria-pressed={mode === 'advanced'} onClick={() => pick('advanced')} title="Advanced: After Effects style layers, parenting, track mattes and keyframes">
-        <Layers3 className="w-3.5 h-3.5" />Advanced
+      <button type="button" data-mode="advanced" aria-pressed={mode === 'advanced'} aria-label="Advanced editor" onClick={() => pick('advanced')} title="Advanced: After Effects style layers, parenting, track mattes and keyframes">
+        <Layers3 className="w-3.5 h-3.5" />{!compact && 'Advanced'}
       </button>
     </div>
   );
@@ -1205,12 +1281,6 @@ function LayoutToggle({ on, onClick, title, children }) {
       {children}
     </button>
   );
-}
-
-function AspectIcon({ aspect }) {
-  const [w, h] = ASPECTS[aspect] || [16, 9];
-  const k = 12 / Math.max(w, h);
-  return <span className="inline-block rounded-[2px]" style={{ width: w * k, height: h * k, border: '1.5px solid currentColor' }} />;
 }
 
 function StatusBar() {

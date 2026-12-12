@@ -4,16 +4,9 @@
  * (The editor does its own full probe when it imports the file.)
  */
 import { decodeAnyImage } from '../studio/heic';
+import { mediaKindOf } from '../studio/formats';
 
-export function fileKind(name = '', mime = '') {
-  const n = name.toLowerCase();
-  if (mime === 'image/gif' || n.endsWith('.gif')) return 'gif';
-  if (n.endsWith('.json') || n.endsWith('.lottie')) return 'lottie';
-  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|bmp|avif|heic|heif)$/.test(n)) return 'image';
-  if (mime.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|3gp|mts|m2ts|avi)$/.test(n)) return 'video';
-  if (mime.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|opus|flac)$/.test(n)) return 'audio';
-  return null;
-}
+export const fileKind = (name = '', mime = '') => mediaKindOf(name, mime);
 
 const THUMB_W = 320;
 

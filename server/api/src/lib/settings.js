@@ -1,10 +1,10 @@
-import { withCostDefaults } from '@capflow/shared';
+import { withCostDefaults } from '@framity/shared';
 import { prisma } from '../db.js';
 import { badRequest } from './errors.js';
 
 // Seller details printed on invoices. Fill them in from Admin -> Settings.
 export const DEFAULT_BILLING = {
-  legalName: 'CapFlow',
+  legalName: 'Framity',
   tradeName: '',
   gstin: '',
   state: '', // GST state code of the business, decides CGST+SGST vs IGST
@@ -59,6 +59,43 @@ export async function getCosts() {
 
 export async function saveCosts(values) {
   return write('costs', withCostDefaults(values));
+}
+
+// Admin -> Transcription: which speech service runs, read by the worker at the start of every job
+// (server/worker/framity_worker/transcription.py load_settings; keep the two in step).
+export const DEFAULT_TRANSCRIPTION = {
+  provider: 'wapi', // 'wapi' (Cueito hosted API) | 'modal' (our GPU engines): which one runs first
+  fallback: true, // when it fails, the other one takes over
+  wapiModel: '', // Cueito model id; empty = CUEITO_MODEL from server/.env (wapi-v1)
+  modalEngine: 'user', // 'user' = the engine the uploader picked | 'studio' | 'nova' for everyone
+  parallel: 4, // WAPI pieces sent at once (1-8); 1 = one by one, each with the previous text as context
+};
+
+export async function getTranscription() {
+  return cleanTranscription(await read('transcription'));
+}
+
+function cleanTranscription(values = {}) {
+  const v = { ...DEFAULT_TRANSCRIPTION, ...values };
+  const parallel = Math.round(Number(v.parallel));
+  return {
+    provider: oneOf(v.provider, ['wapi', 'modal'], DEFAULT_TRANSCRIPTION.provider),
+    fallback: v.fallback !== false,
+    wapiModel: String(v.wapiModel ?? '').trim().replace(/[^\w.:-]/g, '').slice(0, 64),
+    modalEngine: oneOf(v.modalEngine, ['user', 'studio', 'nova'], 'user'),
+    parallel: Number.isFinite(parallel) ? Math.min(8, Math.max(1, parallel)) : DEFAULT_TRANSCRIPTION.parallel,
+  };
+}
+
+export async function saveTranscription(values) {
+  const next = cleanTranscription({ ...(await getTranscription()), ...(values || {}) });
+  return write('transcription', next);
+}
+
+/** What the worker found when it last started (see worker main.check_engines), or null. */
+export async function getTranscriptionStatus() {
+  const status = await read('transcriptionStatus');
+  return Object.keys(status).length ? status : null;
 }
 
 // Admin -> Website: what visitors see on the public site, and who can join. Grouped by section so

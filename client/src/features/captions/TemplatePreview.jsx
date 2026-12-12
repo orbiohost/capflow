@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@capflow/shared';
+import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@framity/shared';
 import { CaptionText } from './CaptionText';
 
 // useLayoutEffect warns during server pre-rendering; the measurement only matters in the browser

@@ -10,6 +10,7 @@ import {
   FileVideo,
   FolderOpen,
   Palette,
+  Plug,
   Home,
   LogOut,
   Plus,
@@ -31,6 +32,7 @@ const PAGES = [
   { href: '/projects', label: 'Projects', icon: FolderOpen, keywords: 'videos all list' },
   { href: '/brand', label: 'Brand kit', icon: Palette, keywords: 'logo colours colors fonts brand assets saved text' },
   { href: '/templates/dynamic', label: 'Caption templates', icon: Sparkles, templates: true, keywords: 'styles presets gallery' },
+  { href: '/connectors', label: 'AI connectors', icon: Plug, keywords: 'mcp claude chatgpt antigravity cursor ai assistant token integration' },
   { href: '/usage', label: 'Usage', icon: BarChart3, keywords: 'minutes credits quota' },
   { href: '/billing', label: 'Plan & billing', icon: CreditCard, keywords: 'subscription upgrade renew gst' },
   { href: '/billing/invoices', label: 'Invoices', icon: Receipt, keywords: 'pdf download receipt tax' },
@@ -107,7 +109,7 @@ export function CommandPaletteProvider({ children }) {
       <Command.Dialog
         open={open}
         onOpenChange={setOpen}
-        label="Search CapFlow"
+        label="Search Framity"
         overlayClassName="fixed inset-0 z-[90] bg-black/40 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0"
         contentClassName="fixed left-1/2 top-[14vh] z-[91] w-[min(640px,calc(100vw-2rem))] -translate-x-1/2 font-apple data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.97] data-[state=open]:slide-in-from-top-2"
         className="glass-menu rounded-2xl overflow-hidden"

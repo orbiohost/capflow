@@ -37,7 +37,7 @@ export const DropdownMenuItem = forwardRef(function DropdownMenuItem({ className
         '[&_svg]:w-4 [&_svg]:h-4 [&_svg]:shrink-0',
         destructive
           ? 'text-ios-red data-[highlighted]:bg-ios-red data-[highlighted]:text-white'
-          : 'text-white/85 [&_svg]:text-white/50 data-[highlighted]:bg-brand-gradient data-[highlighted]:text-white data-[highlighted]:[&_svg]:text-white',
+          : 'text-white/85 [&_svg]:text-white/50 data-[highlighted]:bg-white/[0.08] data-[highlighted]:text-white data-[highlighted]:[&_svg]:text-white/80',
         'data-[disabled]:pointer-events-none data-[disabled]:opacity-40',
         className,
       )}

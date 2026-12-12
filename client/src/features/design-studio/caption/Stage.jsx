@@ -124,7 +124,7 @@ export function Stage({ frame, backdrop, image, safeZones, guides }) {
   const onDrop = (e, word) => {
     e.preventDefault();
     setDropOn(null);
-    const styleId = e.dataTransfer.getData('application/x-capflow-word-style');
+    const styleId = e.dataTransfer.getData('application/x-framity-word-style');
     if (styleId && word) assignWord(styleId, word.text);
   };
 
@@ -167,7 +167,7 @@ export function Stage({ frame, backdrop, image, safeZones, guides }) {
                   )}
                   style={{ left: w.x0 - rect.left - 3, top: w.y0 - rect.top - 2, width: w.x1 - w.x0 + 6, height: w.y1 - w.y0 + 4 }}
                   onDragOver={(e) => {
-                    if (e.dataTransfer.types.includes('application/x-capflow-word-style')) {
+                    if (e.dataTransfer.types.includes('application/x-framity-word-style')) {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'copy';
                       setDropOn(w.index);

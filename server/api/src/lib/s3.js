@@ -2,6 +2,7 @@ import path from 'path';
 import {
   AbortMultipartUploadCommand,
   CompleteMultipartUploadCommand,
+  CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectsCommand,
   GetObjectCommand,
@@ -23,8 +24,36 @@ export const s3 = new S3Client({
 
 const Bucket = config.s3.bucket;
 
-// The bucket only ever holds two folders: uploads/ (source videos, timeline media) and outputs/ (worker results).
-const KEY_PATTERN = /^(uploads|outputs)\/[\w.-]+$/;
+// Layout of the bucket. Everything new lives in its owner's folder:
+//   users/<userId>/uploads/<kind>_<uuid>.<ext>   files people send us (caption uploads, Storage,
+//                                                Studio media, brand kit)
+//   users/<userId>/outputs/<name>                 files the worker makes (thumbnails, audio,
+//                                                previews, renders, subtitle files)
+// so one user's data can be listed, sized, exported or wiped with a single prefix, and S3
+// lifecycle rules can target uploads/ vs outputs/. Keys from before the per-user layout
+// (uploads/<name>, outputs/<name>) stay valid and are read as before.
+const USER_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const KEY_PATTERN = /^(?:users\/[A-Za-z0-9_-]{1,64}\/)?(uploads|outputs)\/[\w.-]+$/;
+const USER_KEY = /^users\/([A-Za-z0-9_-]{1,64})\//;
+
+/** A new key in a user's folder. area: 'uploads' | 'outputs'; name: a flat file name. */
+export function userKey(userId, area, name) {
+  if (!USER_ID.test(String(userId))) throw new Error(`Not a user id: ${userId}`);
+  if (area !== 'uploads' && area !== 'outputs') throw new Error(`Unknown storage area: ${area}`);
+  if (!/^[\w.-]+$/.test(name)) throw new Error(`Not a file name: ${name}`);
+  return `users/${userId}/${area}/${name}`;
+}
+
+/** The user a per-user key belongs to, or null for keys from before the per-user layout. */
+export function ownerFromKey(key) {
+  return USER_KEY.exec(String(key || ''))?.[1] ?? null;
+}
+
+/** The prefix holding everything one user owns. */
+export const userPrefix = (userId) => `users/${userId}/`;
+
+/** True for a key under uploads/ (old layout) or users/<id>/uploads/ (new). */
+export const isUploadKey = (key) => /^(?:users\/[A-Za-z0-9_-]{1,64}\/)?uploads\//.test(String(key || ''));
 
 export const CONTENT_TYPES = {
   '.mp4': 'video/mp4',
@@ -33,6 +62,20 @@ export const CONTENT_TYPES = {
   '.mov': 'video/quicktime',
   '.mkv': 'video/x-matroska',
   '.avi': 'video/x-msvideo',
+  '.qt': 'video/quicktime',
+  '.3gp': 'video/3gpp',
+  '.3g2': 'video/3gpp2',
+  '.ts': 'video/mp2t',
+  '.mts': 'video/mp2t',
+  '.m2ts': 'video/mp2t',
+  '.mpg': 'video/mpeg',
+  '.mpeg': 'video/mpeg',
+  '.vob': 'video/mpeg',
+  '.ogv': 'video/ogg',
+  '.wmv': 'video/x-ms-wmv',
+  '.flv': 'video/x-flv',
+  '.f4v': 'video/mp4',
+  '.mxf': 'application/mxf',
   '.wav': 'audio/wav',
   '.mp3': 'audio/mpeg',
   '.m4a': 'audio/mp4',
@@ -40,11 +83,34 @@ export const CONTENT_TYPES = {
   '.ogg': 'audio/ogg',
   '.opus': 'audio/ogg',
   '.flac': 'audio/flac',
+  '.m4b': 'audio/mp4',
+  '.oga': 'audio/ogg',
+  '.weba': 'audio/webm',
+  '.aif': 'audio/aiff',
+  '.aiff': 'audio/aiff',
+  '.caf': 'audio/x-caf',
+  '.amr': 'audio/amr',
+  '.wma': 'audio/x-ms-wma',
+  '.mka': 'audio/x-matroska',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.jpe': 'image/jpeg',
+  '.jfif': 'image/jpeg',
+  '.pjpeg': 'image/jpeg',
+  '.pjp': 'image/jpeg',
+  '.apng': 'image/apng',
+  '.bmp': 'image/bmp',
+  '.avif': 'image/avif',
+  '.heic': 'image/heic',
+  '.heif': 'image/heif',
+  '.tif': 'image/tiff',
+  '.tiff': 'image/tiff',
+  '.ico': 'image/x-icon',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
   '.srt': 'text/plain; charset=utf-8',
   '.vtt': 'text/vtt; charset=utf-8',
   '.ass': 'text/plain; charset=utf-8',
@@ -112,6 +178,11 @@ export function abortMultipartUpload(key, uploadId) {
 }
 
 // Size of an object, or null if it isn't there.
+/** Copy an object inside the bucket (a template's bundled file). Up to 5 GB in one request. */
+export function copyObject(from, to) {
+  return s3.send(new CopyObjectCommand({ Bucket, CopySource: `${Bucket}/${encodeURI(from)}`, Key: to, ContentType: contentTypeFor(to), MetadataDirective: 'REPLACE' }));
+}
+
 export async function objectSize(key) {
   try {
     const head = await s3.send(new HeadObjectCommand({ Bucket, Key: key }));
@@ -131,6 +202,22 @@ export function getObject(key, range) {
 export async function readStart(key, length = 16) {
   const res = await s3.send(new GetObjectCommand({ Bucket, Key: key, Range: `bytes=0-${length - 1}` }));
   return Buffer.from(await res.Body.transformToByteArray());
+}
+
+/** Total bytes and object count under a prefix (e.g. one user's folder). */
+export async function prefixSize(prefix) {
+  let bytes = 0;
+  let objects = 0;
+  let ContinuationToken;
+  do {
+    const page = await s3.send(new ListObjectsV2Command({ Bucket, Prefix: prefix, ContinuationToken }));
+    for (const item of page.Contents ?? []) {
+      bytes += item.Size ?? 0;
+      objects += 1;
+    }
+    ContinuationToken = page.IsTruncated ? page.NextContinuationToken : undefined;
+  } while (ContinuationToken);
+  return { bytes, objects };
 }
 
 // Keys under `prefix` last modified before `olderThan`.
@@ -171,16 +258,29 @@ export function signedUrl(key, { download = false, expiresIn = 3600 } = {}) {
   );
 }
 
+// S3 deletes at most 1000 objects per request
+const DELETE_BATCH = 1000;
+
 export async function deleteKeys(keys) {
-  const objects = keys.filter(Boolean).map((Key) => ({ Key }));
-  if (!objects.length) return 0;
-  try {
-    await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: objects, Quiet: true } }));
-    return objects.length;
-  } catch (err) {
-    console.warn('could not delete from S3:', keys.join(', '), err.message);
-    return 0;
+  const objects = [...new Set(keys.filter(Boolean))].map((Key) => ({ Key }));
+  let deleted = 0;
+  for (let i = 0; i < objects.length; i += DELETE_BATCH) {
+    const batch = objects.slice(i, i + DELETE_BATCH);
+    try {
+      await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: batch, Quiet: true } }));
+      deleted += batch.length;
+    } catch (err) {
+      console.warn('could not delete from S3:', batch.map((o) => o.Key).join(', ').slice(0, 2000), err.message);
+    }
   }
+  return deleted;
+}
+
+/** Delete every object under a prefix, e.g. a closed account's users/<id>/ folder. */
+export async function deletePrefix(prefix) {
+  if (!/^users\/[A-Za-z0-9_-]{1,64}\/$/.test(prefix)) throw new Error(`Refusing to delete prefix ${prefix}`);
+  const keys = await listOlderThan(prefix, new Date(Date.now() + 60_000));
+  return deleteKeys(keys);
 }
 
 export async function bucketSize() {

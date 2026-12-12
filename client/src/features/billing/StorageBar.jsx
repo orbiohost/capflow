@@ -1,6 +1,6 @@
 'use client';
 
-import { formatMb } from '@capflow/shared';
+import { formatMb } from '@framity/shared';
 import { useUpgrade } from './UpgradeDialog';
 
 const MB = 1024 * 1024;

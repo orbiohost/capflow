@@ -134,6 +134,27 @@ async function dropIfUnused(contents) {
   });
 }
 
+// ---- "a media file just arrived" -------------------------------------------------------------
+// Caches that looked for a file before it was on this device (a cloud download still running, an
+// import finishing) listen here and try again, so nothing waits for a page reload.
+const storedListeners = new Set();
+/** fn(mediaId, key) whenever bytes for a media id (or its proxy) are stored or linked. */
+export function onBlobStored(fn) {
+  storedListeners.add(fn);
+  return () => storedListeners.delete(fn);
+}
+function announceStored(key) {
+  const [base, suffix] = splitKey(key);
+  if (suffix && suffix !== 'proxy') return; // waveforms and other derived data change nothing on screen
+  for (const fn of storedListeners) {
+    try {
+      fn(base, key);
+    } catch (e) {
+      console.warn('[studio] media listener failed', e);
+    }
+  }
+}
+
 export const db = {
   async listProjects() {
     const db = await open();
@@ -141,6 +162,7 @@ export const db = {
     return all
       .map(({ id, name, updatedAt, createdAt, settings, thumb, clips, captions, subtitleSource }) => ({
         id, name, updatedAt, createdAt, settings, thumb, clipCount: clips?.length || 0,
+        duration: (clips || []).reduce((end, c) => Math.max(end, (c.start || 0) + (c.duration || 0)), 0),
         // the caption projects its transcripts come from (the server keeps the same list)
         capflowIds: [...new Set([captions?.capflowProjectId, ...(captions?.others || []).map((o) => o?.capflowProjectId), subtitleSource?.capflowProjectId].filter(Boolean))],
       }))
@@ -184,10 +206,13 @@ export const db = {
   async putBlob(key, value) {
     const [base, suffix] = splitKey(key);
     if (!suffix && value instanceof Blob && !isContent(base) && typeof crypto !== 'undefined' && crypto.subtle) {
-      return putContent(base, value);
+      const saved = await putContent(base, value);
+      announceStored(key);
+      return saved;
     }
     const real = await resolve(key);
     await run('blobs', 'readwrite', (s) => s.put(value, real));
+    announceStored(key);
     return null;
   },
   /** Is there stored data for this media key? Only looks at the key, never reads the bytes. */
@@ -202,6 +227,7 @@ export const db = {
   async linkContent(id, content) {
     if (!(await db.hasContent(content))) return false;
     await run('aliases', 'readwrite', (s) => s.put({ content, createdAt: Date.now() }, id));
+    announceStored(id);
     return true;
   },
   /** Delete a media key; deleting the file itself ("m_1") drops the alias and, if unused, the bytes. */
@@ -218,6 +244,7 @@ export const db = {
     const a = await aliasOf(fromId);
     if (a) {
       await run('aliases', 'readwrite', (s) => s.put({ content: a.content, createdAt: Date.now() }, newId));
+      announceStored(newId);
       return true;
     }
     // old per-copy storage: store it by content now (both ids end up on the one file)

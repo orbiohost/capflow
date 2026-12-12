@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 
 /*
- * Installing CapFlow as an app (a PWA: see app/manifest.js and public/sw.js).
+ * Installing Framity as an app (a PWA: see app/manifest.js and public/sw.js).
  *
  * How "is it installed?" is worked out, per browser:
  *  - running inside the installed app (display-mode standalone / iOS navigator.standalone) -> yes
@@ -113,8 +113,8 @@ export function startPwa() {
     usePwa.setState({ promptEvent: e, installed: false, ready: true });
   };
   // the inline script in app/layout.jsx may have caught it before React started
-  if (window.__capflowInstallPrompt) onPrompt(window.__capflowInstallPrompt);
-  window.__capflowInstallPrompt = null;
+  if (window.__framityInstallPrompt) onPrompt(window.__framityInstallPrompt);
+  window.__framityInstallPrompt = null;
   window.addEventListener('beforeinstallprompt', onPrompt);
 
   window.addEventListener('appinstalled', () => markInstalled());

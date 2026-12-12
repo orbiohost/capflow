@@ -483,9 +483,9 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 /* fold arrow left of the track name, and the drag edge along the bottom of the header */
 .st-track-fold { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 18px; margin-right: 2px; flex-shrink: 0; border-radius: 4px; color: var(--s-faint); }
 .st-track-fold:hover { color: var(--s-text); background: var(--s-hover); }
-.st-fold-all { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 20px; margin-left: 4px; flex-shrink: 0; border-radius: 5px; color: var(--s-faint); transition: background .15s, color .15s; }
-.st-fold-all:hover { color: var(--s-text); background: var(--s-hover); }
-.st-fold-all[aria-pressed='true'] { color: var(--s-accent-text); background: var(--s-accent-soft); }
+/* icon-only segmented switch (Time / Frames on the timeline) */
+.st-seg-icons button { display: inline-flex; align-items: center; justify-content: center; width: 22px; padding: 0; }
+.st-seg-icons button[aria-pressed='true'] { color: var(--s-accent-text, var(--s-text)); }
 .st-track-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 3; touch-action: none; }
 .st-track-resize:hover { background: color-mix(in srgb, var(--s-accent) 45%, transparent); }
 /* collapsed (or very short) track: the clip is just its coloured name bar */
@@ -1469,3 +1469,44 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-rg-zoom button { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border-radius: 5px; color: #fff; background: rgba(0,0,0,.55); }
 .st-rg-zoom button:hover { background: rgba(0,0,0,.8); }
 .st-rg-count { position: absolute; left: 5px; bottom: 5px; padding: 1px 6px; border-radius: 5px; font-size: 10px; color: #fff; background: rgba(0,0,0,.55); pointer-events: none; }
+
+/* Storage imports in the Media panel */
+.st-import { margin-bottom: 8px; padding: 8px 10px; border: 1px solid var(--s-line); border-radius: 8px; background: var(--s-raised); font-size: 11.5px; color: var(--s-text); }
+.st-import-head { display: flex; align-items: center; gap: 6px; }
+.st-import-head button { color: var(--s-dim); padding: 2px; border-radius: 4px; }
+.st-import-head button:hover { color: var(--s-text); background: var(--s-line); }
+.st-import-bar { height: 4px; margin-top: 6px; border-radius: 2px; overflow: hidden; background: var(--s-line); }
+.st-import-bar > span { display: block; height: 100%; background: var(--s-accent); transition: width .15s linear; }
+.st-import-list { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; max-height: 120px; overflow: auto; }
+.st-import-list li { display: flex; gap: 8px; color: var(--s-dim); font-size: 11px; }
+.st-import-list li[data-state='done'] { color: var(--s-faint); }
+.st-import-list li[data-state='failed'] { color: var(--s-danger, #ff6b6b); }
+.st-import-list li[data-state='downloading'], .st-import-list li[data-state='processing'] { color: var(--s-text); }
+.st-import-note { margin-top: 4px; color: var(--s-faint); font-size: 11px; }
+
+/* Keyframes tab: box selection */
+.st-kf-box { position: absolute; z-index: 5; pointer-events: none; border: 1px solid var(--s-accent); background: color-mix(in srgb, var(--s-accent) 14%, transparent); border-radius: 2px; }
+
+/* ---- In / Out points (Basic timeline) --------------------------------------------------------- */
+.st-inout { position: absolute; bottom: 0; height: 7px; z-index: 5; background: color-mix(in srgb, var(--s-accent) 55%, transparent); border-radius: 2px; cursor: grab; }
+.st-inout:active { cursor: grabbing; }
+.st-inout-edge { position: absolute; top: -9px; bottom: 0; width: 8px; cursor: ew-resize; }
+.st-inout-edge.in { left: -4px; border-left: 2px solid var(--s-accent); }
+.st-inout-edge.out { right: -4px; border-right: 2px solid var(--s-accent); }
+.st-inout-shade { position: absolute; top: 0; bottom: 0; z-index: 25; pointer-events: none; background: rgba(0,0,0,.28); }
+.st-inout-line { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 25; pointer-events: none; background: color-mix(in srgb, var(--s-accent) 70%, transparent); }
+.st-inout-btn { font: 700 13px/1 ui-monospace, monospace; }
+
+/* ---- keyframe lane (Basic timeline) ------------------------------------------------------------ */
+.st-kfl { border-bottom: 1px solid var(--s-line); background: color-mix(in srgb, var(--s-track) 82%, #000); }
+.st-kfl-head { background: var(--s-panel); border-right: 1px solid var(--s-line); }
+.st-kfl-label { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 22px; font-size: 10.5px; color: var(--s-dim); border-top: 1px solid color-mix(in srgb, var(--s-line) 60%, transparent); }
+.st-kfl-label[data-all] { color: #ffd60a; font-weight: 600; padding-left: 10px; }
+.st-kfl-label button { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 4px; color: var(--s-dim); }
+.st-kfl-label button:hover { background: var(--s-hover); color: var(--s-text); }
+.st-kfl-span { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, #ffd60a 6%, transparent); border-left: 1px solid color-mix(in srgb, #ffd60a 35%, transparent); border-right: 1px solid color-mix(in srgb, #ffd60a 35%, transparent); pointer-events: none; }
+.st-kfl-row { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--s-line) 60%, transparent); }
+.st-kfl-key { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; cursor: ew-resize; padding: 1px; z-index: 2; }
+.st-kfl-key:hover { filter: brightness(1.2); }
+.st-kfl-toggle { pointer-events: auto; cursor: pointer; flex-shrink: 0; margin-right: 3px; font-size: 9px; line-height: 1; padding: 1px 3px; border-radius: 3px; color: #ffd60a; background: rgba(0,0,0,.35); }
+.st-kfl-toggle[aria-pressed='true'] { background: #ffd60a; color: #000; }

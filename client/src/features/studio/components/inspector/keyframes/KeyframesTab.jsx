@@ -37,6 +37,10 @@ export function KeyframesTab({ clip, local }) {
   // mask paths (Advanced mode) hold shapes, not numbers: they are edited in the layer timeline
   const keys = Object.keys(clip.keyframes || {}).filter((k) => clip.keyframes[k]?.length && !k.endsWith('.path'));
   const [sel, setSel] = useState(null); // { key, t } — by time, so it survives re-sorting
+  // more keyframes picked with a box or Shift-click: [{ key, t }] (sel is the one being edited)
+  const [multi, setMulti] = useState([]);
+  const [box, setBox] = useState(null); // the selection box, in .st-dope pixels
+  const dopeRef = useRef(null);
   const [graphKey, setGraphKey] = useState(null);
   const [graphMode, setGraphMode] = useState('curve');
   const tv = useTimeView(clip, fps);
@@ -60,8 +64,14 @@ export function KeyframesTab({ clip, local }) {
   useEffect(() => {
     if (sel && idx < 0) setSel(null);
   }, [sel, idx]);
+  // and drop picked keyframes that no longer exist
+  const exists = (m) => clip.keyframes?.[m.key]?.some((f) => same(f.t, m.t));
+  useEffect(() => {
+    if (multi.some((m) => !exists(m))) setMulti((ms) => ms.filter(exists));
+  }); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const select = (key, time, seek = true) => {
+  const select = (key, time, seek = true, keepMulti = false) => {
+    if (!keepMulti) setMulti([]);
     setSel({ key, t: time });
     setGraphKey(key);
     if (seek) S().scrubTo(clip.start + time);
@@ -75,8 +85,32 @@ export function KeyframesTab({ clip, local }) {
       for (const [k, i] of targets) if (c.keyframes[k]?.[i]) fn(c.keyframes[k], i, k);
     }, coalesce);
   };
-  const assist = (mode) => onSelected((list, i) => applyAssist(list, i, mode, DEFAULT_INFLUENCE));
+  const many = multi.length > 1;
+  /** Run fn(frames, i) on every picked keyframe (the box selection). */
+  const onPicked = (fn) => upd(clip, (c) => {
+    for (const m of multi) {
+      const list = c.keyframes[m.key];
+      const i = list ? list.findIndex((f) => same(f.t, m.t)) : -1;
+      if (i >= 0) fn(list, i, m.key);
+    }
+  });
+  const assist = (mode) => (many ? onPicked((list, i) => applyAssist(list, i, mode, DEFAULT_INFLUENCE)) : onSelected((list, i) => applyAssist(list, i, mode, DEFAULT_INFLUENCE)));
   const remove = () => {
+    if (many) {
+      // highest index first, so the earlier positions stay valid
+      upd(clip, (c) => {
+        const byKey = {};
+        for (const m of multi) (byKey[m.key] ||= []).push(m.t);
+        for (const [k, ts] of Object.entries(byKey)) {
+          if (!c.keyframes[k]) continue;
+          c.keyframes[k] = c.keyframes[k].filter((f) => !ts.some((t) => same(f.t, t)));
+          if (!c.keyframes[k].length) delete c.keyframes[k];
+        }
+      });
+      setMulti([]);
+      setSel(null);
+      return;
+    }
     if (!kf) return;
     upd(clip, (c) => {
       const targets = linked ? linkedKeys(c.keyframes, sel.key, sel.t) : [[sel.key, idx]];
@@ -95,7 +129,7 @@ export function KeyframesTab({ clip, local }) {
 
   // After Effects' shortcuts while a keyframe is selected here (capture: before the timeline's own keys)
   const live = useRef({});
-  live.current = { kf, assist, remove, hasNext };
+  live.current = { kf: kf || (many ? true : null), assist, remove, hasNext };
   useEffect(() => {
     const onKey = (e) => {
       const L = live.current;
@@ -112,12 +146,94 @@ export function KeyframesTab({ clip, local }) {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (act === 'delete') L.remove();
-      else if (act === 'deselect') setSel(null);
+      else if (act === 'deselect') (setSel(null), setMulti([]));
       else L.assist(act);
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
+
+  /**
+   * Drag on empty lane space: a box that picks the keyframes inside it (Shift adds to them). A click
+   * without dragging moves the playhead there, as before.
+   */
+  const startBox = (e) => {
+    const track = e.target.closest?.('.st-lane-track');
+    if (!track || e.target.closest('.st-lane-kf') || e.button !== 0 || e.pointerType === 'touch') return;
+    const root = dopeRef.current;
+    if (!root) return;
+    e.preventDefault();
+    const r0 = root.getBoundingClientRect();
+    const x0 = e.clientX - r0.left, y0 = e.clientY - r0.top;
+    const base = e.shiftKey || e.ctrlKey || e.metaKey ? multi : [];
+    let moved = false;
+    const move = (ev) => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
+      moved = true;
+      const r = root.getBoundingClientRect();
+      const x1 = Math.max(0, Math.min(r.width, ev.clientX - r.left)), y1 = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      const b = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+      setBox(b);
+      const hits = [];
+      for (const el of root.querySelectorAll('.st-lane-kf[data-k]')) {
+        const k = el.getBoundingClientRect();
+        const cx = k.left + k.width / 2 - r.left, cy = k.top + k.height / 2 - r.top;
+        if (cx >= b.x - 4 && cx <= b.x + b.w + 4 && cy >= b.y - 4 && cy <= b.y + b.h + 4) hits.push({ key: el.dataset.k, t: Number(el.dataset.t) });
+      }
+      const next = [...base, ...hits.filter((h) => !base.some((m) => m.key === h.key && same(m.t, h.t)))];
+      setMulti(next);
+      if (next.length) {
+        setSel(next[next.length - 1]);
+        setGraphKey(next[next.length - 1].key);
+      }
+    };
+    const up = (ev) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setBox(null);
+      if (moved) return;
+      // a click: the playhead goes there, and the picked keyframes are let go
+      const r = track.getBoundingClientRect();
+      const lane = track.dataset.range?.split(',').map(Number);
+      if (lane) S().scrubTo(clip.start + Math.max(0, Math.min(clip.duration, lane[0] + ((ev.clientX - r.left) / r.width) * (lane[1] - lane[0]))));
+      if (!base.length) setMulti([]);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** Move every picked keyframe by dt seconds (from where they were when the drag began). */
+  const groupStart = useRef(null);
+  const moveGroup = (phase, dt) => {
+    if (phase === 'start') {
+      groupStart.current = { keyframes: structuredClone(clip.keyframes), picked: multi.map((m) => ({ ...m })) };
+      return;
+    }
+    const g = groupStart.current;
+    if (!g) return;
+    // keep the group inside the clip
+    const ts = g.picked.map((m) => m.t);
+    const lo = -Math.min(...ts), hi = clip.duration - Math.max(...ts);
+    const d = Math.max(lo, Math.min(hi, Math.round(dt * fps) / fps));
+    upd(clip, (c) => {
+      c.keyframes = structuredClone(g.keyframes);
+      for (const m of g.picked) {
+        const f = c.keyframes[m.key]?.find((x) => same(x.t, m.t));
+        if (f) f.t = m.t + d;
+      }
+      // a moved keyframe landing on one that stayed replaces it
+      for (const k of Object.keys(c.keyframes)) {
+        const list = c.keyframes[k].sort((a, b) => a.t - b.t);
+        c.keyframes[k] = list.filter((f, i) => i === list.length - 1 || !same(f.t, list[i + 1].t) || g.picked.some((m) => m.key === k && same(m.t + d, f.t)));
+      }
+    }, 'kf-group');
+    if (phase === 'end') {
+      const moved = g.picked.map((m) => ({ key: m.key, t: m.t + d }));
+      setMulti(moved);
+      if (sel) setSel((s) => moved.find((m) => m.key === s.key) || s);
+      groupStart.current = null;
+    }
+  };
 
   const others = kf && linked ? linkedKeys(clip.keyframes, sel.key, sel.t).filter(([k]) => k !== sel.key) : [];
   const allLinked = kf ? linkedKeys(clip.keyframes, sel.key, sel.t) : [];
@@ -136,7 +252,8 @@ export function KeyframesTab({ clip, local }) {
             <p>No keyframes yet. Click the <b>◇</b> next to a slider in the other tabs to start animating it from the playhead.</p>
           </div>
         ) : (
-          <div className="st-dope">
+          <div className="st-dope" ref={dopeRef} onPointerDown={(e) => startBox(e)} style={{ position: 'relative' }}>
+            {box && <div className="st-kf-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
             <div className="st-lane st-lane-rulerrow">
               <div className="st-zoom" role="group" aria-label="Zoom the keyframe timeline">
                 <button type="button" className="st-kf-nav" onClick={() => tv.zoomBy(1.6)} disabled={tv.whole} title="Zoom out (Ctrl / ⌘ + wheel)" aria-label="Zoom out"><Minus className="w-3 h-3" /></button>
@@ -157,6 +274,17 @@ export function KeyframesTab({ clip, local }) {
                 range={tv.range}
                 linked={linked}
                 selT={sel?.key === k ? sel.t : null}
+                marked={multi.filter((m) => m.key === k).map((m) => m.t)}
+                onGroupDrag={many && multi.some((m) => m.key === k) ? moveGroup : null}
+                onPick={(time) => {
+                  // Shift / Ctrl-click: add or remove one keyframe from the picked set
+                  const me = { key: k, t: time };
+                  const base = multi.length ? multi : sel ? [sel] : [];
+                  const has = base.some((m) => m.key === k && same(m.t, time));
+                  const next = has ? base.filter((m) => !(m.key === k && same(m.t, time))) : [...base, me];
+                  setMulti(next);
+                  if (!has) select(k, time, false, true);
+                }}
                 linkedT={kf && linked && k !== sel.key && allLinked.some(([lk]) => lk === k) ? sel.t : null}
                 active={k === shownKey}
                 onSelect={(time, seek) => select(k, time, seek)}
@@ -296,7 +424,7 @@ function CurvePanel({ clip, sel, idx, frames, onSelected }) {
  * drag it to retime (snaps to frames, the playhead and other keyframes; Alt: no snapping).
  * With linking on, keyframes at the same moment on other properties move with it.
  */
-function Lane({ clip, k, label, local, fps, range, linked, selT, linkedT, active, onSelect, onShow }) {
+function Lane({ clip, k, label, local, fps, range, linked, selT, linkedT, marked = [], active, onSelect, onShow, onPick, onGroupDrag }) {
   const ref = useRef(null);
   const frames = clip.keyframes[k];
   const dur = Math.max(1e-3, clip.duration);
@@ -310,6 +438,28 @@ function Lane({ clip, k, label, local, fps, range, linked, selT, linkedT, active
     e.preventDefault();
     e.stopPropagation();
     const f0 = frames[i];
+    if (e.shiftKey || e.ctrlKey || e.metaKey) return onPick?.(f0.t);
+    // one of several picked keyframes: they all move together
+    if (onGroupDrag && marked.some((t) => same(t, f0.t))) {
+      const r = ref.current.getBoundingClientRect();
+      const x0 = e.clientX;
+      let moved = false;
+      const move = (ev) => {
+        if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+        if (!moved) onGroupDrag('start', 0);
+        moved = true;
+        onGroupDrag('move', ((ev.clientX - x0) / r.width) * span);
+      };
+      const up = (ev) => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        if (moved) onGroupDrag('end', ((ev.clientX - x0) / r.width) * span);
+        else onSelect(f0.t, false);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      return;
+    }
     onSelect(f0.t, false);
     const r = ref.current.getBoundingClientRect();
     const x0 = e.clientX;
@@ -365,16 +515,16 @@ function Lane({ clip, k, label, local, fps, range, linked, selT, linkedT, active
         ref={ref}
         className="st-lane-track"
         data-timeview
-        onPointerDown={(e) => {
-          const r = ref.current.getBoundingClientRect();
-          S().scrubTo(clip.start + Math.max(0, Math.min(dur, timeAt(e.clientX, r))));
-        }}
+        data-range={`${v0},${v1}`}
+        title="Click to move the playhead · drag to box-select keyframes (Shift adds)"
       >
         {local >= v0 && local <= v1 && <span className="st-lane-play" style={{ left: pct(local) }} />}
         {frames.map((f, i) => (f.t < v0 - span * 0.03 || f.t > v1 + span * 0.03) ? null : (
           <span
             key={i}
             className="st-lane-kf"
+            data-k={k}
+            data-t={f.t}
             style={{ left: pct(f.t) }}
             onPointerDown={drag(i)}
             title={`${f.t.toFixed(2)}s · ${shown(k, f.v)}`}
@@ -383,7 +533,7 @@ function Lane({ clip, k, label, local, fps, range, linked, selT, linkedT, active
               size={13}
               inKind={sideKind(frames, i, 'in')}
               outKind={sideKind(frames, i, 'out')}
-              selected={(selT != null && same(f.t, selT)) || (linkedT != null && same(f.t, linkedT))}
+              selected={(selT != null && same(f.t, selT)) || (linkedT != null && same(f.t, linkedT)) || marked.some((t) => same(t, f.t))}
             />
           </span>
         ))}

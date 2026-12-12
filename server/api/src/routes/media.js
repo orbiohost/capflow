@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
-import { contentTypeFor, getObject, isValidKey, signedUrl } from '../lib/s3.js';
+import { contentTypeFor, getObject, isValidKey, ownerFromKey, signedUrl } from '../lib/s3.js';
 
 const router = Router();
 
@@ -12,6 +12,10 @@ const OWNER_CACHE_MS = 60_000;
 
 // Who owns an object in the bucket? We find out through the project or job that points at it.
 async function findOwner(key) {
+  // per-user keys say who owns them: only this server ever names keys, so no database look-up is needed
+  const fromKey = ownerFromKey(key);
+  if (fromKey) return fromKey;
+
   const cached = ownerCache.get(key);
   if (cached && cached.expires > Date.now()) return cached.ownerId;
 
@@ -69,7 +73,7 @@ router.get('/*path', async (req, res) => {
 // the bucket's CORS config, a same-origin one doesn't. Range requests are passed through.
 const RANGE_PATTERN = /^bytes=\d*-\d*$/;
 
-async function streamThroughApp(key, req, res) {
+export async function streamThroughApp(key, req, res) {
   const range = typeof req.headers.range === 'string' && RANGE_PATTERN.test(req.headers.range) ? req.headers.range : undefined;
   let object;
   try {

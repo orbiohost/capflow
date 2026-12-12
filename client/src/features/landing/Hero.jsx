@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Download, Languages, Play, Sparkles, Volume2, VolumeX } from 'lucide-react';
-import { TEMPLATES } from '@capflow/shared';
+import { TEMPLATES } from '@framity/shared';
 import LightRays from '@/components/reactbits/LightRays';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
 import { BRAND } from '@/lib/theme';

@@ -4,7 +4,7 @@
  */
 import { useStudio, mediaResolver, workRange } from './store';
 import * as ops from './ops';
-import { clipEnd, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
+import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
 import { importFile, makeProxy, wantsProxy, primeAudioBuffer } from './media';
 import { isLowEnd } from './engine/device';
 import { perfProfile } from './engine/perf';
@@ -28,6 +28,12 @@ const editPoints = () => {
   }
   return [...set].sort((a, b) => a - b);
 };
+
+const fmtSec = (t) => formatTime(t, S().doc?.settings.fps || 30);
+function setInOut(doc, start, end) {
+  const s = Math.max(0, Math.min(start, end - 1 / 30));
+  doc.workArea = { start: s, end: Math.max(s + 1 / 30, end) };
+}
 
 export const playback = {
   toggle: () => {
@@ -169,9 +175,74 @@ export const edit = {
   ungroup: () => S().commit((d) => ops.ungroupClips(d, sel())),
   compound: () => {
     const ids = withGroups(sel());
-    if (ids.length < 2) return S().notify('Select two or more clips to make a compound clip');
+    if (!ids.length) return S().notify('Select one or more clips to make a compound clip');
     const id = S().commit((d) => ops.makeCompound(d, ids));
     S().select(id ? [id] : []);
+  },
+  // ---- In / Out points (the project's work area: one range for Basic and Advanced mode) ----
+  markIn: (t = S().time) => {
+    const d = S().doc;
+    const end = d.workArea?.end > t + 1e-3 ? d.workArea.end : Math.max(t + 1, projectDuration(d));
+    S().commit((x) => setInOut(x, t, end));
+    S().notify(`In point ${fmtSec(t)}`);
+  },
+  markOut: (t = S().time) => {
+    const d = S().doc;
+    const start = d.workArea && d.workArea.start < t - 1e-3 ? d.workArea.start : 0;
+    S().commit((x) => setInOut(x, start, t));
+    S().notify(`Out point ${fmtSec(t)}`);
+  },
+  /** which: 'in' | 'out' | 'both' */
+  clearInOut: (which = 'both') => {
+    const w = S().doc?.workArea;
+    if (!w) return;
+    if (which === 'both') S().commit((x) => (x.workArea = null));
+    else if (which === 'in') S().commit((x) => (w.end >= projectDuration(x) - 1e-3 ? (x.workArea = null) : setInOut(x, 0, w.end)));
+    else S().commit((x) => (w.start <= 1e-3 ? (x.workArea = null) : setInOut(x, w.start, Math.max(projectDuration(x), w.start + 1 / 30))));
+  },
+  /** Every clip and marker inside In → Out selected. */
+  selectInOut: () => {
+    const w = S().doc?.workArea;
+    if (!w) return S().notify('Set an In and Out point first (I / O)');
+    S().select(S().doc.clips.filter((c) => c.start < w.end - 1e-3 && clipEnd(c) > w.start + 1e-3).map((c) => c.id));
+  },
+  /** Lift: remove In → Out from the unlocked tracks and leave the gap. */
+  lift: () => {
+    const w = S().doc?.workArea;
+    if (!w) return S().notify('Set an In and Out point first (I / O)');
+    S().commit((d) => {
+      ops.splitAt(d, w.start);
+      ops.splitAt(d, w.end);
+      const locked = new Set(d.tracks.filter((t) => t.locked).map((t) => t.id));
+      d.clips = d.clips.filter((c) => locked.has(c.trackId) || !(c.start >= w.start - 1e-3 && clipEnd(c) <= w.end + 1e-3));
+    });
+    S().select([]);
+  },
+  /** Extract: remove In → Out and close the gap (ripple). */
+  extract: () => {
+    const w = S().doc?.workArea;
+    if (!w) return S().notify('Set an In and Out point first (I / O)');
+    S().commit((d) => {
+      ops.cutRanges(d, [[w.start, w.end]]);
+      d.workArea = null;
+    });
+    S().setTime(w.start);
+    S().select([]);
+  },
+  /** Open a compound clip's composition; from Basic mode the comp editor opens and Back returns. */
+  openCompound: (id) => {
+    const st = S();
+    const advanced = st.prefs.editorMode === 'advanced';
+    if (!advanced) {
+      useStudio.setState({ compReturn: { mode: st.prefs.editorMode, selection: [id] } });
+      st.setPref('editorMode', 'advanced');
+    }
+    st.setCompPath([...(advanced ? st.compPath : []), id]);
+  },
+  /** Leave the open composition for the one that holds it. */
+  closeCompound: () => {
+    const p = S().compPath;
+    if (p.length) S().setCompPath(p.slice(0, -1));
   },
   breakCompound: () => {
     const c = selectedClip();

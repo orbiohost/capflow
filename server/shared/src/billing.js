@@ -43,7 +43,7 @@ export const DEFAULT_PLANS = [
     code: 'free',
     name: 'Free',
     category: 'Free',
-    tagline: 'Try CapFlow on a few short clips',
+    tagline: 'Try Framity on a few short clips',
     priceMonthly: 0,
     priceYearly: 0,
     minutesPerMonth: 2, // a one-time credit at sign-up: never resets

@@ -7,7 +7,7 @@ import {
   effectiveCaptionFont,
   fontLineHeight,
   getContrastTextColor,
-} from '@capflow/shared';
+} from '@framity/shared';
 import './captions.css';
 
 /** "#RRGGBB" + opacity 0-1 -> "#RRGGBBAA" */
@@ -21,7 +21,7 @@ function hexWithOpacity(hex, opacity) {
  * template gallery, the editor's template cards and the landing page, so every place a
  * template is shown matches what the export draws.
  *
- * Every rule here mirrors the renderer (server/worker/capflow_worker/captions/ass.py):
+ * Every rule here mirrors the renderer (server/worker/framity_worker/captions/ass.py):
  * same font files, same line height, same spacing, outline, shadow and boxes.
  * `scale` = displayed frame height / 1920 (styles are authored for a 1080x1920 frame).
  * Positioned absolutely inside its (relative) frame at style.positionX / positionY.
@@ -155,7 +155,7 @@ export function textEffects(style, scale) {
  */
 export function CaptionFontFaces() {
   const rule = (family, file, weight) =>
-    `@font-face{font-family:"CapFlow ${family}";src:url("/api/fonts/${file}") format("truetype");` +
+    `@font-face{font-family:"Framity ${family}";src:url("/api/fonts/${file}") format("truetype");` +
     `font-weight:${weight};font-style:normal;font-display:block;}`;
   const css = Object.entries(CAPTION_FONTS)
     .flatMap(([family, font]) =>

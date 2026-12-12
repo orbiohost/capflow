@@ -4,6 +4,7 @@ import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
+import { drawShakeTransition, isShakeTransition } from './transitionsShake';
 
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
 const easeOut = (k) => 1 - Math.pow(1 - k, 3);
@@ -682,7 +683,7 @@ function mirrored(img, key, dir, W, H) {
 export function drawTransition(ctx, type, A, B, p, W, H, opts = {}) {
   const ease = TR_EASE[opts.ease];
   const q = ease ? ease(clamp01(p)) : p;
-  const o = { I: Math.max(0.05, Math.min(3, opts.intensity ?? 1)), color: opts.color || null, live: !!opts.live };
+  const o = { I: Math.max(0.05, Math.min(3, opts.intensity ?? 1)), color: opts.color || null, live: !!opts.live, dur: opts.duration };
   const dir = opts.direction;
   if (dir !== 'reverse' && dir !== 'flip') return drawTransitionCore(ctx, type, A, B, q, W, H, o);
   // mirrored: run the transition on mirrored copies, then mirror the result back,
@@ -707,6 +708,8 @@ function drawTransitionCore(ctx, type, A, B, p, W, H, o) {
   if (isCutoutTransition(type)) return drawCutoutTransition(ctx, type, A, B, p, W, H, o);
   // pack 2: AI vision, paper, shatter, ink, elements, screens, geometric, social (engine/transitionsPack2.js)
   if (isPack2Transition(type)) return drawPack2Transition(ctx, type, A, B, p, W, H, o);
+  // shake pack: camera shakes that hit on the cut (engine/transitionsShake.js)
+  if (isShakeTransition(type)) return drawShakeTransition(ctx, type, A, B, p, W, H, o);
   const I = o.I;
   const col = o.color;
   const e = easeInOut(clamp01(p));

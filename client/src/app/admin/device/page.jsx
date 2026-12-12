@@ -26,7 +26,7 @@ function ResourceChip({ id }) {
 }
 
 /**
- * Admin -> On-device processing: everything CapFlow runs on users' own computers and phones
+ * Admin -> On-device processing: everything Framity runs on users' own computers and phones
  * (GPU, CPU, memory, storage), next to what still runs on the servers. Read-only, from
  * features/admin/deviceWork.js.
  */
@@ -52,7 +52,7 @@ export default function AdminDevicePage() {
     <div className="max-w-5xl">
       <PageHeader
         title="On-device processing"
-        subtitle="What CapFlow runs on your users' own computers and phones. This work costs you nothing per use: it never reaches your servers or your GPU bill."
+        subtitle="What Framity runs on your users' own computers and phones. This work costs you nothing per use: it never reaches your servers or your GPU bill."
         actions={
           <Link href="/lab/device" target="_blank" className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-[11px] text-[13px] font-semibold text-white/80 hover:text-white bg-white/[0.06] border border-white/[0.08]">
             <Laptop className="w-4 h-4" /> Test a device <ExternalLink className="w-3.5 h-3.5 opacity-60" />

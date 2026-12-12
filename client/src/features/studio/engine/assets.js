@@ -52,7 +52,8 @@ async function loadLottie(mediaId) {
 function load(map, key, loader, onChange) {
   if (map.has(key) || pending.has(key)) return pending.get(key) || Promise.resolve();
   const p = loader(key)
-    .then((v) => map.set(key, v))
+    // nothing yet (the file is still downloading): not remembered, so the next look tries again
+    .then((v) => v != null && map.set(key, v))
     .catch((e) => console.warn('[studio] asset failed', key, e))
     .finally(() => {
       pending.delete(key);

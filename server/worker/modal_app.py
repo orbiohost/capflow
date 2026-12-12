@@ -1,8 +1,8 @@
 """
-CapFlow speech engines on Modal serverless GPUs (https://modal.com).
+Framity speech engines on Modal serverless GPUs (https://modal.com).
 
-  CapFlow Studio -> faster-whisper large-v3 (batched, float16)
-  CapFlow Nova   -> Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B (bfloat16)
+  Framity Studio -> faster-whisper large-v3 (batched, float16)
+  Framity Nova   -> Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B (bfloat16)
 
 Deploy from server/worker (once, and again whenever this file, studio.py or nova.py changes):
 
@@ -19,10 +19,10 @@ Each engine gets the cheapest GPU it runs well on (Modal prices, per hour):
 The idle tail is billed at the full GPU rate, so it's kept short.
 
 Deploy-time knobs (environment variables read when you run `modal deploy`):
-    CAPFLOW_STUDIO_GPU          GPUs for Studio, tried in order       (default "T4,L4")
-    CAPFLOW_NOVA_GPU            GPUs for Nova, tried in order         (default "L4,A10G")
-    CAPFLOW_SCALEDOWN_SECONDS   idle seconds before a container stops (default 20)
-    CAPFLOW_MAX_CONTAINERS      max parallel GPUs per engine, caps spend (default 3)
+    FRAMITY_STUDIO_GPU          GPUs for Studio, tried in order       (default "T4,L4")
+    FRAMITY_NOVA_GPU            GPUs for Nova, tried in order         (default "L4,A10G")
+    FRAMITY_SCALEDOWN_SECONDS   idle seconds before a container stops (default 20)
+    FRAMITY_MAX_CONTAINERS      max parallel GPUs per engine, caps spend (default 3)
 """
 import os
 
@@ -31,17 +31,22 @@ import modal
 APP_NAME = "capflow-asr"
 
 
+def _env(name):
+    """FRAMITY_* setting, or its CAPFLOW_* name from before the rename."""
+    return os.environ.get(name) or os.environ.get("CAPFLOW_" + name[len("FRAMITY_"):])
+
+
 def _gpus(name, default):
     # Modal tries these in order, so a shortage of one type doesn't leave jobs waiting.
-    # CAPFLOW_GPU (the old single setting) still works as an override for both engines.
-    value = os.environ.get(name) or os.environ.get("CAPFLOW_GPU") or default
+    # FRAMITY_GPU (the old single setting) still works as an override for both engines.
+    value = _env(name) or _env("FRAMITY_GPU") or default
     return [g.strip() for g in value.split(",") if g.strip()]
 
 
-STUDIO_GPU = _gpus("CAPFLOW_STUDIO_GPU", "T4,L4")
-NOVA_GPU = _gpus("CAPFLOW_NOVA_GPU", "L4,A10G")
-SCALEDOWN_SECONDS = int(os.environ.get("CAPFLOW_SCALEDOWN_SECONDS", "20"))
-MAX_CONTAINERS = int(os.environ.get("CAPFLOW_MAX_CONTAINERS", "3"))
+STUDIO_GPU = _gpus("FRAMITY_STUDIO_GPU", "T4,L4")
+NOVA_GPU = _gpus("FRAMITY_NOVA_GPU", "L4,A10G")
+SCALEDOWN_SECONDS = int(_env("FRAMITY_SCALEDOWN_SECONDS") or "20")
+MAX_CONTAINERS = int(_env("FRAMITY_MAX_CONTAINERS") or "3")
 TIMEOUT_SECONDS = 10 * 60
 
 MODELS_DIR = "/models"
@@ -73,7 +78,7 @@ studio_image = (
     .pip_install("faster-whisper==1.2.1", "numpy<3", "huggingface_hub")
     .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1"})
     .run_function(download_studio_weights)
-    .add_local_python_source("capflow_worker")
+    .add_local_python_source("framity_worker")
 )
 
 # PyTorch wheels ship their own CUDA runtime, so a slim base is enough
@@ -83,7 +88,7 @@ nova_image = (
     .pip_install("torch==2.8.0", "qwen-asr==0.0.6", "numpy<3", "huggingface_hub")
     .env({"HF_HUB_DISABLE_PROGRESS_BARS": "1", "TOKENIZERS_PARALLELISM": "false"})
     .run_function(download_nova_weights)
-    .add_local_python_source("capflow_worker")
+    .add_local_python_source("framity_worker")
 )
 
 app = modal.App(APP_NAME)
@@ -114,14 +119,14 @@ def _decode_wav(data):
 class Studio:
     @modal.enter()
     def load(self):
-        from capflow_worker import studio
+        from framity_worker import studio
 
         self.pipeline = studio.load_model(_model_dir(STUDIO_REPO))
 
     @modal.method()
     def transcribe(self, wav: bytes, language: str):
         """Yields {"progress": seconds} events, then {"segments": [...], "language": code}."""
-        from capflow_worker import studio
+        from framity_worker import studio
 
         yield from studio.transcribe(self.pipeline, _decode_wav(wav), language)
 
@@ -130,13 +135,13 @@ class Studio:
 class Nova:
     @modal.enter()
     def load(self):
-        from capflow_worker import nova
+        from framity_worker import nova
 
         self.model = nova.load_model(_model_dir(NOVA_REPO), _model_dir(NOVA_ALIGNER_REPO))
 
     @modal.method()
     def transcribe(self, wav: bytes, language: str):
         """Yields {"progress": seconds} events, then {"segments": [...], "language": code}."""
-        from capflow_worker import nova
+        from framity_worker import nova
 
         yield from nova.transcribe(self.model, _decode_wav(wav), language)

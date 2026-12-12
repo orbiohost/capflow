@@ -1,5 +1,5 @@
-# CapFlow API server (Express + Prisma). Build context is server/:
-#   docker build -f api/Dockerfile -t capflow-api .
+# Framity API server (Express + Prisma). Build context is server/:
+#   docker build -f api/Dockerfile -t framity-api .
 #
 # Targets:
 #   runner (default)  the API server
@@ -24,7 +24,7 @@ CMD ["sh", "-c", "node api/scripts/prisma.js db push --skip-generate && node api
 
 FROM base AS runner
 ENV NODE_ENV=production PORT=4000
-RUN groupadd --system --gid 1001 capflow && useradd --system --uid 1001 --gid capflow capflow
+RUN groupadd --system --gid 1001 framity && useradd --system --uid 1001 --gid framity framity
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY package.json ./
@@ -33,7 +33,7 @@ COPY api ./api
 # fonts are served to the editor preview
 COPY assets ./assets
 
-USER capflow
+USER framity
 EXPOSE 4000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \

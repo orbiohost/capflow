@@ -1,5 +1,5 @@
 import { Check, Cpu } from 'lucide-react';
-import { ENGINES } from '@capflow/shared';
+import { ENGINES } from '@framity/shared';
 
 const ACCENTS = {
   studio: 'border-indigo-500 bg-gradient-to-br from-indigo-500/20 to-violet-500/10 ring-indigo-500',

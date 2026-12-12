@@ -32,8 +32,8 @@ const nextConfig = {
   reactStrictMode: false,
   poweredByHeader: false,
   output: 'standalone',
-  // @capflow/shared is plain ES modules with no build step
-  transpilePackages: ['@capflow/shared'],
+  // @framity/shared is plain ES modules with no build step
+  transpilePackages: ['@framity/shared'],
   outputFileTracingRoot: repoRoot,
   turbopack: { root: repoRoot },
 
@@ -43,7 +43,16 @@ const nextConfig = {
   },
 
   async rewrites() {
-    return [{ source: '/api/:path*', destination: `${apiUrl}/api/:path*` }];
+    return [
+      { source: '/api/:path*', destination: `${apiUrl}/api/:path*` },
+      // OAuth discovery for the MCP connector (AI assistants): the documents live on the API server.
+      // Clients ask at the root and with the resource's path appended (/api/mcp), so both are mapped.
+      { source: '/.well-known/oauth-protected-resource', destination: `${apiUrl}/api/oauth/meta/protected-resource` },
+      { source: '/.well-known/oauth-protected-resource/:path*', destination: `${apiUrl}/api/oauth/meta/protected-resource` },
+      { source: '/.well-known/oauth-authorization-server', destination: `${apiUrl}/api/oauth/meta/authorization-server` },
+      { source: '/.well-known/oauth-authorization-server/:path*', destination: `${apiUrl}/api/oauth/meta/authorization-server` },
+      { source: '/.well-known/openid-configuration', destination: `${apiUrl}/api/oauth/meta/authorization-server` },
+    ];
   },
 
   async headers() {

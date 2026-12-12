@@ -4,7 +4,7 @@
  * every change is one undo step; slider drags pass `{ merge: key }` to collapse into one.
  */
 import { create } from 'zustand';
-import { designStyle, makePlate, makeTrack, makeWordStyle, motionFromPreset } from '@capflow/shared';
+import { designStyle, makePlate, makeTrack, makeWordStyle, motionFromPreset } from '@framity/shared';
 
 const MAX_HISTORY = 120;
 const clone = (v) => structuredClone(v);

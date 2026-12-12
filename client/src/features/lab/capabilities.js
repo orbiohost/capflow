@@ -117,10 +117,10 @@ function workerProbe() {
       result.opfsSyncHandle = false;
       try {
         const root = await navigator.storage.getDirectory();
-        const file = await root.getFileHandle('capflow-probe.tmp', { create: true });
+        const file = await root.getFileHandle('framity-probe.tmp', { create: true });
         const handle = await file.createSyncAccessHandle();
         handle.close();
-        await root.removeEntry('capflow-probe.tmp');
+        await root.removeEntry('framity-probe.tmp');
         result.opfsSyncHandle = true;
       } catch {}
       postMessage(result);

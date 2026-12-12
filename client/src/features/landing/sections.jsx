@@ -103,7 +103,7 @@ export function FinalCta() {
 export function Footer() {
   const cols = [
     { title: 'Product', links: [['Templates', '/templates'], ['Pricing', '/pricing'], ['Guides', '/guides'], ['FAQ', '/faq']] },
-    { title: 'Company', links: [['About CapFlow', '/about'], ['Orbio', '/about#orbio']] },
+    { title: 'Company', links: [['About Framity', '/about'], ['Orbio', '/about#orbio']] },
     { title: 'Account', links: [['Log in', '/login'], ['Start for free', '/register'], ['Dashboard', '/dashboard'], ['Billing', '/billing']] },
   ];
   return (
@@ -137,7 +137,7 @@ export function Footer() {
         ))}
       </div>
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 border-t border-white/[0.06] flex flex-col sm:flex-row gap-2 justify-between text-[12.5px] text-white/35">
-        <span>© {new Date().getFullYear()} Orbio. CapFlow is a product of Orbio.</span>
+        <span>© {new Date().getFullYear()} Orbio. Framity is a product of Orbio.</span>
         <span>Prices in INR, exclusive of GST.</span>
       </div>
     </footer>

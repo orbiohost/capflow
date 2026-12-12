@@ -8,16 +8,16 @@ import { EXAMPLE_SCRIPTS, runScript } from './scripting';
 
 const S = useStudio.getState;
 
-const API_HELP = `capflow.comp()                         → { name, width, height, fps, duration, time, layers }
-capflow.layer(id)                      → the layer's settings
-capflow.addLayer(kind, props)          → id   (text, color, shape, null, adjustment, camera, light)
-capflow.update(id, props)              name, start, duration, text, shape, transform, fill, hidden…
-capflow.set(id, key, value, time?)     opacity, scale, rotation, x, y, z, gfx.<effect>.<param>…
-capflow.get(id, key, time?)            capflow.keyframe(id, key, time, value, ease?)
-capflow.clearKeyframes(id, key)        capflow.expression(id, prop, code | null)
-capflow.addEffect(id, type, params)    capflow.effects()   capflow.parent(id, parentId)
-capflow.duplicate(id)  capflow.remove(id)  capflow.select(ids)  capflow.time(t?)
-capflow.data(name)  capflow.render({ format, size })  capflow.notify(text)
+const API_HELP = `framity.comp()                         → { name, width, height, fps, duration, time, layers }
+framity.layer(id)                      → the layer's settings
+framity.addLayer(kind, props)          → id   (text, color, shape, null, adjustment, camera, light)
+framity.update(id, props)              name, start, duration, text, shape, transform, fill, hidden…
+framity.set(id, key, value, time?)     opacity, scale, rotation, x, y, z, gfx.<effect>.<param>…
+framity.get(id, key, time?)            framity.keyframe(id, key, time, value, ease?)
+framity.clearKeyframes(id, key)        framity.expression(id, prop, code | null)
+framity.addEffect(id, type, params)    framity.effects()   framity.parent(id, parentId)
+framity.duplicate(id)  framity.remove(id)  framity.select(ids)  framity.time(t?)
+framity.data(name)  framity.render({ format, size })  framity.notify(text)
 Every call returns a promise: use await. Times are seconds in this composition.`;
 
 export function ScriptPanel({ onClose }) {
@@ -61,7 +61,7 @@ export function ScriptPanel({ onClose }) {
   return (
     <Modal title="Scripts" onClose={onClose} width={980} footer={
       <>
-        <span className="st-label">Scripts run sandboxed: they can't see your account, files or other tabs, only what capflow gives them. A run is one undo step.</span>
+        <span className="st-label">Scripts run sandboxed: they can't see your account, files or other tabs, only what framity gives them. A run is one undo step.</span>
         <span className="flex-1" />
         <Btn variant="ghost" onClick={save}><Save className="w-3.5 h-3.5" />Save</Btn>
         {running

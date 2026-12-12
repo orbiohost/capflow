@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Search, Sparkles, Type } from 'lucide-react';
-import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@capflow/shared';
+import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@framity/shared';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
 import { rememberTemplate } from '@/features/captions/pendingTemplate';

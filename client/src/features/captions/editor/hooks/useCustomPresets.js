@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { withoutFraming } from '@capflow/shared';
+import { withoutFraming } from '@framity/shared';
 import { editorApi } from '../api';
 import { toast } from '@/components/ui/dialogs';
 
-/** Presets the signed-in user saved (built-in presets come from @capflow/shared). */
+/** Presets the signed-in user saved (built-in presets come from @framity/shared). */
 export function useCustomPresets() {
   const [presets, setPresets] = useState([]);
 

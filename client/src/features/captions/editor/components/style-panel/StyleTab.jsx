@@ -13,7 +13,7 @@ import {
   Type,
   WholeWord,
 } from 'lucide-react';
-import { captionFontStack, captionFontWeight, DEFAULT_STYLE, FONT_WEIGHT_LABELS, fontWeightsFor } from '@capflow/shared';
+import { captionFontStack, captionFontWeight, DEFAULT_STYLE, FONT_WEIGHT_LABELS, fontWeightsFor } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { HIGHLIGHT_MODES } from '../../constants';
 import { useEditorStore } from '../../store';

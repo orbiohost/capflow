@@ -200,7 +200,7 @@ export function TileGrid({ items, value, onChange, cols = 4 }) {
           <button key={id} type="button" onClick={() => onChange(id)}
             className="rounded-xl flex flex-col items-center justify-center gap-1.5 py-2 transition-all hover:scale-[1.03]"
             style={{ background: on ? 'var(--s-accent-soft)' : 'var(--s-bg)', boxShadow: on ? '0 0 0 2px var(--s-accent)' : 'inset 0 0 0 1px var(--s-line)', color: on ? 'var(--s-text)' : 'var(--s-dim)' }}>
-            {art || (Icon && <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: on ? 'linear-gradient(135deg, #ff9466, #ff6f96)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}><Icon className="w-4 h-4" /></span>)}
+            {art || (Icon && <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: on ? 'var(--s-accent)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}><Icon className="w-4 h-4" /></span>)}
             <span className="text-[10.5px] font-medium leading-none text-center px-0.5">{label}</span>
           </button>
         );

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { RESOLUTIONS, S3_MAX_OBJECT_MB } from '@capflow/shared';
+import { RESOLUTIONS, S3_MAX_OBJECT_MB } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { clearPlanCache, listPlans } from '../../lib/plans.js';

@@ -1,0 +1,91 @@
+'use client';
+
+import { Check, KeyRound, LogIn, Plug } from 'lucide-react';
+import { AiConnectors } from '@/features/account/AiConnectors';
+
+// Where each assistant is set up: web apps sign in through OAuth, desktop and IDE apps use a token
+const APPS = [
+  { name: 'Claude', how: 'Settings → Connectors → Add custom connector', auth: 'signin' },
+  { name: 'ChatGPT', how: 'Settings → Connectors (developer mode) → Create', auth: 'signin' },
+  { name: 'Claude Code', how: 'Run the command shown after you create a token', auth: 'token' },
+  { name: 'Claude Desktop', how: 'Add the config shown after you create a token', auth: 'token' },
+  { name: 'Antigravity', how: 'Add Framity to its MCP servers config, with a token', auth: 'token' },
+  { name: 'Cursor & others', how: 'Any MCP client: the URL plus a token', auth: 'token' },
+];
+
+const CAN = [
+  'List, read and create Studio projects',
+  'Add clips and titles; move, trim, split and delete them',
+  'Apply transitions, effects, colour looks and keyframes',
+  'Edit captions, add tracks and markers',
+  'Open the Export dialog in your editor',
+];
+
+function Panel({ title, children, className = '' }) {
+  return (
+    <section className={`rounded-xl border border-white/[0.07] bg-[#131111] ${className}`}>
+      {title && <h2 className="px-4 pt-3.5 pb-3 text-[13.5px] font-semibold text-white border-b border-white/[0.06]">{title}</h2>}
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
+export default function ConnectorsPage() {
+  return (
+    <div className="max-w-[1280px] mx-auto">
+      <header className="flex items-start gap-3.5">
+        <span className="mt-0.5 w-10 h-10 rounded-lg bg-brand/[0.13] text-brand flex items-center justify-center shrink-0">
+          <Plug className="w-5 h-5" />
+        </span>
+        <div className="min-w-0">
+          <h1 className="text-[24px] sm:text-[26px] leading-tight font-semibold tracking-[-0.02em] text-white">AI connectors</h1>
+          <p className="mt-1 max-w-[640px] text-[13.5px] leading-relaxed text-white/50">
+            Let Claude, ChatGPT, Antigravity or another AI assistant read and edit your Studio projects. Their edits appear in your open editor
+            right away, and Ctrl+Z undoes them.
+          </p>
+        </div>
+      </header>
+
+      <div className="mt-8 grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px] items-start">
+        <Panel title="Connect an assistant">
+          <AiConnectors />
+        </Panel>
+
+        <div className="flex flex-col gap-4">
+          <Panel title="Where to add it">
+            <ul className="-my-1 divide-y divide-white/[0.06]">
+              {APPS.map((a) => (
+                <li key={a.name} className="py-2.5 flex items-start gap-3">
+                  <span className="mt-0.5 w-6 h-6 rounded-md bg-white/[0.06] flex items-center justify-center shrink-0 text-white/55" title={a.auth === 'signin' ? 'Signs in with your Framity account' : 'Uses an access token'}>
+                    {a.auth === 'signin' ? <LogIn className="w-3.5 h-3.5" /> : <KeyRound className="w-3.5 h-3.5" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-white/90">{a.name}</div>
+                    <div className="text-[12px] leading-snug text-white/45">{a.how}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[11.5px] leading-relaxed text-white/35">
+              Claude and ChatGPT on the web can only reach Framity at a public HTTPS address, not localhost.
+            </p>
+          </Panel>
+
+          <Panel title="What the assistant can do">
+            <ul className="space-y-2">
+              {CAN.map((c) => (
+                <li key={c} className="flex items-start gap-2 text-[12.5px] leading-snug text-white/65">
+                  <Check className="mt-px w-3.5 h-3.5 text-brand shrink-0" />
+                  {c}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[11.5px] leading-relaxed text-white/35">
+              It works with media already in your projects; it can't upload files. Read-only tokens can't change anything.
+            </p>
+          </Panel>
+        </div>
+      </div>
+    </div>
+  );
+}

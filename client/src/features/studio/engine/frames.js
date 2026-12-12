@@ -376,6 +376,17 @@ export class PreviewFrames {
     }
   }
 
+  /** A media file arrived on the device: drop the elements that gave up on it, so they load it now. */
+  retry(mediaId) {
+    let any = false;
+    for (const [key, e] of [...this.els]) {
+      if (e.mediaId !== mediaId || !(e.broken || e.dec?.failed || !e.el.src)) continue;
+      this.release(key);
+      any = true;
+    }
+    return any;
+  }
+
   destroy() {
     for (const key of [...this.els.keys()]) this.release(key);
   }

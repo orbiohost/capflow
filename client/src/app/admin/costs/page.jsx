@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Save } from 'lucide-react';
-import { DEFAULT_COSTS, breakEven, fixedMonthlyCost, formatMb, minuteCost, planEconomics } from '@capflow/shared';
+import { DEFAULT_COSTS, breakEven, fixedMonthlyCost, formatMb, minuteCost, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import { Badge, Button, Card, ErrorNote, Field, NumberInput, PageHeader, Spinner, Table } from '@/features/admin/components/ui';
 

@@ -1,5 +1,5 @@
 /*
- * Draws CapFlow captions on the Studio canvas, for preview and export alike.
+ * Draws Framity captions on the Studio canvas, for preview and export alike.
  *
  * Layout follows features/captions/CaptionText.jsx rule for rule (fonts, line height, letter
  * spacing, outline, shadow / glow, line boxes, highlight modes, word reveal), so templates look
@@ -10,7 +10,7 @@
 import {
   captionFontStack, captionFontWeight, containsDevanagari, effectiveCaptionFont, fontLineHeight, getActiveWordIndex,
   getContrastTextColor, splitWordsIntoLines,
-} from '@capflow/shared';
+} from '@framity/shared';
 import { captionStyle, findIndexAt, timelineCaptions } from '../captions';
 import { designFontSpecs, drawDesignCaption } from '@/features/motion/engine/renderDesign';
 import { getDesign } from '@/features/motion/registry';
@@ -175,7 +175,7 @@ export function captionFontSpecs(style, sampleText = '') {
   if (design) return designFontSpecs(design, s);
   const family = effectiveCaptionFont(s.fontFamily, sampleText);
   const weight = captionFontWeight(s.fontFamily, s.fontWeight);
-  return [`${s.italic ? 'italic ' : ''}${weight} 40px "CapFlow ${s.fontFamily}"`, `${weight} 40px "CapFlow ${family}"`];
+  return [`${s.italic ? 'italic ' : ''}${weight} 40px "Framity ${s.fontFamily}"`, `${weight} 40px "Framity ${family}"`];
 }
 
 /**

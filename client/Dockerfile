@@ -1,6 +1,6 @@
-# CapFlow client (Next.js UI only, no database, no secrets).
+# Framity client (Next.js UI only, no database, no secrets).
 # Build context is the repo root, because the UI imports server/shared (presets, styles):
-#   docker build -f client/Dockerfile -t capflow-client .
+#   docker build -f client/Dockerfile -t framity-client .
 
 FROM node:22-bookworm-slim AS base
 WORKDIR /app
@@ -24,14 +24,14 @@ RUN cd client && npm run build
 
 FROM base AS runner
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
-RUN groupadd --system --gid 1001 capflow && useradd --system --uid 1001 --gid capflow capflow
+RUN groupadd --system --gid 1001 framity && useradd --system --uid 1001 --gid framity framity
 
 # standalone output mirrors the repo layout: /app/client/server.js
-COPY --from=builder --chown=capflow:capflow /app/client/.next/standalone ./
-COPY --from=builder --chown=capflow:capflow /app/client/.next/static ./client/.next/static
-COPY --from=builder --chown=capflow:capflow /app/client/public ./client/public
+COPY --from=builder --chown=capflow:framity /app/client/.next/standalone ./
+COPY --from=builder --chown=capflow:framity /app/client/.next/static ./client/.next/static
+COPY --from=builder --chown=capflow:framity /app/client/public ./client/public
 
-USER capflow
+USER framity
 WORKDIR /app/client
 EXPOSE 3000
 

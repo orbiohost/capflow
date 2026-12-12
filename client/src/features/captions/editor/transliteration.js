@@ -2,7 +2,7 @@
  * Phonetic transliteration from Devanagari (Hindi) to Roman script (Hinglish),
  * spelled the way people actually type it: "नमस्ते दोस्तों, आज हम बात करेंगे" -> "namaste doston, aaj ham baat karenge".
  *
- * Mirrors server/worker/capflow_worker/hinglish.py — keep the two in sync.
+ * Mirrors server/worker/framity_worker/hinglish.py — keep the two in sync.
  */
 
 const NUKTA = '़';

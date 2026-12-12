@@ -2,13 +2,13 @@
  * Scripting API (After Effects' ExtendScript, in JavaScript). A script runs in a Web Worker that
  * lives inside a sandboxed iframe with an opaque origin: it can't touch the page, the user's
  * cookies, storage or session, and an endless loop can't freeze the editor (Stop removes it).
- * The script talks to the editor only through the `capflow` object below; every call is checked
+ * The script talks to the editor only through the `framity` object below; every call is checked
  * here, and a whole run is one undo step.
  *
- *   const { layers } = await capflow.comp();
- *   const id = await capflow.addLayer('text', { name: 'Title', text: { content: 'Hello' } });
- *   await capflow.keyframe(id, 'opacity', 0, 0);
- *   await capflow.keyframe(id, 'opacity', 1, 1, 'easeOut');
+ *   const { layers } = await framity.comp();
+ *   const id = await framity.addLayer('text', { name: 'Title', text: { content: 'Hello' } });
+ *   await framity.keyframe(id, 'opacity', 0, 0);
+ *   await framity.keyframe(id, 'opacity', 1, 1, 'easeOut');
  */
 import { useStudio } from '../store';
 import * as ops from '../ops';
@@ -19,7 +19,7 @@ import { queueItemFor, useRenderQueue } from './renderQueue';
 
 const S = useStudio.getState;
 
-// the worker: a `capflow` proxy whose calls become messages, a console that reports back
+// the worker: a `framity` proxy whose calls become messages, a console that reports back
 export const WORKER = `
 let seq = 0;
 const waiting = new Map();
@@ -28,7 +28,7 @@ const call = (method, args) => new Promise((resolve, reject) => {
   waiting.set(id, { resolve, reject });
   postMessage({ type: 'call', id, method, args });
 });
-const capflow = new Proxy({}, { get: (_, method) => (typeof method === 'string' ? (...args) => call(method, args) : undefined) });
+const framity = new Proxy({}, { get: (_, method) => (typeof method === 'string' ? (...args) => call(method, args) : undefined) });
 const show = (v) => { try { return typeof v === 'string' ? v : JSON.stringify(v, null, 1); } catch { return String(v); } };
 const log = (level) => (...a) => postMessage({ type: 'log', level, text: a.map(show).join(' ') });
 const console = { log: log('log'), info: log('log'), warn: log('warn'), error: log('error') };
@@ -43,8 +43,9 @@ onmessage = async (e) => {
   if (m.type !== 'run') return;
   try {
     const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    const fn = new AsyncFunction('capflow', 'console', m.code);
-    const out = await fn(capflow, console);
+    // scripts written before the rename call capflow.*: same object under its old name
+    const fn = new AsyncFunction('framity', 'capflow', 'console', m.code);
+    const out = await fn(framity, framity, console);
     postMessage({ type: 'done', text: out === undefined ? null : show(out) });
   } catch (err) {
     const line = /<anonymous>:(\\d+)/.exec(err && err.stack || '');
@@ -242,7 +243,7 @@ export function makeApi(path) {
 export async function callApi(api, method, args) {
   try {
     const fn = typeof method === 'string' && Object.prototype.hasOwnProperty.call(api, method) ? api[method] : null;
-    if (!fn) throw new Error(`capflow.${method} doesn't exist. Calls: ${Object.keys(api).join(', ')}`);
+    if (!fn) throw new Error(`framity.${method} doesn't exist. Calls: ${Object.keys(api).join(', ')}`);
     return { value: plain(await fn(...(Array.isArray(args) ? args : []))) };
   } catch (err) {
     return { error: err.message || String(err) };
@@ -292,41 +293,41 @@ export const EXAMPLE_SCRIPTS = [
   {
     name: 'Stagger all layers',
     code: `// shift each layer a little later than the one above it
-const { layers } = await capflow.comp();
+const { layers } = await framity.comp();
 let t = 0;
 for (const l of layers) {
-  await capflow.update(l.id, { start: t });
+  await framity.update(l.id, { start: t });
   t += 0.25;
 }
 console.log('Staggered', layers.length, 'layers');`,
   },
   {
     name: 'Grid of solids',
-    code: `const { width, height } = await capflow.comp();
+    code: `const { width, height } = await framity.comp();
 const cols = 4, rows = 3;
 for (let r = 0; r < rows; r++) {
   for (let c = 0; c < cols; c++) {
-    const id = await capflow.addLayer('shape', {
+    const id = await framity.addLayer('shape', {
       name: 'Tile ' + (r * cols + c + 1),
       shape: { type: 'roundRect', fill: 'hsl(' + (c * 40 + r * 90) + ', 80%, 60%)', w: 300, h: 220 },
       transform: { x: (c + 0.5) / cols - 0.5, y: (r + 0.5) / rows - 0.5 },
     });
     // pop in, one after another
     const t = (r * cols + c) * 0.08;
-    await capflow.keyframe(id, 'scale', t, 0, 'backOut');
-    await capflow.keyframe(id, 'scale', t + 0.5, 1);
+    await framity.keyframe(id, 'scale', t, 0, 'backOut');
+    await framity.keyframe(id, 'scale', t + 0.5, 1);
   }
 }`,
   },
   {
     name: 'Counter title',
-    code: `const id = await capflow.addLayer('text', { name: 'Counter', text: { content: '0', size: 140 } });
+    code: `const id = await framity.addLayer('text', { name: 'Counter', text: { content: '0', size: 140 } });
 // counts from 0 to 1000 over two seconds, driven by an expression
-await capflow.expression(id, 'text', 'Math.round(linear(time, inPoint, inPoint + 2, 0, 1000)) + ""');`,
+await framity.expression(id, 'text', 'Math.round(linear(time, inPoint, inPoint + 2, 0, 1000)) + ""');`,
   },
   {
     name: 'Wiggle everything',
-    code: `const { layers } = await capflow.comp();
-for (const l of layers) if (l.kind !== 'audio') await capflow.expression(l.id, 'rotation', 'wiggle(3, 4)');`,
+    code: `const { layers } = await framity.comp();
+for (const l of layers) if (l.kind !== 'audio') await framity.expression(l.id, 'rotation', 'wiggle(3, 4)');`,
   },
 ];

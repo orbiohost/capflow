@@ -1,4 +1,4 @@
-# Deploying CapFlow with Docker
+# Deploying Framity with Docker
 
 Run every command below from the `server/` folder: that is where `docker-compose.yml` and `.env` live.
 
@@ -7,11 +7,11 @@ Everything runs in Docker: the Next.js UI, the Express API server, the Python wo
 **TL;DR**
 
 ```bash
-git clone <your-repo> /opt/capflow && cd /opt/capflow/server
+git clone <your-repo> /opt/framity && cd /opt/framity/server
 ./deploy/deploy.sh          # creates .env, then asks you to fill in DATABASE_URL
 nano .env
 ./deploy/deploy.sh          # builds, sets up the database, starts everything
-./deploy/init-ssl.sh capflow.example.com you@example.com    # HTTPS (once)
+./deploy/init-ssl.sh framity.example.com you@example.com    # HTTPS (once)
 ```
 
 To update after pulling new code, run `./deploy/deploy.sh` again.
@@ -92,8 +92,8 @@ docker compose version     # must be v2
 
 ```bash
 cd /opt
-git clone https://github.com/your-username/caption-app.git capflow
-cd capflow/server
+git clone https://github.com/your-username/caption-app.git framity
+cd framity/server
 ./deploy/deploy.sh
 ```
 
@@ -107,7 +107,7 @@ nano .env
 | :--- | :--- |
 | `DATABASE_URL` | Your MongoDB connection string, ending in `/capflow`. On Atlas, allow your server's IP under **Network Access**. |
 | `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Your private S3 bucket and an IAM user limited to it (see the main README, "Setting up the S3 bucket"). On EC2 you can leave the keys empty and attach an instance role instead. |
-| `APP_URL` | The public URL, e.g. `https://capflow.example.com` (exactly, with `https`). Write requests from any other origin are rejected, and cookies are marked Secure when it's `https`. |
+| `APP_URL` | The public URL, e.g. `https://framity.example.com` (exactly, with `https`). Write requests from any other origin are rejected, and cookies are marked Secure when it's `https`. |
 | `FFMPEG_THREADS` | `2` on a small VPS so renders don't starve the website. |
 
 Every other setting is documented in `.env.example`. The whole `.env` file is passed to the server and worker containers (the client never gets it), so a new setting only has to be added there. No compose changes are needed.
@@ -139,7 +139,7 @@ docker compose --profile setup run --rm setup node api/scripts/make-admin.js you
 Point an **A record** for your domain to the server's IP, then run:
 
 ```bash
-./deploy/init-ssl.sh capflow.example.com you@example.com
+./deploy/init-ssl.sh framity.example.com you@example.com
 ```
 
 The script writes your domain into `deploy/nginx/conf.d/app.conf` and starts nginx with a temporary certificate. It then gets a real Let's Encrypt certificate and sets `COMPOSE_PROFILES="https"` in `.env`, so nginx and certbot start with every later `./deploy/deploy.sh` or reboot. Certificates renew automatically every 12 hours.
@@ -167,7 +167,7 @@ To make it permanent, add this under `worker:` in `server/docker-compose.yml`: `
 
 Transcription runs on Modal serverless GPUs (`server/worker/modal_app.py`), so the server itself needs no GPU.
 GPU containers start when a job arrives and stop 60 s after the last one: you pay only while transcribing.
-Change the GPU type or the spend cap with `CAPFLOW_GPU` / `CAPFLOW_MAX_CONTAINERS` when running `modal deploy`.
+Change the GPU type or the spend cap with `FRAMITY_GPU` / `FRAMITY_MAX_CONTAINERS` when running `modal deploy`.
 
 ## 8. Day-to-day commands
 

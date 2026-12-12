@@ -2,7 +2,7 @@
  * Easing for the motion engine. A curve is a preset id from EASE_PRESETS (shared) or a
  * cubic-bezier [x1, y1, x2, y2], solved the way browsers solve CSS cubic-bezier().
  */
-import { EASE_PRESETS } from '@capflow/shared';
+import { EASE_PRESETS } from '@framity/shared';
 
 const BEZIERS = Object.fromEntries(EASE_PRESETS.filter((e) => e.curve).map((e) => [e.id, e.curve]));
 

@@ -25,7 +25,9 @@ export function sendToS3({ url, fields }, file, onProgress) {
 // The file is cut into parts that go straight to S3 several at a time: faster than one long
 // stream on most connections, and a dropped part is retried on its own instead of restarting.
 const PART_CONCURRENCY = 4;
-const PART_ATTEMPTS = 4;
+// big files have hundreds of parts: one flaky moment must not sink the whole upload
+const PART_ATTEMPTS = 6;
+const MAX_BACKOFF_MS = 15_000;
 const URL_BATCH = 20;
 
 export class StorageBlockedError extends Error {}
@@ -54,18 +56,32 @@ function putPart(url, blob, onBytes) {
 
 // `base` is the API folder that signs parts and stitches them (/parts, /complete, /abort).
 // Throws StorageBlockedError when the bucket refuses PUT (CORS), so callers can fall back.
-export async function sendMultipart({ partSize, partCount }, token, file, onProgress, { base = '/api/upload', concurrency = PART_CONCURRENCY } = {}) {
+/**
+ * `resume` (optional) makes the upload survive a failure: { etags: { [partNumber]: etag } } of parts
+ * already sent under this token are skipped, onPart(partNumber, etag) is called as each part lands,
+ * onComplete() once S3 has put the file together, and on failure the upload is left open on S3
+ * (not aborted) so a later call can carry on.
+ */
+export async function sendMultipart({ partSize, partCount }, token, file, onProgress, { base = '/api/upload', concurrency = PART_CONCURRENCY, resume = null } = {}) {
   const urls = new Map();
   const sent = new Array(partCount + 1).fill(0);
   const etags = new Array(partCount + 1);
   let nextPart = 1;
   let anyPartDone = false;
+  for (const [n, etag] of Object.entries(resume?.etags || {})) {
+    const part = Number(n);
+    if (!Number.isInteger(part) || part < 1 || part > partCount || typeof etag !== 'string') continue;
+    etags[part] = etag;
+    sent[part] = Math.min(file.size, part * partSize) - (part - 1) * partSize;
+    anyPartDone = true;
+  }
   let stopped = false; // one part failed for good: the other workers stop taking new parts
 
   const report = () => {
     const bytes = sent.reduce((a, b) => a + b, 0);
     onProgress?.({ phase: 'uploading', fraction: Math.min(1, bytes / file.size), total: file.size });
   };
+  report();
 
   const urlFor = async (part, refresh = false) => {
     if (refresh || !urls.has(part)) {
@@ -88,6 +104,7 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
         });
         sent[part] = blob.size;
         anyPartDone = true;
+        resume?.onPart?.(part, etags[part]);
         report();
         return;
       } catch (err) {
@@ -97,26 +114,33 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
           throw new StorageBlockedError(err.message);
         }
         if (attempt >= PART_ATTEMPTS) throw err;
-        await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
+        await new Promise((r) => setTimeout(r, Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (attempt - 1))));
       }
     }
   };
 
   const worker = async () => {
-    while (!stopped && nextPart <= partCount) await uploadPart(nextPart++);
+    while (!stopped && nextPart <= partCount) {
+      const part = nextPart++;
+      if (!etags[part]) await uploadPart(part);
+    }
   };
 
   try {
     await Promise.all(Array.from({ length: Math.min(concurrency, partCount) }, worker));
     const parts = etags.slice(1).map((etag, i) => ({ partNumber: i + 1, etag }));
     await api(`${base}/complete`, { method: 'POST', body: { token, parts } });
+    resume?.onComplete?.();
   } catch (err) {
     stopped = true;
-    api(`${base}/abort`, { method: 'POST', body: { token } }).catch(() => {});
+    // resumable: keep the parts on S3 for the next try (unless the bucket refuses parts at all)
+    if (!resume || err instanceof StorageBlockedError) api(`${base}/abort`, { method: 'POST', body: { token } }).catch(() => {});
     if (err instanceof StorageBlockedError) throw err;
-    throw new Error(err.message?.startsWith('Part upload') || err.status === 0
+    const error = new Error(err.message?.startsWith('Part upload') || err.status === 0
       ? 'The upload was interrupted. Check your connection and try again.'
       : err.message);
+    error.status = err.status;
+    throw error;
   }
 }
 
@@ -146,7 +170,7 @@ export const dashboardApi = {
   // The video goes straight from the browser to S3, then the server creates the project
   // and queues transcription. onProgress({ phase, fraction, total }) follows each step:
   // 'preparing' -> 'uploading' (fraction of the file sent) -> 'finishing' (server checks the file).
-  // choice: { spoken, writing } (see SPOKEN_LANGUAGES / WRITING_SYSTEMS in @capflow/shared)
+  // choice: { spoken, writing } (see SPOKEN_LANGUAGES / WRITING_SYSTEMS in @framity/shared)
   uploadVideo: async (file, title, choice, engine, onProgress, templateId) => {
     onProgress?.({ phase: 'preparing', fraction: 0, total: file.size });
     const { upload, token } = await api('/api/upload/start', {

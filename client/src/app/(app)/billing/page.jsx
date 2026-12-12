@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, CheckCircle2, ChevronRight, Download, Loader2, Minus, Pencil, ShieldCheck } from 'lucide-react';
-import { formatMb, formatUploadLimit, GST_STATES, isValidGstin, stateName } from '@capflow/shared';
+import { formatMb, formatUploadLimit, GST_STATES, isValidGstin, stateName } from '@framity/shared';
 import { billingApi, invoicePdfUrl } from '@/features/billing/api';
 import { PaymentsOffNote } from '@/features/billing/PaymentsOffNote';
 import { useCheckout } from '@/features/billing/useCheckout';

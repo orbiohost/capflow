@@ -11,7 +11,7 @@ const BENEFITS = [
   {
     icon: AppWindow,
     title: 'Its own app window',
-    body: 'Opens from your home screen, dock or Start menu: no tabs, no address bar, just CapFlow.',
+    body: 'Opens from your home screen, dock or Start menu: no tabs, no address bar, just Framity.',
   },
   {
     icon: Gauge,
@@ -35,7 +35,7 @@ export function useCanInstall() {
   return !!promptEvent || platform === 'ios' || platform === 'mac-safari';
 }
 
-/** Dashboard button: shown only until CapFlow is installed on this device. */
+/** Dashboard button: shown only until Framity is installed on this device. */
 export function InstallAppButton({ className }) {
   const platform = usePwa((s) => s.platform);
   const canInstall = useCanInstall();
@@ -49,15 +49,13 @@ export function InstallAppButton({ className }) {
         type="button"
         onClick={() => setOpen(true)}
         className={cn(
-          'group inline-flex items-center gap-2 h-9 pl-1.5 pr-3.5 rounded-full shrink-0',
-          'bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.09] hover:border-white/[0.16]',
-          'text-[13px] font-semibold text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60',
+          'inline-flex items-center gap-2 h-9 px-3 rounded-lg shrink-0',
+          'bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] hover:border-white/[0.14]',
+          'text-[13px] font-medium text-white/80 hover:text-white transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60',
           className,
         )}
       >
-        <span className="w-6 h-6 rounded-full bg-brand-gradient shadow-brand flex items-center justify-center transition-transform duration-200 group-hover:translate-y-[1px]">
-          <Download className="w-3.5 h-3.5 text-white" strokeWidth={2.6} />
-        </span>
+        <Download className="w-4 h-4" strokeWidth={2.2} />
         {label(platform)}
       </button>
       {open && <InstallSheet onClose={() => setOpen(false)} />}
@@ -74,7 +72,7 @@ function InstallSheet({ onClose }) {
     const outcome = await promptInstall();
     setBusy(false);
     if (outcome === 'accepted') {
-      toast.success('CapFlow is installed. Open it from your apps any time.');
+      toast.success('Framity is installed. Open it from your apps any time.');
       onClose();
     }
   };
@@ -91,7 +89,7 @@ function InstallSheet({ onClose }) {
         <div className="flex items-center gap-3.5">
           <img src="/icons/icon-192.png" alt="" width={48} height={48} className="w-12 h-12 rounded-[13px] shadow-brand" />
           <div className="min-w-0">
-            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-white">Install CapFlow</h2>
+            <h2 className="text-[18px] font-bold tracking-[-0.02em] text-white">Install Framity</h2>
             <p className="text-[13px] text-white/50">
               {platform === 'desktop' || platform === 'mac-safari' ? 'A desktop app for Windows, macOS and Linux' : 'An app on your home screen'}
             </p>
@@ -151,7 +149,7 @@ function InstallSheet({ onClose }) {
               Choose <PlusSquare className="inline w-4 h-4 -mt-0.5" /> <b>Add to Home Screen</b>
             </>,
             <>
-              Tap <b>Add</b>, then open CapFlow from your home screen
+              Tap <b>Add</b>, then open Framity from your home screen
             </>,
           ]}
         />
@@ -168,7 +166,7 @@ function InstallSheet({ onClose }) {
               Choose <b>Add to Dock…</b> (Safari 17 or later)
             </>,
             <>
-              Click <b>Add</b>, then open CapFlow from your Dock or Launchpad
+              Click <b>Add</b>, then open Framity from your Dock or Launchpad
             </>,
           ]}
         />

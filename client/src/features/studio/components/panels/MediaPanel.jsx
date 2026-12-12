@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, List,
+  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, List, Loader2,
   MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
 } from 'lucide-react';
 import { MediaPreview } from './MediaPreview';
@@ -15,8 +15,42 @@ import { forgetAsset } from '../../engine/assets';
 import { useT } from '../../i18n';
 import { LABEL_COLORS, MEDIA_MIME } from '../Timeline';
 import { InfoTip, askConfirm, askText, openMenu, pickFiles } from '../ui';
+import { MEDIA_ACCEPT_3D } from '../../formats';
 
-const ACCEPT = 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp,.glb,.gltf,.obj';
+/** Storage imports in progress (other projects' media, the user's folders): each file with its percentage. */
+function ImportProgress() {
+  const all = useStudio((s) => s.tasks);
+  const tasks = all.filter((t) => t.kind === 'import');
+  if (!tasks.length) return null;
+  return tasks.map((task) => {
+    const pct = Math.round((task.progress || 0) * 100);
+    const items = task.items || [];
+    return (
+      <div key={task.id} className="st-import" role="status" aria-live="polite">
+        <div className="st-import-head">
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+          <span className="truncate flex-1 min-w-0">{task.label}</span>
+          <span className="tabular-nums">{pct}%</span>
+          {task.cancel && <button type="button" onClick={task.cancel} title="Stop importing" aria-label="Stop importing"><X className="w-3 h-3" /></button>}
+        </div>
+        <div className="st-import-bar"><span style={{ width: `${pct}%` }} /></div>
+        {items.length > 1 && (
+          <ul className="st-import-list">
+            {items.map((x) => (
+              <li key={x.id} data-state={x.state}>
+                <span className="truncate flex-1 min-w-0">{x.name}</span>
+                <span className="tabular-nums shrink-0">{x.state === 'failed' ? 'Failed' : x.state === 'waiting' ? 'Waiting' : x.state === 'processing' ? 'Processing' : `${Math.round(x.progress * 100)}%`}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+        {items.length === 1 && items[0].state === 'processing' && <div className="st-import-note">Reading the file…</div>}
+      </div>
+    );
+  });
+}
+
+const ACCEPT = MEDIA_ACCEPT_3D;
 const VIEW_KEY = 'capflow:studio:media-view';
 
 const TYPES = [
@@ -255,6 +289,7 @@ export function MediaPanel() {
 
       {/* items */}
       <div className="flex-1 min-h-0 st-scroll p-2">
+        <ImportProgress />
         {list.length === 0 && (
           media.length ? (
             <p className="st-label text-center mt-8">Nothing matches.</p>

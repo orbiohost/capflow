@@ -6,7 +6,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Building2, Check, Mail, MessageCircle, Minus } from 'lucide-react';
-import { DEFAULT_PLANS, formatMb as formatMbSafe } from '@capflow/shared';
+import { DEFAULT_PLANS, formatMb as formatMbSafe } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { COMPARE_GROUPS, CONTACT_PLANS, NO, YES, planCaveat, planPoints, rowDiffers } from './planCompare';
 import { useSite } from '@/lib/site';
@@ -142,7 +142,7 @@ function PlanCard({ plan, cycle, offerState }) {
 function BusinessSection({ plan, cycle }) {
   const contact = useSite()?.contact;
   const phone = (contact?.phone || '').replace(/[^\d]/g, '');
-  const subject = encodeURIComponent('CapFlow Business plan');
+  const subject = encodeURIComponent('Framity Business plan');
   const mail = contact?.email ? `mailto:${contact.email}?subject=${subject}` : null;
   const whatsapp = phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${subject}` : null;
   const from = cycle === 'yearly' ? Math.round(plan.priceYearly / 12) : plan.priceMonthly;

@@ -2,7 +2,7 @@
  * The template a visitor picked in the gallery or on the landing page, remembered in the
  * browser so it survives the sign-in redirect and is applied to their next upload.
  */
-import { findTemplate } from '@capflow/shared';
+import { findTemplate } from '@framity/shared';
 
 const KEY = 'capflow:pending-template';
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;

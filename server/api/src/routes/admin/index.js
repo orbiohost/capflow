@@ -1,13 +1,22 @@
 import { Router } from 'express';
-import { fixedMonthlyCost, minuteCost, planEconomics } from '@capflow/shared';
+import { fixedMonthlyCost, minuteCost, planEconomics } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
 import { listPlans } from '../../lib/plans.js';
 import { bucketSize } from '../../lib/s3.js';
-import { getCosts, getSite, saveSite } from '../../lib/settings.js';
+import {
+  DEFAULT_TRANSCRIPTION,
+  getCosts,
+  getSite,
+  getTranscription,
+  getTranscriptionStatus,
+  saveSite,
+  saveTranscription,
+} from '../../lib/settings.js';
 import billingRoutes from './billing.js';
 import designRoutes from './designs.js';
 import planRoutes from './plans.js';
+import reelTemplateRoutes from './reelTemplates.js';
 import userRoutes from './users.js';
 
 const router = Router();
@@ -15,11 +24,23 @@ const router = Router();
 router.use('/users', userRoutes);
 router.use('/plans', planRoutes);
 router.use('/designs', designRoutes);
+router.use('/reel-templates', reelTemplateRoutes);
 router.use(billingRoutes); // /settings, /invoices, /gst
 
 // Customization: public site content (hero video, ...)
 router.get('/customization', async (_req, res) => res.json({ site: await getSite() }));
 router.put('/customization', async (req, res) => res.json({ site: await saveSite(req.body) }));
+
+// Transcription: provider order, fallback, models, speed. The worker reads it on every job.
+const transcriptionInfo = async () => {
+  const [settings, status] = await Promise.all([getTranscription(), getTranscriptionStatus()]);
+  return { settings, defaults: DEFAULT_TRANSCRIPTION, status, wapiKeySet: Boolean(process.env.CUEITO_API_KEY?.trim()) };
+};
+router.get('/transcription', async (_req, res) => res.json(await transcriptionInfo()));
+router.put('/transcription', async (req, res) => {
+  await saveTranscription(req.body);
+  res.json(await transcriptionInfo());
+});
 
 // Listing the whole bucket is slow, so the overview reuses the number for a while
 let storageCache = { mb: 0, at: 0 };

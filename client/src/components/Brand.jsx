@@ -1,30 +1,26 @@
 import { useId } from 'react';
 import Link from 'next/link';
 
-// The CapFlow mark: two caption lines on an ember tile, with one word "popped" in
-// caption-yellow, the word-by-word highlight the product is about.
+// The Framity mark, with no tile behind it: an "F" drawn as a camera viewfinder's corner bracket,
+// its middle bar the caption-yellow "pop", and the frame's opposite corner in the brand gradient.
+// The F is white: the app's surfaces are dark.
 export function BrandMark({ className = 'w-8 h-8' }) {
   const id = useId().replace(/:/g, '');
   return (
-    <svg viewBox="0 0 32 32" className={`${className} shrink-0`} role="img" aria-label="CapFlow">
+    <svg viewBox="7.5 7 18 18" className={`${className} shrink-0`} role="img" aria-label="Framity">
       <defs>
-        <linearGradient id={`${id}-bg`} x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+        <linearGradient id={`${id}-bg`} x1="8" y1="8" x2="25" y2="25" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#FF8A3D" />
           <stop offset="0.55" stopColor="#FF5A4E" />
           <stop offset="1" stopColor="#FF2F7A" />
         </linearGradient>
-        <linearGradient id={`${id}-shine`} x1="16" y1="0" x2="16" y2="16" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.35" />
-          <stop offset="1" stopColor="#fff" stopOpacity="0" />
-        </linearGradient>
       </defs>
-      <rect width="32" height="32" rx="9" fill={`url(#${id}-bg)`} />
-      <rect x="0.5" y="0.5" width="31" height="31" rx="8.5" fill="none" stroke={`url(#${id}-shine)`} />
-      {/* line 1: a word, then the highlighted word (slightly larger, tilted: it "pops") */}
-      <rect x="6.5" y="11" width="6.5" height="4" rx="2" fill="#fff" fillOpacity="0.92" />
-      <rect x="14.6" y="9.6" width="11" height="6.8" rx="2.4" fill="#FFD148" transform="rotate(-4 20.1 13)" />
-      {/* line 2 */}
-      <rect x="6.5" y="19" width="19" height="4" rx="2" fill="#fff" fillOpacity="0.7" />
+      {/* the F: viewfinder corner (stem + top bar) */}
+      <path d="M10.5 23.5V9.5H22" fill="none" stroke="#fff" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" />
+      {/* its middle bar, the highlighted "pop" */}
+      <rect x="13" y="14.6" width="8.2" height="3.8" rx="1.9" fill="#FFD148" transform="rotate(-6 17.1 16.5)" />
+      {/* the opposite corner of the frame */}
+      <path d="M23.5 19.5V23.5H19.5" fill="none" stroke={`url(#${id}-bg)`} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -32,10 +28,10 @@ export function BrandMark({ className = 'w-8 h-8' }) {
 export function Brand({ href = '/', compact = false }) {
   return (
     <Link href={href} className="flex items-center gap-2.5 shrink-0 group">
-      <BrandMark className="w-8 h-8 drop-shadow-[0_4px_12px_rgba(255,51,119,0.45)] transition-transform duration-300 ease-apple group-hover:-rotate-6 group-hover:scale-105" />
+      <BrandMark className="w-7 h-7 transition-transform duration-300 ease-apple group-hover:-rotate-6 group-hover:scale-105" />
       {!compact && (
         <span className="font-bold text-[18px] tracking-[-0.03em] text-white">
-          Cap<span className="text-brand-gradient">Flow</span>
+          Fram<span className="text-brand-gradient">ity</span>
         </span>
       )}
     </Link>

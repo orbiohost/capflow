@@ -70,8 +70,8 @@ export const FONT_OPTIONS = [
   { value: 'Khand', label: 'Khand (Hindi Condensed)' },
 ];
 
-/** Word animations live in @capflow/shared so the schema, editor and worker agree. */
-export { ANIMATION_GROUPS } from '@capflow/shared';
+/** Word animations live in @framity/shared so the schema, editor and worker agree. */
+export { ANIMATION_GROUPS } from '@framity/shared';
 
 export const HIGHLIGHT_MODES = [
   { value: 'word-swap', label: 'Color Swap' },

@@ -24,4 +24,4 @@ export async function exportLimits() {
 /** Largest short side (px) the plan allows; Infinity for "original". */
 export const maxShortSide = (limits) => ({ '720p': 720, '1080p': 1080 }[limits?.maxResolution] ?? Infinity);
 
-export const WATERMARK_TEXT = 'CapFlow';
+export const WATERMARK_TEXT = 'Framity';

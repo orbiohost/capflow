@@ -21,7 +21,7 @@ import { badRequest, HttpError } from '../lib/errors.js';
 import { assertStorageFor, currentUsage, storageUsage, uploadLimitBytes } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { addPartRoutes, readUploadToken, startDirectUpload } from '../lib/direct-upload.js';
-import { deleteKeys, objectSize } from '../lib/s3.js';
+import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import {
   backfillProjectFolders,
   cleanFileMeta,
@@ -172,7 +172,7 @@ router.post(
     const ext = path.extname(name).toLowerCase();
     res.json(
       await startDirectUpload({
-        key: `uploads/drive_${crypto.randomUUID()}${ext}`,
+        key: userKey(req.user.id, 'uploads', `drive_${crypto.randomUUID()}${ext}`),
         size,
         maxBytes: limit,
         parts: req.body?.parts,

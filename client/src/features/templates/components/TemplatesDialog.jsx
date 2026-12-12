@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowRight, Search, X } from 'lucide-react';
-import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@capflow/shared';
+import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';

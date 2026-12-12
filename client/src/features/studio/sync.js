@@ -110,28 +110,92 @@ const PART_CONCURRENCY = 4;
 // the bucket refused PUT once (its CORS rule lacks it): use single POSTs for the rest of the visit
 let partsBlocked = false;
 
+// A big file that stops halfway (connection dropped, tab closed, laptop asleep) carries on from
+// the parts already sent at the next sync, instead of starting again from zero. The server's
+// upload token lives 24 hours; after that the upload starts over.
+const RESUME_FOR_MS = 20 * 3600 * 1000;
+const resumeKey = (mediaId) => `capflow:studio:upload:${mediaId}`;
+function readResume(mediaId, size) {
+  try {
+    const st = JSON.parse(localStorage.getItem(resumeKey(mediaId)) || 'null');
+    if (st && st.size === size && Date.now() - st.at < RESUME_FOR_MS && st.token && st.upload) return { ...st, etags: st.etags || {} };
+    if (st) localStorage.removeItem(resumeKey(mediaId));
+  } catch {}
+  return null;
+}
+function writeResume(mediaId, value) {
+  try {
+    if (value) localStorage.setItem(resumeKey(mediaId), JSON.stringify(value));
+    else localStorage.removeItem(resumeKey(mediaId));
+  } catch {}
+}
+// the upload itself is gone or refused (expired token, aborted on S3): start a new one
+const uploadIsDead = (e) => e?.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
+
 async function uploadOne(doc, mediaId, info, file, onBytes) {
+  const progress = ({ fraction }) => onBytes(fraction * file.size);
+  const finish = async (token) => {
+    const { key } = await api('/api/studio/media/finish', { method: 'POST', body: { token } });
+    writeResume(mediaId, null);
+    return key;
+  };
+  const sendParts = async (state) => {
+    if (!state.completed) {
+      await sendMultipart(state.upload, state.token, file, progress, {
+        base: '/api/studio/media',
+        concurrency: PART_CONCURRENCY,
+        resume: {
+          etags: state.etags,
+          onPart: (n, etag) => {
+            state.etags[n] = etag;
+            writeResume(mediaId, state);
+          },
+          onComplete: () => {
+            state.completed = true;
+            writeResume(mediaId, state);
+          },
+        },
+      });
+    }
+    return finish(state.token);
+  };
+
+  // carry on with an upload an earlier sync started
+  const saved = partsBlocked ? null : readResume(mediaId, file.size);
+  if (saved) {
+    try {
+      return await sendParts(saved);
+    } catch (e) {
+      if (e instanceof StorageBlockedError) partsBlocked = true;
+      else if (!uploadIsDead(e)) throw e; // still resumable: the next sync carries on
+      writeResume(mediaId, null);
+      onBytes(0);
+    }
+  }
+
   const startUpload = (parts) =>
     api('/api/studio/media/start', { method: 'POST', body: { projectId: doc.id, mediaId, name: info.name, size: file.size, parts } });
   let start = await startUpload(!partsBlocked);
   if (start.exists) return start.key;
-  const progress = ({ fraction }) => onBytes(fraction * file.size);
   if (start.upload.method === 'multipart') {
+    const state = { token: start.token, upload: start.upload, size: file.size, etags: {}, at: Date.now() };
+    writeResume(mediaId, state);
     try {
-      await sendMultipart(start.upload, start.token, file, progress, { base: '/api/studio/media', concurrency: PART_CONCURRENCY });
+      return await sendParts(state);
     } catch (e) {
-      if (!(e instanceof StorageBlockedError)) throw e;
+      if (!(e instanceof StorageBlockedError)) {
+        if (uploadIsDead(e)) writeResume(mediaId, null);
+        throw e;
+      }
+      writeResume(mediaId, null);
       partsBlocked = true;
       onBytes(0);
       start = await startUpload(false);
       if (start.exists) return start.key;
-      await sendToS3(start.upload, file, progress);
     }
-  } else {
-    await sendToS3(start.upload, file, progress);
   }
-  const { key } = await api('/api/studio/media/finish', { method: 'POST', body: { token: start.token } });
-  return key;
+  await sendToS3(start.upload, file, progress);
+  return finish(start.token);
 }
 
 async function uploadMedia(doc, onProgress) {
@@ -294,21 +358,76 @@ async function planMedia(doc, media) {
   return plan;
 }
 
+// A dropped connection resumes from the bytes already here (a Range request), so a big file
+// isn't fetched from zero again on every hiccup.
+const DOWNLOAD_ATTEMPTS = 5;
+
 async function downloadOne({ mediaId, info, key }, onBytes) {
+  const sink = blobSink();
+  let total = info.size || 0;
   let lastError;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < DOWNLOAD_ATTEMPTS; attempt++) {
     try {
-      const res = await fetch(`/api/media/${key}?via=app`, { credentials: 'same-origin' });
-      if (!res.ok) throw new Error(`Could not download ${info.name} (${res.status})`);
-      const blob = await readBlob(res, onBytes);
-      await db.putBlob(mediaId, info.mime && blob.type !== info.mime ? new Blob([blob], { type: info.mime }) : blob);
+      const from = sink.size;
+      const res = await fetch(`/api/media/${key}?via=app`, {
+        credentials: 'same-origin',
+        headers: from ? { Range: `bytes=${from}-` } : undefined,
+      });
+      if (!res.ok) {
+        const e = new Error(`Could not download ${info.name} (${res.status})`);
+        e.status = res.status;
+        throw e;
+      }
+      if (from && res.status !== 206) sink.reset(); // the server sent the whole file again
+      const length = Number(res.headers.get('content-length')) || 0;
+      if (length && !total) total = sink.size + length;
+      await readInto(res, sink, (got) => onBytes(total ? Math.min(1, got / total) : 0, got));
+      if (total && sink.size < total) throw new Error(`Download of ${info.name} stopped early`);
+      const blob = sink.blob(info.mime || res.headers.get('content-type') || '');
+      await db.putBlob(mediaId, blob);
       return;
     } catch (e) {
       lastError = e;
-      onBytes(0, 0);
+      if (e.status >= 400 && e.status < 500 && e.status !== 416 && e.status !== 429) break; // won't get better
+      if (e.status === 416) sink.reset();
+      await new Promise((r) => setTimeout(r, Math.min(10_000, 1000 * 2 ** attempt)));
     }
   }
   throw lastError;
+}
+
+/**
+ * Collects a download without holding it all as JS arrays: every 32 MB the chunks are folded
+ * into a Blob, which the browser may keep on disk, so multi-GB files don't exhaust memory.
+ */
+function blobSink() {
+  const FOLD_AT = 32 * 1024 * 1024;
+  let blobs = [], chunks = [], pending = 0, size = 0;
+  const fold = () => {
+    if (chunks.length) blobs.push(new Blob(chunks));
+    chunks = [];
+    pending = 0;
+  };
+  return {
+    get size() {
+      return size;
+    },
+    push(chunk) {
+      chunks.push(chunk);
+      pending += chunk.byteLength;
+      size += chunk.byteLength;
+      if (pending >= FOLD_AT) fold();
+    },
+    reset() {
+      blobs = [];
+      chunks = [];
+      pending = size = 0;
+    },
+    blob(type) {
+      fold();
+      return new Blob(blobs, { type });
+    },
+  };
 }
 
 /**
@@ -380,21 +499,20 @@ async function downloadMissingMedia(doc, media, onProgress) {
   return result;
 }
 
-/** Read a download, reporting how much of it has arrived (0..1, bytes) when the size is known. */
-async function readBlob(res, onFraction) {
-  const total = Number(res.headers.get('content-length')) || 0;
-  if (!res.body) return res.blob();
+/** Stream a response into `sink`, reporting the bytes held so far. */
+async function readInto(res, sink, onGot) {
+  if (!res.body) {
+    sink.push(new Uint8Array(await res.arrayBuffer()));
+    onGot(sink.size);
+    return;
+  }
   const reader = res.body.getReader();
-  const parts = [];
-  let got = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
-    got += value.length;
-    onFraction(total ? Math.min(1, got / total) : 0, got);
+    sink.push(value);
+    onGot(sink.size);
   }
-  return new Blob(parts, { type: res.headers.get('content-type') || '' });
 }
 
 /**

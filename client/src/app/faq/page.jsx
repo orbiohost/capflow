@@ -3,8 +3,8 @@ import { FAQS, MORE_FAQS } from '@/features/landing/faqs';
 import { Faq, Footer, PageHero } from '@/features/landing/sections';
 
 export const metadata = {
-  title: 'FAQ - CapFlow',
-  description: 'Answers about the CapFlow Free plan, Hindi and Hinglish captions, speech engines, export formats, minutes, payments and GST invoices.',
+  title: 'FAQ - Framity',
+  description: 'Answers about the Framity Free plan, Hindi and Hinglish captions, speech engines, export formats, minutes, payments and GST invoices.',
 };
 
 export default function FaqPage() {

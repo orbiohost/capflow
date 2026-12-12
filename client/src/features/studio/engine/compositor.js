@@ -734,7 +734,20 @@ export class Compositor {
     }
 
     if (!MEDIA_KINDS.includes(clip.kind)) {
-      // text, stickers and shapes
+      // text, stickers and shapes. With a grade or picture effects (Effects / Color tabs) the layer is
+      // drawn on its own full-frame canvas first and run through the same WebGL pass as media.
+      const color = effectiveColor(clip.color);
+      const glFx = Object.keys(effects).some((k) => effects[k].gl && effects[k].intensity > 0);
+      const graded = !!this.fx && clip.kind !== 'null' && clip.kind !== 'camera' && clip.kind !== 'light' && clip.kind !== 'model' && (glFx || !colorIsNeutral(color));
+      const glow = effects.glow?.intensity > 0 && clip.kind !== 'null';
+      const own = graded || glow ? this.layer(slot(depth, 6), W, H) : null;
+      const outer = ctx;
+      if (own) {
+        own.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        own.ctx.clearRect(0, 0, W, H);
+        own.ctx.save();
+        ctx = own.ctx;
+      }
       ctx.translate(cx, cy);
       ctx.rotate(rot);
       ctx.scale(sx, sy);
@@ -754,6 +767,27 @@ export class Compositor {
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);
       ctx.restore();
+      if (own) {
+        ctx = outer;
+        let pic = own.canvas;
+        if (graded) {
+          const lut = color.lutId ? this.luts(color.lutId, doc) : null;
+          pic = this.fx.process(own.canvas, W, H, { color, effects, lut, time: lt });
+        }
+        ctx.drawImage(pic, 0, 0, W, H);
+        if (glow) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha *= effects.glow.intensity * 0.6;
+          ctx.filter = `blur(${18 * unit}px)`;
+          ctx.drawImage(pic, 0, 0, W, H);
+        }
+        ctx.restore();
+        if (effects.lensFlare?.intensity) {
+          ctx.save();
+          drawLensFlare(ctx, cx - (size?.w || 0) / 3, cy - (size?.h || 0) / 3, W, H, effects.lensFlare.intensity, lt);
+          ctx.restore();
+        }
+      }
       if (layout && size) layout.push({ id: clip.id, cx, cy, rot, sx, sy, x0: -size.w / 2 - ax, y0: -size.h / 2 - ay, x1: size.w / 2 - ax, y1: size.h / 2 - ay, null: clip.kind === 'null' || undefined });
       return;
     }

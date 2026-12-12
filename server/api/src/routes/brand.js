@@ -19,7 +19,7 @@ import { prisma } from '../db.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { deleteKeys, objectSize, signedUploadForm } from '../lib/s3.js';
+import { deleteKeys, objectSize, signedUploadForm, userKey } from '../lib/s3.js';
 
 const router = Router();
 
@@ -129,7 +129,7 @@ router.post(
     const { plan } = await currentUsage(req.user.id);
     await assertStorageFor(req.user.id, plan, size);
 
-    const key = `uploads/brand_${crypto.randomUUID()}${ext}`;
+    const key = userKey(req.user.id, 'uploads', `brand_${crypto.randomUUID()}${ext}`);
     const form = await signedUploadForm(key, ASSET_KINDS[kind].maxBytes, { expiresIn: 3600 });
     const token = jwt.sign({ sub: req.user.id, key, name, kind, mime: str(req.body?.mime, 80) || null }, config.sessionSecret, {
       algorithm: 'HS256',

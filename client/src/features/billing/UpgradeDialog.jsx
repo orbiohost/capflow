@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import Link from 'next/link';
 import { ArrowUpRight, Check, CheckCircle2, Loader2, Lock, Sparkles, X } from 'lucide-react';
 import ShinyText from '@/components/reactbits/ShinyText';
-import { formatMb, formatUploadLimit, GST_STATES } from '@capflow/shared';
+import { formatMb, formatUploadLimit, GST_STATES } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { billingApi } from './api';
 import { PaymentsOffNote } from './PaymentsOffNote';

@@ -4,8 +4,8 @@
  * doc.captions = {
  *   mediaId,            the video / audio the transcript belongs to (times are SOURCE times of it),
  *                       or null for captions placed on the timeline directly (imported SRT/VTT)
- *   segments,           CapFlow transcript segments: [{ id, start, end, text, words: [{ word, start, end }] }]
- *   style,              CapFlow caption style (CaptionStyleSchema), same as the caption templates
+ *   segments,           Framity transcript segments: [{ id, start, end, text, words: [{ word, start, end }] }]
+ *   style,              Framity caption style (CaptionStyleSchema), same as the caption templates
  *   presetId, language, engine,
  *   capflowProjectId,   the server project the transcript came from (saved back there)
  *   enabled,
@@ -19,7 +19,7 @@
  * timeline: cut a part out and its words disappear, move or speed up a clip and its captions
  * move with it. This is also exactly the transcript the server stores.
  */
-import { DEFAULT_STYLE, findTemplate, groupingOptions, regroupSegments, withoutFraming } from '@capflow/shared';
+import { DEFAULT_STYLE, findTemplate, groupingOptions, regroupSegments, withoutFraming } from '@framity/shared';
 import { clipEnd } from './model';
 
 export const CAPTIONS_ID = '__captions';

@@ -10,6 +10,7 @@
  */
 import { useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
+import { onMediaArrived } from '../media';
 import { buildRamPreview, cacheSettings, cancelRamPreview, isAutoBuilding, isBuilding, onRamChange, sameContent, timelineLoad } from './ramPreview';
 
 /** The size frames are cached at for this resolution setting. */
@@ -139,10 +140,13 @@ export function startAutoCache(player) {
     } else if (wasBuilding && !st.building && !running) schedule();
     wasBuilding = st.building;
   });
+  // a file arrived (its frames were placeholders until now): cache again once idle
+  const offArrived = onMediaArrived(() => poke());
   schedule();
 
   return () => {
     stopped = true;
+    offArrived();
     clearTimeout(timer);
     if (isAutoBuilding()) cancelRamPreview();
     unsub();

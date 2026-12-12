@@ -7,6 +7,7 @@ import {
   ChevronDown,
   FileVideo,
   Languages,
+  Music,
   RefreshCw,
   RotateCw,
   UploadCloud,
@@ -19,15 +20,16 @@ import {
   formatUploadLimit,
   SPOKEN_LANGUAGES,
   writingOptionsFor,
-} from '@capflow/shared';
+} from '@framity/shared';
 import { Modal } from '@/components/ui/Modal';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { clearPendingTemplate, pendingTemplate } from '@/features/captions/pendingTemplate';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
+import { TRANSCRIBE_ACCEPT, isTranscribable, mediaKindOf } from '@/features/studio/formats';
 import { dashboardApi } from '../api';
 
-const ACCEPTED_TYPES = 'video/mp4,video/quicktime,video/webm,video/x-matroska,.mov,.mkv,.m4v';
+const ACCEPTED_TYPES = TRANSCRIBE_ACCEPT;
 const PREFS_KEY = 'capflow:upload-prefs';
 
 function loadPrefs() {
@@ -67,9 +69,11 @@ export function UploadModal({ onClose, initialFile = null }) {
   const router = useRouter();
   const prefs = useMemo(loadPrefs, []);
 
-  const [file, setFile] = useState(initialFile);
+  // a file dropped anywhere on the home page may not be a video at all
+  const droppedVideo = initialFile && isTranscribable(initialFile) ? initialFile : null;
+  const [file, setFile] = useState(droppedVideo);
   const [media, setMedia] = useState(null); // { duration, width, height, previewable }
-  const [title, setTitle] = useState(() => (initialFile ? initialFile.name.replace(/\.[^/.]+$/, '') : ''));
+  const [title, setTitle] = useState(() => (droppedVideo ? droppedVideo.name.replace(/\.[^/.]+$/, '') : ''));
   const [spoken, setSpoken] = useState(prefs.spoken ?? 'auto');
   const [writing, setWriting] = useState(prefs.writing ?? 'native');
   const [engine, setEngine] = useState(prefs.engine ?? DEFAULT_ENGINE);
@@ -78,7 +82,9 @@ export function UploadModal({ onClose, initialFile = null }) {
   const [plan, setPlan] = useState(undefined); // undefined = loading, null = couldn't load
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState(null);
-  const [error, setError] = useState(null); // { message, upgrade? }
+  const [error, setError] = useState(() =>
+    initialFile && !droppedVideo ? { message: `${initialFile.name} is not a video or audio file. Captions need a video (MP4, MOV, WebM, MKV…) or audio (MP3, M4A, WAV, OGG…). Open the Video Studio to edit images.` } : null,
+  ); // { message, upgrade? }
   const startedAt = useRef(0);
 
   useEffect(() => {
@@ -101,6 +107,10 @@ export function UploadModal({ onClose, initialFile = null }) {
 
   const chooseFile = (chosen) => {
     if (!chosen) return;
+    if (!isTranscribable(chosen)) {
+      setError({ message: `${chosen.name} is not a video or audio file. Captions need a video (MP4, MOV, WebM, MKV…) or audio (MP3, M4A, WAV, OGG…). Open the Video Studio to edit images.` });
+      return;
+    }
     // catch an oversized file now, not after a long upload (the server checks again anyway)
     if (limitMb && chosen.size > limitMb * MB) {
       setError({
@@ -161,7 +171,7 @@ export function UploadModal({ onClose, initialFile = null }) {
       setProgress({ phase: 'done', fraction: 1, total: file.size });
       router.push(`/studio/open/${project.id}`);
     } catch (err) {
-      setError({ message: err instanceof Error ? err.message : 'Failed to upload video' });
+      setError({ message: err instanceof Error ? err.message : 'Failed to upload the file' });
       setUploading(false);
     }
   };
@@ -175,7 +185,7 @@ export function UploadModal({ onClose, initialFile = null }) {
       {notEnoughMinutes && !plan.trialExpired && (
         <ErrorBanner
           error={{
-            message: `This video is ${formatMinutes(clipMinutes)} min long, but your ${plan.planName} plan has ${formatMinutes(plan.minutesLeft)} min left.`,
+            message: `This file is ${formatMinutes(clipMinutes)} min long, but your ${plan.planName} plan has ${formatMinutes(plan.minutesLeft)} min left.`,
             upgrade: 'Get more minutes',
           }}
         />
@@ -312,7 +322,7 @@ function PickStep({ onFile, plan, error, template, onRemoveTemplate }) {
     <div>
       <div className="pr-8 mb-5">
         <h2 className="text-[26px] font-bold tracking-[-0.02em] text-white">New project</h2>
-        <p className="text-white/55 text-[14px] mt-1">Upload a video and we&apos;ll write word-by-word captions for it.</p>
+        <p className="text-white/55 text-[14px] mt-1">Upload a video or an audio file and we&apos;ll write word-by-word captions for it.</p>
       </div>
 
       {error && <div className="mb-4"><ErrorBanner error={error} /></div>}
@@ -340,9 +350,9 @@ function PickStep({ onFile, plan, error, template, onRemoveTemplate }) {
         <div className="w-14 h-14 rounded-[16px] bg-brand-gradient shadow-brand flex items-center justify-center mx-auto mb-4 text-white">
           <UploadCloud className="w-7 h-7" strokeWidth={2.2} />
         </div>
-        <div className="text-[15px] font-semibold text-white">{dragging ? 'Drop it here' : 'Drop a video, or click to browse'}</div>
+        <div className="text-[15px] font-semibold text-white">{dragging ? 'Drop it here' : 'Drop a video or audio file, or click to browse'}</div>
         <div className="text-[12.5px] text-white/40 mt-1.5">
-          MP4, MOV, WebM, MKV{limitText ? ` · ${limitText}` : ''}
+          Video (MP4, MOV, WebM, MKV…) or audio (MP3, M4A, WAV, OGG…){limitText ? ` · ${limitText}` : ''}
         </div>
       </div>
 
@@ -367,6 +377,7 @@ function MediaPreview({ file, media, onMedia, onChange, disabled }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [file]);
 
+  const audio = mediaKindOf(file.name, file.type) === 'audio';
   // the box takes the video's own shape, so there are no black bars around it
   const ratio = media?.width && media?.height ? media.width / media.height : 9 / 16;
   const tall = ratio < 1;
@@ -384,7 +395,22 @@ function MediaPreview({ file, media, onMedia, onChange, disabled }) {
         }`}
         style={{ aspectRatio: ratio }}
       >
-        {url && (
+        {url && audio && (
+          // an audio upload: a player over a plain card (captions go on a vertical canvas)
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-5 bg-gradient-to-b from-white/[0.04] to-transparent">
+            <Music className="w-10 h-10 text-white/40" />
+            <p className="text-xs text-white/45 text-center max-w-[220px] truncate" title={file.name}>{file.name}</p>
+            <audio
+              src={url}
+              controls
+              preload="metadata"
+              className="w-full max-w-[300px]"
+              onLoadedMetadata={(e) => onMedia({ duration: Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : null, width: 0, height: 0, previewable: true })}
+              onError={() => onMedia({ duration: null, width: 0, height: 0, previewable: true })}
+            />
+          </div>
+        )}
+        {url && !audio && (
           <video
             src={url}
             controls
@@ -398,7 +424,7 @@ function MediaPreview({ file, media, onMedia, onChange, disabled }) {
             onError={() => onMedia({ duration: null, width: 0, height: 0, previewable: false })}
           />
         )}
-        {media?.previewable === false && (
+        {!audio && media?.previewable === false && (
           <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-5 gap-2">
             <FileVideo className="w-9 h-9 text-white/35" />
             <p className="text-sm text-white/75 font-semibold">No preview in this browser</p>
@@ -496,7 +522,7 @@ function EngineSelect({ engine, engineOk, onEngine, disabled }) {
       </div>
       {!engineOk && (
         <p className="mt-1.5 text-[12px] text-amber-300/90 leading-snug">
-          CapFlow Nova doesn&apos;t support this language yet, so CapFlow Studio will be used.
+          Framity Nova doesn&apos;t support this language yet, so Framity Studio will be used.
         </p>
       )}
     </>

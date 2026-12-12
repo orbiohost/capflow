@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, Star, Trash2 } from 'lucide-react';
-import { formatMb, formatUploadLimit, RESOLUTIONS, planEconomics } from '@capflow/shared';
+import { formatMb, formatUploadLimit, RESOLUTIONS, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import {
   Badge,

@@ -2,122 +2,58 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, Clapperboard, Loader2, UploadCloud } from 'lucide-react';
-import { formatUploadLimit } from '@capflow/shared';
+import { Captions, Instagram, Loader2, RectangleVertical, Smartphone, Youtube } from 'lucide-react';
+import { formatUploadLimit } from '@framity/shared';
+import { toast } from '@/components/ui/dialogs';
 import { db } from '@/features/studio/db';
 import { newProject } from '@/features/studio/model';
 import { cn } from '@/lib/cn';
+import { TRANSCRIBE_ACCEPT } from '@/features/studio/formats';
 import { dashboardApi } from '../api';
-
-const ACCEPTED_TYPES = 'video/mp4,video/quicktime,video/webm,video/x-matroska,.mov,.mkv,.m4v';
 
 // One click: a blank Studio project in the shape the user posts to
 const FORMATS = [
-  { aspect: '9:16', label: 'Reel / Short', w: 9, h: 16 },
-  { aspect: '16:9', label: 'YouTube', w: 16, h: 9 },
-  { aspect: '1:1', label: 'Square post', w: 1, h: 1 },
-  { aspect: '4:5', label: 'Portrait post', w: 4, h: 5 },
+  { aspect: '9:16', label: 'Reel / Short', hint: 'Vertical', icon: Smartphone, w: 9, h: 16 },
+  { aspect: '16:9', label: 'YouTube', hint: 'Landscape', icon: Youtube, w: 16, h: 9 },
+  { aspect: '1:1', label: 'Square post', hint: 'Square', icon: Instagram, w: 1, h: 1 },
+  { aspect: '4:5', label: 'Portrait post', hint: 'Portrait', icon: RectangleVertical, w: 4, h: 5 },
 ];
 
-function Shape({ w, h, size = 14 }) {
+const CARD =
+  'group relative flex flex-col justify-between h-[104px] sm:h-[112px] p-3.5 rounded-xl text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-brand/60';
+const ICON = 'w-8 h-8 rounded-lg flex items-center justify-center shrink-0';
+
+/** The outline of a frame shape, top-right of each card. */
+function Shape({ w, h, size = 16, dashed }) {
   const k = size / Math.max(w, h);
-  return <span className="block rounded-[2px] border-[1.5px] border-current" style={{ width: Math.round(w * k), height: Math.round(h * k) }} />;
+  return (
+    <span
+      aria-hidden
+      className={cn('block rounded-[3px] border-[1.5px] border-current', dashed && 'border-dashed')}
+      style={{ width: Math.round(w * k), height: Math.round(h * k) }}
+    />
+  );
 }
 
-/** "Studio" button with a small menu: start a blank edit in a format, or open the Studio. */
-function StudioMenu() {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [creating, setCreating] = useState(null);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const close = (e) => !ref.current?.contains(e.target) && setOpen(false);
-    const esc = (e) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-
-  const start = async (f) => {
-    if (creating) return;
-    setCreating(f.aspect);
-    try {
-      const doc = newProject({ name: `${f.label} edit`, aspect: f.aspect, resolution: '1080p', fps: 30 });
-      await db.saveProject(doc);
-      router.push(`/studio/${doc.id}`);
-    } catch {
-      setCreating(null); // couldn't save to this browser's storage; stay here so the user can retry
-    }
-  };
-
+function CardText({ title, hint }) {
   return (
-    <div ref={ref} className="relative min-w-0">
-      {/* highlighted: brand gradient border + glow, so the Studio stands out next to the upload bar */}
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className="studio-cta group/st block w-full sm:w-auto h-11 outline-none focus-visible:ring-2 focus-visible:ring-brand/60 focus-visible:ring-offset-2 focus-visible:ring-offset-black"
-      >
-        {/* look: globals.css .studio-cta (flowing gradient border, hover shine) */}
-        <span className="studio-cta__inner flex items-center gap-2.5 pl-[5px] pr-2">
-          <span className="w-[30px] h-[30px] rounded-[9px] bg-brand-gradient shadow-brand flex items-center justify-center shrink-0 transition-transform duration-200 group-hover/st:-rotate-6 group-hover/st:scale-105">
-            <Clapperboard className="w-[15px] h-[15px] text-white" strokeWidth={2.4} />
-          </span>
-          <span className="flex-1 sm:flex-none text-left leading-none">
-            <span className="block text-[13.5px] font-semibold text-white">Video Studio</span>
-            <span className="block mt-[3px] text-[10.5px] font-medium text-brand-soft/90 whitespace-nowrap">
-              Edit &amp; export<span className="hidden sm:inline"> · 4 formats</span>
-            </span>
-          </span>
-          <span className="ml-1 w-6 h-6 rounded-full bg-white/[0.08] group-hover/st:bg-white/[0.14] flex items-center justify-center shrink-0 transition-colors">
-            <ChevronDown className={cn('w-3.5 h-3.5 text-white/75 transition-transform duration-200', open && 'rotate-180')} />
-          </span>
-        </span>
-      </button>
-
-      {open && (
-        <div
-          role="menu"
-          className="absolute left-0 sm:left-auto sm:right-0 top-[calc(100%+8px)] z-30 w-60 p-1.5 rounded-[16px] bg-[#1a1512]/95 backdrop-blur-2xl border border-white/[0.09] shadow-[0_18px_50px_-12px_rgba(0,0,0,0.8)]"
-        >
-          <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-white/35">New blank edit</div>
-          {FORMATS.map((f) => (
-            <button
-              key={f.aspect}
-              type="button"
-              role="menuitem"
-              onClick={() => start(f)}
-              disabled={!!creating}
-              className="w-full flex items-center gap-3 px-2.5 py-2 rounded-[10px] text-left text-white/80 hover:text-white hover:bg-white/[0.07] transition-colors disabled:opacity-60"
-            >
-              <span className="w-5 h-5 flex items-center justify-center text-white/55">
-                {creating === f.aspect ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Shape w={f.w} h={f.h} />}
-              </span>
-              <span className="flex-1 text-[13.5px]">{f.label}</span>
-              <span className="text-[11.5px] text-white/35 tabular-nums">{f.aspect}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <span className="block min-w-0">
+      <span className="block text-[13.5px] font-medium text-white truncate">{title}</span>
+      <span className="block mt-0.5 text-[11.5px] text-white/45 truncate">{hint}</span>
+    </span>
   );
 }
 
 /**
- * The one place to start on Home: drop or browse a video for auto captions, start a Studio edit,
- * or pick a caption template. A video dragged anywhere onto the page lights the bar up.
+ * "Start new" on Home: auto-caption a video (click to browse, or drop a file anywhere on the
+ * page), or start a blank Studio edit in one of the four post shapes.
  */
 export function QuickStart({ onUpload }) {
+  const router = useRouter();
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
   const [plan, setPlan] = useState(null);
+  const [creating, setCreating] = useState(null);
 
   useEffect(() => {
     dashboardApi.uploadContext().then(setPlan);
@@ -151,15 +87,31 @@ export function QuickStart({ onUpload }) {
     };
   }, [onUpload]);
 
+  const start = async (f) => {
+    if (creating) return;
+    setCreating(f.aspect);
+    try {
+      const doc = newProject({ name: `${f.label} edit`, aspect: f.aspect, resolution: '1080p', fps: 30 });
+      await db.saveProject(doc);
+      router.push(`/studio/${doc.id}`);
+    } catch {
+      setCreating(null); // couldn't save to this browser's storage; stay here so the user can retry
+      toast.error("Couldn't create the project in this browser's storage");
+    }
+  };
+
   const browse = () => inputRef.current?.click();
-  const limit = !plan ? null : plan.uploadLimitMb === 0 ? null : plan.uploadLimitMb ? `up to ${formatUploadLimit(plan.uploadLimitMb)}` : null;
+  const limit = plan?.uploadLimitMb ? `Up to ${formatUploadLimit(plan.uploadLimitMb)}` : 'Video or audio';
 
   return (
-    <section aria-label="Start something new" className="flex flex-col sm:flex-row gap-2.5">
+    <section aria-labelledby="start-heading" className="mt-8">
+      <h2 id="start-heading" className="mb-3 text-[15px] font-semibold text-white">
+        Start new
+      </h2>
       <input
         ref={inputRef}
         type="file"
-        accept={ACCEPTED_TYPES}
+        accept={TRANSCRIBE_ACCEPT}
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];
@@ -168,36 +120,52 @@ export function QuickStart({ onUpload }) {
         }}
       />
 
-      {/* auto captions: the main action */}
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={browse}
-        onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), browse())}
-        className={cn(
-          'group relative flex-1 min-w-0 flex items-center gap-3.5 pl-2 pr-2 py-2 rounded-[17px] cursor-pointer outline-none transition-all duration-200 ease-apple focus-visible:ring-2 focus-visible:ring-brand/60',
-          'border border-dashed',
-          dragging
-            ? 'border-brand/80 bg-brand/[0.1] shadow-[0_0_0_4px_rgb(var(--brand)/0.12)]'
-            : 'border-white/[0.14] bg-white/[0.03] hover:bg-white/[0.05] hover:border-white/25',
-        )}
-      >
-        <span className={cn('w-11 h-11 rounded-[13px] flex items-center justify-center shrink-0 bg-brand-gradient', dragging ? 'shadow-brand scale-105' : '', 'transition-transform')}>
-          <UploadCloud className="w-5 h-5 text-white" strokeWidth={2.2} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14.5px] font-semibold text-white truncate">
-            {dragging ? 'Drop it — captions start right away' : 'Drop a video to auto-caption it'}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        {/* auto captions: the main action, so it carries the accent */}
+        <button
+          type="button"
+          onClick={browse}
+          className={cn(
+            CARD,
+            'col-span-2 sm:col-span-1 border',
+            dragging
+              ? 'border-dashed border-brand bg-brand/[0.08]'
+              : 'border-white/[0.08] bg-[#171515] hover:bg-[#1d1b1a] hover:border-white/[0.14]',
+          )}
+        >
+          <span className="flex items-start justify-between">
+            <span className={cn(ICON, 'bg-brand text-white')}>
+              <Captions className="w-[17px] h-[17px]" strokeWidth={2.2} />
+            </span>
+            <span className="text-white/25 group-hover:text-white/45 transition-colors">
+              <Shape w={1} h={1} dashed />
+            </span>
           </span>
-          <span className="block text-[12px] text-white/45 truncate">MP4, MOV, WebM, MKV{limit ? ` · ${limit}` : ''} · word-by-word animated captions</span>
-        </span>
-        <span className="hidden md:inline-flex shrink-0 h-9 px-4 items-center rounded-[11px] bg-white text-black text-[13px] font-semibold group-hover:bg-white/90 transition-colors">
-          Browse
-        </span>
-      </div>
+          <CardText title={dragging ? 'Drop to start captions' : 'Auto-caption a video'} hint={`Drop or browse · ${limit}`} />
+        </button>
 
-      <div className="sm:self-center">
-        <StudioMenu />
+        {FORMATS.map((f) => {
+          const Icon = f.icon;
+          return (
+            <button
+              key={f.aspect}
+              type="button"
+              onClick={() => start(f)}
+              disabled={!!creating}
+              className={cn(CARD, 'border border-white/[0.08] bg-[#171515] hover:bg-[#1d1b1a] hover:border-white/[0.14] disabled:opacity-60')}
+            >
+              <span className="flex items-start justify-between">
+                <span className={cn(ICON, 'bg-white/[0.07] text-white/80 group-hover:text-white transition-colors')}>
+                  {creating === f.aspect ? <Loader2 className="w-4 h-4 animate-spin" /> : <Icon className="w-[17px] h-[17px]" strokeWidth={2} />}
+                </span>
+                <span className="text-white/25 group-hover:text-white/45 transition-colors">
+                  <Shape w={f.w} h={f.h} />
+                </span>
+              </span>
+              <CardText title={f.label} hint={`${f.aspect} · ${f.hint}`} />
+            </button>
+          );
+        })}
       </div>
     </section>
   );

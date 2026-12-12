@@ -1,21 +1,21 @@
 # ==========================================
-# CapFlow Nginx Reverse Proxy Configuration
-# Place in /etc/nginx/sites-available/capflow
+# Framity Nginx Reverse Proxy Configuration
+# Place in /etc/nginx/sites-available/framity
 # ==========================================
 
 server {
     listen 80;
-    server_name capflow.yourdomain.com;
+    server_name framity.yourdomain.com;
     return 301 https://$host$request_uri;
 }
 
 server {
     listen 443 ssl http2;
-    server_name capflow.yourdomain.com;
+    server_name framity.yourdomain.com;
 
     # SSL Certificates (managed via Certbot / Let's Encrypt)
-    # ssl_certificate /etc/letsencrypt/live/capflow.yourdomain.com/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/capflow.yourdomain.com/privkey.pem;
+    # ssl_certificate /etc/letsencrypt/live/framity.yourdomain.com/fullchain.pem;
+    # ssl_certificate_key /etc/letsencrypt/live/framity.yourdomain.com/privkey.pem;
 
     # Allow up to 250MB video file uploads
     client_max_body_size 250M;

@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from 'lucide-react';
-import { captionFontStack, fontWeightsFor } from '@capflow/shared';
+import { captionFontStack, fontWeightsFor } from '@framity/shared';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FONT_OPTIONS } from '../../constants';
 

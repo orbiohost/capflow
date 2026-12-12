@@ -7,7 +7,7 @@ import { migrate } from './lib/migrate.js';
 const app = createApp();
 
 const server = app.listen(config.port, () => {
-  console.log(`CapFlow API listening on http://localhost:${config.port}`);
+  console.log(`Framity API listening on http://localhost:${config.port}`);
 });
 
 // big uploads on slow connections need time, but don't let idle sockets hang forever

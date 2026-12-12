@@ -9,7 +9,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Headphones, Image as ImageIcon, Layers2, Link2,
   Lock, LockOpen, Magnet, Music, Plus, Search, Shapes, Sparkles, SquareStack, Timer, Type, X, ZoomIn, ZoomOut, Frame, Crosshair,
-  Equal, LineChart, Wind, CircleAlert, Zap, Box, Orbit, Move, ArrowUpDown, Camera, Lightbulb, SlidersHorizontal, Database, Download, Terminal, Brush, Eraser, Stamp,
+  Equal, LineChart, Wind, CircleAlert, Zap, Box, Orbit, Move, ArrowUpDown, Camera, Lightbulb, SlidersHorizontal, Database, Terminal, Brush, Eraser, Stamp,
+  Gauge, TrendingUp, TimerReset, ArrowLeft,
 } from 'lucide-react';
 import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } from '../engine/three/scene3d';
 import { buildRamPreview, cacheSettings, cancelRamPreview, clearRamPreview, sameContent, setCacheSettings, useRamPreview } from '../engine/ramPreview';
@@ -45,6 +46,7 @@ import {
   addEffect, duplicateEffect, effectFits, moveEffect, removeEffect, resetEffect, setEffect, LIGHT_TYPES,
 } from './comp';
 import { CurveEditor } from './CurveEditor';
+import { toggleAnchorTool } from './AnchorAligner';
 import { EffectBrowser } from './EffectBrowser';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
@@ -133,6 +135,7 @@ const TRIM = [
   { id: 'shape.trimEnd', label: 'Trim · End', keys: ['shape.trimEnd'], group: 'Trim Paths' },
   { id: 'shape.trimOffset', label: 'Trim · Offset', keys: ['shape.trimOffset'], group: 'Trim Paths' },
 ];
+const SHAPE_GROUPS = new Set(['Trim Paths', 'Repeater']);
 const REPEATER = [
   { id: 'shape.repCopies', label: 'Repeat · Copies', keys: ['shape.repCopies'], group: 'Repeater' },
   { id: 'shape.repOffset', label: 'Repeat · Offset', keys: ['shape.repX', 'shape.repY'], group: 'Repeater' },
@@ -158,11 +161,13 @@ export function propsFor(clip, media) {
       { id: `mask.${m.id}.expansion`, label: `${m.name} · Expansion`, keys: [`mask.${m.id}.expansion`], mask: m, group: 'Masks' },
     );
   }
-  // then effects (Effect Controls), top of the stack first
-  for (const e of clip.gfx || []) {
+  // then effects (Effect Controls), top of the stack first, under one "Effects" group row
+  const gfx = (clip.gfx || []).filter((e) => GFX_BY_TYPE[e.type]);
+  const basic = audio ? [] : clip.effects || [];
+  if (gfx.length + basic.length) list.push({ id: 'fx.group', label: 'Effects', keys: [], groupHeader: true, count: gfx.length + basic.length, group: 'Effects' });
+  gfx.forEach((e, n) => {
     const def = GFX_BY_TYPE[e.type];
-    if (!def) continue;
-    list.push({ id: `gfx.${e.id}`, label: def.name, keys: [], header: true, effect: e, def, group: 'Effects' });
+    list.push({ id: `gfx.${e.id}`, label: def.name, index: n + 1, keys: [], header: true, effect: e, def, group: 'Effects' });
     for (const p of def.params) {
       const keys = isAnimatable(p) ? paramKeys(p).map((k) => `gfx.${e.id}.${k}`) : [];
       list.push({ id: `gfx.${e.id}.${p.key}`, label: p.label, keys, param: p, effect: e, def, static: !keys.length, group: 'Effects', indent: true });
@@ -183,6 +188,10 @@ export function propsFor(clip, media) {
         if (type !== 'position') row('ext', 'Extent', PIN_UNITS.pos);
       }
     }
+  });
+  // the Basic mode effects (one amount each), after the stack
+  for (const e of basic) {
+    list.push({ id: `fx.${e.id}`, label: EFFECTS.find((x) => x.type === e.type)?.name || e.type, keys: [`fx.${e.id}`], basicFx: true, group: 'Effects', indent: true });
   }
   if (audio) return [...list, VOLUME];
   if (clip.kind === 'text') list.push(SOURCE_TEXT);
@@ -194,9 +203,6 @@ export function propsFor(clip, media) {
   if (clip.kind === 'shape' && clip.shape?.repeat) list.push(...REPEATER);
   for (const c of clip.controls || []) {
     list.push({ id: `ctrl.${c.id}`, label: c.name, keys: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : [`ctrl.${c.id}`], control: c });
-  }
-  for (const e of clip.effects || []) {
-    list.push({ id: `fx.${e.id}`, label: EFFECTS.find((x) => x.type === e.type)?.name || e.type, keys: [`fx.${e.id}`], basicFx: true });
   }
   if (clip.kind === 'video' && media?.hasAudio !== false) list.push(VOLUME);
   return list;
@@ -274,14 +280,28 @@ function tickStep(pps, fps) {
   return steps.find((s) => s * pps >= 64) || 600;
 }
 
-export function CompTimeline() {
+export function CompTimeline({ mobile = false } = {}) {
   const doc = useStudio((s) => s.doc);
   const rawPath = useStudio((s) => s.compPath);
   const selection = useStudio((s) => s.selection);
   const view3d = useStudio((s) => s.prefs.view3d || { kind: 'active' });
   const canvasTool = useStudio((s) => s.canvasTool);
   const trackPick = useStudio((s) => s.trackPick);
-  const outlineW = useStudio((s) => s.prefs.compOutlineW || 560);
+  // never narrower than the fixed columns (switches, #, name, mode, matte, parent): a saved width below
+  // that would push the Parent column into the lanes
+  const prefOutlineW = Math.max(OUTLINE_MIN, useStudio((s) => s.prefs.compOutlineW || 560));
+  // narrow (phones, tablets, a small window): a slim layer column, the extra columns folded away
+  const rootRef = useRef(null);
+  const [rootW, setRootW] = useState(0);
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setRootW(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const compact = mobile || (rootW > 0 && rootW < 980);
+  const outlineW = compact ? Math.round(Math.max(150, Math.min(300, (rootW || 400) * 0.42))) : prefOutlineW;
   const comp = useMemo(() => compAt(doc, rawPath), [doc, rawPath]);
   const path = comp.path;
   const fps = doc.settings.fps || 30;
@@ -289,20 +309,24 @@ export function CompTimeline() {
   const layers = useMemo(() => layersOf(comp), [comp]);
   const mediaOf = mediaResolver();
 
-  const [open, setOpen] = useState({}); // clip id -> 'all' | [prop ids]
+  const [open, setOpen] = useState({}); // clip id -> 'all' | 'effects' | [prop ids]
+  // folded effect rows: `${clipId}:group` (the whole Effects group) or an effect id
+  const [fold, setFold] = useState({});
+  const toggleFold = (key) => setFold((f) => ({ ...f, [key]: !f[key] }));
   const [hideShy, setHideShy] = useState(false);
   const [query, setQuery] = useState('');
   const [keySel, setKeySel] = useState([]); // [{ id, prop, t }]
   const [view, setView] = useState({ zoom: 1, start: 0 }); // zoom 1 = the whole composition in view
   const [laneW, setLaneW] = useState(800);
   const [drop, setDrop] = useState(null); // layer reorder: { y }
+  const [marquee, setMarquee] = useState(null); // keyframe box selection: { x, y, w, h } in .ae-rows pixels
+  const rowsRef = useRef(null);
   const [whip, setWhip] = useState(null); // pick whip line: { x0, y0, x, y }
   const [graph, setGraph] = useState(false); // Graph Editor in place of the lanes
   const [graphMode, setGraphMode] = useState('value');
   const [graphSel, setGraphSel] = useState(null); // { id, prop } shown in the Graph Editor
   const [rqOpen, setRqOpen] = useState(false);
   const [scriptsOpen, setScriptsOpen] = useState(false);
-  const rqCount = useRenderQueue((s) => s.items.filter((x) => x.status === 'queued' || x.status === 'rendering').length);
   const laneRef = useRef(null);
   const bodyRef = useRef(null);
   const keySelRef = useRef(keySel);
@@ -336,7 +360,9 @@ export function CompTimeline() {
     if (hideShy && clip.shy) continue;
     const props = propsFor(clip, mediaOf(clip.mediaId));
     const o = open[clip.id];
-    let shown = q ? props.filter((p) => p.label.toLowerCase().includes(q)) : o === 'all' ? props : Array.isArray(o) ? props.filter((p) => o.includes(p.id)) : [];
+    let shown = q ? props.filter((p) => p.label.toLowerCase().includes(q)) : o === 'all' ? props : o === 'effects' ? props.filter((p) => p.group === 'Effects') : Array.isArray(o) ? props.filter((p) => o.includes(p.id)) : [];
+    // folded effects keep their title row; a folded group keeps only its own row (not while searching)
+    if (!q) shown = shown.filter((p) => p.group !== 'Effects' || p.groupHeader || (!fold[`${clip.id}:group`] && (p.header || !p.effect || !fold[p.effect.id])));
     if (q && !shown.length && !clip.name?.toLowerCase().includes(q)) continue;
     rows.push({ type: 'layer', layer, twirled: !!o || (q && shown.length > 0) });
     for (const prop of shown) {
@@ -485,7 +511,10 @@ export function CompTimeline() {
       const t = compTime();
       const ids = selLayers();
       let fn = null;
-      if (mod && e.shiftKey && e.code === 'KeyC') fn = doPrecompose;
+      // leave a nested composition: Alt+Up, or Esc with nothing selected
+      if (!comp.root && ((e.altKey && e.code === 'ArrowUp') || (e.code === 'Escape' && !mod && !ids.length && !keySelRef.current.length))) fn = () => S().setCompPath(path.slice(0, -1));
+      else if (mod && e.altKey && e.code === 'KeyA') fn = toggleAnchorTool;
+      else if (mod && e.shiftKey && e.code === 'KeyC') fn = doPrecompose;
       else if (mod && e.shiftKey && e.code === 'KeyD') fn = () => ids.length && commitComp(path, (cd) => splitLayers(cd, t, ids));
       else if (mod && !e.shiftKey && e.code === 'KeyD') fn = () => ids.length && S().select(commitComp(path, (cd) => ops.duplicateClips(cd, ids)));
       else if (mod && e.code === 'KeyA') fn = () => S().select(layers.map((l) => l.clip.id));
@@ -595,6 +624,64 @@ export function CompTimeline() {
     window.addEventListener('pointerup', up);
   };
   const laneX = (ev) => ev.clientX - (laneRef.current?.getBoundingClientRect().left || 0);
+
+  /**
+   * Box-select keyframes: drag on empty space in the keyframe area. Shift adds to the selection,
+   * Ctrl / ⌘ toggles what the box covers. A click without a drag clears it. The view scrolls when
+   * the box reaches the top or bottom edge.
+   */
+  const startMarquee = (e, clearLayers) => {
+    const rows = rowsRef.current, body = bodyRef.current;
+    if (!rows || !body) return;
+    const add = e.shiftKey, toggle = e.ctrlKey || e.metaKey;
+    const base = add || toggle ? keySelRef.current : [];
+    const r0 = rows.getBoundingClientRect();
+    const x0 = Math.max(outlineW, e.clientX - r0.left), y0 = e.clientY - r0.top;
+    const keyOf = (el) => ({ id: el.dataset.kfId, prop: el.dataset.kfProp, t: Number(el.dataset.kfT) });
+    const same = (a, b) => a.id === b.id && a.prop === b.prop && near(a.t, b.t);
+    let moved = false, last = null, raf = 0;
+    const update = (ev) => {
+      last = ev;
+      const r = rows.getBoundingClientRect();
+      const x1 = Math.max(outlineW, Math.min(r.width, ev.clientX - r.left)), y1 = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      const box = { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+      setMarquee(box);
+      const hits = [];
+      for (const el of rows.querySelectorAll('.ae-key[data-kf-id]')) {
+        const k = el.getBoundingClientRect();
+        const cx = k.left + k.width / 2 - r.left, cy = k.top + k.height / 2 - r.top;
+        if (cx >= box.x - 4 && cx <= box.x + box.w + 4 && cy >= box.y - 4 && cy <= box.y + box.h + 4) hits.push(keyOf(el));
+      }
+      let next;
+      if (toggle) next = [...base.filter((k) => !hits.some((h) => same(h, k))), ...hits.filter((h) => !base.some((k) => same(h, k)))];
+      else next = [...base, ...hits.filter((h) => !base.some((k) => same(h, k)))];
+      setKeySel(next);
+    };
+    // keep the box growing while the pointer rests near an edge (the rows scroll under it)
+    const edgeScroll = () => {
+      raf = 0;
+      if (!last) return;
+      const b = body.getBoundingClientRect();
+      const dy = last.clientY < b.top + 24 ? -12 : last.clientY > b.bottom - 24 ? 12 : 0;
+      if (!dy) return;
+      body.scrollTop += dy;
+      update(last);
+      raf = requestAnimationFrame(edgeScroll);
+    };
+    drag(e, (ev) => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
+      moved = true;
+      update(ev);
+      if (!raf) raf = requestAnimationFrame(edgeScroll);
+    }, () => {
+      cancelAnimationFrame(raf);
+      setMarquee(null);
+      if (moved) return;
+      // a plain click on empty space
+      if (!add && !toggle) setKeySel([]);
+      if (clearLayers && !add && !toggle) S().select([]);
+    });
+  };
 
   const onRulerDown = (e) => {
     if (e.button !== 0) return;
@@ -787,6 +874,7 @@ export function CompTimeline() {
     openMenu(e, [
       clip.kind === 'compound' && { label: 'Open composition', onClick: () => openComp(clip.id) },
       clip.kind === 'compound' && { label: 'Save as Motion Graphics template…', onClick: () => saveTemplate(clip) },
+      !['audio', 'camera', 'light'].includes(clip.kind) && { label: 'Anchor Point…', shortcut: 'Ctrl+Alt+A', onClick: () => (S().select([clip.id]), S().anchorTool || toggleAnchorTool()) },
       owner && clip.kind !== 'audio' && { label: 'Add to Essential Graphics', items: exposable(clip).map((x) => ({ label: x.label, onClick: () => expose(clip, x.type, null, `${clip.name || clip.kind} ${x.label}`) })) },
       { label: 'Rename…', onClick: () => rename(clip) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {
@@ -849,7 +937,18 @@ export function CompTimeline() {
     if (!ids.length) return S().notify('Select the layers to add the effect to');
     const added = commitComp(path, (cd) => addEffect(cd, ids, type));
     if (!added?.length) return S().notify(GFX_BY_TYPE[type]?.audio ? 'Audio effects go on audio or video layers' : 'That effect needs a layer with a picture');
-    setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }));
+    // show just the effects, the new one open and the others folded to their names
+    const added2 = new Set(added);
+    setFold((f) => {
+      const next = { ...f };
+      for (const id of ids) {
+        next[`${id}:group`] = false;
+        for (const e of comp.clips.find((c) => c.id === id)?.gfx || []) next[e.id] = true;
+      }
+      for (const id of added2) next[id] = false;
+      return next;
+    });
+    setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, o[id] === 'all' ? 'all' : 'effects'])) }));
   };
   const effectMenu = (ids) => {
     const clips = ids.map((id) => comp.clips.find((c) => c.id === id)).filter(Boolean);
@@ -1168,8 +1267,8 @@ export function CompTimeline() {
         if (name) commitComp(path, (cd) => setMaskField(cd, clip.id, prop.mask.id, { name }));
       } },
       prop.mask && { label: 'Delete mask', danger: true, onClick: () => commitComp(path, (cd) => removeMask(cd, clip.id, prop.mask.id)) },
-      prop.group && prop.group !== 'Masks' && '-',
-      prop.group && prop.group !== 'Masks' && { label: `Remove ${prop.group}`, danger: true, onClick: () => commitComp(path, (cd) => setShapeOp(cd, clip.id, prop.group === 'Trim Paths' ? 'trim' : 'repeat', false)) },
+      SHAPE_GROUPS.has(prop.group) && '-',
+      SHAPE_GROUPS.has(prop.group) && { label: `Remove ${prop.group}`, danger: true, onClick: () => commitComp(path, (cd) => setShapeOp(cd, clip.id, prop.group === 'Trim Paths' ? 'trim' : 'repeat', false)) },
     ]);
   };
 
@@ -1178,6 +1277,7 @@ export function CompTimeline() {
     onBarDown, onKeyDownDiamond, keyMenu, startWhip, startReorder, layerMenu, toggleSwitch, openComp, rename,
     setKeySel, seekComp, linkParent, propMenu, graphSel, setGraphSel,
     revealProp: (id, propId) => reveal([id], [propId], true),
+    fold, toggleFold, effectBrowser,
   };
   // nothing picked yet: the first animated property of the selected layer
   let pick = graphSel && comp.clips.find((c) => c.id === graphSel.id) ? graphSel : null;
@@ -1198,9 +1298,14 @@ export function CompTimeline() {
   const wa = comp.root ? doc.workArea : null;
 
   return (
-    <div className="ae-tl" onWheel={onWheel}>
+    <div className="ae-tl" ref={rootRef} onWheel={onWheel} data-compact={compact || undefined} data-touch={mobile || undefined}>
       <div className="ae-toolbar">
-        <nav className="ae-crumbs" aria-label="Compositions">
+        {!comp.root && (
+          <button type="button" className="ae-back" onClick={() => S().setCompPath(path.slice(0, -1))} title={`Back to ${comp.chain[comp.chain.length - 2].name} (Esc / Alt+↑)`}>
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{useStudio.getState().compReturn && comp.chain.length === 2 ? 'Back to editor' : `Back to ${comp.chain[comp.chain.length - 2].name}`}</span>
+          </button>
+        )}
+        <nav className="ae-crumbs" aria-label="Compositions" data-nested={!comp.root || undefined}>
           {comp.chain.map((c, i) => (
             <span key={c.id || 'root'} className="flex items-center gap-1 min-w-0">
               {i > 0 && <ChevronRight className="w-3 h-3 shrink-0 opacity-50" />}
@@ -1217,39 +1322,64 @@ export function CompTimeline() {
           {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X className="w-3 h-3" /></button>}
         </div>
         <span className="flex-1" />
-        <button type="button" className="ae-tbtn" onClick={(e) => openMenu(e, [
-          ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
-          '-',
-          { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
-        ])} title="New layer">
-          <Plus className="w-3.5 h-3.5" />Layer<ChevronDown className="w-3 h-3 opacity-60" />
-        </button>
-        <button type="button" className="ae-tbtn" onClick={(e) => effectBrowser(e, selLayers())} title="Effects & Presets: search effects and presets for the selected layers">
-          <Sparkles className="w-3.5 h-3.5" />Effect<ChevronDown className="w-3 h-3 opacity-60" />
-        </button>
-        <button type="button" className="ae-tbtn" onClick={(e) => openMenu(e, dataMenu())} title="Data files (CSV / JSON) for data-driven animation: charts, scoreboards, counters">
-          <Database className="w-3.5 h-3.5" />Data{sources.length ? ` (${sources.length})` : ''}
-        </button>
-        <button type="button" className="ae-tbtn" onClick={(e) => openMenu(e, trackMenu(selLayers()))} title="Tracker & AI: motion tracking, corner pin, stabilizer, face tracking, Roto Brush (all on this device)">
-          <Crosshair className="w-3.5 h-3.5" />Track<ChevronDown className="w-3 h-3 opacity-60" />
-        </button>
-        {owner && (
-          <button type="button" className="ae-tbtn" onClick={(e) => openMenu(e, essentialsMenu())} title="Essential Graphics: the controls this composition shows when it's used as a template">
-            <SlidersHorizontal className="w-3.5 h-3.5" />Essential Graphics ({essentialsOf(owner).length})
-          </button>
-        )}
-        <button type="button" className="ae-tbtn" onClick={doPrecompose} disabled={!compSel.length} title="Precompose the selected layers (Ctrl+Shift+C)">
-          <Layers2 className="w-3.5 h-3.5" />Precompose
-        </button>
-        <button type="button" className="ae-ticon" aria-pressed={ram.building && !ram.auto} onClick={() => (ram.building && !ram.auto ? cancelRamPreview() : ramPreview())}
-          onContextMenu={(e) => openMenu(e, [
-            { label: 'Purge preview cache', onClick: clearRamPreview },
+        {/* create: new layers, effects, data, precompose */}
+        <div className="ae-tgroup" role="group" aria-label="Create">
+          <button type="button" className="ae-ticon" data-menu aria-label="New layer" onClick={(e) => openMenu(e, [
+            ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
             '-',
-            ...[['auto', 'Cache when idle: heavy timelines only'], ['always', 'Cache when idle: always'], ['off', 'Cache when idle: off']].map(([v, l]) => ({ label: `${cacheSettings().mode === v ? '✓  ' : '    '}${l}`, onClick: () => setCacheSettings({ mode: v }) })),
-          ])}
-          title={`RAM preview (Numpad 0): render the work area ahead, then play it in real time. ${ram.frames.size ? `${ram.frames.size} frames cached (${Math.round(ram.bytes / 1048576)} MB). ` : ''}${ram.building && ram.auto ? 'Caching in the background… ' : ''}Right-click to purge or for idle caching.`}>
-          <Zap className="w-3.5 h-3.5" />
-        </button>
+            { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
+          ])} title="New layer">
+            <Plus className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" className="ae-ticon" data-menu aria-label="Effects and presets" onClick={(e) => effectBrowser(e, selLayers())} title="Effects & Presets: search effects and presets for the selected layers">
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" className="ae-ticon" data-menu aria-label="Data files" onClick={(e) => openMenu(e, dataMenu())} title={`Data files (CSV / JSON) for data-driven animation: charts, scoreboards, counters${sources.length ? ` · ${sources.length} loaded` : ''}`}>
+            <Database className="w-3.5 h-3.5" />{sources.length > 0 && <span className="ae-tbadge">{sources.length}</span>}
+          </button>
+          <button type="button" className="ae-ticon" aria-label="Precompose" onClick={doPrecompose} disabled={!compSel.length} title="Precompose the selected layers (Ctrl+Shift+C)">
+            <Layers2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+        {/* animate: tracking, templates, curves */}
+        <div className="ae-tgroup" role="group" aria-label="Animate">
+          <button type="button" className="ae-ticon" data-menu aria-label="Tracker and AI" onClick={(e) => openMenu(e, trackMenu(selLayers()))} title="Tracker & AI: motion tracking, corner pin, stabilizer, face tracking, Roto Brush (all on this device)">
+            <Crosshair className="w-3.5 h-3.5" />
+          </button>
+          {owner && (
+            <button type="button" className="ae-ticon" data-menu aria-label="Essential Graphics" onClick={(e) => openMenu(e, essentialsMenu())} title={`Essential Graphics (${essentialsOf(owner).length}): the controls this composition shows when it's used as a template`}>
+              <SlidersHorizontal className="w-3.5 h-3.5" />{essentialsOf(owner).length > 0 && <span className="ae-tbadge">{essentialsOf(owner).length}</span>}
+            </button>
+          )}
+          <button type="button" className="ae-ticon" aria-label="Graph Editor" aria-pressed={graph} onClick={() => setGraph((g) => !g)} title="Graph Editor (Shift+F3)">
+            <LineChart className="w-3.5 h-3.5" />
+          </button>
+          {graph && (
+            <button type="button" className="ae-ticon" aria-label={graphMode === 'value' ? 'Value graph' : 'Speed graph'} onClick={() => setGraphMode((m) => (m === 'value' ? 'speed' : 'value'))} title={`${graphMode === 'value' ? 'Value graph' : 'Speed graph'}: click to show the ${graphMode === 'value' ? 'speed' : 'value'} graph`}>
+              {graphMode === 'value' ? <TrendingUp className="w-3.5 h-3.5" /> : <Gauge className="w-3.5 h-3.5" />}
+            </button>
+          )}
+        </div>
+        {/* render: preview cache, motion blur, colour depth */}
+        <div className="ae-tgroup" role="group" aria-label="Render">
+          <button type="button" className="ae-ticon" aria-label="RAM preview" aria-pressed={ram.building && !ram.auto} onClick={() => (ram.building && !ram.auto ? cancelRamPreview() : ramPreview())}
+            onContextMenu={(e) => openMenu(e, [
+              { label: 'Purge preview cache', onClick: clearRamPreview },
+              '-',
+              ...[['auto', 'Cache when idle: heavy timelines only'], ['always', 'Cache when idle: always'], ['off', 'Cache when idle: off']].map(([v, l]) => ({ label: `${cacheSettings().mode === v ? '✓  ' : '    '}${l}`, onClick: () => setCacheSettings({ mode: v }) })),
+            ])}
+            title={`RAM preview (Numpad 0): render the work area ahead, then play it in real time. ${ram.frames.size ? `${ram.frames.size} frames cached (${Math.round(ram.bytes / 1048576)} MB). ` : ''}${ram.building && ram.auto ? 'Caching in the background… ' : ''}Right-click to purge or for idle caching.`}>
+            <Zap className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" className="ae-ticon" aria-label="Motion blur" aria-pressed={!!doc.settings.motionBlur} onClick={() => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur))}
+            onContextMenu={(e) => openMenu(e, [90, 180, 270, 360].map((a) => ({ label: `${(doc.settings.shutterAngle ?? 180) === a ? '✓  ' : '    '}Shutter angle ${a}°`, onClick: () => S().commit((d) => (d.settings.shutterAngle = a)) })))}
+            title={`Motion blur for layers with their motion blur switch on (shutter ${doc.settings.shutterAngle ?? 180}°, right-click to change)`}>
+            <Wind className="w-3.5 h-3.5" />
+          </button>
+          <button type="button" className="ae-ticon ae-bpc" aria-label={`Colour depth ${doc.settings.bitDepth || 8} bits per channel`} data-hi={(doc.settings.bitDepth || 8) > 8 || undefined} onClick={() => S().commit((d) => (d.settings.bitDepth = { 8: 16, 16: 32, 32: 8 }[d.settings.bitDepth || 8]))} title={`Colour depth: ${doc.settings.bitDepth || 8} bits per channel. Click to cycle 8 → 16 → 32 (float, for glows past white)`}>
+            {doc.settings.bitDepth || 8}
+          </button>
+        </div>
         {trackPick?.ids?.length > 0 && (
           <span className="ae-brushbar" role="toolbar" aria-label="3D track points">
             <span className="ae-brush-lbl">{trackPick.ids.length} track point{trackPick.ids.length === 1 ? '' : 's'}: create</span>
@@ -1289,62 +1419,47 @@ export function CompTimeline() {
           </span>
         )}
         {comp.clips.some((c) => c.threeD || ['camera', 'light', 'model'].includes(c.kind)) && (
-          <>
-            <button type="button" className="ae-tbtn" title="3D view shown in the viewer (the export always uses the active camera)" onClick={(e) => openMenu(e, VIEWS.map(([k, l]) => ({ label: `${view3d.kind === k ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('view3d', { ...view3d, kind: k }) })))}>
-              <Camera className="w-3.5 h-3.5" />{VIEWS.find(([k]) => k === view3d.kind)?.[1] || 'Active Camera'}<ChevronDown className="w-3 h-3 opacity-60" />
+          <div className="ae-tgroup" role="group" aria-label="3D camera">
+            <button type="button" className="ae-ticon" data-menu aria-label="3D view" title={`3D view: ${VIEWS.find(([k]) => k === view3d.kind)?.[1] || 'Active Camera'} (the export always uses the active camera)`} onClick={(e) => openMenu(e, VIEWS.map(([k, l]) => ({ label: `${view3d.kind === k ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('view3d', { ...view3d, kind: k }) })))}>
+              <Camera className="w-3.5 h-3.5" />
             </button>
             {[['orbit', Orbit, 'Orbit camera (drag in the viewer)'], ['track', Move, 'Track XY camera (drag in the viewer)'], ['dolly', ArrowUpDown, 'Track Z camera: dolly in and out (drag up / down in the viewer)']].map(([mode, Icon, title]) => (
-              <button key={mode} type="button" className="ae-ticon" aria-pressed={canvasTool?.type === 'camera3d' && canvasTool.mode === mode} title={title}
+              <button key={mode} type="button" className="ae-ticon" aria-label={title} aria-pressed={canvasTool?.type === 'camera3d' && canvasTool.mode === mode} title={title}
                 onClick={() => S().setCanvasTool(canvasTool?.type === 'camera3d' && canvasTool.mode === mode ? null : { type: 'camera3d', mode })}>
                 <Icon className="w-3.5 h-3.5" />
               </button>
             ))}
-            <span className="ae-sep" />
-          </>
+          </div>
         )}
-        <button type="button" className="ae-ticon" aria-pressed={graph} onClick={() => setGraph((g) => !g)} title="Graph Editor (Shift+F3)">
-          <LineChart className="w-3.5 h-3.5" />
-        </button>
-        {graph && (
-          <button type="button" className="ae-tbtn" onClick={() => setGraphMode((m) => (m === 'value' ? 'speed' : 'value'))} title="Switch between the value graph and the speed graph">
-            {graphMode === 'value' ? 'Value graph' : 'Speed graph'}
+        {/* view: what the timeline shows, scripts */}
+        <div className="ae-tgroup" role="group" aria-label="View">
+          <button type="button" className="ae-ticon" aria-label={hideShy ? 'Show shy layers' : 'Hide shy layers'} aria-pressed={hideShy} onClick={() => setHideShy((v) => !v)} title={hideShy ? 'Show shy layers' : 'Hide shy layers'}>
+            <Ghost className="w-3.5 h-3.5" />
           </button>
-        )}
-        <button type="button" className="ae-ticon" aria-pressed={!!doc.settings.motionBlur} onClick={() => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur))}
-          onContextMenu={(e) => openMenu(e, [90, 180, 270, 360].map((a) => ({ label: `${(doc.settings.shutterAngle ?? 180) === a ? '✓  ' : '    '}Shutter angle ${a}°`, onClick: () => S().commit((d) => (d.settings.shutterAngle = a)) })))}
-          title={`Motion blur for layers with their motion blur switch on (shutter ${doc.settings.shutterAngle ?? 180}°, right-click to change)`}>
-          <Wind className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" className="ae-tbtn" onClick={() => S().commit((d) => (d.settings.bitDepth = { 8: 16, 16: 32, 32: 8 }[d.settings.bitDepth || 8]))} title="Project colour depth for effects: 8, 16 or 32 bits per channel (float, for glows past white)">
-          {doc.settings.bitDepth || 8} bpc
-        </button>
-        <button type="button" className="ae-ticon" aria-pressed={hideShy} onClick={() => setHideShy((v) => !v)} title={hideShy ? 'Show shy layers' : 'Hide shy layers'}>
-          <Ghost className="w-3.5 h-3.5" />
-        </button>
-        {comp.root && (
-          <button type="button" className="ae-ticon" aria-pressed={!!doc.settings.magnetic} onClick={() => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic))} title={doc.settings.magnetic ? 'Magnetic main track is on: its footage stays packed at the bottom. Click to move it freely.' : 'Magnetic main track is off'}>
-            <Magnet className="w-3.5 h-3.5" />
+          {comp.root && (
+            <button type="button" className="ae-ticon" aria-label="Magnetic main track" aria-pressed={!!doc.settings.magnetic} onClick={() => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic))} title={doc.settings.magnetic ? 'Magnetic main track is on: its footage stays packed at the bottom. Click to move it freely.' : 'Magnetic main track is off'}>
+              <Magnet className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {wa && (
+            <button type="button" className="ae-ticon" aria-label="Clear work area" aria-pressed onClick={() => S().commit((d) => setWorkArea(d, null))} title="Work area is set: click to preview and play the whole composition again">
+              <TimerReset className="w-3.5 h-3.5" />
+            </button>
+          )}
+          <button type="button" className="ae-ticon" aria-label="Scripts" onClick={() => setScriptsOpen(true)} title="Scripts: automate the editor with JavaScript (runs sandboxed)">
+            <Terminal className="w-3.5 h-3.5" />
           </button>
-        )}
-        {wa && (
-          <button type="button" className="ae-tbtn" onClick={() => S().commit((d) => setWorkArea(d, null))} title="Preview and play the whole composition again">
-            <X className="w-3 h-3" />Work area
-          </button>
-        )}
-        <button type="button" className="ae-ticon" onClick={() => setScriptsOpen(true)} title="Scripts: automate the editor with JavaScript (runs sandboxed)">
-          <Terminal className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" className="ae-tbtn" onClick={() => setRqOpen(true)} title="Render Queue (Ctrl+M adds this composition): video, GIF, PNG sequence, Lottie">
-          <Download className="w-3.5 h-3.5" />Render{rqCount ? ` (${rqCount})` : ''}
-        </button>
-        <span className="ae-sep" />
-        <button type="button" className="ae-ticon" onClick={() => setView((v) => ({ ...v, zoom: Math.max(1, v.zoom / 1.5) }))} title="Zoom out (Alt + wheel)"><ZoomOut className="w-3.5 h-3.5" /></button>
-        <input type="range" className="st-range ae-zoom" min={0} max={1} step={0.001} value={Math.log(view.zoom) / Math.log(400)} onChange={(e) => {
-          const zoom = Math.pow(400, Number(e.target.value));
-          const centre = viewStart + span / 2;
-          setView({ zoom, start: Math.max(0, centre - comp.duration / zoom / 2) });
-        }} aria-label="Timeline zoom" />
-        <button type="button" className="ae-ticon" onClick={() => setView((v) => ({ zoom: Math.min(400, v.zoom * 1.5), start: Math.max(0, compTime() - comp.duration / Math.min(400, v.zoom * 1.5) / 2) }))} title="Zoom in (Alt + wheel)"><ZoomIn className="w-3.5 h-3.5" /></button>
+        </div>
+        {/* zoom */}
+        <div className="ae-tgroup" role="group" aria-label="Zoom">
+          <button type="button" className="ae-ticon" aria-label="Zoom out" onClick={() => setView((v) => ({ ...v, zoom: Math.max(1, v.zoom / 1.5) }))} title="Zoom out (Alt + wheel)"><ZoomOut className="w-3.5 h-3.5" /></button>
+          <input type="range" className="st-range ae-zoom" min={0} max={1} step={0.001} value={Math.log(view.zoom) / Math.log(400)} onChange={(e) => {
+            const zoom = Math.pow(400, Number(e.target.value));
+            const centre = viewStart + span / 2;
+            setView({ zoom, start: Math.max(0, centre - comp.duration / zoom / 2) });
+          }} aria-label="Timeline zoom" />
+          <button type="button" className="ae-ticon" aria-label="Zoom in" onClick={() => setView((v) => ({ zoom: Math.min(400, v.zoom * 1.5), start: Math.max(0, compTime() - comp.duration / Math.min(400, v.zoom * 1.5) / 2) }))} title="Zoom in (Alt + wheel)"><ZoomIn className="w-3.5 h-3.5" /></button>
+        </div>
       </div>
 
       <div className="ae-head">
@@ -1379,12 +1494,19 @@ export function CompTimeline() {
 
       <div className="ae-bodywrap">
       <div className="ae-body st-scroll" ref={bodyRef} onPointerDown={(e) => {
-        if (e.target === e.currentTarget || e.target.classList.contains('ae-rows')) {
-          S().select([]);
-          setKeySel([]);
+        const t = e.target;
+        const empty = t === e.currentTarget || t.classList.contains('ae-rows');
+        // a property row's keyframe lane, outside any keyframe
+        const lane = t.classList.contains('ae-lane') && !!t.closest('.ae-row.prop');
+        if (!empty && !lane) return;
+        // touch: a swipe scrolls, a tap clears
+        if (e.button !== 0 || e.pointerType === 'touch') {
+          if (empty && e.button === 0) (S().select([]), setKeySel([]));
+          return;
         }
+        startMarquee(e, empty);
       }}>
-        <div className="ae-rows">
+        <div className="ae-rows" ref={rowsRef}>
           {rows.map((r) => (r.type === 'layer'
             ? <LayerRow key={r.layer.clip.id} row={r} ctx={ctx} />
             : r.type === 'expr' ? <ExprRow key={`${r.layer.clip.id}:${r.prop.id}:expr`} clip={r.layer.clip} prop={r.prop} ctx={ctx} />
@@ -1396,6 +1518,7 @@ export function CompTimeline() {
           )}
           <Cti comp={comp} xOf={xOf} left={outlineW} />
           {drop && <div className="ae-drop" style={{ top: drop.y }} />}
+          {marquee && <div className="ae-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
         </div>
       </div>
       {graph && (
@@ -1419,6 +1542,9 @@ export function CompTimeline() {
   );
 }
 
+// the layer outline's fixed columns plus a minimum name column: 12 pad + 48 + 30 + 60 + 72 + 92 + 70 + 110 + 7 gaps x 4 + border
+const OUTLINE_MIN = 530;
+
 function OutlineResizer({ width }) {
   return (
     <span
@@ -1427,7 +1553,7 @@ function OutlineResizer({ width }) {
         e.preventDefault();
         e.stopPropagation();
         const x0 = e.clientX;
-        const move = (ev) => useStudio.setState((s) => ({ prefs: { ...s.prefs, compOutlineW: Math.max(420, Math.min(900, width + ev.clientX - x0)) } }));
+        const move = (ev) => useStudio.setState((s) => ({ prefs: { ...s.prefs, compOutlineW: Math.max(OUTLINE_MIN, Math.min(900, width + ev.clientX - x0)) } }));
         const up = () => {
           window.removeEventListener('pointermove', move);
           window.removeEventListener('pointerup', up);
@@ -1597,6 +1723,7 @@ function LayerRow({ row, ctx }) {
 }
 
 function PropRow({ clip, prop, ctx }) {
+  if (prop.groupHeader) return <EffectsGroupRow clip={clip} prop={prop} ctx={ctx} />;
   if (prop.header) return <EffectHeader clip={clip} prop={prop} ctx={ctx} />;
   if (prop.static) return <StaticParam clip={clip} prop={prop} ctx={ctx} />;
   return <ValueRow clip={clip} prop={prop} ctx={ctx} />;
@@ -1615,16 +1742,46 @@ function EffectHeader({ clip, prop, ctx }) {
     '-',
     { label: 'Delete effect', danger: true, onClick: () => run((cd) => removeEffect(cd, clip.id, e.id)) },
   ]);
+  const folded = !!ctx.fold[e.id];
+  // keyframes of the whole effect, shown on its title row while it is folded
+  const animated = Object.keys(clip.keyframes || {}).filter((k) => k.startsWith(`gfx.${e.id}.`) && clip.keyframes[k]?.length).length;
   return (
-    <div className="ae-row prop fxhead" onContextMenu={menu}>
+    <div className="ae-row prop fxhead" data-off={e.enabled === false || undefined} onContextMenu={menu}>
       <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={{ width: 46 }} />
+        <span className="ae-prop-indent" style={{ width: 34 }} />
+        <button type="button" className="ae-twirl" onClick={() => ctx.toggleFold(e.id)} aria-expanded={!folded} aria-label={folded ? `Show ${prop.label} settings` : `Hide ${prop.label} settings`}>
+          {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+        </button>
         <button type="button" className="ae-sw" aria-pressed={e.enabled !== false} onClick={() => run((cd) => setEffect(cd, clip.id, e.id, { enabled: e.enabled === false }))} title={e.enabled === false ? 'Turn the effect on' : 'Turn the effect off'}>
           <Sparkles className={`w-3 h-3 ${e.enabled === false ? 'opacity-25' : ''}`} />
         </button>
-        <span className="ae-fx-name">{prop.label}</span>
+        <span className="ae-fx-num">{prop.index}</span>
+        <span className="ae-fx-name" title={prop.label} onDoubleClick={() => ctx.toggleFold(e.id)}>{prop.label}</span>
+        {animated > 0 && <span className="ae-fx-badge" title={`${animated} animated setting${animated === 1 ? '' : 's'}`}>◆ {animated}</span>}
         <span className="flex-1" />
+        <button type="button" className="ae-pick" onClick={() => run((cd) => resetEffect(cd, clip.id, e.id))} title="Reset the effect">Reset</button>
         <button type="button" className="ae-pick" onClick={menu} title="Reset, reorder, duplicate or delete">•••</button>
+      </div>
+      <div className="ae-lane" />
+    </div>
+  );
+}
+
+/** The "Effects" row of a layer: folds all its effects away, and adds more. */
+function EffectsGroupRow({ clip, prop, ctx }) {
+  const { outlineW } = ctx;
+  const folded = !!ctx.fold[`${clip.id}:group`];
+  return (
+    <div className="ae-row prop fxgroup">
+      <div className="ae-cell prop" style={{ width: outlineW }}>
+        <span className="ae-prop-indent" style={{ width: 22 }} />
+        <button type="button" className="ae-twirl" onClick={() => ctx.toggleFold(`${clip.id}:group`)} aria-expanded={!folded} aria-label={folded ? 'Show effects' : 'Hide effects'}>
+          {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+        </button>
+        <span className="ae-fx-group">Effects</span>
+        <span className="ae-fx-count">{prop.count}</span>
+        <span className="flex-1" />
+        <button type="button" className="ae-pick" onClick={(e) => ctx.effectBrowser(e, [clip.id])} title="Add an effect to this layer">+ Add</button>
       </div>
       <div className="ae-lane" />
     </div>
@@ -1752,6 +1909,9 @@ function ValueRow({ clip, prop, ctx }) {
             <span
               key={t.toFixed(5)}
               className="ae-key"
+              data-kf-id={clip.id}
+              data-kf-prop={prop.id}
+              data-kf-t={t}
               style={{ left: xOf(clip.start + t) }}
               onPointerDown={(e) => ctx.onKeyDownDiamond(e, clip, prop, t)}
               onContextMenu={(e) => ctx.keyMenu(e, clip, prop, t)}

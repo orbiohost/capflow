@@ -10,7 +10,7 @@ import {
   AudioLines, Captions, Check, ChevronDown, Clock, Crosshair, Download, Eye, EyeOff, Film, Languages, Loader2, Merge, Mic2, MoreHorizontal,
   Palette, Pencil, Play, Plus, Replace, Scissors, Search, Settings2, SplitSquareVertical, Trash2, Upload, X,
 } from 'lucide-react';
-import { SPOKEN_LANGUAGES } from '@capflow/shared';
+import { SPOKEN_LANGUAGES } from '@framity/shared';
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from 'mediabunny';
 import { LanguageModal } from '@/features/captions/editor/components/LanguageModal';
 import { CaptionFilesExport } from '@/features/captions/editor/components/CaptionFilesExport';
@@ -21,7 +21,7 @@ import { useStudio } from '../../store';
 import { runTask, selectedClip } from '../../actions';
 import { getBlob } from '../../media';
 import { CAPTIONS_ID, activateTranscript, emptyCaptions, hasAnyCaptions, removeTranscript, sourceToTimeline, timelineSegments, transcriptOf } from '../../captions';
-import { captionsFromProject, fetchCapflowProject, retranscribe, setLink, translate } from '../../capflow';
+import { captionsFromProject, fetchFramityProject, isProcessing, retranscribe, setLink, statusLabel, translate } from '../../framity';
 import { parseSubtitles, transcribeBlob } from '../../subtitles';
 import { projectDuration, uid } from '../../model';
 import { useT } from '../../i18n';
@@ -45,18 +45,58 @@ const stamp = (s) => {
   return `${m}:${(s % 60).toFixed(1).padStart(4, '0')}`;
 };
 
-/** The upload only takes video containers: audio-only media is rewrapped as an .mp4 first. */
-async function asUploadable(media, blob) {
-  if (media.type === 'video') return new File([blob], media.name, { type: blob.type || 'video/mp4' });
+// audio files the server transcribes as they are (server/api/src/lib/video.js AUDIO_EXTENSIONS)
+const SERVER_AUDIO = /\.(mp3|m4a|m4b|aac|wav|ogg|oga|opus|flac|weba|aif|aiff|caf|amr|wma|mka)$/i;
+
+/**
+ * What to send for transcription. Only the sound matters, so a video's audio track is copied
+ * into a small .m4a (no re-encode when the codec fits): a few MB instead of the whole video,
+ * which made long or 4K clips wait minutes on the upload alone. Audio files go up as they are.
+ * Anything that can't be cut down here is sent whole, as before.
+ */
+async function asUploadable(media, blob, onProgress) {
+  if (media.type === 'audio' && SERVER_AUDIO.test(media.name)) return new File([blob], media.name, { type: blob.type || '' });
+  const base = media.name.replace(/\.[^.]+$/, '');
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
-  const conv = await Conversion.init({ input, output, audio: { codec: 'aac', bitrate: 128_000 } });
-  if (!conv.isValid) throw new Error('This audio format cannot be prepared for transcription');
-  await conv.execute();
-  return new File([output.target.buffer], media.name.replace(/\.[^.]+$/, '') + '.mp4', { type: 'video/mp4' });
+  try {
+    if (!(await input.getPrimaryAudioTrack().catch(() => null))) {
+      if (media.type === 'video' && (await input.getPrimaryVideoTrack().catch(() => null))) throw new Error(`${media.name} has no sound to transcribe`);
+    } else {
+      const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
+      const conv = await Conversion.init({ input, output, video: { discard: true }, audio: {} });
+      if (conv.isValid) {
+        conv.onProgress = (p) => onProgress?.(p);
+        await conv.execute();
+        return new File([output.target.buffer], `${base}.m4a`, { type: 'audio/mp4' });
+      }
+    }
+  } catch (e) {
+    if (/no sound/.test(e.message)) throw e;
+    console.warn('captions: could not take the audio out, sending the whole file', e);
+  } finally {
+    input.dispose?.();
+  }
+  if (media.type === 'video') return new File([blob], media.name, { type: blob.type || 'video/mp4' });
+  throw new Error(`${media.name}: this audio format cannot be prepared for transcription. Try MP3, M4A or WAV.`);
 }
 
-const friendly = (e) => (e.status === 401 || /sign in|unauthor/i.test(e.message) ? new Error('Captions use the CapFlow speech engine: sign in to your account first') : e);
+// one bar for the whole job: preparing 0-5 %, upload 5-25 %, the server's own progress 25-100 %
+const PREP_END = 0.05;
+const UPLOAD_END = 0.25;
+/**
+ * The server's real progress -> a task's bar, from `start` to 100 %, never moving backwards (a
+ * translation queued after the transcription starts its own job at 0). The worker's message
+ * ("Recognizing speech · about 2 min left") becomes the label.
+ */
+function serverProgress(progress, start = UPLOAD_END) {
+  let last = start;
+  return (status, fraction, message) => {
+    last = Math.max(last, start + (1 - start) * Math.max(0, Math.min(1, fraction ?? 0)));
+    progress(last, message || statusLabel(status).toLowerCase());
+  };
+}
+
+const friendly = (e) => (e.status === 401 || /sign in|unauthor/i.test(e.message) ? new Error('Captions use the Framity speech engine: sign in to your account first') : e);
 
 /** Store a server transcription as `mediaId`'s transcript and make it the one being edited (one undo step). */
 function setTranscript(project, mediaId) {
@@ -72,13 +112,23 @@ function generateFor(mediaId, { lang, writing }) {
   runTask(`Captions · ${media.name}`, async (progress, signal) => {
     try {
       if (existing?.capflowProjectId) {
-        const project = await retranscribe(existing.capflowProjectId, lang === 'auto' ? undefined : lang, undefined, (status, f) => progress(f ?? 0.5, status), signal);
+        const project = await retranscribe(existing.capflowProjectId, lang === 'auto' ? undefined : lang, undefined, serverProgress(progress), signal);
         setTranscript(project, mediaId);
       } else {
-        progress(0, 'preparing');
-        const file = await asUploadable(media, await getBlob(mediaId));
-        const { projectId } = await transcribeBlob(file, media.name, { language: lang, writing }, (phase, f) => progress(typeof f === 'number' ? Math.min(1, f) : 0.5, phase), signal);
-        setTranscript(await fetchCapflowProject(projectId), mediaId);
+        progress(0, 'preparing audio');
+        const file = await asUploadable(media, await getBlob(mediaId), (f) => progress(PREP_END * f, 'preparing audio'));
+        let uploaded = false;
+        const onServer = serverProgress(progress);
+        const { projectId } = await transcribeBlob(file, media.name, { language: lang, writing }, (phase, f, message) => {
+          // the upload reports phases (preparing / uploading / finishing), then the server its statuses
+          if (!uploaded && !isProcessing(phase)) {
+            progress(PREP_END + (UPLOAD_END - PREP_END) * Math.min(1, f || 0), phase === 'uploading' ? 'uploading' : phase);
+            return;
+          }
+          uploaded = true;
+          onServer(phase, f, message);
+        }, signal);
+        setTranscript(await fetchFramityProject(projectId), mediaId);
         // opening that upload from Projects comes back to this Studio project
         setLink(projectId, S().doc.id);
       }
@@ -149,7 +199,7 @@ export function CaptionsPanel() {
     const mediaId = cap.mediaId;
     runTask('Re-transcribing', async (progress, signal) => {
       try {
-        setTranscript(await retranscribe(cap.capflowProjectId, language, engine, (status, f) => progress(f ?? 0.5, status), signal), mediaId);
+        setTranscript(await retranscribe(cap.capflowProjectId, language, engine, serverProgress(progress, 0), signal), mediaId);
         S().notify('Captions re-transcribed');
       } catch (e) {
         throw friendly(e);
@@ -161,7 +211,7 @@ export function CaptionsPanel() {
     const mediaId = cap.mediaId;
     runTask('Translating captions', async (progress, signal) => {
       try {
-        setTranscript(await translate(cap.capflowProjectId, target, (status) => progress(0.5, status), signal), mediaId);
+        setTranscript(await translate(cap.capflowProjectId, target, serverProgress(progress, 0), signal), mediaId);
         S().notify('Captions translated');
       } catch (e) {
         throw friendly(e);
@@ -244,7 +294,7 @@ export function CaptionsPanel() {
           {showSettings && (
             <div className="st-cap-settings-box">
               <label>
-                <span className="inline-flex items-center gap-1">Spoken language<InfoTip>Used when you generate captions. Speech-to-text with word timing (CapFlow engine).</InfoTip></span>
+                <span className="inline-flex items-center gap-1">Spoken language<InfoTip>Used when you generate captions. Speech-to-text with word timing (Framity engine).</InfoTip></span>
                 <Dropdown value={lang} onChange={(v) => (setLang(v), writePref(PREF_LANG, v))} options={SPOKEN_LANGUAGES.map((l) => [l.code, `${l.flag} ${l.name}`])} ariaLabel="Spoken language" />
               </label>
               <label>

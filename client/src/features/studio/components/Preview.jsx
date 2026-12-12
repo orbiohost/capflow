@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid3x3, Maximize, Pause, Play, Repeat,
   PenTool, StepBack, StepForward,
@@ -18,6 +18,11 @@ import { useT } from '../i18n';
 import { openMenu } from './ui';
 import { CAPTIONS_ID } from '../captions';
 
+const S = useStudio.getState;
+// wheel zoom limits (scale of the project frame); the canvas never renders above the project size
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 8;
+
 export function Preview() {
   const t = useT();
   const wrapRef = useRef(null);
@@ -27,9 +32,20 @@ export function Preview() {
   const settings = useStudio((s) => s.doc.settings);
   const prefs = useStudio((s) => s.prefs);
   const { width: FW, height: FH } = frameSize(settings);
-  // Info: the pixel under the pointer, in project pixels (Advanced mode)
+  // Info: the pixel under the pointer, in project pixels (Advanced mode, off unless turned on in
+  // the Guides menu: each reading copies a pixel back from the canvas, which costs playback time)
   const [info, setInfo] = useState(null);
   const infoRaf = useRef(0);
+  const pixelInfo = prefs.editorMode === 'advanced' && !!prefs.pixelInfo;
+  const clearInfo = () => {
+    // a reading still waiting for its frame would put the readout back after the pointer left
+    cancelAnimationFrame(infoRaf.current);
+    infoRaf.current = 0;
+    setInfo(null);
+  };
+  useEffect(() => {
+    if (!pixelInfo) clearInfo();
+  }, [pixelInfo]);
   const readPixel = (e) => {
     const c = canvasRef.current;
     if (!c || infoRaf.current) return;
@@ -70,6 +86,75 @@ export function Preview() {
     return () => ro.disconnect();
   }, [FW, FH, zoom]);
 
+  // ---- zoom with the wheel, around the pointer; pan by dragging around the frame ----------------
+  // the point under the pointer to keep there after the zoom: { fx, fy, cx, cy } (frame fractions, viewer px)
+  const anchor = useRef(null);
+  const boxState = useRef(box);
+  boxState.current = box;
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onWheel = (e) => {
+      // a scrollable panel inside the viewer (none today) or a pinned menu keeps its own wheel
+      if (e.target.closest?.('[data-wheel-own]')) return;
+      e.preventDefault();
+      const cur = boxState.current;
+      const k0 = cur.fit && cur.w ? cur.w / FW : 1;
+      // pixels per notch differ by device: lines / pages are made pixels, pinches (ctrl) count more
+      const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+      // Shift + wheel pans sideways when zoomed in, like a document
+      if (e.shiftKey && !e.ctrlKey && el.scrollWidth > el.clientWidth) {
+        el.scrollLeft += dy;
+        return;
+      }
+      const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, k0 * Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018))));
+      const frame = el.querySelector('.st-frame');
+      const fr = frame?.getBoundingClientRect(), vr = el.getBoundingClientRect();
+      if (fr && fr.width) anchor.current = { fx: (e.clientX - fr.left) / fr.width, fy: (e.clientY - fr.top) / fr.height, cx: e.clientX - vr.left, cy: e.clientY - vr.top };
+      // back at (or under) the fitted size: fit, so it follows the window again
+      S().setPref('viewerZoom', k <= cur.fit * 1.02 ? 'fit' : Math.round(k * 1000) / 1000);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [FW]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // after a wheel zoom: scroll so the point that was under the pointer still is
+  useLayoutEffect(() => {
+    const a = anchor.current, el = boxRef.current;
+    if (!a || !el) return;
+    anchor.current = null;
+    const frame = el.querySelector('.st-frame');
+    if (!frame) return;
+    const vr = el.getBoundingClientRect(), fr = frame.getBoundingClientRect();
+    // where that point is now, in the viewer's scrolled content
+    const x = fr.left - vr.left + el.scrollLeft + a.fx * fr.width;
+    const y = fr.top - vr.top + el.scrollTop + a.fy * fr.height;
+    el.scrollLeft = x - a.cx;
+    el.scrollTop = y - a.cy;
+  }, [box.w, box.h]);
+
+  /** Middle-drag anywhere, or drag on the backdrop around the frame: pan. Double-click the backdrop: fit. */
+  const onViewerDown = (e) => {
+    const el = boxRef.current;
+    const backdrop = e.target === el;
+    if (!(e.button === 1 || (e.button === 0 && backdrop && e.pointerType !== 'touch'))) return;
+    if (el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight) return;
+    e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
+    el.style.cursor = 'grabbing';
+    const move = (ev) => {
+      el.scrollLeft = sl - (ev.clientX - x0);
+      el.scrollTop = st - (ev.clientY - y0);
+    };
+    const up = () => {
+      el.style.cursor = '';
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   // the canvas renders at the size it is shown at, so it needs to know that size
   useEffect(() => {
     getPlayer()?.setView(box.w, box.h);
@@ -83,22 +168,43 @@ export function Preview() {
 
   return (
     <div ref={wrapRef} className="flex flex-col h-full min-h-0" style={{ background: 'var(--s-panel)' }} data-tour="preview">
-      <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}>
+      <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}
+        data-zoomed={zoom !== 'fit' || undefined}
+        onPointerDown={onViewerDown}
+        onAuxClick={(e) => e.button === 1 && e.preventDefault()}
+        onDoubleClick={(e) => e.target === boxRef.current && S().setPref('viewerZoom', 'fit')}>
         <div className="relative m-auto shrink-0 st-frame" style={{ width: box.w, height: box.h }}
-          onPointerMove={prefs.editorMode === 'advanced' ? (e) => readPixel(e) : undefined} onPointerLeave={() => setInfo(null)}>
+          onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
           <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide aspect={settings.aspect} />}
           <Interaction cssW={box.w} cssH={box.h} />
-          {info && (
+          {pixelInfo && info && (
             <div className="st-info" aria-live="off">
               <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
               X {info.x} Y {info.y} · R {info.c[0]} G {info.c[1]} B {info.c[2]} A {info.c[3]}
             </div>
           )}
         </div>
+        <CompBanner />
       </div>
       <Transport fitScale={box.fit} />
+    </div>
+  );
+}
+
+/** Inside a compound clip / pre-comp (Advanced mode): which comp the viewer shows, and the way out. */
+function CompBanner() {
+  const path = useStudio((s) => (s.prefs.editorMode === 'advanced' ? s.compPath : null));
+  const doc = useStudio((s) => s.doc);
+  if (!path?.length || !doc) return null;
+  const comp = compAt(doc, path);
+  if (comp.root) return null;
+  const name = comp.chain[comp.chain.length - 1].name;
+  return (
+    <div className="ae-comp-banner" onPointerDown={(e) => e.stopPropagation()}>
+      <span>Editing <b>{name}</b> only</span>
+      <button type="button" onClick={() => S().setCompPath(path.slice(0, -1))} title="Back (Esc / Alt+↑)">← Back</button>
     </div>
   );
 }
@@ -1128,7 +1234,7 @@ function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {
   );
 }
 
-const VIEWER_ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2];
+const VIEWER_ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4];
 
 /** Read a typed time: frames ("1250"), seconds ("12.5s"), or timecode ("1:02", "01:02:12", "1:01:02:12"). */
 function parseTime(text, fps, unit) {
@@ -1252,6 +1358,7 @@ function Transport({ fitScale }) {
     { label: `${cropMode ? '✓  ' : '    '}${t('Crop')} on canvas`, onClick: () => S().setCropMode(!cropMode) },
     { label: `${prefs.safeArea ? '✓  ' : '    '}${t('Safe area')}`, onClick: () => S().setPref('safeArea', !prefs.safeArea) },
     { label: `${prefs.grid ? '✓  ' : '    '}${t('Grid')}`, onClick: () => S().setPref('grid', !prefs.grid) },
+    prefs.editorMode === 'advanced' && { label: `${prefs.pixelInfo ? '✓  ' : '    '}Pixel info (position and colour under the pointer)`, onClick: () => S().setPref('pixelInfo', !prefs.pixelInfo) },
     '-',
     { label: `${prefs.transparencyGrid ? '✓  ' : '    '}Transparency grid`, onClick: () => S().setPref('transparencyGrid', !prefs.transparencyGrid) },
     { label: `Channel: ${{ rgb: 'RGB', r: 'Red', g: 'Green', b: 'Blue', alpha: 'Alpha' }[prefs.channel || 'rgb']}`, items: [['rgb', 'RGB'], ['r', 'Red'], ['g', 'Green'], ['b', 'Blue'], ['alpha', 'Alpha']].map(([v, l]) => ({ label: `${(prefs.channel || 'rgb') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('channel', v) })) },

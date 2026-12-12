@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Check, ExternalLink, Info, RotateCcw, Save } from 'lucide-react';
-import { TEMPLATES } from '@capflow/shared';
+import { TEMPLATES } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import { AnnouncementBar } from '@/components/AnnouncementBar';
 import { Badge, Button, Card, ErrorNote, Field, Input, NumberInput, PageHeader, Segmented, Select, Spinner, Textarea, Toggle } from '@/features/admin/components/ui';

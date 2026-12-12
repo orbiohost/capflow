@@ -2,7 +2,7 @@
 // register on the site, then run `npm run make-admin -- you@example.com`.
 import './load-env.js';
 import { PrismaClient } from '@prisma/client';
-import { PRESETS } from '@capflow/shared';
+import { PRESETS } from '@framity/shared';
 
 const prisma = new PrismaClient();
 const builtIn = [{ userId: null }, { userId: { isSet: false } }];

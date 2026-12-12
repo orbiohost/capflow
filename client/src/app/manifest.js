@@ -1,12 +1,12 @@
-// The web app manifest (/manifest.webmanifest). It is what makes CapFlow installable as its own
+// The web app manifest (/manifest.webmanifest). It is what makes Framity installable as its own
 // app on Android, iOS, Windows, macOS, Linux and ChromeOS: own window and taskbar/dock icon,
 // no address bar, its own entry in the app launcher. See src/features/install for the install UI
 // and public/sw.js for the offline cache that makes the installed app start fast.
 export default function manifest() {
   return {
     id: '/dashboard',
-    name: 'CapFlow Studio',
-    short_name: 'CapFlow',
+    name: 'Framity Studio',
+    short_name: 'Framity',
     description: 'AI captions and a full video editor for Reels, Shorts and TikTok.',
     start_url: '/dashboard',
     scope: '/',

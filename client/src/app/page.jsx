@@ -12,7 +12,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import { TEMPLATES } from '@capflow/shared';
+import { TEMPLATES } from '@framity/shared';
 import Counter from '@/components/reactbits/Counter';
 import { GlassSpotlight } from '@/features/account/ui';
 import { Hero } from '@/features/landing/Hero';

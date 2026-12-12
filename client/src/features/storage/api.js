@@ -1,9 +1,10 @@
 import { api } from '@/lib/api';
 import { sendMultipart, sendToS3, StorageBlockedError } from '@/features/dashboard/api';
+import { MEDIA_ACCEPT_3D } from '@/features/studio/formats';
 import { probeFile } from './probe';
 
 // What Storage takes: the files the editor can import (the server checks the same list)
-export const STORAGE_ACCEPT = 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp';
+export const STORAGE_ACCEPT = MEDIA_ACCEPT_3D;
 
 // the bucket refused PUT once (its CORS rule lacks it): single POSTs for the rest of the visit
 let partsBlocked = false;

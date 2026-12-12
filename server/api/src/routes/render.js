@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { RenderOptionsSchema } from '@capflow/shared';
+import { RenderOptionsSchema } from '@framity/shared';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
 import { assertCanProcess } from '../lib/plans.js';

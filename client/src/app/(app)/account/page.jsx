@@ -401,6 +401,18 @@ export default function AccountPage() {
         <Sessions />
       </Section>
 
+      <div id="ai-connectors" className="scroll-mt-24">
+        <Section title="AI connectors" description="Let Claude, ChatGPT, Antigravity or another AI assistant read and edit your Studio projects. Their edits appear in your open editor right away, and Ctrl+Z undoes them.">
+          <Link
+            href="/connectors"
+            className="flex items-center justify-between gap-3 p-4 rounded-[14px] border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04] transition-colors"
+          >
+            <span className="text-[13.5px] text-white/80">Connector URL, connected apps and access tokens</span>
+            <span className="text-[13px] font-semibold text-white">Open AI connectors →</span>
+          </Link>
+        </Section>
+      </div>
+
       <Section title="Plan & billing" description="Subscription, GST details and invoices.">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-[14px] border border-white/[0.08] bg-white/[0.02]">
           <div>

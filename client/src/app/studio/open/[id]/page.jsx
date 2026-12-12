@@ -1,10 +1,10 @@
 'use client';
 
 import { useParams } from 'next/navigation';
-import { OpenCapflowProject } from '@/features/studio/components/OpenCapflowProject';
+import { OpenFramityProject } from '@/features/studio/components/OpenFramityProject';
 
-/** Opens an uploaded CapFlow project in the Studio editor. */
+/** Opens an uploaded Framity project in the Studio editor. */
 export default function OpenInStudioPage() {
   const { id } = useParams();
-  return <OpenCapflowProject capflowId={id} />;
+  return <OpenFramityProject capflowId={id} />;
 }

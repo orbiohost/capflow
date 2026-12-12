@@ -6,18 +6,18 @@ import { clipsOnTrack, mainTrack, makeClip, makeTrack, newProject, uid } from '.
 import { templateStyle } from './captions';
 
 /** Give a project template the look of a caption template (applies once captions are added). */
-function applyCaptionTemplate(doc, id) {
+export function applyCaptionTemplate(doc, id) {
   const style = templateStyle(id);
   if (style) doc.captions = { ...doc.captions, style, presetId: id };
 }
 
-const text = (content, fields = {}, textFields = {}) =>
+export const text = (content, fields = {}, textFields = {}) =>
   makeClip('text', { duration: 4, ...fields, text: { content, ...textFields, anim: { in: 'pop', out: 'fade', loop: 'none', inDuration: 0.5, outDuration: 0.4, ...(textFields.anim || {}) } } });
 
-const placeholder = (name, duration, fields = {}) => makeClip('placeholder', { name, duration, fit: 'cover', ...fields });
+export const placeholder = (name, duration, fields = {}) => makeClip('placeholder', { name, duration, fit: 'cover', ...fields });
 
 /** `layer`: 'main' (V1), 'overlay' (the lowest video track above V1) or 'text' (the top video track). */
-function put(doc, clip, layer, start) {
+export function put(doc, clip, layer, start) {
   const upper = doc.tracks.filter((t) => t.type === 'video' && !t.main);
   let track = layer === 'main' ? mainTrack(doc) : layer === 'text' ? upper[0] : upper[upper.length - 1];
   if (!track) {
@@ -30,7 +30,7 @@ function put(doc, clip, layer, start) {
   return clip;
 }
 
-function sequence(doc, clips, transition) {
+export function sequence(doc, clips, transition) {
   let t = 0;
   clips.forEach((c, i) => {
     put(doc, c, 'main', t);
@@ -147,10 +147,24 @@ export function projectToTemplate(doc, name) {
   return { id: uid('tpl_'), name: name || `${doc.name} template`, createdAt: Date.now(), aspect: doc.settings.aspect, doc: tpl };
 }
 
+/** A placeholder on an audio track: a slot for a sound (a reel template's trending audio). */
+export const isAudioSlot = (doc, clip) => clip?.kind === 'placeholder' && doc.tracks.find((t) => t.id === clip.trackId)?.type === 'audio';
+
 /** Drop a media item into a placeholder (or onto any clip, replacing its media). */
 export function fillPlaceholder(doc, clipId, media) {
   const clip = doc.clips.find((c) => c.id === clipId);
-  if (!clip || !['video', 'image', 'gif'].includes(media.type)) return false;
+  if (!clip) return false;
+  if (isAudioSlot(doc, clip)) {
+    // a sound, or a video whose sound is wanted (a reel saved from a phone)
+    if (!['audio', 'video'].includes(media.type)) return false;
+    clip.kind = 'audio';
+    clip.mediaId = media.id;
+    clip.name = media.name;
+    clip.in = 0;
+    if (media.duration && media.duration < clip.duration) clip.duration = media.duration;
+    return true;
+  }
+  if (!['video', 'image', 'gif'].includes(media.type)) return false;
   clip.kind = media.type;
   clip.mediaId = media.id;
   clip.name = media.name;
@@ -199,7 +213,7 @@ export const TITLE_TEMPLATES = [
     id: 'end-credits',
     name: 'End credits (scroll)',
     build: () => {
-      const c = text('THANKS FOR WATCHING\n\nDirected by\nYour Name\n\nEdited by\nYour Name\n\nMusic\nCapFlow Library', { duration: 10 }, { size: 56, weight: 700, lineHeight: 1.4, shadow: false, anim: { in: 'none', out: 'none' } });
+      const c = text('THANKS FOR WATCHING\n\nDirected by\nYour Name\n\nEdited by\nYour Name\n\nMusic\nFramity Library', { duration: 10 }, { size: 56, weight: 700, lineHeight: 1.4, shadow: false, anim: { in: 'none', out: 'none' } });
       c.keyframes = { y: [{ t: 0, v: 0.9, ease: 'linear' }, { t: 10, v: -0.9, ease: 'linear' }] };
       return [c];
     },

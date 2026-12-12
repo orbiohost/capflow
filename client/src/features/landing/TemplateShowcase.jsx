@@ -4,7 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Type } from 'lucide-react';
-import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@capflow/shared';
+import { animationLabel, TEMPLATE_CATEGORIES, TEMPLATES } from '@framity/shared';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
 import { rememberTemplate } from '@/features/captions/pendingTemplate';
@@ -74,7 +74,7 @@ export function TemplateShowcase() {
                     <div className="w-6 h-6 rounded-full bg-white/20 backdrop-blur text-[9px] font-bold text-white flex items-center justify-center">
                       CF
                     </div>
-                    <span className="text-[11px] font-semibold text-white/90 drop-shadow">@capflow</span>
+                    <span className="text-[11px] font-semibold text-white/90 drop-shadow">@framity</span>
                   </div>
                   <span className="px-1.5 py-0.5 rounded bg-white/15 backdrop-blur text-[9px] font-semibold text-white/90">
                     {selected.style.fontFamily}

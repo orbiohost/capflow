@@ -7,23 +7,17 @@
  * Its bytes live in IndexedDB under the same id.
  */
 import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, getFirstEncodableVideoCodec } from 'mediabunny';
-import { db } from './db';
+import { db, onBlobStored } from './db';
 import { uid } from './model';
 import { isLowEnd, maxImageSide } from './engine/device';
-import { decodeAnyImage, heicBitmap, isHeicFile as isHeic } from './heic';
-
-const IMAGE_TYPES = /^image\/(png|jpe?g|webp|bmp|avif|svg\+xml|heic|heif)$/;
+import { decodeAnyImage, isHeicFile as isHeic } from './heic';
+import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
 
 export function mediaTypeOf(file) {
-  const name = file.name.toLowerCase();
-  if (file.type === 'image/gif' || name.endsWith('.gif')) return 'gif';
-  if (name.endsWith('.json') || name.endsWith('.lottie')) return 'lottie';
-  if (/\.(glb|gltf|obj)$/.test(name)) return 'model';
-  if (IMAGE_TYPES.test(file.type) || /\.(png|jpe?g|webp|bmp|avif|svg|heic|heif)$/.test(name)) return 'image';
-  if (file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv|m4v|3gp|ts|mts|m2ts|ogv)$/.test(name)) return 'video';
-  if (file.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|opus|flac|weba)$/.test(name)) return 'audio';
-  return null;
+  return mediaKindOf(file.name, file.type);
 }
+
+const extOf = (name) => (/\.([^.]+)$/.exec(name || '')?.[1] || '').toLowerCase();
 
 const once = (el, ok, timeout = 15000) =>
   new Promise((resolve, reject) => {
@@ -41,40 +35,74 @@ function thumbFrom(source, sw, sh, maxW = 240) {
   return c.toDataURL('image/jpeg', 0.7);
 }
 
-async function probeVideo(file) {
-  const url = URL.createObjectURL(file);
+/** Wait for a <video> to read a source's metadata; false when it can't. */
+async function loadsIn(v, src) {
+  v.src = src;
   try {
-    const v = document.createElement('video');
-    v.muted = true;
-    v.preload = 'auto';
-    v.src = url;
-    try {
-      await once(v, 'loadedmetadata');
-    } catch {
-      // the browser can't play this one itself (AVI-like containers, HEVC / ProRes in some browsers)
-      return probeWithDecoder(file);
+    await once(v, 'loadedmetadata');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Length from the container, for files whose <video> duration is Infinity (MediaRecorder WebM / MKV). */
+async function containerDuration(file) {
+  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  try {
+    return await input.computeDuration();
+  } catch {
+    return 0;
+  } finally {
+    input.dispose?.();
+  }
+}
+
+async function probeVideo(file) {
+  // QuickTime is MP4's parent format: a browser that won't take "video/quicktime" (Firefox,
+  // Chrome on Linux) usually plays the very same bytes when they are called MP4
+  const asMp4 = isQuickTimeFile(file) ? new Blob([file], { type: 'video/mp4' }) : null;
+  const v = document.createElement('video');
+  v.muted = true;
+  v.preload = 'auto';
+  const urls = [];
+  const open = async (blob) => {
+    const url = URL.createObjectURL(blob);
+    urls.push(url);
+    return (await loadsIn(v, url)) && v.videoWidth > 0;
+  };
+  try {
+    let stored = null;
+    if (!(await open(file))) {
+      if (asMp4 && (await open(asMp4))) stored = asMp4;
+      // the browser can't play this one itself (AVI-like containers, HEVC / ProRes in some
+      // browsers), or Chrome opened an unsupported video codec as sound only: no picture
+      else return probeWithDecoder(file);
     }
-    // Chrome opens some unsupported video codecs as sound only: no picture
-    if (!v.videoWidth) return probeWithDecoder(file);
-    const duration = Number.isFinite(v.duration) ? v.duration : 0;
+    let duration = Number.isFinite(v.duration) ? v.duration : 0;
+    if (!duration) duration = await containerDuration(file);
     v.currentTime = Math.min(duration * 0.1, 1);
-    await once(v, 'seeked').catch(() => {});
+    await once(v, 'seeked', 5000).catch(() => {});
     const thumb = v.videoWidth ? thumbFrom(v, v.videoWidth, v.videoHeight) : null;
     let hasAudio = true;
     let fps = 30;
+    const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     try {
-      const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
       hasAudio = !!(await input.getPrimaryAudioTrack());
       const vt = await input.getPrimaryVideoTrack();
       if (vt) {
         const stats = await vt.computePacketStats(60).catch(() => null);
         if (stats?.averagePacketRate) fps = Math.round(stats.averagePacketRate);
       }
+    } catch {
+    } finally {
       input.dispose?.();
-    } catch {}
-    return { duration, width: v.videoWidth, height: v.videoHeight, thumb, hasAudio, fps };
+    }
+    return { duration, width: v.videoWidth, height: v.videoHeight, thumb, hasAudio, fps, ...(stored ? { blob: stored } : {}) };
   } finally {
-    URL.revokeObjectURL(url);
+    v.removeAttribute('src');
+    v.load();
+    urls.forEach((u) => URL.revokeObjectURL(u));
   }
 }
 
@@ -86,7 +114,14 @@ async function probeWithDecoder(file) {
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
     const vt = await input.getPrimaryVideoTrack().catch(() => null);
-    if (!vt || !(await vt.canDecode())) throw new Error(`${file.name}: this browser can't decode this video. Try converting it to MP4 (H.264).`);
+    // a "video" file with sound only (voice notes, audio-only WebM / MP4 / MOV)
+    if (!vt && (await input.getPrimaryAudioTrack().catch(() => null))) return { audioOnly: true };
+    if (!vt) throw new Error(`${file.name}: no video found in this file. It may be damaged, or in a format the browser can't open (${extOf(file.name).toUpperCase() || 'unknown'}). Try converting it to MP4 (H.264).`);
+    if (!(await vt.canDecode())) {
+      const codec = await Promise.resolve(vt.getCodecParameterString?.()).catch(() => null);
+      const what = /^(hvc1|hev1)/.test(codec || '') ? 'HEVC (H.265)' : /^(ap4|apc|ap4x)/.test(codec || '') ? 'ProRes' : 'this video codec';
+      throw new Error(`${file.name}: this browser can't decode ${what}. Try Chrome or Edge with hardware decoding, or convert it to MP4 (H.264).`);
+    }
     const duration = await input.computeDuration();
     const stats = await vt.computePacketStats(60).catch(() => null);
     const hasAudio = !!(await input.getPrimaryAudioTrack().catch(() => null));
@@ -94,7 +129,8 @@ async function probeWithDecoder(file) {
     try {
       const sink = new CanvasSink(vt, { width: 240, height: Math.max(2, Math.round((240 * vt.displayHeight) / vt.displayWidth)), fit: 'fill' });
       const first = await sink.getCanvas(Math.min(duration * 0.1, 1));
-      if (first) thumb = first.canvas.toDataURL ? first.canvas.toDataURL('image/jpeg', 0.7) : null;
+      // the sink may hand back an OffscreenCanvas, which has no toDataURL: draw it instead
+      if (first) thumb = thumbFrom(first.canvas, first.canvas.width, first.canvas.height);
     } catch {}
     return { duration, width: vt.displayWidth, height: vt.displayHeight, thumb, hasAudio, fps: Math.round(stats?.averagePacketRate || 30), playable: false };
   } finally {
@@ -108,8 +144,14 @@ async function probeAudio(file) {
     const a = document.createElement('audio');
     a.preload = 'metadata';
     a.src = url;
-    await once(a, 'loadedmetadata');
-    return { duration: Number.isFinite(a.duration) ? a.duration : 0, hasAudio: true };
+    try {
+      await once(a, 'loadedmetadata');
+    } catch {
+      throw new Error(`${file.name}: this browser can't play ${extOf(file.name).toUpperCase() || 'this'} audio. Try converting it to MP3, M4A or WAV.`);
+    }
+    let duration = Number.isFinite(a.duration) ? a.duration : 0;
+    if (!duration) duration = await containerDuration(file);
+    return { duration, hasAudio: true };
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -120,6 +162,7 @@ async function decodeImage(file) {
     return await decodeAnyImage(file);
   } catch {
     if (isHeic(file)) throw new Error(`${file.name}: this HEIC photo could not be read. Try exporting it as JPEG.`);
+    if (/^tiff?$/.test(extOf(file.name)) || /tiff/.test(file.type)) throw new Error(`${file.name}: this browser can't open TIFF images. Save it as PNG or JPEG.`);
     throw new Error(`${file.name}: this image could not be read`);
   }
 }
@@ -135,7 +178,9 @@ async function probeImage(file) {
   const big = Math.max(bitmap.width, bitmap.height) > max;
   let blob = null;
   let { width, height } = bitmap;
-  if (big || isHeic(file)) {
+  // HEIC / TIFF / SVG / ICO aren't read everywhere (nor by the server export): store a PNG / JPEG / WebP
+  const convert = big || isHeic(file) || isSvgFile(file) || !/^image\/(png|jpeg|webp|avif|bmp)$/.test(file.type);
+  if (convert) {
     const k = Math.min(1, max / Math.max(width, height));
     width = Math.max(1, Math.round(width * k));
     height = Math.max(1, Math.round(height * k));
@@ -145,8 +190,9 @@ async function probeImage(file) {
     const g = c.getContext('2d');
     g.imageSmoothingQuality = 'high';
     g.drawImage(bitmap, 0, 0, width, height);
-    // keep transparency for formats that can have it
-    const type = /png|webp|avif|svg/.test(file.type) ? 'image/webp' : 'image/jpeg';
+    // keep transparency for formats that can have it (SVGs as lossless PNG: sharp edges)
+    const svg = isSvgFile(file);
+    const type = svg ? 'image/png' : /png|webp|avif|gif|ico|icon|tiff|bmp/.test(file.type) || /^(png|webp|avif|ico|tiff?|bmp|apng)$/.test(extOf(file.name)) ? 'image/webp' : 'image/jpeg';
     blob = await new Promise((r) => c.toBlob(r, type, 0.92));
     c.width = c.height = 0;
   }
@@ -170,21 +216,26 @@ async function probeLottie(file) {
 
 /** Read a dropped / picked file into a media entry and store its bytes. `id`: use this media id. */
 export async function importFile(file, folder = '', { id } = {}) {
-  const type = mediaTypeOf(file);
-  if (!type) throw new Error(`${file.name}: unsupported file type`);
-  const meta =
+  let type = mediaTypeOf(file);
+  if (!type) throw new Error(`${file.name}: unsupported file type${extOf(file.name) ? ` (.${extOf(file.name)})` : ''}`);
+  let meta =
     type === 'video' ? await probeVideo(file)
     : type === 'audio' ? await probeAudio(file)
     : type === 'gif' ? await probeGif(file)
     : type === 'lottie' ? await probeLottie(file)
     : type === 'model' ? { width: 1024, height: 1024, duration: 10, thumb: null }
     : await probeImage(file);
-  // a converted copy (scaled-down / HEIC photo) is stored instead of the original
+  if (meta.audioOnly) {
+    type = 'audio';
+    meta = await probeAudio(file).catch(() => containerDuration(file).then((duration) => ({ duration, hasAudio: true })));
+  }
+  // a converted copy (scaled-down / HEIC / SVG photo, or a MOV relabelled as MP4) is stored instead of the original
   const stored = meta.blob || file;
   delete meta.blob;
+  const imageExt = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg' }[stored.type];
   const entry = {
     id: id || uid('m_'),
-    name: stored === file ? file.name : file.name.replace(/\.[^.]+$/, '') + (stored.type === 'image/webp' ? '.webp' : '.jpg'),
+    name: stored !== file && type === 'image' && imageExt ? file.name.replace(/\.[^.]+$/, '') + imageExt : file.name,
     type,
     mime: stored.type || file.type,
     size: stored.size,
@@ -228,6 +279,39 @@ export async function getMediaUrl(mediaId, proxy = false) {
   return url;
 }
 
+/** A lookup found no file: drop the cached answer so the next one looks again. Returns null. */
+function forgetMissing(cache, mediaId) {
+  cache.delete(mediaId);
+  return null;
+}
+
+// ---- files arriving after the editor asked for them ------------------------------------------
+const arrivedListeners = new Set();
+/**
+ * fn(mediaId) once a media file is on this device: downloaded by cloud sync, imported, linked or
+ * given a proxy. Everything that drew a placeholder for it (filmstrips, waveforms, the player,
+ * cached preview frames) refreshes from here, so it shows without reloading the page.
+ */
+export function onMediaArrived(fn) {
+  arrivedListeners.add(fn);
+  return () => arrivedListeners.delete(fn);
+}
+if (typeof window !== 'undefined') {
+  onBlobStored((mediaId, key) => {
+    // (an object URL already handed to a <video> stays valid: it is only dropped from the cache)
+    blobCache.delete(key);
+    urlCache.delete(key);
+    if (key === mediaId) peaksCache.delete(mediaId);
+    for (const fn of arrivedListeners) {
+      try {
+        fn(mediaId, key);
+      } catch (e) {
+        console.warn('[studio] media arrived listener failed', e);
+      }
+    }
+  });
+}
+
 /** Forget cached copies (after a proxy is made or media is replaced). */
 export function invalidateMedia(mediaId) {
   for (const key of [mediaId, `${mediaId}:proxy`]) {
@@ -248,7 +332,8 @@ export function getAudioBuffer(mediaId) {
       mediaId,
       (async () => {
         const blob = await getBlob(mediaId);
-        if (!blob) return null;
+        // not on this device yet: don't remember "no audio", ask again once the file arrives
+        if (!blob) return forgetMissing(audioCache, mediaId);
         decodeCtx ||= new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, 48000);
         try {
           return await decodeCtx.decodeAudioData(await blob.arrayBuffer());
@@ -275,15 +360,15 @@ export function primeAudioBuffer(mediaId, buffer) {
 
 export function getImage(mediaId) {
   if (!imageCache.has(mediaId)) {
-    imageCache.set(mediaId, getBlob(mediaId).then((b) => (b ? cappedBitmap(b) : null)));
+    imageCache.set(mediaId, getBlob(mediaId).then((b) => (b ? cappedBitmap(b) : forgetMissing(imageCache, mediaId))));
   }
   return imageCache.get(mediaId);
 }
 
 /** An ImageBitmap no bigger than the editor needs (old projects may hold huge photos). */
 async function cappedBitmap(source) {
-  // older projects may still hold a raw HEIC blob
-  const bmp = await createImageBitmap(source).catch((err) => (/^image\/hei[cf]/.test(source.type) ? heicBitmap(source) : Promise.reject(err)));
+  // older projects may hold a raw HEIC / SVG blob
+  const bmp = await decodeAnyImage(source);
   const max = maxImageSide();
   if (Math.max(bmp.width, bmp.height) <= max) return bmp;
   const k = max / Math.max(bmp.width, bmp.height);
@@ -322,7 +407,7 @@ export async function decodeGif(blob) {
 }
 
 export function getGif(mediaId) {
-  if (!gifCache.has(mediaId)) gifCache.set(mediaId, getBlob(mediaId).then((b) => (b ? decodeGif(b) : null)));
+  if (!gifCache.has(mediaId)) gifCache.set(mediaId, getBlob(mediaId).then((b) => (b ? decodeGif(b) : forgetMissing(gifCache, mediaId))));
   return gifCache.get(mediaId);
 }
 
@@ -349,7 +434,11 @@ export function getPeaks(mediaId) {
         const stored = await db.getBlob(`${mediaId}:peaks`);
         if (stored) return new Float32Array(stored);
         const buffer = await getAudioBuffer(mediaId);
-        if (!buffer) return new Float32Array(0);
+        if (!buffer) {
+          // no file yet: try again when it is stored; a file without audio stays empty
+          if (!(await db.hasBlob(mediaId))) peaksCache.delete(mediaId);
+          return new Float32Array(0);
+        }
         const peaks = computePeaks(buffer, PEAKS_PER_SECOND);
         db.putBlob(`${mediaId}:peaks`, peaks.buffer.slice(0)).catch(() => {});
         return peaks;

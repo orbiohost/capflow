@@ -1,7 +1,7 @@
 // The signed-in user's own billing: current plan, GST details, Razorpay checkout, invoices.
 import { Router } from 'express';
 import { z } from 'zod';
-import { BILLING_CYCLES, GST_STATES, isValidGstin } from '@capflow/shared';
+import { BILLING_CYCLES, GST_STATES, isValidGstin } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { badRequest, HttpError, notFound } from '../lib/errors.js';

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ALL_PRESETS } from '@capflow/shared';
+import { ALL_PRESETS } from '@framity/shared';
 import { GroupingTab } from './GroupingTab';
 import { PresetsTab } from './PresetsTab';
 import { StyleTab } from './StyleTab';

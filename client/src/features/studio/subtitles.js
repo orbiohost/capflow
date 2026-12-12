@@ -1,9 +1,9 @@
 /*
- * Subtitles: SRT / VTT import and export, and auto captions / translation through the CapFlow
- * speech engine (the clip is uploaded like a normal CapFlow project; needs a signed-in account).
+ * Subtitles: SRT / VTT import and export, and auto captions / translation through the Framity
+ * speech engine (the clip is uploaded like a normal Framity project; needs a signed-in account).
  */
-import { api } from '@/lib/api';
 import { dashboardApi } from '@/features/dashboard/api';
+import { waitUntilReady } from './framity';
 import { uid } from './model';
 
 const toSeconds = (ts) => {
@@ -44,26 +44,16 @@ export function toVtt(subs) {
   return `WEBVTT\n\n${subs.map((s) => `${stamp(s.start, '.')} --> ${stamp(s.end, '.')}\n${s.text}\n`).join('\n')}`;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const BUSY = ['queued', 'extracting', 'transcribing', 'translating', 'uploading'];
-
 async function waitForTranscript(projectId, onProgress, signal) {
-  for (let i = 0; i < 1800; i++) {
-    if (signal?.aborted) throw new Error('Cancelled');
-    const { project } = await api(`/api/projects/${projectId}`);
-    if (project.status === 'error') throw new Error(project.error || 'Transcription failed');
-    if (!BUSY.includes(project.status) && project.transcript) {
-      return JSON.parse(project.transcript).segments || [];
-    }
-    onProgress?.(project.status, project.progress);
-    await sleep(2000);
-  }
-  throw new Error('Transcription timed out');
+  const project = await waitUntilReady(projectId, (status, fraction, message) => onProgress?.(status, fraction, message), signal);
+  if (!project.transcript) throw new Error('The speech engine finished without captions');
+  return JSON.parse(project.transcript).segments || [];
 }
 
 /**
- * Transcribe a media blob with the CapFlow engine. Returns { projectId, segments } in source time.
+ * Transcribe a media blob with the Framity engine. Returns { projectId, segments } in source time.
  * language: 'auto' | 'hi' | 'en' | ...; writing: 'native' | 'roman' | 'english'.
+ * onProgress(phase, fraction 0..1, message?): the upload first, then the server's real progress.
  */
 export async function transcribeBlob(blob, name, { language = 'auto', writing = 'native', engine = 'studio' }, onProgress, signal) {
   const file = blob instanceof File ? blob : new File([blob], name.replace(/\.[^.]+$/, '') + '.mp4', { type: blob.type || 'video/mp4' });

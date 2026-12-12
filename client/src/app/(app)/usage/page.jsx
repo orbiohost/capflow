@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { formatMb } from '@capflow/shared';
+import { formatMb } from '@framity/shared';
 import { Loader2 } from 'lucide-react';
 import { accountApi, fmtDate, fmtDateTime } from '@/features/account/api';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';

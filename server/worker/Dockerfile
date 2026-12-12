@@ -1,7 +1,7 @@
-# CapFlow worker (job queue, caption translation, FFmpeg/libass rendering). Speech-to-text runs on
+# Framity worker (job queue, caption translation, FFmpeg/libass rendering). Speech-to-text runs on
 # Modal GPUs (worker/modal_app.py); set MODAL_TOKEN_ID / MODAL_TOKEN_SECRET in .env.
 # Build context is server/:
-#   docker build -f worker/Dockerfile -t capflow-worker .
+#   docker build -f worker/Dockerfile -t framity-worker .
 
 FROM python:3.12-slim-bookworm
 
@@ -17,7 +17,7 @@ ENV PYTHONUNBUFFERED=1 \
     # the translation model is downloaded here on first use; mount a volume to keep it
     HF_HOME=/models
 
-RUN groupadd --system --gid 1001 capflow && useradd --system --uid 1001 --gid capflow capflow
+RUN groupadd --system --gid 1001 framity && useradd --system --uid 1001 --gid framity framity
 
 WORKDIR /app
 COPY worker/requirements.txt ./worker/
@@ -26,7 +26,7 @@ RUN pip install -r worker/requirements.txt
 COPY assets ./assets
 COPY worker ./worker
 # .work is per-job scratch space (files come from S3, get processed, and go back to S3)
-RUN mkdir -p .work /models && chown -R capflow:capflow .work /models
+RUN mkdir -p .work /models && chown -R capflow:framity .work /models
 
-USER capflow
+USER framity
 CMD ["python", "worker/worker.py"]

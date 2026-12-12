@@ -364,7 +364,7 @@
 
 /*
  * Motion animations. Offsets are in em (the caption font size) and timings/poses mirror
- * apps/worker/capflow_worker/captions/animations.py so the preview matches the export.
+ * apps/worker/framity_worker/captions/animations.py so the preview matches the export.
  * ASS \frz is counter-clockwise, CSS rotate() clockwise: frz N == rotate(-N deg).
  * ASS \fax F == skewX(atan(F)).
  */

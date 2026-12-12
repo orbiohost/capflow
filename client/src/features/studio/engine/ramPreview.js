@@ -99,6 +99,15 @@ export function clearRamPreview() {
   if (had) emit();
 }
 
+/** Media files arrived: frames drawn while they were missing showed placeholders, so drop them. */
+export function invalidateMediaFrames(ids) {
+  if (!state.doc || !state.frames.size) return false;
+  const set = ids instanceof Set ? ids : new Set(ids);
+  if (!state.doc.clips.some((c) => usesMediaIn(c, set) || (c.bgFill?.mediaId && set.has(c.bgFill.mediaId)))) return false;
+  clearRamPreview();
+  return true;
+}
+
 /** The cached frame for frame index `i`, if the cache was made from this doc. */
 export function cachedFrame(doc, i) {
   if (!state.frames.size || !sameContent(state.doc, doc)) return null;

@@ -398,7 +398,7 @@ export function exportLottie(doc, { clips = doc.clips, tracks = doc.tracks, from
   const ex = new Exporter(doc, fps, W, H);
   const layers = ex.layers(clips, tracks, 0);
   const json = {
-    v: '5.7.4', fr: fps, ip: Math.round(from * fps), op: Math.round(end * fps), w: W, h: H, nm: name || doc.name || 'CapFlow', ddd: 0,
+    v: '5.7.4', fr: fps, ip: Math.round(from * fps), op: Math.round(end * fps), w: W, h: H, nm: name || doc.name || 'Framity', ddd: 0,
     assets: ex.assets,
     fonts: { list: [...ex.fonts.values()] },
     layers,

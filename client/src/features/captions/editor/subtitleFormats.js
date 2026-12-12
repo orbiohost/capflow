@@ -8,7 +8,7 @@
  *   'sentences' the transcript's own lines, text as transcribed
  *   'words'     one cue per word (word-by-word / karaoke subtitles)
  */
-import { groupingOptions, regroupSegments, splitWordsIntoLines } from '@capflow/shared';
+import { groupingOptions, regroupSegments, splitWordsIntoLines } from '@framity/shared';
 
 export const CUE_MODES = [
   { value: 'screen', label: 'As on screen', hint: 'Same grouping and text rules as your styled captions' },
@@ -95,7 +95,7 @@ export const SUBTITLE_FORMATS = [
     mime: 'text/plain',
     description: 'Synced lyrics for music players, Spotify-style lyric apps and karaoke',
     build: (cues, meta) =>
-      [`[ti:${meta.title}]`, '[by:CapFlow]', `[length:${lrcTime(meta.duration).slice(0, 5)}]`, '']
+      [`[ti:${meta.title}]`, '[by:Framity]', `[length:${lrcTime(meta.duration).slice(0, 5)}]`, '']
         .concat(cues.map((c) => `[${lrcTime(c.start)}]${c.lines.join(' ')}`))
         .join('\n'),
   },
@@ -107,7 +107,7 @@ export const SUBTITLE_FORMATS = [
     mime: 'text/plain',
     description: 'LRC with a timestamp on every word, for word-by-word lyric highlighting',
     build: (cues, meta) =>
-      [`[ti:${meta.title}]`, '[by:CapFlow]', '']
+      [`[ti:${meta.title}]`, '[by:Framity]', '']
         .concat(
           cues.map(
             (c) =>

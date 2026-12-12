@@ -1,6 +1,6 @@
 // Issuing GST invoices. Used by the admin panel (manual payments) and by Razorpay checkout,
 // so an invoice looks and adds up the same however it was paid.
-import { computeGst, financialYear } from '@capflow/shared';
+import { computeGst, financialYear } from '@framity/shared';
 import { prisma } from '../db.js';
 import { badRequest } from './errors.js';
 import { addCycle } from './plans.js';
@@ -52,7 +52,7 @@ export function quote({ user, plan, cycle, amount, discount = 0, customerState, 
     ...tax,
     periodStart: plan ? periodStart : null,
     periodEnd,
-    description: description || (plan ? `CapFlow ${plan.name} plan (${cycle}) - ${fmt(periodStart)} to ${fmt(periodEnd)}` : ''),
+    description: description || (plan ? `Framity ${plan.name} plan (${cycle}) - ${fmt(periodStart)} to ${fmt(periodEnd)}` : ''),
   };
 }
 

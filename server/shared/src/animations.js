@@ -1,6 +1,6 @@
 /**
  * Word animations: the single list shared by the schema, the editor UI and (by id) the
- * worker (server/worker/capflow_worker/captions/animations.py) and preview CSS
+ * worker (server/worker/framity_worker/captions/animations.py) and preview CSS
  * (client/src/app/globals.css, `.caption-anim-<id>`).
  *
  * Every animation plays on the word while it is spoken. With "Build Line Word by Word"

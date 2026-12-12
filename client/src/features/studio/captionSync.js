@@ -7,7 +7,7 @@
  *   useEditorStore edits ──commit (one undo step)──▶  Studio doc.captions
  *   Studio playhead      ──▶  useEditorStore.currentTime in SOURCE time (so the transcript highlights)
  *
- * and saves the transcript + style back to the CapFlow server project (debounced), so the
+ * and saves the transcript + style back to the Framity server project (debounced), so the
  * Projects list and other devices see the same captions.
  */
 import { editorApi } from '@/features/captions/editor/api';

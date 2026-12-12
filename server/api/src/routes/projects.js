@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { normalizeEngine, TRANSLATION_TARGETS } from '@capflow/shared';
+import { normalizeEngine, TRANSLATION_TARGETS } from '@framity/shared';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
 import {
@@ -71,6 +71,20 @@ async function prepareForEditor(project) {
   await prisma.project.update({ where: { id: project.id }, data: changes });
   return { ...project, ...changes };
 }
+
+// Light poll while a project is processed: its status and the running job's real progress.
+// (The full project carries the transcript, hundreds of KB, so polling that every 2 s was slow.)
+router.get('/:id/status', async (req, res) => {
+  const project = await findAccessibleProject(req.params.id, req.user, {
+    jobs: { orderBy: { createdAt: 'desc' }, take: 1, select: { type: true, status: true, progress: true, log: true, updatedAt: true } },
+  });
+  const job = project.jobs?.[0] ?? null;
+  res.json({
+    status: project.status,
+    errorMessage: project.errorMessage ?? null,
+    job: job && { type: job.type, status: job.status, progress: job.progress ?? 0, log: job.log ?? null, updatedAt: job.updatedAt },
+  });
+});
 
 // Light status poll for the editor while its preview copy is being made
 router.get('/:id/preview', async (req, res) => {

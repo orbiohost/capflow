@@ -88,9 +88,9 @@ export function lumaFilter() {
   svg.setAttribute('width', '0');
   svg.setAttribute('height', '0');
   svg.style.position = 'absolute';
-  svg.innerHTML = '<filter id="capflow-luma" color-interpolation-filters="sRGB"><feColorMatrix type="luminanceToAlpha"/></filter>';
+  svg.innerHTML = '<filter id="framity-luma" color-interpolation-filters="sRGB"><feColorMatrix type="luminanceToAlpha"/></filter>';
   document.body.appendChild(svg);
-  lumaReady = 'url(#capflow-luma)';
+  lumaReady = 'url(#framity-luma)';
   return lumaReady;
 }
 
@@ -110,11 +110,11 @@ export function channelFilter(ch) {
     svg.setAttribute('width', '0');
     svg.setAttribute('height', '0');
     svg.style.position = 'absolute';
-    svg.innerHTML = Object.entries(CHANNELS).map(([k, m]) => `<filter id="capflow-ch-${k}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${m}"/></filter>`).join('');
+    svg.innerHTML = Object.entries(CHANNELS).map(([k, m]) => `<filter id="framity-ch-${k}" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${m}"/></filter>`).join('');
     document.body.appendChild(svg);
     channelReady = true;
   }
-  return `url(#capflow-ch-${ch})`;
+  return `url(#framity-ch-${ch})`;
 }
 
 /** Slow path for browsers without canvas filters: rewrite alpha from brightness in place. */

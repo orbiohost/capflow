@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, Loader2, Lock, Minimize2, Package, X } from 'lucide-react';
+import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, ListOrdered, Loader2, Lock, Minimize2, Package, X } from 'lucide-react';
 import { PROJECT_EXT, buildProjectFile, chooseSaveTarget, planProjectFile, safeFileName } from '../projectFile';
 import { useStudio } from '../store';
 import { ASPECTS, formatTime, frameSize, projectDuration } from '../model';
@@ -12,6 +12,8 @@ import { SHORTCUTS } from '../shortcuts';
 import { useT } from '../i18n';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
 import { Btn, InfoTip, Modal, NumberBox, Select, askConfirm } from './ui';
+import { RenderQueue } from '../advanced/RenderQueue';
+import { useRenderQueue } from '../advanced/renderQueue';
 
 const S = () => useStudio.getState();
 let exportSeq = 0;
@@ -98,7 +100,7 @@ function Field({ label, hint, info, children }) {
   );
 }
 
-export function ExportDialog({ onClose }) {
+export function ExportDialog({ onClose, defaults = null }) {
   const t = useT();
   const doc = useStudio((s) => s.doc);
   const tasks = useStudio((s) => s.tasks);
@@ -108,8 +110,9 @@ export function ExportDialog({ onClose }) {
   const total = projectDuration(doc);
   const [preset, setPreset] = useState('custom');
   const [name, setName] = useState(() => safeName(doc.name));
-  const [format, setFormat] = useState('mp4');
-  const [height, setHeight] = useState(Math.min(full.width, full.height));
+  // an AI assistant's export request (MCP) may pick the format
+  const [format, setFormat] = useState(() => (defaults?.format && EXPORT_FORMATS.some((f) => f.id === defaults.format) ? defaults.format : 'mp4'));
+  const [height, setHeight] = useState(() => Math.min(full.width, full.height, { '720p': 720, '1080p': 1080, '4K': 2160 }[defaults?.resolution] || Infinity));
   const [fps, setFps] = useState(doc.settings.fps);
   const [quality, setQuality] = useState('high');
   const [sizeMode, setSizeMode] = useState('quality'); // quality | size | bitrate
@@ -118,13 +121,15 @@ export function ExportDialog({ onClose }) {
   const [codec, setCodec] = useState('avc');
   const [audioKbps, setAudioKbps] = useState(192);
   const [codecOk, setCodecOk] = useState({});
-  const [range, setRange] = useState('all');
+  const [range, setRange] = useState(() => (doc.workArea?.end > doc.workArea?.start ? 'work' : 'all'));
   const [from, setFrom] = useState(0);
   const [to, setTo] = useState(total);
   const [running, setRunning] = useState(null);
   const [limits, setLimits] = useState(null);
   const [content, setContent] = useState('all'); // all | captions
   const [background, setBackground] = useState('project'); // project | transparent | green
+  const [queueOpen, setQueueOpen] = useState(false);
+  const rqCount = useRenderQueue((s) => s.items.filter((x) => x.status === 'queued' || x.status === 'rendering').length);
   useEffect(() => {
     exportLimits().then(setLimits);
   }, []);
@@ -250,8 +255,11 @@ export function ExportDialog({ onClose }) {
     background !== 'project' && ['Background', alpha ? 'Transparent' : 'Green #00FF00'],
     ['Duration', formatTime(length, doc.settings.fps, false)],
     estimateMb != null && ['Estimated size', `~${fmtSize(estimateMb)}`],
-    limits?.watermark && ['Watermark', 'CapFlow (Free plan)'],
+    limits?.watermark && ['Watermark', 'Framity (Free plan)'],
   ].filter(Boolean);
+
+  // PNG sequences, Lottie and batches go through the Render Queue (Ctrl+M), opened from here
+  if (queueOpen) return <RenderQueue onClose={() => setQueueOpen(false)} />;
 
   return (
     <div className="st-modal-bg" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -422,7 +430,7 @@ export function ExportDialog({ onClose }) {
                 <section className="st-xp-sec">
                   <div className="st-xp-sech">Range</div>
                   <Field label="Export">
-                    <Seg label="Range" value={range} onChange={setRange} options={[['all', `Whole timeline · ${formatTime(total, doc.settings.fps, false)}`], ...(wa ? [['work', 'Work area']] : []), ['custom', 'In to out']]} />
+                    <Seg label="Range" value={range} onChange={setRange} options={[['all', `Whole timeline · ${formatTime(total, doc.settings.fps, false)}`], ...(wa ? [['work', `In → Out · ${formatTime(wa.end - wa.start, doc.settings.fps, false)}`]] : []), ['custom', 'In to out']]} />
                   </Field>
                   {range === 'custom' && (
                     <Field label="In / out">
@@ -452,6 +460,9 @@ export function ExportDialog({ onClose }) {
             </>
           ) : (
             <>
+              <Btn variant="ghost" onClick={() => setQueueOpen(true)} title="Render Queue (Ctrl+M): PNG sequences, Lottie JSON, and several compositions or ranges in one batch">
+                <ListOrdered className="w-3.5 h-3.5" />Render Queue{rqCount ? ` (${rqCount})` : ''}
+              </Btn>
               <Btn onClick={onClose}>{t('Cancel')}</Btn>
               <Btn variant="primary" className="st-xp-go" onClick={go} disabled={!canExport} title="Export (Ctrl+Enter)"><Download className="w-3.5 h-3.5" />{t('Export')}</Btn>
             </>
@@ -544,7 +555,7 @@ export function Tour({ onDone }) {
 
 const fmtBytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
-/** Save the whole project as one .capflow file on this device. */
+/** Save the whole project as one .framity file on this device. */
 export function SaveProjectDialog({ onClose }) {
   const doc = useStudio((s) => s.doc);
   const [plan, setPlan] = useState(null);

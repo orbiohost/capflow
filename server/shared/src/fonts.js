@@ -9,7 +9,7 @@
  * at those weights (style.fontWeight); every other value means the default.
  *
  * Generated from the font files; after adding/changing a font, regenerate with:
- *   python -m capflow_worker.captions.fonts   (run from server/worker)
+ *   python -m framity_worker.captions.fonts   (run from server/worker)
  */
 export const CAPTION_FONTS = {
 
@@ -112,7 +112,7 @@ export function effectiveCaptionFont(family, text) {
 
 /** CSS font-family for the preview: the bundled file, then the Devanagari fallback. */
 export function captionFontStack(family) {
-  return `"CapFlow ${family}", "CapFlow ${DEVANAGARI_FALLBACK_FONT}", sans-serif`;
+  return `"Framity ${family}", "Framity ${DEVANAGARI_FALLBACK_FONT}", sans-serif`;
 }
 
 export const FONT_WEIGHT_LABELS = {

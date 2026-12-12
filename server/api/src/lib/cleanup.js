@@ -1,6 +1,6 @@
 import { prisma } from '../db.js';
 import { getPlan, listPlans, retentionHours } from './plans.js';
-import { deleteKeys, listOlderThan, toKey } from './s3.js';
+import { deleteKeys, isUploadKey, listOlderThan, toKey } from './s3.js';
 import { deleteUnusedKeys, keysInUse } from './storage.js';
 
 const HOUR = 60 * 60 * 1000;
@@ -49,7 +49,9 @@ export async function deleteExpiredUploads() {
 // Videos the browser sent to S3 but never finished (tab closed, network died) have no project.
 // The upload window is 2 hours, so anything older than 6 without a project is abandoned.
 export async function deleteAbandonedUploads() {
-  const keys = await listOlderThan('uploads/', new Date(Date.now() - 6 * 60 * 60 * 1000));
+  const before = new Date(Date.now() - 6 * 60 * 60 * 1000);
+  // old flat layout (uploads/...) and per-user folders (users/<id>/uploads/...); outputs are never "abandoned"
+  const keys = [...(await listOlderThan('uploads/', before)), ...(await listOlderThan('users/', before)).filter(isUploadKey)];
   const abandoned = [];
   // a few hundred at a time: each batch is one look-up per kind of row
   for (let i = 0; i < keys.length; i += 200) {

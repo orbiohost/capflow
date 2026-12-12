@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Link2 } from 'lucide-react';
-import { COLOR_TOKENS } from '@capflow/shared';
+import { COLOR_TOKENS } from '@framity/shared';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { cn } from '@/lib/cn';
 

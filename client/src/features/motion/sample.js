@@ -2,7 +2,7 @@
  * Sample captions for previews: a phrase turned into timed words and grouped with the
  * style's own grouping rules, exactly like a real transcript would be.
  */
-import { groupingOptions, regroupSegments } from '@capflow/shared';
+import { groupingOptions, regroupSegments } from '@framity/shared';
 
 /**
  * @param text   the phrase

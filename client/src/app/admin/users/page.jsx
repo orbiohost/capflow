@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Ban, CheckCircle2, ChevronLeft, ChevronRight, Receipt, RotateCcw, Search, Trash2 } from 'lucide-react';
-import { formatMb, GST_STATES } from '@capflow/shared';
+import { formatMb, GST_STATES } from '@framity/shared';
 import { adminApi, fmtDate, fmtDateTime, inr } from '@/features/admin/api';
 import {
   Badge,

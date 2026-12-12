@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { PRESETS } from '@capflow/shared';
+import { PRESETS } from '@framity/shared';
 import { HINDI_PRESET_ID } from '../constants';
 import { useEditorStore } from '../store';
 import { mapWords } from '../transcript';

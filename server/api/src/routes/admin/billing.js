@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { BILLING_CYCLES, GST_STATES, PAYMENT_METHODS, isValidGstin } from '@capflow/shared';
+import { BILLING_CYCLES, GST_STATES, PAYMENT_METHODS, isValidGstin } from '@framity/shared';
 import { config } from '../../config.js';
 import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';

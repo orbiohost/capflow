@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@capflow/shared';
+import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@framity/shared';
 import { useEditorStore } from '../store';
 
 /**

@@ -1,4 +1,4 @@
-import { DEFAULT_PLANS } from '@capflow/shared';
+import { DEFAULT_PLANS } from '@framity/shared';
 import { prisma } from '../db.js';
 import { clearPlanCache, listPlans, trialEndFor } from './plans.js';
 

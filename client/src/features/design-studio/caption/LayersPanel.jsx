@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { Copy, Eye, EyeOff, GripVertical, Layers, Plus, RectangleHorizontal, Sparkles, Trash2, Type } from 'lucide-react';
-import { MOTION_PRESET_GROUPS, MOTION_SCOPES, MOTION_TRIGGERS, WORD_STATES, WORD_TARGETS } from '@capflow/shared';
+import { MOTION_PRESET_GROUPS, MOTION_SCOPES, MOTION_TRIGGERS, WORD_STATES, WORD_TARGETS } from '@framity/shared';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -45,14 +45,14 @@ function Item({ kind, item, index, active, onSelect, swatch, subtitle, mono, dra
   const duplicate = useDesigner((s) => s.duplicate);
   const [over, setOver] = useState(null);
   const listKey = { wordStyle: 'wordStyles', plate: 'plates', motion: 'motion' }[kind];
-  const mime = `application/x-capflow-${kind}`;
+  const mime = `application/x-framity-${kind}`;
 
   return (
     <div
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData(mime, String(index));
-        if (draggableStyle) e.dataTransfer.setData('application/x-capflow-word-style', item.id);
+        if (draggableStyle) e.dataTransfer.setData('application/x-framity-word-style', item.id);
         e.dataTransfer.effectAllowed = 'copyMove';
       }}
       onDragOver={(e) => {

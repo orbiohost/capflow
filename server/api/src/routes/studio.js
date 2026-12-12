@@ -21,59 +21,21 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import { prisma } from '../db.js';
-import { badRequest, HttpError, notFound } from '../lib/errors.js';
+import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage, uploadLimitBytes } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { addPartRoutes, MAX_SINGLE_BYTES, readUploadToken, startDirectUpload } from '../lib/direct-upload.js';
-import { deleteKeys, objectSize } from '../lib/s3.js';
-import { deleteUnusedKeys, reconcileStudioFolder, removeStudioFolder } from '../lib/storage.js';
+import { addPartRoutes, MAX_MULTIPART_BYTES, MAX_SINGLE_BYTES, readUploadToken, startDirectUpload } from '../lib/direct-upload.js';
+import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
+import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
+import { SUMMARY_FIELDS, cleanId, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
 
 const router = Router();
 
-const MB = 1024 * 1024;
-// MongoDB documents top out at 16 MB; leave room for the other fields
-const MAX_DOC_BYTES = 12 * MB;
-const MAX_THUMB_CHARS = 300_000;
-const ID = /^[\w-]{1,80}$/;
 const AUDIENCE = 'studio-media';
-
-function cleanId(value, what = 'id') {
-  const id = String(value ?? '');
-  if (!ID.test(id)) throw badRequest(`Invalid ${what}`);
-  return id;
-}
-
-function parseJson(text, fallback = null) {
-  try {
-    return text ? JSON.parse(text) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-const summary = (p) => ({
-  id: p.clientId,
-  name: p.name,
-  thumb: p.thumb,
-  settings: parseJson(p.settings),
-  clipCount: p.clipCount,
-  version: p.version,
-  updatedAt: p.docUpdatedAt,
-  capflowIds: p.capflowIds || [],
-});
-
-const SUMMARY_FIELDS = { clientId: true, name: true, thumb: true, settings: true, clipCount: true, version: true, docUpdatedAt: true, capflowIds: true };
-
-/** The caption projects a Studio document's transcripts come from. */
-function capflowIdsOf(doc) {
-  const cap = doc.captions || {};
-  const ids = [cap.capflowProjectId, ...(Array.isArray(cap.others) ? cap.others.map((o) => o?.capflowProjectId) : []), doc.subtitleSource?.capflowProjectId];
-  return [...new Set(ids.filter((id) => typeof id === 'string' && ID.test(id)))].slice(0, 200);
-}
 
 // The Studio edit made from a caption project, if any device made one already. Edits saved before
 // capflowIds existed are found by their document text.
-router.get('/projects/by-capflow/:capflowId', async (req, res) => {
+router.get('/projects/by-framity/:capflowId', async (req, res) => {
   const capflowId = cleanId(req.params.capflowId, 'project id');
   const matches = await prisma.studioProject.findMany({
     where: {
@@ -113,40 +75,36 @@ router.get('/projects/:id', async (req, res) => {
 router.put('/projects/:id', async (req, res) => {
   const clientId = cleanId(req.params.id);
   const { doc, baseVersion, force } = req.body ?? {};
-  if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.id !== clientId) throw badRequest('Invalid project');
-  if (!Array.isArray(doc.clips) || !Array.isArray(doc.media) || !Array.isArray(doc.tracks)) throw badRequest('Invalid project');
-
-  // the thumbnail is stored on its own (for the list), not twice
-  const { thumb: rawThumb, ...rest } = doc;
-  const text = JSON.stringify(rest);
-  if (Buffer.byteLength(text) > MAX_DOC_BYTES) throw new HttpError(413, 'This project is too large to sync.');
-  const thumb = typeof rawThumb === 'string' && rawThumb.startsWith('data:image/') && rawThumb.length <= MAX_THUMB_CHARS ? rawThumb : null;
-
-  const where = { userId_clientId: { userId: req.user.id, clientId } };
-  const existing = await prisma.studioProject.findUnique({ where, select: { version: true, docUpdatedAt: true } });
-  if (existing && !force && baseVersion !== existing.version) {
-    return res.status(409).json({
-      error: 'This project was changed on another device since you last synced.',
-      version: existing.version,
-      updatedAt: existing.docUpdatedAt,
-    });
+  try {
+    res.json(await saveProject(req.user.id, clientId, doc, { baseVersion, force, source: 'editor' }));
+  } catch (err) {
+    if (err.status === 409 && err.details) return res.status(409).json({ error: err.message, ...err.details });
+    throw err;
   }
+});
 
-  const data = {
-    name: String(doc.name || 'Untitled project').slice(0, 200),
-    thumb,
-    settings: JSON.stringify({ aspect: doc.settings?.aspect ?? null, resolution: doc.settings?.resolution ?? null }),
-    clipCount: doc.clips.length,
-    capflowIds: capflowIdsOf(doc),
-    doc: text,
-    docUpdatedAt: Number(doc.updatedAt) || Date.now(),
-  };
-  const saved = existing
-    ? await prisma.studioProject.update({ where, data: { ...data, version: existing.version + 1 } })
-    : await prisma.studioProject.create({ data: { ...data, userId: req.user.id, clientId, version: 1 } });
-  // the project is saved either way: a Storage hiccup is fixed by the next save
-  await reconcileStudioFolder(req.user.id, clientId, doc).catch((err) => console.warn('studio: storage folder update failed', clientId, err.message));
-  res.json({ version: saved.version, updatedAt: saved.docUpdatedAt });
+// Live changes to one project for the open editor (Server-Sent Events): a save from another
+// device or an AI assistant (MCP), or an assistant asking for an export. The editor reloads the
+// project when it has nothing unsaved, so edits show up within a second.
+router.get('/projects/:id/events', (req, res) => {
+  const clientId = cleanId(req.params.id);
+  res.set({
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    // nginx: pass each event straight through
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+  res.write('retry: 5000\n\n');
+  const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  const off = onProjectEvent(req.user.id, clientId, send);
+  // a comment every 25 s keeps proxies from closing an idle stream
+  const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+  req.on('close', () => {
+    clearInterval(ping);
+    off();
+  });
 });
 
 router.delete('/projects/:id', async (req, res) => {
@@ -179,13 +137,14 @@ router.post(
 
     if (!Number.isFinite(size) || size <= 0) throw badRequest('Invalid file size');
     const { plan } = await currentUsage(req.user.id);
-    const limit = Math.min(uploadLimitBytes(plan), MAX_SINGLE_BYTES);
+    // one signed POST stops at 4.5 GB; a multipart upload (what the editor uses) goes far beyond
+    const limit = Math.min(uploadLimitBytes(plan), req.body?.parts === true ? MAX_MULTIPART_BYTES : MAX_SINGLE_BYTES);
     if (size > limit) throw badRequest(`"${String(name).slice(0, 80)}" is too large to sync on your ${plan.name} plan.`);
     await assertStorageFor(req.user.id, plan, size);
 
     res.json(
       await startDirectUpload({
-        key: `uploads/studio_${crypto.randomUUID()}${mediaExt(name)}`,
+        key: userKey(req.user.id, 'uploads', `studio_${crypto.randomUUID()}${mediaExt(name)}`),
         size,
         maxBytes: limit,
         parts: req.body?.parts,

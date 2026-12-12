@@ -9,7 +9,7 @@ import { edit, mediaResolver, runTask } from '../../actions';
 import { BLEND_MODES, OVERLAYS, SHAPES, SOCIAL, STICKER_ANIMS, TRANSITIONS, VOICE_EFFECTS } from '../../engine/catalog';
 import { detectBeats } from '../../engine/audio';
 import { getAudioBuffer } from '../../media';
-import { fillPlaceholder } from '../../templates';
+import { fillPlaceholder, isAudioSlot } from '../../templates';
 import { useT } from '../../i18n';
 import { CAPTIONS_ID } from '../../captions';
 import { StylePanel } from '@/features/captions/editor/components/style-panel/StylePanel';
@@ -78,12 +78,23 @@ function ClipOrProjectInspector() {
   const count = useStudio((s) => s.selection.length);
   const [tab, setTab] = useState('video');
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
-  const tabs = clip ? tabsFor(clip, advanced) : [];
+  // a reel template's empty sound slot: nothing to transform, only a sound to choose
+  const slot = useStudio((s) => isAudioSlot(s.doc, clip));
+  const tabs = !clip ? [] : slot ? [['slot', 'Sound']] : tabsFor(clip, advanced);
   // a different kind of clip opens on its main tab (text -> Text, audio -> Audio...)
   const kind = clip?.kind;
   useEffect(() => {
     if (kind) setTab(tabsFor({ kind })[0][0]);
   }, [kind]);
+  // another panel asked for a tab (the keyframe lane's "Edit in the Inspector")
+  const tabReq = useStudio((s) => s.inspectorTabReq);
+  useEffect(() => {
+    if (tabReq) setTab(tabReq.tab);
+  }, [tabReq]);
+  const kfCount = useStudio((s) => {
+    const c = s.doc.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
+    return c ? Object.entries(c.keyframes || {}).reduce((n, [k, v]) => n + (k.endsWith('.path') ? 0 : v?.length || 0), 0) : 0;
+  });
   const active = tabs.some(([id]) => id === tab) ? tab : tabs[0]?.[0];
 
   return (
@@ -92,7 +103,7 @@ function ClipOrProjectInspector() {
       <div className="st-head st-insp-head">
         <span className="flex-1 truncate">{clip ? `${t('Inspector')} · ${clip.kind}${count > 1 ? ` (+${count - 1})` : ''}` : t('Project settings')}</span>
       </div>
-      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, t(l)])} value={active} onChange={setTab} />}
+      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, id === 'anim' && kfCount ? `${t(l)} · ${kfCount}` : t(l)])} value={active} onChange={setTab} />}
       <div className="flex-1 min-h-0 st-scroll">{clip ? <ClipInspector key={clip.id} clip={clip} tab={active} /> : <ProjectSettings />}</div>
     </div>
   );
@@ -101,6 +112,7 @@ function ClipOrProjectInspector() {
 function ClipInspector({ clip, tab }) {
   const local = useLocal(clip);
   switch (tab) {
+    case 'slot': return <SoundSlotTab clip={clip} />;
     case 'video': return <VideoBasicTab clip={clip} local={local} />;
     case 'speed': return <VideoSpeedTab clip={clip} />;
     case 'color': return <ColorTab clip={clip} local={local} />;
@@ -120,6 +132,24 @@ function ClipInspector({ clip, tab }) {
 }
 
 // ---- audio ---------------------------------------------------------------------------------
+
+/** An empty sound slot (reel templates): pick the sound, or a video whose sound is wanted. */
+function SoundSlotTab({ clip }) {
+  const media = useStudio((s) => s.doc.media);
+  const options = media.filter((m) => m.type === 'audio' || m.type === 'video').map((m) => [m.id, m.name]);
+  return (
+    <Section title="Sound slot" info="The template's cuts are timed to a typical beat of this trend. Drop a sound from the Media panel onto the slot in the timeline, or pick one here: a video's sound works too.">
+      {options.length ? (
+        <Select value="" onChange={(id) => {
+          const m = media.find((x) => x.id === id);
+          if (m) useStudio.getState().commit((d) => fillPlaceholder(d, clip.id, m));
+        }} options={[['', 'Choose a sound…'], ...options]} />
+      ) : (
+        <p className="st-label">Import a sound (or a saved reel) in the Media panel first.</p>
+      )}
+    </Section>
+  );
+}
 
 function AudioTab({ clip, local }) {
   const t = useT();

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowRightLeft, Check, Languages, RefreshCw, Wand2 } from 'lucide-react';
-import { TRANSLATION_TARGETS, normalizeEngine } from '@capflow/shared';
+import { TRANSLATION_TARGETS, normalizeEngine } from '@framity/shared';
 import { EnginePicker } from '@/components/EnginePicker';
 import { getLanguageLabel } from '@/lib/languages';
 import { TRANSCRIPTION_LANGUAGES } from '../constants';

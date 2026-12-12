@@ -5,13 +5,15 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
+  AudioLines,
   Calculator,
+  Clapperboard,
   ExternalLink,
   FileText,
   Globe,
   Laptop,
-  LayoutDashboard,
   Layers,
+  LayoutDashboard,
   LogOut,
   Menu,
   Palette,
@@ -46,12 +48,16 @@ const SECTIONS = [
     title: 'Operations',
     items: [
       { href: '/admin/jobs', label: 'Jobs', icon: Activity },
+      { href: '/admin/transcription', label: 'Transcription', icon: AudioLines },
       { href: '/admin/device', label: 'On-device processing', icon: Laptop },
     ],
   },
   {
     title: 'Design',
-    items: [{ href: '/admin/design-studio', label: 'Design Studio', icon: Palette }],
+    items: [
+      { href: '/admin/design-studio', label: 'Design Studio', icon: Palette },
+      { href: '/admin/reel-templates', label: 'Reel templates', icon: Clapperboard },
+    ],
   },
   {
     title: 'Website',

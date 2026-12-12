@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { designStyle } from '@capflow/shared';
+import { designStyle } from '@framity/shared';
 import { drawDesignCaption, loadDesignFonts } from './engine/renderDesign';
 import { sampleCaption } from './sample';
 

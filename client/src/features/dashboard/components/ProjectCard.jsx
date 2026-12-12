@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { CheckCircle, Copy, ExternalLink, FileVideo, RotateCw, Trash2 } from 'lucide-react';
 import { getLanguageLabel } from '@/lib/languages';
-import { getEngine } from '@capflow/shared';
+import { getEngine } from '@framity/shared';
 
 export function ProjectCard({ project, onDuplicate, onDelete }) {
   const editorUrl = `/studio/open/${project.id}`;

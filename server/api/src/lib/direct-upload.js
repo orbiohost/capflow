@@ -15,6 +15,9 @@ import {
 const MB = 1024 * 1024;
 // one signed POST holds at most 5 GB
 export const MAX_SINGLE_BYTES = 4.5 * 1024 * MB;
+// a multipart upload holds up to 10,000 parts (5 TB): parts grow with the file to stay under that
+const MAX_PARTS = 10_000;
+export const MAX_MULTIPART_BYTES = 75 * 1024 * MB;
 // one POST is a single TCP stream, which rarely fills a fast connection: from this size up the
 // file goes in parts (S3's smallest part is 5 MB)
 const MULTIPART_FROM = 16 * MB;
@@ -29,9 +32,15 @@ export async function startDirectUpload({ key, size, maxBytes, parts, audience, 
   const sign = (extra = {}) =>
     jwt.sign({ ...claims, key, maxBytes, ...extra }, config.sessionSecret, { algorithm: 'HS256', audience, expiresIn: '24h' });
   if (parts === true && size >= MULTIPART_FROM) {
-    const partCount = Math.ceil(size / PART_BYTES);
+    // 8 MB parts up to ~78 GB; bigger files get bigger parts (whole MBs) so the count fits
+    const partSize = Math.max(PART_BYTES, Math.ceil(size / MAX_PARTS / MB) * MB);
+    const partCount = Math.ceil(size / partSize);
     const uploadId = await startMultipartUpload(key);
-    return { upload: { method: 'multipart', partSize: PART_BYTES, partCount }, token: sign({ uploadId, partCount }) };
+    return { upload: { method: 'multipart', partSize, partCount }, token: sign({ uploadId, partCount }) };
+  }
+  // one signed POST can't carry more than this, whatever the plan allows
+  if (size > MAX_SINGLE_BYTES) {
+    throw badRequest('Files over 4.5 GB need multipart uploads, which this storage bucket does not allow yet (its CORS rule must allow PUT and expose ETag).');
   }
   const form = await signedUploadForm(key, maxBytes, { expiresIn: 6 * 3600 });
   return { upload: { method: 'post', ...form }, token: sign() };

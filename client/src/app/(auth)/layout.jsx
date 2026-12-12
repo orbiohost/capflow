@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ArrowLeft, Check } from 'lucide-react';
-import { TEMPLATES } from '@capflow/shared';
+import { TEMPLATES } from '@framity/shared';
 import { Brand } from '@/components/Brand';
 import SoftAurora from '@/components/reactbits/SoftAurora';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
@@ -87,7 +87,7 @@ export default function AuthLayout({ children }) {
         </main>
 
         <footer className="px-6 sm:px-10 py-6 flex items-center justify-between text-[12.5px] text-white/35">
-          <span>© {new Date().getFullYear()} CapFlow</span>
+          <span>© {new Date().getFullYear()} Framity</span>
           <span>
             {onLogin ? 'New here? ' : 'Have an account? '}
             <Link href={onLogin ? '/register' : '/login'} className="text-white/70 hover:text-white font-medium">

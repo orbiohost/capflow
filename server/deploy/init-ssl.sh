@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# CapFlow Docker SSL Initialization Script
+# Framity Docker SSL Initialization Script
 # Automates Let's Encrypt certificate generation using Dockerized Nginx & Certbot
 # ==============================================================================
 
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 
 if [ -z "$1" ]; then
   echo "Usage: ./deploy/init-ssl.sh <your-domain> [your-email]"
-  echo "Example: ./deploy/init-ssl.sh capflow.example.com admin@example.com"
+  echo "Example: ./deploy/init-ssl.sh framity.example.com admin@example.com"
   echo "Without an email the certificate still renews automatically; you just get no expiry notices."
   exit 1
 fi
@@ -27,7 +27,7 @@ DATA_PATH="./deploy/certbot"
 
 echo "=== [1/5] Updating domain in $CONF_PATH ==="
 if [ -f "$CONF_PATH" ]; then
-  sed -i "s/capflow.yourdomain.com/$DOMAIN/g" "$CONF_PATH"
+  sed -i "s/framity.yourdomain.com/$DOMAIN/g" "$CONF_PATH"
   echo "✓ Config updated with domain: $DOMAIN"
 else
   echo "Error: $CONF_PATH not found!"
@@ -69,6 +69,6 @@ docker compose up -d certbot
 
 echo ""
 echo "====================================================================="
-echo "🎉 SSL setup complete! CapFlow is securely available at:"
+echo "🎉 SSL setup complete! Framity is securely available at:"
 echo "👉 https://$DOMAIN"
 echo "====================================================================="

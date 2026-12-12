@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Search, Sparkles, X } from 'lucide-react';
+import { Clapperboard, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
 import { Brand } from './Brand';
@@ -15,21 +15,31 @@ import { Tip, TooltipProvider } from './ui/tooltip';
 import { AnnouncementBar } from './AnnouncementBar';
 
 // Pages that live inside the signed-in app shell. Keep in sync with app/(app)/.
-const APP_PREFIXES = ['/dashboard', '/projects', '/storage', '/brand', '/usage', '/billing', '/account'];
+const APP_PREFIXES = ['/dashboard', '/projects', '/storage', '/brand', '/connectors', '/usage', '/billing', '/account'];
 export const isAppRoute = (pathname = '') => APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 const SECTIONS = [
   {
-    title: 'Studio',
+    title: 'Workspace',
     items: [
-      { href: '/dashboard', label: 'Home', icon: Home, tint: 'bg-brand-gradient', exact: true },
-      { href: '/projects', label: 'Projects', icon: FolderOpen, tint: 'bg-brand-gradient' },
-      { href: '/storage', label: 'Storage', icon: HardDrive, tint: 'bg-brand-gradient' },
-      { href: '/brand', label: 'Brand kit', icon: Palette, tint: 'bg-brand-gradient' },
-      // Video Studio is reached from its section on the Home page, not the sidebar
-      // opens the template picker instead of leaving the app
-      { id: 'templates', label: 'Caption templates', icon: Sparkles, tint: 'bg-brand-gradient' },
+      { href: '/dashboard', label: 'Home', icon: Home, exact: true },
+      { href: '/projects', label: 'Projects', icon: FolderOpen },
+      { href: '/storage', label: 'Storage', icon: HardDrive },
     ],
+  },
+  {
+    title: 'Library',
+    items: [
+      { href: '/reel-templates', label: 'Reel templates', icon: Clapperboard },
+      { href: '/brand', label: 'Brand kit', icon: Palette },
+      // Video Studio is reached from "Start new" on the Home page, not the sidebar
+      // opens the template picker instead of leaving the app
+      { id: 'templates', label: 'Caption templates', icon: Sparkles },
+    ],
+  },
+  {
+    title: 'Integrations',
+    items: [{ href: '/connectors', label: 'AI connectors', icon: Plug }],
   },
 ];
 
@@ -66,19 +76,19 @@ function Sidebar({ pathname, collapsed, onToggle, onClose }) {
         <SearchButton collapsed={collapsed} />
       </div>
 
-      <nav className={cn('flex-1 overflow-y-auto scrollbar-none pb-3 space-y-5', collapsed ? 'px-2' : 'px-3')}>
+      <nav className={cn('flex-1 overflow-y-auto scrollbar-none pb-3 space-y-6', collapsed ? 'px-2' : 'px-3')}>
         {SECTIONS.map((section) => (
           <div key={section.title}>
-            {!collapsed && <div className="px-2.5 mb-1 text-[11px] font-semibold text-white/35">{section.title}</div>}
+            {!collapsed && <div className="px-2.5 mb-1.5 text-[11.5px] font-medium text-white/35">{section.title}</div>}
             {collapsed && <div className="mx-auto mb-2 w-5 h-px bg-white/10" />}
             <div className="space-y-0.5">
               {section.items.map((item) => {
                 const Icon = item.icon;
                 const active = isActive(item);
                 const className = cn(
-                  'group flex items-center gap-2.5 rounded-[10px] text-[13.5px] transition-colors duration-150',
-                  collapsed ? 'justify-center h-10 w-10 mx-auto' : 'w-full px-2 py-1.5',
-                  active ? 'bg-white/[0.11] text-white' : 'text-white/65 hover:text-white hover:bg-white/[0.05]',
+                  'group flex items-center gap-3 rounded-lg text-[13.5px] transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-brand/60',
+                  collapsed ? 'justify-center h-10 w-10 mx-auto' : 'w-full h-9 px-2.5',
+                  active ? 'bg-brand/[0.13] text-white' : 'text-white/60 hover:text-white hover:bg-white/[0.05]',
                 );
                 const Tag = item.href ? Link : 'button';
                 const props = item.href
@@ -93,15 +103,10 @@ function Sidebar({ pathname, collapsed, onToggle, onClose }) {
                 return (
                   <Tip key={item.href || item.id} label={item.label} side="right" disabled={!collapsed}>
                     <Tag {...props} className={className}>
-                      {/* iOS-settings style tinted icon tile */}
-                      <span
-                        className={cn(
-                          'w-[26px] h-[26px] rounded-[7px] flex items-center justify-center shrink-0 transition-all',
-                          active ? `${item.tint} shadow-[0_2px_8px_-2px_rgba(0,0,0,0.5)]` : 'bg-white/[0.06] group-hover:bg-white/[0.1]',
-                        )}
-                      >
-                        <Icon className={cn('w-[15px] h-[15px]', active ? 'text-white' : 'text-white/70')} strokeWidth={2.2} />
-                      </span>
+                      <Icon
+                        className={cn('w-[17px] h-[17px] shrink-0 transition-colors', active ? 'text-brand' : 'text-white/50 group-hover:text-white/80')}
+                        strokeWidth={2}
+                      />
                       {!collapsed && <span className="font-medium">{item.label}</span>}
                     </Tag>
                   </Tip>
@@ -113,7 +118,7 @@ function Sidebar({ pathname, collapsed, onToggle, onClose }) {
       </nav>
 
       {/* minutes left + the account menu live at the foot of the sidebar */}
-      <div className={cn('shrink-0 pt-3 pb-3 space-y-2 border-t border-white/[0.07]', collapsed ? 'px-2' : 'px-3')}>
+      <div className={cn('shrink-0 pt-3 pb-3 space-y-2', collapsed ? 'px-2' : 'px-3')}>
         {collapsed ? (
           <Tip label={creditsLabel(usage)} side="right">
             <div>
@@ -155,11 +160,11 @@ function SearchButton({ collapsed }) {
   return (
     <button
       onClick={open}
-      className="flex items-center gap-2.5 h-9 w-full pl-3 pr-2 rounded-[10px] bg-white/[0.06] hover:bg-white/[0.09] border border-white/[0.07] text-white/40 text-[13px] transition-colors"
+      className="flex items-center gap-2.5 h-9 w-full pl-2.5 pr-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.07] border border-white/[0.07] text-white/40 hover:text-white/60 text-[13px] transition-colors"
     >
       <Search className="w-4 h-4" />
       <span className="flex-1 text-left">Search</span>
-      <kbd className="text-[11px] font-medium text-white/40 px-1.5 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08]">
+      <kbd className="text-[10.5px] font-medium text-white/40 px-1.5 py-0.5 rounded-[5px] bg-white/[0.06]">
         {mac ? '⌘' : 'Ctrl'} K
       </kbd>
     </button>
@@ -185,12 +190,12 @@ export function AppShell({ children }) {
     <TooltipProvider>
       <StudioDialogsProvider>
         <CommandPaletteProvider>
-        <div className="app-backdrop font-apple flex-1 flex min-h-screen text-white antialiased">
+        <div className="bg-[#0d0c0c] font-apple flex-1 flex min-h-screen text-white antialiased">
           {/* docked sidebar: flush to the top, left and bottom edges, a hairline on the right */}
           <aside
             className={cn(
               'hidden lg:block shrink-0 sticky top-0 h-screen overflow-hidden print:hidden transition-[width] duration-300 ease-apple',
-              'bg-[rgba(18,15,14,0.72)] backdrop-blur-2xl backdrop-saturate-150 border-r border-white/[0.07]',
+              'bg-[#111010] border-r border-white/[0.06]',
               collapsed ? 'w-[72px]' : 'w-[256px]',
             )}
           >
@@ -200,7 +205,7 @@ export function AppShell({ children }) {
           {mobileOpen && (
             <div className="fixed inset-0 z-50 lg:hidden print:hidden">
               <div className="absolute inset-0 bg-black/50 animate-in fade-in-0" onClick={() => setMobileOpen(false)} />
-              <aside className="absolute left-0 top-0 bottom-0 w-[280px] max-w-[85vw] bg-[rgba(24,20,19,0.94)] backdrop-blur-2xl border-r border-white/[0.08] shadow-2xl animate-in slide-in-from-left duration-300 ease-apple">
+              <aside className="absolute left-0 top-0 bottom-0 w-[280px] max-w-[85vw] bg-[#131111] border-r border-white/[0.07] shadow-2xl animate-in slide-in-from-left duration-300 ease-apple">
                 <Sidebar pathname={pathname} onClose={() => setMobileOpen(false)} />
               </aside>
             </div>
@@ -210,7 +215,7 @@ export function AppShell({ children }) {
             {/* the site-wide message from Admin -> Website */}
             <AnnouncementBar />
             {/* desktop has no top bar; small screens keep a slim one to open the sidebar */}
-            <header className="lg:hidden sticky top-0 z-40 print:hidden bg-[rgba(18,15,14,0.78)] backdrop-blur-2xl backdrop-saturate-150 border-b border-white/[0.07]">
+            <header className="lg:hidden sticky top-0 z-40 print:hidden bg-[#111010]/95 backdrop-blur-xl border-b border-white/[0.06]">
               <div className="h-14 px-3 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
                   <button

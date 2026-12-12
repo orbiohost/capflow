@@ -16,6 +16,7 @@ import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
 import { LANGUAGES } from '../i18n';
 import { pickFiles } from './ui';
+import { MEDIA_ACCEPT } from '../formats';
 
 const S = () => useStudio.getState();
 
@@ -28,7 +29,7 @@ export function buildCommands({ setTool, openModal, startTour, router }) {
   const showPanel = (key) => S().setPref(key, true);
   return [
     ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
-    { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: 'video/*,audio/*,image/*,.gif,.json,.lottie,.mkv,.mov,.heic,.heif,.mts,.m2ts,.3gp' })) },
+    { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
     { group: 'Add', label: 'Marker at playhead', icon: Flag, keys: 'M', run: () => edit.addMarker() },
     { group: 'Add', label: 'Adjustment layer', icon: Layers, run: () => addClip('adjustment', { duration: 5, name: 'Adjustment layer' }) },
@@ -58,7 +59,7 @@ export function buildCommands({ setTool, openModal, startTour, router }) {
     ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => (d.settings.aspect = a)) })),
     { group: 'Canvas', label: 'Project settings', icon: Settings2, run: () => (S().select([]), S().setPref('showRight', true)) },
     { group: 'Export', label: 'Export video…', icon: Download, run: () => openModal('export') },
-    { group: 'Export', label: 'Save project to device (.capflow)…', icon: Download, keys: 'Ctrl+Shift+S', run: () => openModal('saveFile') },
+    { group: 'Export', label: 'Save project to device (.framity)…', icon: Download, keys: 'Ctrl+Shift+S', run: () => openModal('saveFile') },
     { group: 'Export', label: 'Save current frame as PNG', icon: Camera, run: () => saveFrame('image/png') },
     { group: 'View', label: 'Show / hide media panel', icon: PanelLeft, run: () => S().setPref('showLeft', !S().prefs.showLeft) },
     { group: 'View', label: 'Show / hide inspector', icon: PanelRight, run: () => S().setPref('showRight', !S().prefs.showRight) },
@@ -134,7 +135,7 @@ export function CommandPalette({ commands, onClose }) {
                   className="w-full flex items-center gap-3 px-2.5 h-9 rounded-lg text-left"
                   style={{ background: on ? 'var(--s-hover)' : 'transparent' }}
                 >
-                  <span className="w-6 h-6 rounded-md flex items-center justify-center shrink-0" style={{ background: on ? 'linear-gradient(135deg, #ff9466, #ff6f96)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}>
+                  <span className="w-6 h-6 rounded-md flex items-center justify-center shrink-0" style={{ background: on ? 'var(--s-accent)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}>
                     <Icon className="w-3.5 h-3.5" />
                   </span>
                   <span className="flex-1 text-[13px]">{cmd.label}</span>

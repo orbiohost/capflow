@@ -1,7 +1,7 @@
-# CapFlow ⚡
+# Framity ⚡
 ### AI caption generator for short videos (Reels / Shorts / TikTok)
 
-CapFlow transcribes speech word by word (**faster-whisper / Qwen3-ASR on Modal serverless GPUs**), lets creators edit and style viral caption animations (Hormozi / MrBeast styles) in an interactive editor, and burns the captions into the final MP4 with **FFmpeg + libass**.
+Framity transcribes speech word by word (**faster-whisper / Qwen3-ASR on Modal serverless GPUs**), lets creators edit and style viral caption animations (Hormozi / MrBeast styles) in an interactive editor, and burns the captions into the final MP4 with **FFmpeg + libass**.
 
 ---
 
@@ -39,7 +39,7 @@ server/                          Everything that runs on the backend
     Dockerfile
   worker/                        Python background worker
     worker.py                    Entry point
-    capflow_worker/
+    framity_worker/
       main.py                    Job loop: claim queued job -> run handler
       jobs/                      transcribe.py, render.py, translate.py
       captions/                  .ass generation: grouping, word layout (HarfBuzz), animations
@@ -79,7 +79,7 @@ used by the UI.
 
 A multi-track video editor that runs entirely in the browser. Projects and media are stored in the
 browser's IndexedDB (`capflow-studio`), not on the server; nothing is uploaded except for Auto captions /
-Translate, which reuse the normal CapFlow upload + transcription pipeline (needs a signed-in account).
+Translate, which reuse the normal Framity upload + transcription pipeline (needs a signed-in account).
 
 ```
 client/src/features/studio/
@@ -147,16 +147,16 @@ cd server && npm run make-admin -- you@example.com
 
 ### Setting up the S3 bucket
 
-1. Create a bucket (e.g. `capflow-media`) and keep **Block all public access** turned on.
+1. Create a bucket (e.g. `framity-media`) and keep **Block all public access** turned on.
 2. Create an IAM user (or role) with access to that bucket only:
    ```json
    {
      "Version": "2012-10-17",
      "Statement": [
-       { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::capflow-media" },
+       { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": "arn:aws:s3:::framity-media" },
        { "Effect": "Allow",
          "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
-         "Resource": "arn:aws:s3:::capflow-media/*" }
+         "Resource": "arn:aws:s3:::framity-media/*" }
      ]
    }
    ```
@@ -205,13 +205,13 @@ Use a separate database for development (e.g. `.../capflow-dev`) so you never te
 
 ## Speech engines & translation
 
-Users pick an engine per project; the UI only shows the branded names (`server/shared/src/engines.js`). The models behind them live in `server/worker/capflow_worker/config.py` and must never be shown to users (worker errors are scrubbed by `user_facing()` in `main.py`).
+Users pick an engine per project; the UI only shows the branded names (`server/shared/src/engines.js`). The models behind them live in `server/worker/framity_worker/config.py` and must never be shown to users (worker errors are scrubbed by `user_facing()` in `main.py`).
 
 | Engine id | Shown as | Model | Notes |
 |---|---|---|---|
-| `studio` | CapFlow Studio | faster-whisper `large-v3` (batched, float16) | Default. Runs on a Modal GPU. |
-| `nova` | CapFlow Nova | `Qwen/Qwen3-ASR-1.7B` + `Qwen/Qwen3-ForcedAligner-0.6B` | Better Hindi spelling, music/noisy audio. Runs on a Modal GPU. |
-| (translation) | CapFlow Translate | NLLB-200 600M (CTranslate2 int8) | Runs locally in the worker. Hindi ↔ English ↔ Hinglish. |
+| `studio` | Framity Studio | faster-whisper `large-v3` (batched, float16) | Default. Runs on a Modal GPU. |
+| `nova` | Framity Nova | `Qwen/Qwen3-ASR-1.7B` + `Qwen/Qwen3-ForcedAligner-0.6B` | Better Hindi spelling, music/noisy audio. Runs on a Modal GPU. |
+| (translation) | Framity Translate | NLLB-200 600M (CTranslate2 int8) | Runs locally in the worker. Hindi ↔ English ↔ Hinglish. |
 
 **Speech-to-text runs on [Modal](https://modal.com), not on your server.** The worker extracts a 16 kHz WAV and streams it to the deployed Modal app; GPU containers scale to zero, so you only pay while a video is transcribed. Setup, once:
 
@@ -224,7 +224,7 @@ Users pick an engine per project; the UI only shows the branded names (`server/s
 
 Use `npm run gpu:deploy`, not the plain `modal deploy`: the plain command doesn't read `server/.env` and fails with "Token missing". For any other Modal command, use `node worker/start.js modal_cli.py <args>`, e.g. `... modal_cli.py app list`.
 
-Redeploy after changing `modal_app.py`, `studio.py` or `nova.py`. Knobs: `CAPFLOW_GPU` (GPU types tried in order, default `L4,A10G`), `CAPFLOW_SCALEDOWN_SECONDS` (`60`), `CAPFLOW_MAX_CONTAINERS` (`3`).
+Redeploy after changing `modal_app.py`, `studio.py` or `nova.py`. Knobs: `FRAMITY_GPU` (GPU types tried in order, default `L4,A10G`), `FRAMITY_SCALEDOWN_SECONDS` (`60`), `FRAMITY_MAX_CONTAINERS` (`3`).
 
 **Storage is Amazon S3.** Each plan has a storage quota (`Plan.storageMb`: uploaded videos + preview copies + synced Studio media + Storage files, each S3 object counted once) checked on every upload, and a retention (`Plan.retentionDays`: 0 keeps videos until the user deletes them, unset falls back to `AUTO_DELETE_HOURS`). Both are edited in Admin → Plans, and their cost shows in Admin → Costs. The API and the worker share one bucket (`S3_BUCKET`), so they can run on different machines. The worker downloads what a job needs into `server/.work/`, runs FFmpeg, uploads the results and empties that folder after every job.
 
@@ -246,8 +246,8 @@ router.post('/:id/summary', async (req, res) => {
 `req.user` is set on every `/api` request (or `null`). Put private routers behind `requireUser` / `requireAdmin` in `app.js`, and validate every field you read from `req.body`. The browser side goes in the feature's `api.js`, using `api()` from `client/src/lib/api.js`.
 
 ### Add a background job type
-1. Create `server/worker/capflow_worker/jobs/<name>.py` with `def run(job, project): ...`. Report progress with `db.update_job(job["id"], progress=…, log="…")`, finish with `status="completed"`, raise to fail.
-2. Register it in `server/worker/capflow_worker/jobs/__init__.py`.
+1. Create `server/worker/framity_worker/jobs/<name>.py` with `def run(job, project): ...`. Report progress with `db.update_job(job["id"], progress=…, log="…")`, finish with `status="completed"`, raise to fail.
+2. Register it in `server/worker/framity_worker/jobs/__init__.py`.
 3. Create the job from an API route: `prisma.job.create({ data: { projectId, type: '<name>', status: 'queued', progress: 0 } })`.
 4. In the UI, poll `GET /api/jobs/:id` (see `useRenderJob.js`).
 
@@ -255,7 +255,7 @@ router.post('/:id/summary', async (req, res) => {
 Edit `server/api/prisma/schema.prisma`. On MongoDB make new fields optional (`String?`) or give them a `@default`. Then `cd server && npm run db:push`.
 
 ### Add a setting
-Add it to `server/api/src/config.js` (API) or `server/worker/capflow_worker/config.py` (worker), and document it in `server/.env.example`.
+Add it to `server/api/src/config.js` (API) or `server/worker/framity_worker/config.py` (worker), and document it in `server/.env.example`.
 
 ### Add a page
 Create `client/src/app/<route>/page.jsx`; put its components, hooks and API calls in `client/src/features/<feature>/`.
@@ -263,9 +263,9 @@ Create `client/src/app/<route>/page.jsx`; put its components, hooks and API call
 ### Add a font
 The preview and the export use the **same font files**.
 1. Put a static (non-variable) `.ttf` into `server/assets/fonts/`.
-2. From `server/worker`, run `venv/Scripts/python -m capflow_worker.captions.fonts` and paste the table into `server/shared/src/fonts.js`.
+2. From `server/worker`, run `venv/Scripts/python -m framity_worker.captions.fonts` and paste the table into `server/shared/src/fonts.js`.
 3. Add it to `FONT_OPTIONS` in `client/src/features/captions/editor/constants.js`.
-4. If it supports Devanagari, add it to `DEVANAGARI_FONTS` in `server/shared/src/fonts.js` and `server/worker/capflow_worker/captions/styles.py`.
+4. If it supports Devanagari, add it to `DEVANAGARI_FONTS` in `server/shared/src/fonts.js` and `server/worker/framity_worker/captions/styles.py`.
 
 ### Add a preset
 Append an object to `server/shared/src/presets.js`, then `cd server && npm run seed`:
@@ -284,9 +284,9 @@ The preview is JavaScript and the export is rendered by Python, so these pairs m
 
 | What | JavaScript | Python |
 | :--- | :--- | :--- |
-| Caption grouping | `server/shared/src/grouping.js` | `server/worker/capflow_worker/captions/grouping.py` |
-| Font metrics | `server/shared/src/fonts.js` | `server/worker/capflow_worker/captions/fonts.py` |
-| Hindi → Hinglish | `client/src/features/captions/editor/transliteration.js` | `server/worker/capflow_worker/hinglish.py` |
+| Caption grouping | `server/shared/src/grouping.js` | `server/worker/framity_worker/captions/grouping.py` |
+| Font metrics | `server/shared/src/fonts.js` | `server/worker/framity_worker/captions/fonts.py` |
+| Hindi → Hinglish | `client/src/features/captions/editor/transliteration.js` | `server/worker/framity_worker/hinglish.py` |
 
 ---
 

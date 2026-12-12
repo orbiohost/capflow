@@ -48,6 +48,7 @@ model User {
   brandKits      BrandKit[]
   brandAssets    BrandAsset[]
   studioLibrary  StudioLibrary?
+  mcpTokens      McpToken[]
 }
 
 // A folder in the user's Storage (the dashboard "drive").
@@ -402,4 +403,78 @@ model CaptionDesign {
   updatedAt   DateTime  @updatedAt
 
   @@index([status, sortOrder])
+}
+
+// A reel template users start from (Home and Library → Reel templates), made by an admin in the
+// Studio editor ("Save as reel template"). draft / published are JSON { doc, media }: the project
+// document, and media: { [mediaId]: key } for the files bundled with it (copies under the admin's
+// folder named tpl_*). Saving updates the draft; publishing copies it to `published`, the only
+// version users see. mediaKeys lists every key either copy uses, so cleanup never removes them.
+model ReelTemplate {
+  id              String    @id @default(uuid()) @map("_id")
+  name            String
+  description     String    @default("")
+  tag             String    @default("") // e.g. #2026recap
+  cover           String? // small JPEG/PNG data URL for the cards
+  draft           String
+  published       String?
+  status          String    @default("draft") // draft | published
+  version         Int       @default(0) // bumped on every publish
+  sortOrder       Int       @default(0)
+  mediaKeys       String[]
+  sourceProjectId String? // the admin's Studio project it was saved from
+  createdById     String?
+  publishedAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@index([status, sortOrder])
+}
+
+// ---- MCP connector (AI assistants editing Studio projects: Claude, ChatGPT, Antigravity...) ----
+
+// An access token for the MCP endpoint (/api/mcp). Made by hand on the account page (a personal
+// access token for desktop / IDE clients), or issued through OAuth to a connector (Claude.ai,
+// ChatGPT). Only a SHA-256 hash is stored; the token is shown once.
+model McpToken {
+  id         String    @id @default(uuid()) @map("_id")
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name       String
+  hash       String    @unique
+  prefix     String // the first characters, so the list can tell tokens apart
+  kind       String    @default("pat") // "pat" | "access" | "refresh"
+  scopes     String[] // "read" | "write"
+  clientId   String? // McpClient.clientId for OAuth tokens
+  // an OAuth refresh token and the access tokens made from it share a grant id (revoked together)
+  grantId    String?
+  expiresAt  DateTime?
+  lastUsedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([grantId])
+}
+
+// An OAuth client that registered itself (RFC 7591 dynamic client registration), e.g. Claude.ai.
+model McpClient {
+  id           String   @id @default(uuid()) @map("_id")
+  clientId     String   @unique
+  name         String
+  redirectUris String[]
+  createdAt    DateTime @default(now())
+}
+
+// A one-time OAuth authorization code (PKCE), valid for a few minutes.
+model McpAuthCode {
+  id            String   @id @default(uuid()) @map("_id")
+  hash          String   @unique
+  clientId      String
+  userId        String
+  redirectUri   String
+  codeChallenge String
+  scopes        String[]
+  resource      String?
+  expiresAt     DateTime
+  createdAt     DateTime @default(now())
 }

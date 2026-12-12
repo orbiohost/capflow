@@ -2,17 +2,16 @@
 
 import Link from 'next/link';
 import { ArrowUpRight, HardDrive, Sparkles, Zap } from 'lucide-react';
-import { formatMb } from '@capflow/shared';
+import { formatMb } from '@framity/shared';
 import { creditsOf, useAuth } from '@/components/AuthProvider';
 import Counter from '@/components/reactbits/Counter';
-import ShinyText from '@/components/reactbits/ShinyText';
 import { cn } from '@/lib/cn';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 
 const fmtMin = (m) => (m >= 100 ? Math.round(m) : Math.round(m * 10) / 10);
 
 const tone = (c) => (c.blocked ? 'red' : c.low ? 'orange' : 'blue');
-const BAR = { red: 'bg-ios-red', orange: 'bg-ios-orange', blue: 'bg-brand-gradient' };
+const BAR = { red: 'bg-ios-red', orange: 'bg-ios-orange', blue: 'bg-brand' };
 const DOT = { red: 'bg-ios-red', orange: 'bg-ios-orange', blue: 'bg-ios-green' };
 
 // Small ring that fills as minutes are used, like Apple's activity rings
@@ -100,7 +99,7 @@ function Meter({ icon: Icon, label, value, pct, tone: t, hint }) {
         </span>
         <span className={cn('tabular-nums font-medium', t === 'red' ? 'text-ios-red' : t === 'orange' ? 'text-ios-orange' : 'text-white/85')}>{value}</span>
       </div>
-      <div className="h-[5px] mt-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+      <div className="h-1 mt-1.5 rounded-full bg-white/[0.08] overflow-hidden">
         <div
           className={cn('h-full rounded-full transition-all duration-700 ease-apple', BAR[t])}
           style={{ width: `${Math.max(pct, pct > 0 ? 3 : 0)}%` }}
@@ -117,7 +116,7 @@ export function CreditsMeter({ showCta = true, className = '' }) {
   const { openUpgrade } = useUpgrade();
   const c = creditsOf(usage);
 
-  if (!c) return <div className={cn('h-[132px] rounded-2xl bg-white/[0.04] animate-pulse', className)} />;
+  if (!c) return <div className={cn('h-[132px] rounded-xl bg-white/[0.04] animate-pulse', className)} />;
 
   // minutes: the bar shows what's used, so it fills up like storage does
   const minuteTone = tone(c);
@@ -136,7 +135,7 @@ export function CreditsMeter({ showCta = true, className = '' }) {
   const cta = c.blocked ? 'Get more minutes' : c.storageFull ? 'Get more storage' : 'Upgrade plan';
 
   return (
-    <div className={cn('rounded-2xl bg-white/[0.045] border border-white/[0.06] p-3.5', className)}>
+    <div className={cn('rounded-xl bg-white/[0.035] border border-white/[0.07] p-3.5', className)}>
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white/90">
           <span className={cn('w-1.5 h-1.5 rounded-full', needsMore ? 'bg-ios-red' : DOT[minuteTone])} />
@@ -189,11 +188,10 @@ export function CreditsMeter({ showCta = true, className = '' }) {
         <button
           type="button"
           onClick={openUpgrade}
-          className="group mt-3.5 relative overflow-hidden flex items-center justify-center gap-1.5 h-9 w-full rounded-[11px] text-[12.5px] font-semibold text-white bg-brand-gradient shadow-brand hover:brightness-110 active:scale-[0.98] transition-all"
+          className="mt-3.5 flex items-center justify-center gap-1.5 h-8 w-full rounded-lg text-[12.5px] font-semibold text-white bg-brand hover:brightness-110 active:brightness-95 transition"
         >
           <Zap className="w-3.5 h-3.5 fill-white" />
-          <ShinyText text={cta} color="rgba(255,255,255,0.88)" shineColor="#ffffff" speed={2.4} delay={2.5} />
-          <ArrowUpRight className="w-3.5 h-3.5 opacity-80 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+          {cta}
         </button>
       )}
     </div>

@@ -17,6 +17,7 @@ import mediaRoutes from './routes/media.js';
 import planRoutes from './routes/plans.js';
 import presetRoutes from './routes/presets.js';
 import designRoutes from './routes/designs.js';
+import reelTemplateRoutes from './routes/reelTemplates.js';
 import projectRoutes from './routes/projects.js';
 import siteRoutes from './routes/site.js';
 import storageRoutes from './routes/storage.js';
@@ -24,6 +25,8 @@ import studioRoutes from './routes/studio.js';
 import brandRoutes from './routes/brand.js';
 import renderRoutes from './routes/render.js';
 import uploadRoutes from './routes/upload.js';
+import mcpRoutes from './routes/mcp.js';
+import oauthRoutes from './routes/oauth.js';
 import { razorpayWebhook } from './routes/webhooks.js';
 
 export function createApp() {
@@ -74,8 +77,15 @@ export function createApp() {
   // Studio projects are whole timeline documents, so they get a bigger body limit (the parser
   // below skips a body that was already read)
   app.use('/api/studio', express.json({ limit: '15mb' }));
+  // a reel template is a whole Studio project too
+  app.use('/api/admin/reel-templates', express.json({ limit: '15mb' }));
   app.use(express.json({ limit: '5mb' }));
   app.use(cookieParser());
+  // MCP connector + its OAuth server: called by AI apps' servers and by browser clients on other
+  // sites with bearer tokens (never cookies), so they come before the same-site check; the two
+  // consent routes inside oauth.js apply it themselves
+  app.use('/api/mcp', rateLimit({ name: 'mcp-ip', limit: 600, windowMs: 60_000 }), mcpRoutes);
+  app.use('/api/oauth', oauthRoutes);
   app.use(sameOrigin);
   app.use('/api', rateLimit({ name: 'api', limit: 600, windowMs: 60_000 }));
   app.use('/api', loadUser);
@@ -85,6 +95,7 @@ export function createApp() {
   app.use('/api/site', siteRoutes);
   app.use('/api/presets', presetRoutes);
   app.use('/api/designs', designRoutes);
+  app.use('/api/reel-templates', requireUser, reelTemplateRoutes);
   app.use('/api/account', requireUser, accountRoutes);
   app.use('/api/billing', requireUser, billingRoutes);
   app.use('/api/projects', requireUser, projectRoutes);

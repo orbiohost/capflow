@@ -25,7 +25,7 @@ import {
   getActiveWordIndex,
   resolveColor,
   splitWordsIntoLines,
-} from '@capflow/shared';
+} from '@framity/shared';
 import { easeFn } from './easing';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -565,7 +565,7 @@ export function designFontSpecs(design, style) {
   const specs = new Set();
   const add = (family, weight, italic) => {
     const w = captionFontWeight(family, weight ?? style.fontWeight);
-    specs.add(`${italic ? 'italic ' : ''}${w} 40px "CapFlow ${family}"`);
+    specs.add(`${italic ? 'italic ' : ''}${w} 40px "Framity ${family}"`);
   };
   add(style.fontFamily, style.fontWeight, style.italic);
   for (const ws of design?.wordStyles || []) if (ws.look?.font) add(ws.look.font.family || style.fontFamily, ws.look.font.weight, ws.look.font.italic ?? style.italic);

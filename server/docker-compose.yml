@@ -1,4 +1,4 @@
-# CapFlow in Docker. Run every command from this folder (server/). See deploy/README.md.
+# Framity in Docker. Run every command from this folder (server/). See deploy/README.md.
 #
 #   ./deploy/deploy.sh                       first install / update (build, init DB, start)
 #   docker compose up -d                     client + api + worker
@@ -16,7 +16,7 @@ services:
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: capflow-api:latest
+    image: framity-api:latest
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       SESSION_SECRET: ${SESSION_SECRET:?set SESSION_SECRET in .env}
@@ -37,7 +37,7 @@ services:
       args:
         API_URL: http://api:4000
         APP_URL: ${APP_URL:-http://localhost:3000}
-    image: capflow-client:latest
+    image: framity-client:latest
     ports:
       - "${PORT_BINDING:-127.0.0.1:3000}:3000"
     depends_on:
@@ -50,7 +50,7 @@ services:
     build:
       context: .
       dockerfile: worker/Dockerfile
-    image: capflow-worker:latest
+    image: framity-worker:latest
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
@@ -71,7 +71,7 @@ services:
       context: .
       dockerfile: api/Dockerfile
       target: setup
-    image: capflow-setup:latest
+    image: framity-setup:latest
     pull_policy: build
     profiles: ["setup"]
 

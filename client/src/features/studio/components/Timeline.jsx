@@ -2,8 +2,8 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Anchor, ArrowLeftRight, ArrowRightLeft, ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown, Info, PenTool, Shapes, AudioLines, Captions, Eye, Film, Layers, EyeOff, Flag, Headphones, Lock, LockOpen, Magnet, Maximize2, Minus, MoreHorizontal, Plus, Redo2,
-  Check, Scissors, Snowflake, Trash2, Undo2, Volume2, VolumeX,
+  Anchor, ArrowLeftRight, ArrowRightLeft, ChevronDown, ChevronRight, ChevronsDownUp, Clock, Info, PenTool, Shapes, AudioLines, Captions, Eye, Film, Layers, EyeOff, Flag, Headphones, Lock, LockOpen, Magnet, Maximize2, Minus, MoreHorizontal, Plus, Redo2,
+  Check, Scissors, Snowflake, Trash2, Undo2, Volume2, VolumeX, Brackets,
 } from 'lucide-react';
 import { useStudio, mediaResolver, ZOOM_MAX, ZOOM_MIN } from '../store';
 import { clipEnd, clipsOnTrack, fitsTrack, timelineEnd, formatTime, formatUnit, frameAt, makeTrack, projectDuration, sourceTimeAt, uid } from '../model';
@@ -17,6 +17,7 @@ import { Btn, askText, openMenu } from './ui';
 import { thumbAt, usePeaks, useThumbs } from './timeline-media';
 import { drawShape } from '../engine/draw';
 import { RenderBar, RenderButton } from './CacheSettings';
+import { KeyframeLane, animatedKeys } from './KeyframeLane';
 
 // track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
 let HEADER_W = 190;
@@ -99,6 +100,14 @@ export function Timeline({ mobile = false } = {}) {
   const [marquee, setMarquee] = useState(null);
   const [dropHint, setDropHint] = useState(null);
   const [fadeTip, setFadeTip] = useState(null);
+  // a clip that gets its first keyframe opens its keyframe lane
+  useEffect(() => useStudio.subscribe((st, prev) => {
+    if (st.doc === prev.doc || !st.doc || !prev.doc || st.prefs.editorMode === 'advanced') return;
+    const id = st.selection[st.selection.length - 1];
+    if (!id || st.kfLane === id) return;
+    const now = st.doc.clips.find((c) => c.id === id), before = prev.doc.clips.find((c) => c.id === id);
+    if (now && before && !animatedKeys(before).length && animatedKeys(now).length) st.setKfLane(id);
+  }), []);
   const [newTrackOver, setNewTrackOver] = useState(false);
   const newTrackHint = useRef(false);
   const S = useStudio.getState;
@@ -623,6 +632,7 @@ export function Timeline({ mobile = false } = {}) {
           {snapLine !== null && <div className="absolute top-0 bottom-0 w-px pointer-events-none z-30" style={{ left: HEADER_W + snapLine * zoom, background: '#ffd60a' }} />}
           {marquee && <div className="absolute z-30 pointer-events-none" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h, border: '1px solid var(--s-accent)', background: 'var(--s-accent-soft)' }} />}
           {dropHint && <div className="absolute top-0 bottom-0 w-0.5 pointer-events-none z-30" style={{ left: HEADER_W + dropHint.time * zoom, background: 'var(--s-accent)' }} />}
+          <InOutShade zoom={zoom} />
           <Playhead scrollRef={scrollRef} mobile={mobile} />
         </div>
         {fadeTip && <div className="fixed z-[60] pointer-events-none st-badge !text-[11px] !px-2 !py-1" style={{ left: fadeTip.x + 12, top: fadeTip.y - 28 }}>{fadeTip.text}</div>}
@@ -675,31 +685,34 @@ function TimelineToolbar({ fit }) {
         <button type="button" className="st-ttool" title={`${t('Add marker')} (M)`} aria-label={t('Add marker')} onClick={() => edit.addMarker()}><Flag className="w-3.5 h-3.5" /></button>
       </div>
 
+      {/* In / Out points */}
+      <InOutTools />
+
       {/* editing modes: on = tinted with the accent */}
       <div className="st-tgroup" role="group" aria-label="Editing modes">
-        <button type="button" className="st-tmode" aria-pressed={!!prefs.snapping} title={`${t('Snapping')} (N)`} onClick={() => S().setPref('snapping', !prefs.snapping)}>
-          <Magnet className="w-3.5 h-3.5" /><span className="hidden lg:inline">{t('Snapping')}</span>
+        <button type="button" className="st-tmode" aria-label={t('Snapping')} aria-pressed={!!prefs.snapping} title={`${t('Snapping')} (N)`} onClick={() => S().setPref('snapping', !prefs.snapping)}>
+          <Magnet className="w-3.5 h-3.5" />
         </button>
-        <button type="button" className="st-tmode" aria-pressed={!!prefs.ripple} title={`${t('Ripple')} (R): trims and deletes close the gap`} onClick={() => S().setPref('ripple', !prefs.ripple)}>
-          <ArrowLeftRight className="w-3.5 h-3.5" /><span className="hidden lg:inline">{t('Ripple')}</span>
+        <button type="button" className="st-tmode" aria-label={t('Ripple')} aria-pressed={!!prefs.ripple} title={`${t('Ripple')} (R): trims and deletes close the gap`} onClick={() => S().setPref('ripple', !prefs.ripple)}>
+          <ArrowLeftRight className="w-3.5 h-3.5" />
         </button>
-        <button type="button" className="st-tmode" aria-pressed={!!magnetic} title={`${t('Magnetic main track')}: clips on the main track stay packed together`} onClick={() => S().commit((d) => {
+        <button type="button" className="st-tmode" aria-label="Magnetic main track" aria-pressed={!!magnetic} title={`${t('Magnetic main track')}: clips on the main track stay packed together`} onClick={() => S().commit((d) => {
           d.settings.magnetic = !d.settings.magnetic;
           if (d.settings.magnetic) d.tracks.filter((x) => x.main).forEach((x) => ops.settleClips(d, d.clips.filter((c) => c.trackId === x.id).map((c) => c.id)));
         })}>
-          <Anchor className="w-3.5 h-3.5" /><span className="hidden lg:inline">Magnetic</span>
+          <Anchor className="w-3.5 h-3.5" />
         </button>
-        <button type="button" className="st-tmode" aria-pressed={!!prefs.ctiSnap} title="CTI snap to frames: the playhead lands exactly on a frame when you click, scrub, seek or pause" onClick={() => S().setPref('ctiSnap', !prefs.ctiSnap)}>
-          <Film className="w-3.5 h-3.5" /><span className="hidden lg:inline">Frame snap</span>
+        <button type="button" className="st-tmode" aria-label="Frame snap" aria-pressed={!!prefs.ctiSnap} title="CTI snap to frames: the playhead lands exactly on a frame when you click, scrub, seek or pause" onClick={() => S().setPref('ctiSnap', !prefs.ctiSnap)}>
+          <Film className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* add things */}
-      <div className="flex items-center gap-1">
+      <div className="st-tgroup" role="group" aria-label="Add">
         <AddTrackButton toolbar />
         <ShapeButton />
-        <button type="button" className="st-tadd" title="Apply the default transition to the selected clips, or the edge nearest the playhead (T)" onClick={edit.defaultTransition}>
-          <ArrowRightLeft className="w-3.5 h-3.5" /><span className="hidden lg:inline">Transition</span>
+        <button type="button" className="st-ttool" aria-label="Transition" title="Apply the default transition to the selected clips, or the edge nearest the playhead (T)" onClick={edit.defaultTransition}>
+          <ArrowRightLeft className="w-3.5 h-3.5" />
         </button>
       </div>
 
@@ -715,7 +728,7 @@ function TimelineToolbar({ fit }) {
         </div>
         <button type="button" className="st-ttool" title="Zoom in (+)" aria-label="Zoom in" onClick={() => S().setZoom(zoom * 1.25)}><Plus className="w-3.5 h-3.5" /></button>
         <span className="st-tsep" />
-        <button type="button" className="st-ttool !w-auto px-2 gap-1.5" title={`${t('Fit')} (Shift+Z)`} onClick={fit}><Maximize2 className="w-3.5 h-3.5" />{t('Fit')}</button>
+        <button type="button" className="st-ttool" title={`${t('Fit')} (Shift+Z)`} aria-label={t('Fit')} onClick={fit}><Maximize2 className="w-3.5 h-3.5" /></button>
       </div>
     </div>
   );
@@ -742,29 +755,12 @@ function TrackSizeControl() {
     ]);
   return (
     <div className="st-tgroup" role="group" aria-label="Track height">
-      <button type="button" className="st-tmode" aria-pressed={compact} title="Compact tracks: squeeze every track so more fit (Alt+C)" onClick={() => setSize(compact ? 'normal' : 'compact')}>
-        <ChevronsDownUp className="w-3.5 h-3.5" /><span className="hidden lg:inline">Compact</span>
+      <button type="button" className="st-tmode" aria-label="Compact tracks" aria-pressed={compact} title="Compact tracks: squeeze every track so more fit (Alt+C)" onClick={() => setSize(compact ? 'normal' : 'compact')}>
+        <ChevronsDownUp className="w-3.5 h-3.5" />
       </button>
       <button type="button" className="st-ttool !w-5" title="Track height and collapse options" aria-label="Track height options" onClick={menu}><ChevronDown className="w-3 h-3" /></button>
     </div>
   );
-}
-
-/** Above the track headers: one click folds every track to its name bar, the next opens them all again. */
-function FoldAllButton() {
-  const allFolded = useStudio((s) => s.doc.tracks.every((x) => x.collapsed));
-  const label = allFolded ? 'Expand all tracks (Alt+Shift+C)' : 'Collapse all tracks (Alt+Shift+C)';
-  return (
-    <button type="button" className="st-fold-all" aria-pressed={allFolded} title={label} aria-label={label} onClick={toggleFoldAll}>
-      {allFolded ? <ChevronsUpDown className="w-3.5 h-3.5" /> : <ChevronsDownUp className="w-3.5 h-3.5" />}
-    </button>
-  );
-}
-
-function toggleFoldAll() {
-  const s = useStudio.getState();
-  const fold = !s.doc.tracks.every((x) => x.collapsed);
-  s.mutate((d) => d.tracks.forEach((x) => (x.collapsed = fold)));
 }
 
 /** Captions above the tracks: transcript lines or single words, click to jump there and edit the style. */
@@ -927,9 +923,8 @@ function ShapeButton() {
     ]);
   };
   return (
-    <button type="button" className="st-tadd" data-on={drawing || undefined} title={drawing ? 'Drawing a shape: click to stop' : 'Add a shape, or draw a custom one with the pen tool'} onClick={open}>
+    <button type="button" className="st-ttool" data-on={drawing || undefined} aria-label={drawing ? 'Stop drawing' : 'Shape'} title={drawing ? 'Drawing a shape: click to stop' : 'Add a shape, or draw a custom one with the pen tool'} onClick={open}>
       {drawing ? <PenTool className="w-3.5 h-3.5" /> : <Shapes className="w-3.5 h-3.5" />}
-      <span className="hidden lg:inline">{drawing ? 'Drawing…' : 'Shape'}</span>
     </button>
   );
 }
@@ -943,8 +938,8 @@ function AddTrackButton({ compact, toolbar } = {}) {
   ]);
   if (toolbar) {
     return (
-      <button type="button" className="st-tadd" title="Add a new track (layer)" onClick={open}>
-        <Plus className="w-3.5 h-3.5" /><span className="hidden lg:inline">Track</span>
+      <button type="button" className="st-ttool" aria-label="Add track" title="Add a new track (layer)" onClick={open}>
+        <Plus className="w-3.5 h-3.5" />
       </button>
     );
   }
@@ -1122,12 +1117,12 @@ function Ruler({ timeAt, duration, scrollRef, mobile }) {
       <div className="st-ruler-head sticky left-0 z-40 shrink-0 flex items-center px-2" style={{ width: HEADER_W, background: 'var(--s-ruler)', borderRight: '1px solid var(--s-line)', borderBottom: '1px solid var(--s-line)' }}>
         <TimeReadout />
         <RenderButton />
-        <FoldAllButton />
       </div>
       <div className="relative flex-1 cursor-pointer" style={{ background: 'var(--s-ruler)', borderBottom: '1px solid var(--s-line)' }} onPointerDown={onPointerDown}>
         <canvas ref={ref} className="absolute top-0 pointer-events-none" style={{ height: RULER_H }} />
         {/* Premiere-style render bar: green rendered, red / yellow needs rendering, grey plays live */}
         <RenderBar xOf={(t) => t * zoom} />
+        <InOutBar zoom={zoom} timeAt={timeAt} />
         {markers.map((m) => (
           <div
             key={m.id}
@@ -1153,6 +1148,95 @@ function Ruler({ timeAt, duration, scrollRef, mobile }) {
   );
 }
 
+function InOutTools() {
+  const has = useStudio((s) => !!(s.doc.workArea?.end > s.doc.workArea?.start));
+  return (
+    <div className="st-tgroup" role="group" aria-label="In and Out points">
+      <button type="button" className="st-ttool st-inout-btn" title="Mark In at the playhead (I)" aria-label="Mark In" onClick={() => edit.markIn()}>{'{'}</button>
+      <button type="button" className="st-ttool st-inout-btn" title="Mark Out at the playhead (O)" aria-label="Mark Out" onClick={() => edit.markOut()}>{'}'}</button>
+      <button type="button" className="st-ttool st-inout-btn" title="In / Out options" aria-label="In and Out options" disabled={!has} onClick={(e) => openMenu(e, [
+        { label: 'Lift In → Out (leave gap)', shortcut: ';', onClick: edit.lift },
+        { label: 'Extract In → Out (close gap)', shortcut: "'", onClick: edit.extract },
+        { label: 'Select clips In → Out', onClick: edit.selectInOut },
+        '-',
+        { label: 'Clear In and Out', shortcut: 'Alt+X', onClick: () => edit.clearInOut('both') },
+      ])}><Brackets className="w-3.5 h-3.5" /></button>
+    </div>
+  );
+}
+
+/** The In / Out range on the ruler: drag the body to move it, an edge to trim it; right-click for more. */
+function InOutBar({ zoom, timeAt }) {
+  const wa = useStudio((s) => s.doc.workArea);
+  const fps = useStudio((s) => s.doc.settings.fps || 30);
+  const S = useStudio.getState;
+  if (!(wa?.end > wa?.start)) return null;
+  const q = (t) => Math.max(0, Math.round(t * fps) / fps);
+  const start = (e, part) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const t0 = timeAt(e.clientX);
+    const w0 = { ...wa };
+    let first = true;
+    const move = (ev) => {
+      const d = timeAt(ev.clientX) - t0;
+      let a = w0.start, b = w0.end;
+      if (part === 'in') a = Math.min(q(w0.start + d), b - 1 / fps);
+      else if (part === 'out') b = Math.max(q(w0.end + d), a + 1 / fps);
+      else {
+        const dd = Math.max(-w0.start, d);
+        a = q(w0.start + dd);
+        b = a + (w0.end - w0.start);
+      }
+      if (first) S().checkpoint();
+      first = false;
+      S().mutate((x) => (x.workArea = { start: Math.max(0, a), end: b }));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  const menu = (e) =>
+    openMenu(e, [
+      { label: 'Go to In point', shortcut: 'Shift+I', onClick: () => S().scrubTo(wa.start) },
+      { label: 'Go to Out point', shortcut: 'Shift+O', onClick: () => S().scrubTo(wa.end) },
+      { label: 'Select clips In → Out', onClick: edit.selectInOut },
+      '-',
+      { label: 'Lift (leave gap)', shortcut: ';', onClick: edit.lift },
+      { label: 'Extract (close gap)', shortcut: "'", onClick: edit.extract },
+      '-',
+      { label: 'Clear In point', shortcut: 'Alt+I', onClick: () => edit.clearInOut('in') },
+      { label: 'Clear Out point', shortcut: 'Alt+O', onClick: () => edit.clearInOut('out') },
+      { label: 'Clear In and Out', shortcut: 'Alt+X', onClick: () => edit.clearInOut('both') },
+    ]);
+  const left = wa.start * zoom, width = Math.max(2, (wa.end - wa.start) * zoom);
+  return (
+    <div className="st-inout" style={{ left, width }} onPointerDown={(e) => start(e, 'move')} onContextMenu={menu}
+      title={`In ${formatTime(wa.start, fps)} → Out ${formatTime(wa.end, fps)} (${formatTime(wa.end - wa.start, fps)}) · drag to move, edges to trim, right-click for options`}>
+      <span className="st-inout-edge in" onPointerDown={(e) => start(e, 'in')} />
+      <span className="st-inout-edge out" onPointerDown={(e) => start(e, 'out')} />
+    </div>
+  );
+}
+
+/** Outside In → Out the lanes are dimmed, like Premiere. */
+function InOutShade({ zoom }) {
+  const wa = useStudio((s) => s.doc.workArea);
+  if (!(wa?.end > wa?.start)) return null;
+  return (
+    <>
+      <div className="st-inout-shade" style={{ left: HEADER_W, width: wa.start * zoom }} />
+      <div className="st-inout-shade" style={{ left: HEADER_W + wa.end * zoom, right: 0 }} />
+      <div className="st-inout-line" style={{ left: HEADER_W + wa.start * zoom }} />
+      <div className="st-inout-line" style={{ left: HEADER_W + wa.end * zoom }} />
+    </>
+  );
+}
+
 function TimeReadout() {
   const time = useStudio((s) => s.time);
   const fps = useStudio((s) => s.doc.settings.fps);
@@ -1163,9 +1247,13 @@ function TimeReadout() {
       <span className="flex-1 font-mono text-[11px] tabular-nums truncate" style={{ color: 'var(--s-accent)' }} title={unit === 'frames' ? `Frame ${frameAt(time, fps)} · ${formatTime(time, fps)}` : `${formatTime(time, fps)} · frame ${frameAt(time, fps)}`}>
         {unit === 'frames' ? <>{frameAt(time, fps)}<span className="ml-1 opacity-60">fr</span></> : formatTime(time, fps)}
       </span>
-      <div className="st-seg" role="group" aria-label="Show time as">
-        <button type="button" aria-pressed={unit !== 'frames'} onClick={() => setUnit('time')} title="Show the timeline as time (minutes:seconds:frames)">Time</button>
-        <button type="button" aria-pressed={unit === 'frames'} onClick={() => setUnit('frames')} title="Show the timeline as frame numbers">Frames</button>
+      <div className="st-seg st-seg-icons" role="group" aria-label="Show time as">
+        <button type="button" aria-pressed={unit !== 'frames'} onClick={() => setUnit('time')} title="Time (minutes:seconds:frames)" aria-label="Show time">
+          <Clock className="w-3 h-3" />
+        </button>
+        <button type="button" aria-pressed={unit === 'frames'} onClick={() => setUnit('frames')} title="Frame numbers" aria-label="Show frames">
+          <Film className="w-3 h-3" />
+        </button>
       </div>
     </div>
   );
@@ -1221,7 +1309,10 @@ const TrackRow = memo(function TrackRow({ track, size, doc, zoom, selection, onC
   const h = trackHeight(track, size);
   const clips = doc.clips.filter((c) => c.trackId === track.id);
   const highlighted = dropHint?.trackId === track.id;
+  const kfLaneId = useStudio((s) => s.kfLane);
+  const laneClip = kfLaneId && clips.find((c) => c.id === kfLaneId && animatedKeys(c).length);
   return (
+    <>
     <div className="flex" data-track-id={track.id} style={{ height: h, borderBottom: '1px solid var(--s-line)' }}>
       <TrackHeader track={track} height={h} size={size} />
       <div className="relative flex-1" style={{ background: highlighted ? 'var(--s-accent-soft)' : track.main ? 'rgba(255,255,255,0.025)' : undefined, opacity: track.hidden ? 0.45 : 1 }} onPointerDown={onLanePointerDown}>
@@ -1231,6 +1322,8 @@ const TrackRow = memo(function TrackRow({ track, size, doc, zoom, selection, onC
         {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} />}
       </div>
     </div>
+    {laneClip && <KeyframeLane clip={laneClip} zoom={zoom} headerW={HEADER_W} />}
+    </>
   );
 });
 
@@ -1390,9 +1483,9 @@ function clipMenu(e, clip) {
     '-',
     sel.length > 1 && { label: 'Group', shortcut: 'Ctrl+G', onClick: edit.group },
     clip.groupId && { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', onClick: edit.ungroup },
-    sel.length > 1 && { label: 'Make compound clip', onClick: edit.compound },
+    { label: sel.length > 1 ? 'Make compound clip' : 'Make compound clip from this clip', onClick: edit.compound },
+    clip.kind === 'compound' && { label: 'Open compound clip', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
     clip.kind === 'compound' && { label: 'Break apart compound clip', onClick: edit.breakCompound },
-    clip.kind === 'compound' && { label: 'Open in Advanced mode', onClick: () => (S().setPref('editorMode', 'advanced'), S().setCompPath([clip.id])) },
     clip.hidden && { label: 'Show layer (hidden in Advanced mode)', onClick: () => edit.updateClip(clip.id, (c) => (c.hidden = false)) },
     clip.kind === 'video' && !clip.audioDetached && { label: 'Detach audio', onClick: edit.detachAudio },
     clip.kind === 'video' && { label: 'Freeze frame at playhead', onClick: edit.freezeFrame },
@@ -1462,10 +1555,11 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
       }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
       onContextMenu={(e) => clipMenu(e, clip)}
-      onDoubleClick={() => clip.kind === 'compound' && edit.breakCompound()}
+      onDoubleClick={() => clip.kind === 'compound' && edit.openCompound(clip.id)}
       title={`${label} · ${formatTime(clip.duration)}`}
     >
       <div className="clip-head">
+        {animatedKeys(clip).length > 0 && <KfLaneToggle id={clip.id} />}
         <span className="label">
           {label}
           {badges.length > 0 && <span className="ml-1.5 opacity-75 font-normal">{badges.join(' · ')}</span>}
@@ -1664,6 +1758,19 @@ function TransitionBlocks({ clips, zoom, selection, locked }) {
   });
 }
 
+/** ◆ on a keyframed clip: open / close its keyframe lane. */
+function KfLaneToggle({ id }) {
+  const open = useStudio((s) => s.kfLane === id);
+  return (
+    <button type="button" className="st-kfl-toggle" aria-pressed={open} title={open ? 'Close the keyframe lane' : 'Open the keyframe lane: retime, select and ease keyframes'}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        useStudio.getState().setKfLane(open ? null : id);
+      }}>◆</button>
+  );
+}
+
 function KeyframeDots({ clip, zoom }) {
   const times = [...new Set(Object.values(clip.keyframes || {}).flat().map((k) => Math.round(k.t * 100) / 100))];
   if (!times.length) return null;
@@ -1672,10 +1779,14 @@ function KeyframeDots({ clip, zoom }) {
       key={t}
       className="absolute bottom-0.5 z-[4] w-2 h-2 rotate-45 cursor-pointer"
       style={{ left: t * zoom - 4, background: '#ffd60a', border: '1px solid #000' }}
-      title={`Keyframe at ${t.toFixed(2)}s`}
+      title={`Keyframe at ${t.toFixed(2)}s — double-click to open the keyframe lane`}
       onPointerDown={(e) => {
         e.stopPropagation();
         playback.seek(clip.start + t);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        useStudio.getState().setKfLane(clip.id);
       }}
     />
   ));

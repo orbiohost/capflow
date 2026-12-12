@@ -10,7 +10,7 @@
  * the list is drawn over the ones below it (like V2 over V1). The main track holds the uploaded
  * video, is "magnetic" (clips always butt up from 0, no gaps) and is what the captions follow.
  *
- * The Python worker reads the same JSON (capflow_worker/timeline.py) to render the export.
+ * The Python worker reads the same JSON (framity_worker/timeline.py) to render the export.
  */
 import { z } from 'zod';
 

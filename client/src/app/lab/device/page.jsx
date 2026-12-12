@@ -1,7 +1,7 @@
 import { DeviceLab } from '@/features/lab/DeviceLab';
 
 export const metadata = {
-  title: 'Device check - CapFlow',
+  title: 'Device check - Framity',
   description: 'What this device supports for editing and exporting video in the browser.',
   robots: { index: false },
 };

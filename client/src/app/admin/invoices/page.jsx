@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Download, Plus, Search } from 'lucide-react';
-import { GST_STATES, PAYMENT_METHODS, computeGst, isValidGstin, stateName } from '@capflow/shared';
+import { GST_STATES, PAYMENT_METHODS, computeGst, isValidGstin, stateName } from '@framity/shared';
 import { adminApi, downloadCsv, fmtDate, inr } from '@/features/admin/api';
 import {
   Button,
