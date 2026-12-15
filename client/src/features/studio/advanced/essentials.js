@@ -11,6 +11,7 @@
  * lower third can say a different name each time. Basic mode edits those in the Inspector.
  * The compositor draws a compound clip's layers with its values applied (withEssentials).
  */
+import { paintColor } from '../engine/paint';
 import { baseValue, setBaseValue, uid } from '../model';
 
 export const essentialsOf = (clip) => clip?.nested?.essentials || [];
@@ -27,7 +28,8 @@ export function essentialDefault(nested, e) {
 
 function colorOf(c) {
   if (c.kind === 'text') return c.text?.color || '#ffffff';
-  if (c.kind === 'shape') return c.shape?.fill && c.shape.fill !== 'transparent' ? c.shape.fill : c.shape?.stroke || '#ffffff';
+  // a gradient fill shows (and is replaced by) its first colour: the control takes one colour
+  if (c.kind === 'shape') return c.shape?.fill && c.shape.fill !== 'transparent' ? paintColor(c.shape.fill) : paintColor(c.shape?.stroke);
   return c.fill || '#222222';
 }
 

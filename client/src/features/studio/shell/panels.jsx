@@ -1,0 +1,132 @@
+'use client';
+/*
+ * Every panel the docking workspace can show. Each entry: { title, render(mode), near, modes } where
+ * `near` lists panels to open beside when it is opened from the Window menu, and `modes` (when set)
+ * the editor modes whose Window menu offers it.
+ * Panel bodies are the editor's existing components; the new ones live in this folder.
+ */
+import { useState } from 'react';
+import { useStudio } from '../store';
+import { CAPTIONS_ID } from '../captions';
+import { Preview } from '../components/Preview';
+import { Timeline } from '../components/Timeline';
+import { CompTimeline } from '../advanced/CompTimeline';
+import { AudioMeters } from '../components/AudioMeters';
+import { Inspector, ClipInspector } from '../components/inspector/Inspector';
+import { MediaPanel } from '../components/panels/MediaPanel';
+import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
+import { CaptionsPanel } from '../components/panels/CaptionsPanel';
+import { MotionPanel } from '../components/panels/MotionPanels';
+import { RecordPanel } from '../components/panels/RecordPanel';
+import { AiPanel } from '../components/panels/AiPanel';
+import { TemplatesPanel } from '../components/panels/TemplatesPanel';
+import { BrandPanel } from '../components/panels/BrandPanel';
+import { EffectControls } from '../advanced/EffectControls';
+import { RenderQueuePanel } from '../advanced/RenderQueue';
+import { SegmentedControl } from '../ui-kit';
+import { ToolsPanel } from './ToolsPanel';
+import { SourceMonitor } from './SourceMonitor';
+import { AlignPanel, CharacterPanel, InfoPanel, ParagraphPanel, PreviewPanel, TrackerPanel } from './AePanels';
+
+/** Panels with sub-sections (Premiere's folders) get a small segmented bar on top. */
+function Sections({ sections }) {
+  const [cur, setCur] = useState(sections[0][0]);
+  const item = sections.find((s) => s[0] === cur) || sections[0];
+  return (
+    <div className="dk-sections">
+      <div className="dk-sections-bar">
+        <SegmentedControl size="sm" value={cur} onChange={setCur} options={sections.map(([value, label]) => ({ value, label }))} />
+      </div>
+      <div className="dk-sections-body">{item[2]()}</div>
+    </div>
+  );
+}
+
+const useSelectedClip = () => useStudio((s) => {
+  const id = s.selection[s.selection.length - 1];
+  return id && id !== CAPTIONS_ID ? s.doc.clips.find((c) => c.id === id) || null : null;
+});
+
+function Empty({ children }) {
+  return <div className="dk-empty">{children}</div>;
+}
+
+/** Effect Controls (Premiere): the selected clip's fixed effects with keyframes, and its effect stack. */
+function EffectControlsPanel() {
+  const clip = useSelectedClip();
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
+  if (!clip) return <Empty>Select a clip to see its effects and keyframes.</Empty>;
+  const sections = [
+    ['anim', 'Motion & keyframes', () => <ClipInspector key={`${clip.id}a`} clip={clip} tab="anim" />],
+    ['effects', 'Effects', () => <ClipInspector key={`${clip.id}e`} clip={clip} tab="effects" />],
+  ];
+  if (advanced || clip.gfx?.length) sections.push(['gfx', 'Layer effects', () => <EffectControls key={`${clip.id}g`} clip={clip} />]);
+  return <Sections key={clip.id} sections={sections} />;
+}
+
+function ClipTab({ tab, kinds, what }) {
+  const clip = useSelectedClip();
+  if (!clip) return <Empty>Select a clip to adjust its {what}.</Empty>;
+  if (kinds && !kinds.includes(clip.kind)) return <Empty>The selected clip has no {what}.</Empty>;
+  return <div className="dk-scroll"><ClipInspector key={clip.id} clip={clip} tab={tab} /></div>;
+}
+
+const VISUAL = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay', 'adjustment'];
+
+export const PANELS = {
+  program: { title: (m) => (m === 'advanced' ? 'Composition' : 'Program'), render: () => <Preview /> },
+  timeline: { title: 'Timeline', render: (m) => (m === 'advanced' ? <CompTimeline /> : <Timeline />) },
+  source: { title: 'Source', render: () => <SourceMonitor />, near: ['effectControls'] },
+  project: { title: 'Project', render: () => <MediaPanel /> },
+  properties: { title: 'Properties', render: () => <Inspector />, near: ['color'] },
+  effectControls: { title: 'Effect Controls', render: () => <EffectControlsPanel />, near: ['source'] },
+  color: { title: 'Color', render: () => <ClipTab tab="color" kinds={VISUAL} what="colour" />, near: ['properties'] },
+  audioClip: { title: 'Audio Clip', render: () => <ClipTab tab="audio" kinds={['audio', 'video']} what="audio" />, near: ['effectControls'] },
+  effects: {
+    title: 'Effects',
+    near: ['project'],
+    render: () => <Sections sections={[['video', 'Video effects', () => <EffectsPanel />], ['transitions', 'Transitions', () => <TransitionsPanel />]]} />,
+  },
+  libraries: {
+    title: 'Libraries',
+    near: ['project'],
+    render: () => <Sections sections={[['text', 'Text', () => <TextPanel />], ['stickers', 'Stickers', () => <StickersPanel />], ['audio', 'Music & sound', () => <AudioPanel />]]} />,
+  },
+  text: { title: 'Text', render: () => <CaptionsPanel />, near: ['effectControls'] },
+  motion: { title: 'Motion graphics', render: () => <MotionPanel />, near: ['project'] },
+  record: { title: 'Record', render: () => <RecordPanel />, near: ['project'] },
+  ai: { title: 'AI tools', render: () => <AiPanel openTab={(id) => useStudio.getState().showPanel(TOOL_PANEL[id] || 'project')} />, near: ['project'] },
+  templates: { title: 'Templates', render: () => <TemplatesPanel />, near: ['project'] },
+  brand: { title: 'Brand kit', render: () => <BrandPanel />, near: ['project'] },
+  tools: { title: 'Tools', render: () => <ToolsPanel />, modes: ['basic'] },
+  meters: { title: 'Audio meters', render: () => <AudioMeters /> },
+  // After Effects' small panels (Advanced workspace)
+  info: { title: 'Info', render: () => <InfoPanel />, near: ['preview', 'effects'], modes: ['advanced'] },
+  preview: { title: 'Preview', render: () => <PreviewPanel />, near: ['info', 'effects'] },
+  align: { title: 'Align', render: () => <AlignPanel />, near: ['character', 'effects'], modes: ['advanced'] },
+  character: { title: 'Character', render: () => <CharacterPanel />, near: ['paragraph', 'effects'], modes: ['advanced'] },
+  paragraph: { title: 'Paragraph', render: () => <ParagraphPanel />, near: ['character', 'effects'], modes: ['advanced'] },
+  tracker: { title: 'Tracker', render: () => <TrackerPanel />, near: ['align', 'effects'], modes: ['advanced'] },
+  renderQueue: { title: 'Render Queue', render: () => <RenderQueuePanel />, near: ['timeline'], modes: ['advanced'] },
+};
+
+/** Whether the Window menu offers a panel in this editor mode. */
+export const panelInMode = (id, mode) => !!PANELS[id] && (!PANELS[id].modes || PANELS[id].modes.includes(mode));
+
+/** The old icon rail's tools -> the panel that holds them now. */
+export const TOOL_PANEL = {
+  media: 'project', audio: 'libraries', text: 'libraries', stickers: 'libraries', effects: 'effects', transitions: 'effects',
+  captions: 'text', motion: 'motion', record: 'record', ai: 'ai', templates: 'templates', brand: 'brand',
+};
+
+export const panelTitle = (id, mode) => {
+  const t = PANELS[id]?.title;
+  return typeof t === 'function' ? t(mode) : t || id;
+};
+
+/** Window menu order. */
+export const WINDOW_PANELS = [
+  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'audioClip', 'effects', 'libraries', 'text', 'motion', 'tools', 'meters',
+  'info', 'preview', 'align', 'character', 'paragraph', 'tracker', 'renderQueue',
+  'ai', 'templates', 'brand', 'record',
+];

@@ -1,10 +1,13 @@
 import { useEffect } from 'react';
-import { edit, playback } from './actions';
+import { edit, importFiles, playback } from './actions';
+import { pickFiles } from './components/ui';
+import { MEDIA_ACCEPT } from './formats';
 import { useStudio } from './store';
 import { syncCurrent } from './sync';
 import { renderTimeline } from './engine/autoCache';
 import { getPlayer } from './engine/player';
 import { toggleAnchorTool } from './advanced/AnchorAligner';
+import { pickPen, pickSelect, pickShape, pickViewTool } from './shell/aeTools';
 
 /** Shown in the shortcuts screen; keep in sync with the handler below. */
 export const SHORTCUTS = [
@@ -26,6 +29,7 @@ export const SHORTCUTS = [
     ['Ctrl + C / X / V', 'Copy / cut / paste'],
     ['Ctrl + D', 'Duplicate'],
     ['Ctrl + A', 'Select all'],
+    ['Ctrl + I', 'Import media'],
     ['Ctrl + G / Ctrl + Shift + G', 'Group / ungroup'],
     ['Alt + ← / →', 'Nudge selection by a frame'],
     ['M', 'Add marker'],
@@ -50,7 +54,8 @@ export const SHORTCUTS = [
   ]],
   ['Advanced mode (layer timeline)', [
     ['P / S / R / T / A', 'Show Position / Scale / Rotation / Opacity / Anchor Point (Shift: add)'],
-    ['U', 'Show only animated properties'],
+    ['U / UU', 'Show only animated properties / every modified property'],
+    ['E / M / F / L', 'Show effects / mask paths / mask feather / audio levels'],
     ['J / K', 'Previous / next keyframe or layer edge'],
     ['B / N', 'Work area start / end at the playhead'],
     ['I / O', 'Go to the layer in / out point'],
@@ -62,6 +67,15 @@ export const SHORTCUTS = [
     ['Esc / Alt + ↑', 'Leave the open composition (back to its parent)'],
     ['Ctrl + Shift + D', 'Split layer'],
     ['Ctrl + ] / [', 'Bring forward / send backward (Shift: to front / back)'],
+  ]],
+  ['Tools (Advanced)', [
+    ['V', 'Selection tool'], ['H', 'Hand tool (drag to pan the viewer)'], ['Z', 'Zoom tool (click: in, Alt+click: out)'],
+    ['C', 'Camera tools: Orbit → Track XY → Track Z (3D layers)'], ['Y', 'Anchor point tool'], ['Q', 'Shape tools: Rectangle → Ellipse → Triangle → Star'],
+    ['G', 'Pen tool'], ['Esc', 'Back to the Selection tool'],
+  ]],
+  ['Tools (Basic)', [
+    ['V', 'Selection tool'], ['A', 'Track Select Forward (Shift: all tracks)'], ['B', 'Ripple Edit tool'], ['C', 'Razor tool (Shift: all tracks)'],
+    ['Y', 'Slip tool'], ['H', 'Hand tool'], ['Z', 'Zoom tool (Alt: zoom out)'], ['Esc', 'Back to the Selection tool'], ['`', 'Maximize / restore the panel under the pointer'],
   ]],
   ['Help', [['?', 'Show this list']]],
 ];
@@ -75,6 +89,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
       if (!s.doc) return;
       const mod = e.ctrlKey || e.metaKey;
       const fps = s.doc.settings.fps || 30;
+      const basic = s.prefs.editorMode !== 'advanced';
       let action = null;
       if (mod && e.altKey && e.code === 'KeyA') action = toggleAnchorTool;
       else if (mod) {
@@ -87,6 +102,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
           KeyD: edit.duplicate,
           KeyA: edit.selectAll,
           KeyB: edit.split,
+          KeyI: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })),
           KeyG: e.shiftKey ? edit.ungroup : edit.group,
           KeyS: e.shiftKey ? () => window.dispatchEvent(new Event('studio:save-project-file')) : () => syncCurrent(),
         }[e.code];
@@ -133,12 +149,37 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
           NumpadAdd: () => s.setZoom(s.zoom * 1.25),
           Minus: () => s.setZoom(s.zoom / 1.25),
           NumpadSubtract: () => s.setZoom(s.zoom / 1.25),
-          KeyZ: e.shiftKey ? onFit : null,
+          KeyZ: e.shiftKey ? onFit : basic ? () => s.setTlTool('zoom') : null,
+          // Tools panel (Premiere letters; Advanced mode keeps these keys for After Effects)
+          ...(basic && !e.shiftKey ? {
+            KeyV: () => s.setTlTool('select'),
+            KeyA: () => s.setTlTool('track'),
+            KeyB: () => s.setTlTool('ripple'),
+            KeyC: () => s.setTlTool('razor'),
+            KeyY: () => s.setTlTool('slip'),
+            KeyH: () => s.setTlTool('hand'),
+          } : {}),
+          // After Effects toolbar letters (Advanced mode; the layer timeline keeps P S R T A U E...)
+          ...(!basic && !e.shiftKey ? {
+            KeyV: pickSelect,
+            KeyH: () => pickViewTool('hand'),
+            KeyZ: () => pickViewTool('zoom'),
+            KeyY: toggleAnchorTool,
+            KeyG: pickPen,
+            // Q: the shape tool, again for the next shape (Rectangle → Ellipse → Triangle → Star)
+            KeyQ: () => {
+              const order = ['rect', 'circle', 'triangle', 'star'];
+              const cur = s.canvasTool?.type === 'shapeDraw' ? s.canvasTool.shape : null;
+              pickShape(cur ? order[(order.indexOf(cur) + 1) % order.length] : 'rect');
+            },
+          } : {}),
+          // maximize / restore the panel under the pointer (docking workspace)
+          Backquote: () => window.dispatchEvent(new Event('studio:maximize-panel')),
           KeyN: () => s.setPref('snapping', !s.prefs.snapping),
           KeyR: () => s.setPref('ripple', !s.prefs.ripple),
           KeyF: onFullscreen,
           Backslash: () => s.setPref('loop', !s.prefs.loop),
-          Escape: () => s.select([]),
+          Escape: () => (s.viewTool || s.canvasTool?.type === 'shapeDraw' ? pickSelect() : s.tlTool !== 'select' ? s.setTlTool('select') : s.select([])),
           Slash: e.shiftKey ? onHelp : null,
         }[e.code];
         if (e.key === '?') action = onHelp;

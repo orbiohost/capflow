@@ -10,6 +10,8 @@ import { StudioLoading } from './StudioLoading';
 import '../studio.css';
 import '../advanced/advanced.css';
 import '../refresh.css';
+import '../ui-kit/tokens.css';
+import '../ui-kit/ui-kit.css';
 
 /**
  * Loading screen between "open project" and the Studio: waits for transcription to finish,

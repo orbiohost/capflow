@@ -1,0 +1,234 @@
+'use client';
+/*
+ * The pro layout's top bar (Premiere style, 32px):
+ *   [home] File Edit Clip Sequence Markers Graphics View Window Help | Import · Edit · Export | project, sync, mode, workspace, Export
+ * Menu items run the same actions as the shortcuts and the command palette.
+ */
+import Link from 'next/link';
+import { useState } from 'react';
+import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
+import { useStudio } from '../store';
+import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
+import { align, distribute } from '../align';
+import * as ops from '../ops';
+import { LANGUAGES, useT } from '../i18n';
+import { MEDIA_ACCEPT } from '../formats';
+import { CAPTIONS_ID } from '../captions';
+import { openMenu, pickFiles, askText } from '../components/ui';
+import { allPanels } from './dock';
+import { WINDOW_PANELS, panelInMode, panelTitle } from './panels';
+import { presetsFor } from './layouts';
+import { CompSettingsDialog } from './CompSettings';
+import { applyCustom, applyPreset, currentLayout, customWorkspaces, deleteCustom, resetLayout, saveCustom } from './workspaces';
+
+const S = () => useStudio.getState();
+const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
+const togglePref = (k) => S().setPref(k, !S().prefs[k]);
+
+/** Window > Workspaces (also the workspace dropdown at the right of the bar). */
+export function workspaceMenu(mode) {
+  const cur = currentLayout(mode).name;
+  const mine = customWorkspaces(mode);
+  return [
+    ...Object.keys(presetsFor(mode)).map((name) => ({ label: check(cur === name, name), onClick: () => applyPreset(mode, name) })),
+    ...(mine.length ? ['-'] : []),
+    ...mine.map((w) => ({ label: check(cur === w.name, w.name), items: [{ label: 'Use', onClick: () => applyCustom(mode, w.name) }, { label: 'Delete', danger: true, onClick: () => deleteCustom(mode, w.name) }] })),
+    '-',
+    { label: 'Reset to saved layout', onClick: () => resetLayout(mode) },
+    { label: 'Save as new workspace…', onClick: async () => {
+      const name = await askText({ title: 'Save workspace', label: 'Name', value: 'My workspace' });
+      if (name) saveCustom(mode, name, currentLayout(mode).tree);
+    } },
+  ];
+}
+
+function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, onReduce, onShortcuts, onPalette, onTour, onSaveTemplate, isAdmin, router, t }) {
+  const prefs = S().prefs;
+  const hasSel = S().selection.some((id) => id !== CAPTIONS_ID);
+  const open = allPanels(currentLayout(mode).tree);
+  const quality = prefs.quality ?? 'auto';
+  return [
+    ['File', [
+      { label: 'Import…', shortcut: 'Ctrl+I', onClick: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
+      { label: 'Open project file…', onClick: onOpenFile },
+      '-',
+      { label: 'Save project to device…', shortcut: 'Ctrl+Shift+S', onClick: onSaveFile },
+      { label: 'Sync to account', shortcut: 'Ctrl+S', onClick: () => import('../sync').then((m) => m.syncCurrent()) },
+      { label: 'Reduce project (remove unused media)…', onClick: onReduce },
+      ...(isAdmin ? [{ label: S().doc?.templateSource?.id ? 'Update reel template…' : 'Save as reel template…', onClick: onSaveTemplate }] : []),
+      '-',
+      { label: 'Export', items: [
+        { label: 'Media (video)…', onClick: onExport },
+        { label: 'Frame as PNG', onClick: () => saveFrame('image/png') },
+        { label: 'Frame as JPEG', onClick: () => saveFrame('image/jpeg') },
+      ] },
+      '-',
+      { label: 'Back to home', onClick: () => router.push('/dashboard') },
+    ]],
+    ['Edit', [
+      { label: t('Undo'), shortcut: 'Ctrl+Z', disabled: !S().past.length, onClick: edit.undo },
+      { label: t('Redo'), shortcut: 'Ctrl+Y', disabled: !S().future.length, onClick: edit.redo },
+      '-',
+      { label: 'Cut', shortcut: 'Ctrl+X', disabled: !hasSel, onClick: edit.cut },
+      { label: 'Copy', shortcut: 'Ctrl+C', disabled: !hasSel, onClick: edit.copy },
+      { label: 'Paste', shortcut: 'Ctrl+V', disabled: !S().clipboard?.length, onClick: edit.paste },
+      { label: 'Duplicate', shortcut: 'Ctrl+D', disabled: !hasSel, onClick: edit.duplicate },
+      { label: 'Clear', shortcut: 'Del', disabled: !hasSel, onClick: () => edit.delete(false) },
+      { label: 'Ripple delete', shortcut: 'Shift+Del', disabled: !hasSel, onClick: () => edit.delete(true) },
+      '-',
+      { label: 'Select all', shortcut: 'Ctrl+A', onClick: edit.selectAll },
+      { label: 'Deselect all', shortcut: 'Esc', onClick: () => S().select([]) },
+      '-',
+      { label: 'Find a tool or action…', shortcut: 'Ctrl+K', onClick: onPalette },
+      { label: 'Keyboard shortcuts', shortcut: '?', onClick: onShortcuts },
+    ]],
+    ['Clip', [
+      { label: 'Split at playhead', shortcut: 'S', onClick: edit.split },
+      { label: 'Freeze frame', disabled: !hasSel, onClick: edit.freezeFrame },
+      { label: 'Detach audio', disabled: !hasSel, onClick: edit.detachAudio },
+      '-',
+      { label: 'Group', shortcut: 'Ctrl+G', disabled: S().selection.length < 2, onClick: edit.group },
+      { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', disabled: !hasSel, onClick: edit.ungroup },
+      { label: 'Nest (compound clip)', disabled: !hasSel, onClick: edit.compound },
+      '-',
+      { label: 'Speed / duration…', disabled: !hasSel, onClick: () => (S().showPanel('properties'), useStudio.setState({ inspectorTabReq: { tab: 'speed', at: Date.now() } })) },
+      { label: 'Apply default transition', shortcut: 'T', onClick: edit.defaultTransition },
+      { label: 'Add adjustment layer', onClick: () => addClip('adjustment', { duration: 5, name: 'Adjustment layer' }) },
+    ]],
+    [mode === 'advanced' ? 'Composition' : 'Sequence', [
+      { label: mode === 'advanced' ? 'Composition settings…' : 'Sequence settings…', onClick: onCompSettings },
+      '-',
+      { label: 'Render In to Out', shortcut: 'Enter', onClick: () => import('../engine/autoCache').then(async (m) => m.renderTimeline((await import('../engine/player')).getPlayer())) },
+      '-',
+      { label: 'Lift', shortcut: ';', onClick: edit.lift },
+      { label: 'Extract', shortcut: "'", onClick: edit.extract },
+      '-',
+      { label: 'Add video track', onClick: () => S().commit((d) => ops.addTrack(d, 'video')) },
+      { label: 'Add audio track', onClick: () => S().commit((d) => ops.addTrack(d, 'audio')) },
+      '-',
+      { label: check(prefs.snapping, 'Snap in timeline'), shortcut: 'N', onClick: () => togglePref('snapping') },
+      { label: check(prefs.ripple, 'Ripple edits'), shortcut: 'R', onClick: () => togglePref('ripple') },
+      { label: check(S().doc.settings.magnetic, 'Magnetic main track'), onClick: () => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic)) },
+      '-',
+      { label: 'Zoom in', shortcut: '=', onClick: () => S().setZoom(S().zoom * 1.25) },
+      { label: 'Zoom out', shortcut: '-', onClick: () => S().setZoom(S().zoom / 1.25) },
+      { label: 'Fit sequence in timeline', shortcut: 'Shift+Z', onClick: () => window.dispatchEvent(new Event('studio:fit-timeline')) },
+      '-',
+      { label: 'Sequence settings…', onClick: () => (S().select([]), S().showPanel('properties')) },
+    ]],
+    ['Markers', [
+      { label: 'Mark In', shortcut: 'I', onClick: () => edit.markIn() },
+      { label: 'Mark Out', shortcut: 'O', onClick: () => edit.markOut() },
+      { label: 'Mark clip (selection)', disabled: !hasSel, onClick: () => edit.selectInOut?.() },
+      '-',
+      { label: 'Go to In', shortcut: 'Shift+I', onClick: () => S().doc.workArea && playback.seek(S().doc.workArea.start) },
+      { label: 'Go to Out', shortcut: 'Shift+O', onClick: () => S().doc.workArea && playback.seek(S().doc.workArea.end) },
+      '-',
+      { label: 'Clear In', shortcut: 'Alt+I', onClick: () => edit.clearInOut('in') },
+      { label: 'Clear Out', shortcut: 'Alt+O', onClick: () => edit.clearInOut('out') },
+      { label: 'Clear In and Out', shortcut: 'Alt+X', onClick: () => edit.clearInOut('both') },
+      '-',
+      { label: 'Add marker', shortcut: 'M', onClick: () => edit.addMarker() },
+      { label: 'Go to previous edit', shortcut: '↑', onClick: playback.prevEdit },
+      { label: 'Go to next edit', shortcut: '↓', onClick: playback.nextEdit },
+    ]],
+    ['Graphics', [
+      { label: 'New text layer', onClick: () => addClip('text', {}) },
+      { label: 'Draw a shape (Pen)', onClick: () => S().setCanvasTool({ type: 'pen', mode: 'shape' }) },
+      '-',
+      { label: 'Align to frame', items: [
+        ['left', 'Left'], ['hcenter', 'Horizontal centre'], ['right', 'Right'], ['top', 'Top'], ['vcenter', 'Vertical centre'], ['bottom', 'Bottom'],
+      ].map(([m, l]) => ({ label: l, onClick: () => align(m, 'frame') })).concat([{ label: 'Centre in frame', onClick: () => align('center', 'frame') }]) },
+      { label: 'Align to each other', disabled: S().selection.length < 2, items: [
+        ['left', 'Left'], ['hcenter', 'Horizontal centre'], ['right', 'Right'], ['top', 'Top'], ['vcenter', 'Vertical centre'], ['bottom', 'Bottom'],
+      ].map(([m, l]) => ({ label: l, onClick: () => align(m, 'selection') })) },
+      { label: 'Distribute', disabled: S().selection.length < 3, items: [
+        { label: 'Horizontally', onClick: () => distribute('h') },
+        { label: 'Vertically', onClick: () => distribute('v') },
+      ] },
+      '-',
+      { label: 'Captions & transcript', onClick: () => S().showPanel('text') },
+      { label: 'Caption style', onClick: () => (S().select([CAPTIONS_ID]), S().showPanel('properties')) },
+      { label: 'Motion graphics', onClick: () => S().showPanel('motion') },
+    ]],
+    ['View', [
+      { label: 'Playback resolution', items: [['auto', 'Auto'], [1, 'Full'], [0.5, '1/2'], [1 / 3, '1/3'], [0.25, '1/4']].map(([v, l]) => ({ label: check(quality === v, l), onClick: () => S().setPref('quality', v) })) },
+      { label: 'Paused resolution', items: [[1, 'Full'], [0.5, '1/2']].map(([v, l]) => ({ label: check((prefs.pausedQuality ?? 1) === v, l), onClick: () => S().setPref('pausedQuality', v) })) },
+      { label: check(prefs.hqPlayback, 'High quality playback'), onClick: () => togglePref('hqPlayback') },
+      { label: check(prefs.proxies, 'Proxy playback'), onClick: () => togglePref('proxies') },
+      '-',
+      { label: check(prefs.safeArea, 'Safe margins'), onClick: () => togglePref('safeArea') },
+      { label: check(prefs.grid, 'Grid'), onClick: () => togglePref('grid') },
+      { label: check(prefs.transparencyGrid, 'Transparency grid'), onClick: () => togglePref('transparencyGrid') },
+      '-',
+      { label: 'Full-screen preview', shortcut: 'F', onClick: () => window.dispatchEvent(new Event('studio:fullscreen')) },
+      { label: prefs.theme === 'dark' ? 'Light theme' : 'Dark theme', onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
+      { label: 'Language', items: LANGUAGES.map(([v, l]) => ({ label: check(prefs.lang === v, l), onClick: () => S().setPref('lang', v) })) },
+    ]],
+    ['Window', [
+      { label: 'Workspaces', items: workspaceMenu(mode) },
+      { label: 'Maximize panel under pointer', shortcut: '`', onClick: () => window.dispatchEvent(new Event('studio:maximize-panel')) },
+      '-',
+      ...WINDOW_PANELS.filter((id) => panelInMode(id, mode)).map((id) => ({ label: check(open.includes(id), panelTitle(id, mode)), onClick: () => S().showPanel(id) })),
+      '-',
+      { label: 'Classic layout (icon rail)', onClick: () => S().setPref('newUi', false) },
+    ]],
+    ['Help', [
+      { label: 'Keyboard shortcuts', shortcut: '?', onClick: onShortcuts },
+      { label: 'Take the tour', onClick: onTour },
+      { label: 'Check this device (GPU, codecs)', onClick: () => window.open('/lab/device', '_blank') },
+    ]],
+  ];
+}
+
+export function MenuBar(props) {
+  const { onExport, onPalette, onHome, right } = props;
+  const t = useT();
+  const mode = useStudio((s) => (s.prefs.editorMode === 'advanced' ? 'advanced' : 'basic'));
+  const name = useStudio((s) => s.doc.name);
+  const dirty = useStudio((s) => s.dirty);
+  const saving = useStudio((s) => s.saving);
+  // re-render on workspace changes so the dropdown shows the current one
+  useStudio((s) => s.prefs.dock?.[mode]?.name);
+  const ws = currentLayout(mode).name;
+  const openAt = (e, items) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: r.left, clientY: r.bottom + 1, preventDefault() {}, stopPropagation() {} }, items);
+  };
+  const [compSettings, setCompSettings] = useState(false);
+  const menus = () => buildMenus({ ...props, mode, t, onCompSettings: () => setCompSettings(true) });
+  const projectMaximized = () => {
+    S().showPanel('project');
+    setTimeout(() => {
+      const el = document.querySelector('.dk-group[data-panel="project"]');
+      if (el) window.dispatchEvent(new CustomEvent('studio:set-maximized', { detail: el.dataset.groupId }));
+    }, 30);
+  };
+  return (
+    <header className="dk-menubar" role="menubar" aria-label="Menu bar">
+      <Link href="/dashboard" onClick={onHome} className="dk-home" title="Back to home" aria-label="Back to home"><ArrowLeft className="w-4 h-4" /></Link>
+      <nav className="dk-menus">
+        {menus().map(([label]) => (
+          <button key={label} type="button" role="menuitem" className="dk-menu" onClick={(e) => openAt(e, menus().find((m) => m[0] === label)[1])}>{label}</button>
+        ))}
+      </nav>
+      <div className="dk-headtabs" role="tablist" aria-label="Workflow">
+        <button type="button" role="tab" aria-selected={false} onClick={projectMaximized} title="Bring in media: the Project panel, full size">Import</button>
+        <button type="button" role="tab" aria-selected onClick={() => window.dispatchEvent(new CustomEvent('studio:set-maximized', { detail: null }))}>Edit</button>
+        <button type="button" role="tab" aria-selected={false} onClick={onExport}>Export</button>
+      </div>
+      <div className="dk-right">
+        <input className="dk-name" size={Math.max(6, Math.min(28, name.length + 1))} value={name} aria-label={t('Project name')} title="Rename project"
+          onChange={(e) => S().commit((d) => (d.name = e.target.value), 'name')} />
+        <span className="dk-save" data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'} title={saving ? t('Saving…') : dirty ? t('Unsaved changes') : 'Saved on this device'}>
+          {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : dirty ? <span className="dk-dot" /> : <CheckCircle2 className="w-3 h-3" />}
+        </span>
+        <button type="button" className="uk-icon-btn" title="Find a tool or action (Ctrl+K)" aria-label="Search tools and actions" onClick={onPalette}><Search className="uk-icon" strokeWidth={1.5} /></button>
+        {right}
+        <button type="button" className="dk-ws" title="Workspace" onClick={(e) => openAt(e, workspaceMenu(mode))}>{ws}<ChevronDown className="w-3 h-3 opacity-70" /></button>
+        <button type="button" className="st-btn primary st-export dk-export" data-tour="export" onClick={onExport}><Download className="w-3.5 h-3.5" />{t('Export')}</button>
+      </div>
+      {compSettings && <CompSettingsDialog onClose={() => setCompSettings(false)} />}
+    </header>
+  );
+}

@@ -455,6 +455,20 @@ export function dropOnClip(clipId, media) {
   return S().commit((d) => fillPlaceholder(d, clipId, media));
 }
 
+/**
+ * Type into a text clip right on the canvas (the viewer opens a text box over it). The playhead
+ * moves into the clip first when it is outside, so the text is on screen.
+ */
+export function editTextOnCanvas(id) {
+  const st = S();
+  const c = st.doc?.clips.find((x) => x.id === id);
+  if (c?.kind !== 'text') return;
+  if (st.time < c.start || st.time >= clipEnd(c)) st.scrubTo(c.start + Math.min(0.5, c.duration / 2));
+  st.select([id]);
+  // after the viewer has drawn the frame with the clip on it
+  requestAnimationFrame(() => requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('studio:edit-text', { detail: id }))));
+}
+
 /** Add a generated (non-media) clip at the playhead. */
 export function addClip(kind, fields = {}, opts = {}) {
   const clip = makeClip(kind, { duration: 4, ...fields });

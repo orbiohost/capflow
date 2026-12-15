@@ -3,6 +3,7 @@
  * (copies, each offset from the one before). Trim needs the outline's length, so shapes are first
  * traced into a point list by a stand-in for the canvas path API.
  */
+import { canvasPaint, isEmptyPaint } from './paint';
 import { drawShape } from './draw';
 
 /** Records canvas path calls as polylines (curves flattened). */
@@ -151,12 +152,12 @@ function drawOne(ctx, shape, w, h) {
   const from = (start + off) % 1;
   const pieces = trimmed(outline(shape, w, h), from, from + (end - start));
   tracePieces(ctx, pieces);
-  if (shape.fill && shape.fill !== 'transparent') {
-    ctx.fillStyle = shape.fill;
+  if (!isEmptyPaint(shape.fill)) {
+    ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
     ctx.fill();
   }
   if (shape.strokeWidth > 0) {
-    ctx.strokeStyle = shape.stroke || '#fff';
+    ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -w / 2, -h / 2, w, h);
     ctx.lineWidth = shape.strokeWidth;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';

@@ -6,9 +6,9 @@ import {
   Check, Scissors, Snowflake, Trash2, Undo2, Volume2, VolumeX, Brackets,
 } from 'lucide-react';
 import { useStudio, mediaResolver, ZOOM_MAX, ZOOM_MIN } from '../store';
-import { clipEnd, clipsOnTrack, fitsTrack, timelineEnd, formatTime, formatUnit, frameAt, makeTrack, projectDuration, sourceTimeAt, uid } from '../model';
+import { clipEnd, clipsOnTrack, fitsTrack, sourceLength, timelineEnd, formatTime, formatUnit, frameAt, makeTrack, projectDuration, sourceTimeAt, uid } from '../model';
 import * as ops from '../ops';
-import { addClip, addMedia, dropOnClip, edit, importFiles, playback } from '../actions';
+import { addClip, addMedia, dropOnClip, edit, editTextOnCanvas, importFiles, playback } from '../actions';
 import { PEAKS_PER_SECOND } from '../media';
 import { EFFECTS, FILTERS, SHAPES, TRANSITIONS, effectDefaults, transitionWindow } from '../engine/catalog';
 import { useT } from '../i18n';
@@ -94,6 +94,7 @@ export function Timeline({ mobile = false } = {}) {
   const selection = useStudio((s) => s.selection);
   const trackSize = useStudio((s) => s.prefs.trackSize);
   const prefs = useStudio((s) => s.prefs);
+  const tlTool = useStudio((s) => s.tlTool);
   const scrollRef = useRef(null);
   const innerRef = useRef(null);
   const [snapLine, setSnapLine] = useState(null);
@@ -318,14 +319,92 @@ export function Timeline({ mobile = false } = {}) {
     return best === null ? { value, line: null } : { value: best, line: best };
   };
 
+  // ---- Slip tool: move the source in-point under a clip that stays put ----
+  const slipClip = (e, clip) => {
+    if (!['video', 'audio'].includes(clip.kind) || clip.freeze || clip.ramp) return S().notify('Slip works on video and audio clips');
+    const media = S().doc.media.find((m) => m.id === clip.mediaId);
+    const room = Math.max(0, (media?.duration || 0) - sourceLength(clip));
+    const in0 = clip.in, x0 = e.clientX;
+    let started = false;
+    const move = (ev) => {
+      const dt = (ev.clientX - x0) / S().zoom;
+      if (!started && Math.abs(ev.clientX - x0) < 2) return;
+      if (!started) {
+        started = true;
+        S().checkpoint();
+      }
+      // dragging right shows earlier footage, as in Premiere
+      const next = Math.max(0, Math.min(room, in0 - dt * (clip.speed || 1)));
+      S().mutate((d) => {
+        const c = d.clips.find((x) => x.id === clip.id);
+        if (c) c.in = next;
+      });
+      setFadeTip({ x: ev.clientX, y: ev.clientY, text: `In ${formatTime(next, S().doc.settings.fps)} (${next - in0 >= 0 ? '+' : ''}${(next - in0).toFixed(2)}s)` });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setFadeTip(null);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  // ---- Hand / Zoom tools (anywhere on the lanes) ----
+  const onToolPointerDown = (e) => {
+    if (mobile || e.button !== 0) return;
+    const tool = S().tlTool;
+    if (tool !== 'hand' && tool !== 'zoom') return;
+    if (e.target.closest?.('.st-ruler-area, button, input')) return;
+    const el = scrollRef.current;
+    e.preventDefault();
+    e.stopPropagation();
+    if (tool === 'zoom') {
+      const s = S();
+      const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, s.zoom * (e.altKey ? 1 / 1.6 : 1.6)));
+      zoomAnchor.current = { time: timeAt(e.clientX), offset: e.clientX - el.getBoundingClientRect().left };
+      s.setZoom(next);
+      return;
+    }
+    const x0 = e.clientX, y0 = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
+    el.dataset.panning = '';
+    const move = (ev) => {
+      el.scrollLeft = sl - (ev.clientX - x0);
+      el.scrollTop = st - (ev.clientY - y0);
+    };
+    const up = () => {
+      delete el.dataset.panning;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
   // ---- clip dragging / trimming ----
   const onClipPointerDown = (e, clip, mode) => {
     if (e.button !== 0) return;
+    const tlTool = mobile ? 'select' : S().tlTool;
+    // the Hand / Zoom tools work anywhere on the lanes (handled by the scroller)
+    if (tlTool === 'hand' || tlTool === 'zoom') return;
     e.stopPropagation();
     if (e.pointerType === 'touch' && mode === 'move' && !e.longPressed) return touchClip(e, clip);
     const s = S();
     const track = s.doc.tracks.find((x) => x.id === clip.trackId);
     if (track?.locked) return;
+    // Razor: cut this clip where it was clicked (Shift: every unlocked track there)
+    if (tlTool === 'razor') {
+      const at = snap(timeAt(e.clientX), snapTargets([])).value;
+      s.commit((d) => ops.splitAt(d, at, e.shiftKey ? null : ops.groupOf(d, clip.id)));
+      return;
+    }
+    // Slip: drag to change which part of the source plays, without moving the clip
+    if (tlTool === 'slip' && mode === 'move') return slipClip(e, clip);
+    // Track Select Forward: this clip and everything after it on its track (Shift: on every track)
+    if (tlTool === 'track' && mode === 'move') {
+      const all = e.shiftKey;
+      s.select(s.doc.clips.filter((c) => (all || c.trackId === clip.trackId) && c.start >= clip.start - 1e-3 && !s.doc.tracks.find((x) => x.id === c.trackId)?.locked).map((c) => c.id));
+    }
     // a finger is moving a clip or a handle: the timeline must not pan under it
     const touch = e.pointerType === 'touch' || e.longPressed;
     if (touch) touchDragging = true;
@@ -393,7 +472,7 @@ export function Timeline({ mobile = false } = {}) {
         const sn = snap(edgeTime, targets);
         S().mutate((d) => {
           d.clips = structuredClone(baseClips);
-          ops.trimClip(d, clip.id, mode === 'trim-start' ? 'start' : 'end', sn.value, resolver, S().prefs.ripple || ev.altKey);
+          ops.trimClip(d, clip.id, mode === 'trim-start' ? 'start' : 'end', sn.value, resolver, S().prefs.ripple || ev.altKey || S().tlTool === 'ripple');
         });
         setSnapLine(sn.line);
       }
@@ -610,6 +689,8 @@ export function Timeline({ mobile = false } = {}) {
         className="flex-1 min-h-0 overflow-auto st-scroll relative"
         style={{ background: 'var(--s-track)' }}
         data-touchpan={mobile || undefined}
+        data-tl-tool={mobile ? undefined : tlTool}
+        onPointerDownCapture={onToolPointerDown}
         onContextMenuCapture={touchMenuGuard}
         onDragOver={onDragOver}
         onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDropHint(null)}
@@ -842,7 +923,7 @@ function CaptionLane() {
 }
 
 /** Preset sizes for the built-in shapes (in 1080p units). */
-const shapeDefaults = (id) => ({
+export const shapeDefaults = (id) => ({
   type: id, fill: id === 'line' ? '#ffffff' : '#ff6b35', strokeWidth: 0, anim: 'none',
   w: id === 'line' ? 600 : id === 'arrow' ? 420 : 300, h: id === 'line' ? 40 : id === 'arrow' ? 200 : 300,
 });
@@ -1118,7 +1199,7 @@ function Ruler({ timeAt, duration, scrollRef, mobile }) {
         <TimeReadout />
         <RenderButton />
       </div>
-      <div className="relative flex-1 cursor-pointer" style={{ background: 'var(--s-ruler)', borderBottom: '1px solid var(--s-line)' }} onPointerDown={onPointerDown}>
+      <div className="st-ruler-area relative flex-1 cursor-pointer" style={{ background: 'var(--s-ruler)', borderBottom: '1px solid var(--s-line)' }} onPointerDown={onPointerDown}>
         <canvas ref={ref} className="absolute top-0 pointer-events-none" style={{ height: RULER_H }} />
         {/* Premiere-style render bar: green rendered, red / yellow needs rendering, grey plays live */}
         <RenderBar xOf={(t) => t * zoom} />
@@ -1355,6 +1436,19 @@ function TrackHeader({ track, height, size }) {
     window.addEventListener('pointerup', up);
   };
   const audioish = track.type === 'audio' || track.type === 'video';
+  // source patching (Premiere): V1 / A1 ... the track Source monitor edits go to. One target per type.
+  const code = useStudio((s) => {
+    const same = s.doc.tracks.filter((x) => x.type === track.type);
+    const i = same.findIndex((x) => x.id === track.id);
+    // V1 is the bottom video track (the main one), A1 the top audio track, as in Premiere
+    return track.type === 'audio' ? `A${i + 1}` : `V${same.length - i}`;
+  });
+  const targeted = useStudio((s) => {
+    const same = s.doc.tracks.filter((x) => x.type === track.type);
+    const tgt = same.find((x) => x.target) || (track.type === 'video' ? same.find((x) => x.main) || same[same.length - 1] : same[0]);
+    return tgt?.id === track.id;
+  });
+  const setTarget = () => S().commit((d) => d.tracks.forEach((x) => x.type === track.type && (x.target = x.id === track.id)));
   const menu = (e) =>
     openMenu(e, [
       { label: t('Rename'), onClick: () => setEditing(true) },
@@ -1381,6 +1475,9 @@ function TrackHeader({ track, height, size }) {
       style={{ width: HEADER_W, height, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}
       onContextMenu={menu}
     >
+      {(track.type === 'video' || track.type === 'audio') && (
+        <button type="button" className="st-track-target" aria-pressed={targeted} title={`${code}: ${targeted ? 'Source monitor edits land on this track' : 'Click to send Source monitor edits to this track'}`} onClick={setTarget}>{code}</button>
+      )}
       <button type="button" className="st-track-fold" title={track.collapsed ? 'Expand track' : 'Collapse track'} aria-label={track.collapsed ? 'Expand track' : 'Collapse track'} aria-expanded={!track.collapsed} onClick={toggleCollapsed}>
         {track.collapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
       </button>
@@ -1555,7 +1652,7 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
       }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
       onContextMenu={(e) => clipMenu(e, clip)}
-      onDoubleClick={() => clip.kind === 'compound' && edit.openCompound(clip.id)}
+      onDoubleClick={() => (clip.kind === 'compound' ? edit.openCompound(clip.id) : clip.kind === 'text' ? editTextOnCanvas(clip.id) : undefined)}
       title={`${label} · ${formatTime(clip.duration)}`}
     >
       <div className="clip-head">

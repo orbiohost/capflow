@@ -1,0 +1,23 @@
+/* /lab/ui page layout only (the components' own look is in studio/ui-kit). */
+.lab-root { position: relative; min-height: 100vh; background: var(--bg-app); color: var(--text); padding-bottom: 80px; }
+.lab-top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; background: var(--bg-panel-head); border-bottom: 1px solid var(--line); }
+.lab-dim { color: var(--text-dim); }
+.lab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--gutter); padding: var(--gutter); }
+.lab-card { background: var(--bg-panel); min-width: 0; }
+.lab-wide { grid-column: 1 / -1; }
+.lab-card > h2 { height: var(--tabstrip); display: flex; align-items: center; padding: 0 10px; font-size: var(--fs); font-weight: 500; background: var(--bg-panel-head); border-bottom: 1px solid var(--line); }
+.lab-card-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.lab-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.lab-col { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.lab-pad { padding: 12px; }
+.lab-tokens { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; }
+.lab-token { display: grid; grid-template-columns: 28px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; }
+.lab-token span { grid-row: 1 / 3; width: 28px; height: 28px; border-radius: var(--radius); border: 1px solid var(--line-strong); }
+.lab-token b { font-weight: 500; }
+.lab-token code, .lab-root code { font: 10.5px var(--font-mono); color: var(--text-faint); }
+.lab-clip { height: 20px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 2px; color: #111; font-size: var(--fs-sm); font-weight: 500; }
+.lab-toolbar { display: flex; flex-direction: column; gap: 2px; padding: 3px; background: var(--bg-panel-head); }
+.lab-dock { display: flex; height: 260px; background: var(--bg-app); }
+.lab-monitor { display: flex; flex-direction: column; height: 100%; }
+.lab-frame { flex: 1; margin: 8px auto 0; aspect-ratio: 16 / 9; max-width: 100%; background: linear-gradient(135deg, #1d2b44, #462a4c); }
+.lab-props { background: var(--bg-panel); border: 1px solid var(--line-inner); max-width: 560px; }

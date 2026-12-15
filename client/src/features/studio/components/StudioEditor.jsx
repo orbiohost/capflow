@@ -48,6 +48,13 @@ import '../studio.css';
 import '../advanced/advanced.css';
 import { AnchorAligner } from '../advanced/AnchorAligner';
 import '../refresh.css';
+import '../ui-kit/tokens.css';
+import '../ui-kit/ui-kit.css';
+import '../shell/shell.css';
+import { DockWorkspace } from '../shell/DockWorkspace';
+import { MenuBar } from '../shell/MenuBar';
+import { AeToolbar } from '../shell/AeToolbar';
+import { TOOL_PANEL } from '../shell/panels';
 import { PerfStatus } from './PerfStatus';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
@@ -703,7 +710,12 @@ function Workspace() {
   const onHelp = useCallback(() => setModal('shortcuts'), []);
   useStudioShortcuts({ onFullscreen, onHelp, onFit });
   const router = useRouter();
-  const commands = useMemo(() => buildCommands({ setTool, openModal: setModal, startTour: () => setTour(true), router }), [router]);
+  const isAdmin = useAuth().user?.role === 'admin';
+  // desktop: the docking workspace (Premiere / After Effects style) unless the classic layout is chosen
+  const pro = !!prefs.newUi && mode === 'desktop' && !landscape;
+  // a tool of the old icon rail: in the docking workspace, the panel that holds it now
+  const openTool = useCallback((id) => (S().dockActive ? S().showPanel(TOOL_PANEL[id] || 'project') : setTool(id)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router }), [router, openTool]);
   // Ctrl + Shift + S (and the project menu) save the project as a .framity file
   useEffect(() => {
     const open = () => setModal('saveFile');
@@ -792,8 +804,24 @@ function Workspace() {
 
   return (
     <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || e.preventDefault()}>
-      <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
-      {landscape ? (
+      {pro ? (
+        <MenuBar router={router} isAdmin={isAdmin}
+          onHome={(e) => {
+            if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+            e.preventDefault();
+            leaveEditor(router);
+          }}
+          onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')}
+          onOpenFile={() => openProjectFile(router)} onReduce={reduceProject}
+          onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')}
+          right={<><SyncButton /><ModeSwitch /><FullscreenButton /></>} />
+      ) : (
+        <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
+      )}
+      {pro && prefs.editorMode === 'advanced' && <AeToolbar />}
+      {pro ? (
+        <DockWorkspace />
+      ) : landscape ? (
         /* phones in landscape: the screen is only ~350px tall, so the right column shows ONE thing at
            full height: the timeline, a tool panel or the clip's settings (like CapCut / LumaFusion).
            The rail on the far right switches between them; "split" puts the timeline back under a panel. */
@@ -873,9 +901,9 @@ function Workspace() {
           </div>
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col p-1.5 gap-0">
+        <div className="flex-1 min-h-0 flex flex-col p-0.5 gap-0" style={{ background: 'var(--bg-app)' }}>
           <div className="flex-1 min-h-0 flex">
-            <nav className="st-panel st-rail w-[66px] shrink-0 mr-1.5" role="tablist" aria-label="Tools" data-tour="rail">
+            <nav className="st-panel st-rail w-[66px] shrink-0 mr-0.5" role="tablist" aria-label="Tools" data-tour="rail">
               {TOOLS.map(([id, label, Icon]) => (
                 <button key={id} type="button" role="tab" aria-selected={tool === id && prefs.showLeft} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
                   <span className="st-rail-icon"><Icon className="w-[18px] h-[18px]" strokeWidth={tool === id ? 2.2 : 1.8} /></span>
@@ -894,7 +922,7 @@ function Workspace() {
                 <div className="flex-1 min-h-0">{panel}</div>
               </div>
               {prefs.showLeft && mode === 'desktop' && <Resizer dir="v" {...resize('left', 1, 240, Math.min(560, sideMax))} />}
-              <div className={`st-panel flex-1 min-w-[260px] flex flex-col ${mode === 'desktop' ? 'mx-1' : ''}`}>
+              <div className={`st-panel flex-1 min-w-[260px] flex flex-col `}>
                 <Preview />
               </div>
               {prefs.showRight && mode === 'desktop' && <Resizer dir="v" {...resize('right', -1, 260, Math.min(560, sideMax))} />}
@@ -910,12 +938,12 @@ function Workspace() {
             </div>
           </div>
           {prefs.showTimeline && (
-            <div className="py-0.5">
+            <div>
               <Resizer dir="h" {...resize('bottom', -1, 160, bottomMax)} />
             </div>
           )}
           {/* timeline with the audio meters on its right, as in Premiere / Resolve */}
-          <div className="shrink-0 gap-1" style={{ height: bottomH, display: prefs.showTimeline ? 'flex' : 'none' }}>
+          <div className="shrink-0 gap-0.5" style={{ height: bottomH, display: prefs.showTimeline ? 'flex' : 'none' }}>
             <div className="st-panel flex-1 min-w-0 flex flex-col">
               {prefs.editorMode === 'advanced' ? <CompTimeline /> : <Timeline key={mode} />}
             </div>
@@ -982,7 +1010,7 @@ function Workspace() {
       {modal === 'reelTemplate' && <SaveReelTemplateDialog onClose={() => setModal(null)} />}
       {modal === 'shortcuts' && <ShortcutsDialog onClose={() => setModal(null)} />}
       {modal === 'palette' && <CommandPalette commands={commands} onClose={() => setModal(null)} />}
-      {tour && mode !== 'mobile' && <Tour onDone={() => {
+      {tour && mode !== 'mobile' && !pro && <Tour onDone={() => {
         setTour(false);
         S().setPref('toured', true);
       }} />}
@@ -1098,6 +1126,7 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
       { label: t('Tour'), onClick: onTour },
       '-',
       { label: 'Workspace', items: workspaceItems() },
+      { label: 'Pro layout (docking panels)', onClick: () => S().setPref('newUi', true) },
     ]);
   // phones: put the built-in section sizes back
   const resetLayout = () => {
@@ -1165,7 +1194,7 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
         <FullscreenButton />
         <button type="button" className="st-hbtn" title="Settings: language, theme, shortcuts" aria-label="Settings" onClick={settingsMenu}><Settings2 className="w-4 h-4" /></button>
         <span className="st-hsep st-hide-sm" />
-        <Btn variant="primary" onClick={onExport} data-tour="export" className="!h-8 !px-4 !rounded-lg"><Download className="w-4 h-4" /><span className="st-export-label">{t('Export')}</span></Btn>
+        <Btn variant="primary" onClick={onExport} data-tour="export" className="st-export !h-7 !px-3.5"><Download className="w-4 h-4" /><span className="st-export-label">{t('Export')}</span></Btn>
       </div>
     </header>
   );

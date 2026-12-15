@@ -1510,3 +1510,10 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-kfl-key:hover { filter: brightness(1.2); }
 .st-kfl-toggle { pointer-events: auto; cursor: pointer; flex-shrink: 0; margin-right: 3px; font-size: 9px; line-height: 1; padding: 1px 3px; border-radius: 3px; color: #ffd60a; background: rgba(0,0,0,.35); }
 .st-kfl-toggle[aria-pressed='true'] { background: #ffd60a; color: #000; }
+
+/* viewer corner badges: proxy indicator + render size on hover */
+.st-viewer-badges { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; pointer-events: none; z-index: 4; }
+.st-viewer-badge { padding: 1px 6px; border-radius: 3px; background: rgba(0, 0, 0, 0.62); color: #ddd; font: 500 10.5px/1.6 ui-monospace, 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+.st-viewer-badge-proxy { color: #ffd27a; }
+.st-viewer-res { opacity: 0; transition: opacity .1s; }
+.st-frame:hover .st-viewer-res { opacity: 1; }

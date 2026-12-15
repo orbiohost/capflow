@@ -1,0 +1,62 @@
+/*
+ * Workspaces for the docking layout. prefs.dock[mode] = { name, tree } is what is on screen;
+ * prefs.workspaces also holds the user's saved ones ({ name, mode, tree }; older entries without
+ * a tree belong to the classic layout and are left alone).
+ */
+import { useStudio } from '../store';
+import { allPanels, normalize } from './dock';
+import { PANELS } from './panels';
+import { PRESETS_VERSION, defaultPreset, presetsFor } from './layouts';
+
+const S = () => useStudio.getState();
+
+/** Drop panels this version doesn't have (a layout saved by a newer / older build). */
+function clean(tree) {
+  const strip = (n) => (n.type === 'group' ? { ...n, panels: n.panels.filter((p) => PANELS[p]) } : { ...n, children: n.children.map(strip) });
+  return tree ? normalize(strip(structuredClone(tree))) : null;
+}
+
+export function currentLayout(mode) {
+  const saved = S().prefs.dock?.[mode];
+  // a built-in preset arranged by an older build: start again from the new preset (it may hold
+  // panels the old one didn't). The user's own saved workspaces are never replaced.
+  const stale = saved && presetsFor(mode)[saved.name] && saved.v !== PRESETS_VERSION;
+  const tree = stale ? null : clean(saved?.tree);
+  if (tree && allPanels(tree).includes('program') && allPanels(tree).includes('timeline')) return { name: saved.name, tree };
+  const name = stale ? saved.name : defaultPreset(mode);
+  return { name, tree: presetsFor(mode)[name]() };
+}
+
+export function saveLayout(mode, layout) {
+  S().setPref('dock', { ...(S().prefs.dock || {}), [mode]: { ...layout, v: PRESETS_VERSION } });
+}
+
+export function applyPreset(mode, name) {
+  const make = presetsFor(mode)[name];
+  if (make) saveLayout(mode, { name, tree: make() });
+}
+
+export const customWorkspaces = (mode) => (S().prefs.workspaces || []).filter((w) => w.tree && w.mode === mode);
+
+export function applyCustom(mode, name) {
+  const w = customWorkspaces(mode).find((x) => x.name === name);
+  if (w) saveLayout(mode, { name, tree: clean(w.tree) });
+}
+
+export function saveCustom(mode, name, tree) {
+  const rest = (S().prefs.workspaces || []).filter((w) => !(w.tree && w.mode === mode && w.name === name));
+  S().setPref('workspaces', [...rest, { name, mode, tree }]);
+  saveLayout(mode, { name, tree });
+}
+
+export function deleteCustom(mode, name) {
+  S().setPref('workspaces', (S().prefs.workspaces || []).filter((w) => !(w.tree && w.mode === mode && w.name === name)));
+}
+
+/** "Reset to saved layout": the preset (or the user's saved workspace) of that name, as first saved. */
+export function resetLayout(mode) {
+  const name = S().prefs.dock?.[mode]?.name || defaultPreset(mode);
+  if (presetsFor(mode)[name]) applyPreset(mode, name);
+  else if (customWorkspaces(mode).some((w) => w.name === name)) applyCustom(mode, name);
+  else applyPreset(mode, defaultPreset(mode));
+}

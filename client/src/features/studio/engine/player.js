@@ -108,8 +108,19 @@ export class Player {
       if (state.compPath !== prev.compPath || state.prefs.editorMode !== prev.prefs.editorMode || state.prefs.view3d !== prev.prefs.view3d || state.prefs.channel !== prev.prefs.channel || state.prefs.transparencyGrid !== prev.prefs.transparencyGrid) this.invalidate();
       // paused and the playhead moved: a scrub (cached frames show at once while it goes on)
       if (state.time !== prev.time && !state.playing) this.lastScrub = performance.now();
-      if ((state.time !== prev.time && !state.playing) || state.prefs.quality !== prev.prefs.quality || state.prefs.proxies !== prev.prefs.proxies || state.prefs.previewFps !== prev.prefs.previewFps) this.invalidate();
+      if ((state.time !== prev.time && !state.playing) || state.prefs.quality !== prev.prefs.quality || state.prefs.pausedQuality !== prev.prefs.pausedQuality || state.prefs.hqPlayback !== prev.prefs.hqPlayback || state.prefs.proxies !== prev.prefs.proxies || state.prefs.previewFps !== prev.prefs.previewFps) this.invalidate();
     });
+    // entering / leaving full screen, or moving the window to a screen with another pixel density:
+    // the canvas has to be rendered (and the video decoded) at the new size
+    this.onScreenChange = () => {
+      this.frames.refreshSizes();
+      this.invalidate();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('fullscreenchange', this.onScreenChange);
+      document.addEventListener('webkitfullscreenchange', this.onScreenChange);
+      this.watchDpr();
+    }
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
     // cache frames in the background when the editor is idle (After Effects style)
@@ -127,6 +138,11 @@ export class Player {
     this.offArrived?.();
     this.audio.stop();
     this.frames.destroy();
+    this.dprQuery?.removeEventListener?.('change', this.onDpr);
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('fullscreenchange', this.onScreenChange);
+      document.removeEventListener('webkitfullscreenchange', this.onScreenChange);
+    }
     if (current === this) current = null;
   }
 
@@ -155,6 +171,28 @@ export class Player {
     this.dirty = true;
   }
 
+  /** devicePixelRatio changes (browser zoom, another monitor): a media query for the current one fires once. */
+  watchDpr() {
+    if (typeof matchMedia === 'undefined') return;
+    this.dprQuery?.removeEventListener?.('change', this.onDpr);
+    this.onDpr = () => {
+      this.onScreenChange();
+      this.watchDpr();
+    };
+    this.dprQuery = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+    this.dprQuery.addEventListener?.('change', this.onDpr);
+  }
+
+  /**
+   * Whether the preview should be as sharp as the screen allows right now: always paused at Full
+   * paused resolution, and while playing at Full playback resolution or with High quality playback.
+   */
+  sharp(playing) {
+    const { prefs } = useStudio.getState();
+    if (!playing) return (prefs.pausedQuality ?? 1) >= 1;
+    return prefs.quality === 1 || !!prefs.hqPlayback;
+  }
+
   subscribe(fn) {
     this.listeners.add(fn);
     return () => this.listeners.delete(fn);
@@ -163,6 +201,8 @@ export class Player {
   setView(width, height) {
     if (this.view?.width === width && this.view?.height === height) return;
     this.view = { width, height };
+    // decoders made for a smaller view are rebuilt once the size settles
+    this.frames.refreshSizes();
     this.invalidate();
   }
 
@@ -182,11 +222,15 @@ export class Player {
     const { doc } = useStudio.getState();
     const full = frameSize(doc.settings);
     const prof = perfProfile();
-    const dpr = Math.min(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1, prof.dprCap);
+    const sharp = this.sharp(playing);
+    // sharp: every device pixel the frame covers (up to 3x); otherwise the tier's cap
+    const rawDpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    const dpr = Math.min(rawDpr, sharp ? 3 : prof.dprCap);
     let shown = this.view ? Math.min(1, (this.view.width * dpr) / full.width, (this.view.height * dpr) / full.height) : Math.min(1, 1920 / Math.max(full.width, full.height));
-    // while playing, never more pixels than this device's tier handles smoothly
-    if (playing) shown = Math.min(shown, prof.previewMax / Math.max(full.width, full.height));
-    const k = shown * (playing ? this.playbackScale() : 1);
+    // while playing on Auto, never more pixels than this device's tier handles smoothly
+    if (playing && !sharp) shown = Math.min(shown, prof.previewMax / Math.max(full.width, full.height));
+    const paused = useStudio.getState().prefs.pausedQuality ?? 1;
+    const k = shown * (playing ? this.playbackScale() : Math.min(1, paused));
     return { width: Math.max(2, Math.round(full.width * k)), height: Math.max(2, Math.round(full.height * k)), full };
   }
 
@@ -292,6 +336,7 @@ export class Player {
       dropped: playing ? this.live.dropped.length : 0,
       width: this.canvas.width,
       height: this.canvas.height,
+      proxy: this.frames.showingProxy(),
     };
   }
 
@@ -392,7 +437,11 @@ export class Player {
     // export renders), not a point somewhere inside it
     const fps = doc.settings.fps || 30;
     const t = playing ? time : Math.floor(time * fps + 1e-6) / fps;
-    this.frames.maxSide = Math.max(640, Math.min(perfProfile().previewMax, Math.max(width, height)));
+    // decode at the size shown (Full / paused: no tier cap, so full screen on a big monitor is sharp)
+    const sharp = this.sharp(playing);
+    this.frames.maxSide = Math.max(640, Math.min(sharp ? 3840 : perfProfile().previewMax, Math.max(width, height)));
+    // paused at Full: exact frames come from the original files, not the proxies
+    this.frames.originalsWhenPaused = (prefs.pausedQuality ?? 1) >= 1;
     // preview cache: a frame rendered ahead of time (the project view only); no decoding needed.
     // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
     // playhead settles the frame is drawn live again (full quality, and the handles' layout)
@@ -404,6 +453,8 @@ export class Player {
         this.refineTimer = setTimeout(() => this.invalidate(), 220);
       }
     }
+    // playing sharp: a cached frame only when it is (almost) as big as the canvas
+    else if (cached && sharp && cached.width < width * 0.95) cached = null;
     const t0 = performance.now();
     if (!cached) this.frames.sync(doc, t, playing, prefs.proxies);
     if (cached) {
@@ -416,7 +467,7 @@ export class Player {
     }
     try {
       // full-quality scaling unless the device is already on reduced resolution
-      const smoothing = !playing || (this.playbackScale() >= 0.75 && perfProfile().tier !== 'low') ? 'high' : 'medium';
+      const smoothing = !playing || sharp || (this.playbackScale() >= 0.75 && perfProfile().tier !== 'low') ? 'high' : 'medium';
       this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid });
       if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
       if (nested) for (const e of this.layout) e.nested = true;

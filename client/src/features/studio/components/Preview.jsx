@@ -2,16 +2,18 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid3x3, Maximize, Pause, Play, Repeat,
-  PenTool, StepBack, StepForward,
+  Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
+  PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
 } from 'lucide-react';
+import { create } from 'zustand';
 import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
+import { fontString } from '../engine/draw';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
-import { addClip, playback, queueProxy, saveFrame } from '../actions';
+import { addClip, edit, playback, queueProxy, saveFrame } from '../actions';
 import { Player, getPlayer } from '../engine/player';
 import { describePerf } from '../engine/perf';
 import { useT } from '../i18n';
@@ -21,7 +23,19 @@ import { CAPTIONS_ID } from '../captions';
 const S = useStudio.getState;
 // wheel zoom limits (scale of the project frame); the canvas never renders above the project size
 const MIN_ZOOM = 0.1;
+// playback resolution "Third" (After Effects' 1/3), stored as this exact number
+export const THIRD = 1 / 3;
 const MAX_ZOOM = 8;
+
+/**
+ * The pixel under the pointer, shared with the Info panel. `watchers` counts open Info panels:
+ * while one is open the viewer reads pixels even with the on-canvas readout turned off.
+ */
+export const useViewerProbe = create(() => ({ info: null, watchers: 0 }));
+export function watchViewerProbe() {
+  useViewerProbe.setState((s) => ({ watchers: s.watchers + 1 }));
+  return () => useViewerProbe.setState((s) => ({ watchers: Math.max(0, s.watchers - 1), info: s.watchers > 1 ? s.info : null }));
+}
 
 export function Preview() {
   const t = useT();
@@ -36,12 +50,15 @@ export function Preview() {
   // the Guides menu: each reading copies a pixel back from the canvas, which costs playback time)
   const [info, setInfo] = useState(null);
   const infoRaf = useRef(0);
-  const pixelInfo = prefs.editorMode === 'advanced' && !!prefs.pixelInfo;
+  const showInfo = prefs.editorMode === 'advanced' && !!prefs.pixelInfo;
+  const probing = useViewerProbe((s) => s.watchers > 0);
+  const pixelInfo = showInfo || probing;
   const clearInfo = () => {
     // a reading still waiting for its frame would put the readout back after the pointer left
     cancelAnimationFrame(infoRaf.current);
     infoRaf.current = 0;
     setInfo(null);
+    useViewerProbe.setState({ info: null });
   };
   useEffect(() => {
     if (!pixelInfo) clearInfo();
@@ -53,12 +70,14 @@ export function Preview() {
     const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
     infoRaf.current = requestAnimationFrame(() => {
       infoRaf.current = 0;
-      if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return setInfo(null);
+      if (fx < 0 || fy < 0 || fx > 1 || fy > 1) return clearInfo();
       try {
         const d = c.getContext('2d').getImageData(Math.min(c.width - 1, Math.floor(fx * c.width)), Math.min(c.height - 1, Math.floor(fy * c.height)), 1, 1).data;
-        setInfo({ x: Math.round(fx * FW), y: Math.round(fy * FH), c: [d[0], d[1], d[2], d[3]] });
+        const next = { x: Math.round(fx * FW), y: Math.round(fy * FH), c: [d[0], d[1], d[2], d[3]] };
+        setInfo(next);
+        useViewerProbe.setState({ info: next });
       } catch {
-        setInfo(null);
+        clearInfo();
       }
     });
   };
@@ -78,12 +97,30 @@ export function Preview() {
       const pad = 24;
       const fit = Math.min((r.width - pad) / FW, (r.height - pad) / FH);
       const k = zoom === 'fit' ? fit : zoom;
-      setBox({ w: Math.max(1, Math.floor(FW * k)), h: Math.max(1, Math.floor(FH * k)), fit });
+      // whole device pixels, so the canvas maps 1:1 onto the screen (no fractional resampling)
+      const dpr = window.devicePixelRatio || 1;
+      const snap = (v) => Math.max(1, Math.floor(v * dpr)) / dpr;
+      setBox({ w: snap(FW * k), h: snap(FH * k), fit });
     };
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     measure();
-    return () => ro.disconnect();
+    // another pixel density (browser zoom, another monitor) changes the device-pixel grid
+    let mq = null;
+    const watch = () => {
+      mq?.removeEventListener?.('change', onDpr);
+      mq = matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      mq.addEventListener?.('change', onDpr);
+    };
+    const onDpr = () => {
+      measure();
+      watch();
+    };
+    watch();
+    return () => {
+      ro.disconnect();
+      mq?.removeEventListener?.('change', onDpr);
+    };
   }, [FW, FH, zoom]);
 
   // ---- zoom with the wheel, around the pointer; pan by dragging around the frame ----------------
@@ -133,6 +170,42 @@ export function Preview() {
     el.scrollTop = y - a.cy;
   }, [box.w, box.h]);
 
+  /**
+   * The viewer tools (After Effects toolbar). Hand: drag anywhere pans. Zoom: click zooms in around
+   * the pointer, Alt+click zooms out. They take the click before the layers can.
+   */
+  const viewTool = useStudio((s) => s.viewTool);
+  const onViewerToolDown = (e) => {
+    if (!viewTool || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const el = boxRef.current;
+    if (viewTool === 'hand') {
+      const x0 = e.clientX, y0 = e.clientY, sl = el.scrollLeft, st = el.scrollTop;
+      el.dataset.grabbing = '1';
+      const move = (ev) => {
+        el.scrollLeft = sl - (ev.clientX - x0);
+        el.scrollTop = st - (ev.clientY - y0);
+      };
+      const up = () => {
+        delete el.dataset.grabbing;
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      return;
+    }
+    // zoom: steps of 2x, like After Effects (Alt zooms out)
+    const cur = boxState.current;
+    const k0 = cur.fit && cur.w ? cur.w / FW : 1;
+    const k = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, e.altKey ? k0 / 2 : k0 * 2));
+    const frame = el.querySelector('.st-frame');
+    const fr = frame?.getBoundingClientRect(), vr = el.getBoundingClientRect();
+    if (fr && fr.width) anchor.current = { fx: (e.clientX - fr.left) / fr.width, fy: (e.clientY - fr.top) / fr.height, cx: e.clientX - vr.left, cy: e.clientY - vr.top };
+    S().setPref('viewerZoom', k <= cur.fit * 1.02 ? 'fit' : Math.round(k * 1000) / 1000);
+  };
+
   /** Middle-drag anywhere, or drag on the backdrop around the frame: pan. Double-click the backdrop: fit. */
   const onViewerDown = (e) => {
     const el = boxRef.current;
@@ -168,18 +241,22 @@ export function Preview() {
 
   return (
     <div ref={wrapRef} className="flex flex-col h-full min-h-0" style={{ background: 'var(--s-panel)' }} data-tour="preview">
+      <ViewerTabs />
       <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}
         data-zoomed={zoom !== 'fit' || undefined}
+        data-view-tool={viewTool || undefined}
+        onPointerDownCapture={viewTool ? onViewerToolDown : undefined}
         onPointerDown={onViewerDown}
         onAuxClick={(e) => e.button === 1 && e.preventDefault()}
         onDoubleClick={(e) => e.target === boxRef.current && S().setPref('viewerZoom', 'fit')}>
         <div className="relative m-auto shrink-0 st-frame" style={{ width: box.w, height: box.h }}
           onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
           <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
+          <ViewerBadges />
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide aspect={settings.aspect} />}
           <Interaction cssW={box.w} cssH={box.h} />
-          {pixelInfo && info && (
+          {showInfo && info && (
             <div className="st-info" aria-live="off">
               <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
               X {info.x} Y {info.y} · R {info.c[0]} G {info.c[1]} B {info.c[2]} A {info.c[3]}
@@ -193,7 +270,84 @@ export function Preview() {
   );
 }
 
+/**
+ * Viewer corner badges: "Proxy" whenever a proxy frame is on screen, and on hover the size the
+ * frame is rendered at (e.g. 1080x1920), like a pro viewer's resolution readout.
+ */
+function ViewerBadges() {
+  const [st, setSt] = useState({ proxy: false, w: 0, h: 0 });
+  useEffect(() => {
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      const p = getPlayer();
+      if (!p) return;
+      const s = p.perfStatus();
+      setSt((o) => (o.proxy === s.proxy && o.w === s.width && o.h === s.height ? o : { proxy: s.proxy, w: s.width, h: s.height }));
+    };
+    const off = getPlayer()?.subscribe(() => {
+      if (!raf) raf = requestAnimationFrame(read);
+    });
+    read();
+    return () => {
+      off?.();
+      cancelAnimationFrame(raf);
+    };
+  }, []);
+  return (
+    <div className="st-viewer-badges" aria-hidden>
+      {st.proxy && <span className="st-viewer-badge st-viewer-badge-proxy" title="A proxy (light copy) is on screen. Paused at Full resolution shows the original.">Proxy</span>}
+      {st.w > 0 && <span className="st-viewer-badge st-viewer-res">{st.w}×{st.h}</span>}
+    </div>
+  );
+}
+
 /** Inside a compound clip / pre-comp (Advanced mode): which comp the viewer shows, and the way out. */
+/** Compositions opened in the viewer this session (paths of compound clip ids; [] = the project). */
+const useOpenComps = create(() => ({ paths: [[]] }));
+const pathKey = (p) => p.join('/');
+
+/**
+ * Advanced mode: a tab per composition opened in the viewer (After Effects' Composition panel
+ * tabs). Click to switch; pre-comp tabs close with their ×. The project composition stays.
+ */
+function ViewerTabs() {
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
+  const path = useStudio((s) => s.compPath);
+  const doc = useStudio((s) => s.doc);
+  const paths = useOpenComps((s) => s.paths);
+  useEffect(() => {
+    if (!advanced) return;
+    useOpenComps.setState((st) => (st.paths.some((p) => pathKey(p) === pathKey(path)) ? st : { paths: [...st.paths, path] }));
+  }, [advanced, path]);
+  if (!advanced || !doc) return null;
+  // drop comps that no longer exist (a pre-comp deleted or undone)
+  const tabs = paths.filter((p) => compAt(doc, p).chain.length === p.length + 1);
+  if (tabs.length < 2) return null;
+  const cur = pathKey(path);
+  const close = (e, p) => {
+    e.stopPropagation();
+    useOpenComps.setState((st) => ({ paths: st.paths.filter((x) => pathKey(x) !== pathKey(p)) }));
+    if (pathKey(p) === cur) S().setCompPath(p.slice(0, -1));
+  };
+  return (
+    <div className="ae-vtabs" role="tablist" aria-label="Open compositions">
+      {tabs.map((p) => {
+        const c = compAt(doc, p);
+        const name = c.chain[c.chain.length - 1].name || 'Composition';
+        const on = pathKey(p) === cur;
+        return (
+          <div key={pathKey(p)} role="tab" aria-selected={on} tabIndex={0} className="ae-vtab" title={c.chain.map((x) => x.name).join(' › ')}
+            onClick={() => S().setCompPath(p)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && S().setCompPath(p)}>
+            <span className="truncate">{name}</span>
+            {p.length > 0 && <button type="button" className="ae-vtab-x" aria-label={`Close ${name}`} onClick={(e) => close(e, p)}>×</button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function CompBanner() {
   const path = useStudio((s) => (s.prefs.editorMode === 'advanced' ? s.compPath : null));
   const doc = useStudio((s) => s.doc);
@@ -376,6 +530,13 @@ function Interaction({ cssW, cssH }) {
   const penRef = useRef(null);
   penRef.current = pen;
   const S = useStudio.getState;
+  // the text layer being typed into on the canvas (double-click it, or a text clip in a timeline)
+  const [textEdit, setTextEdit] = useState(null);
+  useEffect(() => {
+    const on = (e) => setTextEdit(e.detail || null);
+    window.addEventListener('studio:edit-text', on);
+    return () => window.removeEventListener('studio:edit-text', on);
+  }, []);
 
   useEffect(() => {
     let raf = 0;
@@ -471,6 +632,19 @@ function Interaction({ cssW, cssH }) {
     startMove(e, target.id);
   };
 
+  /** Double-click a text layer: type into it right on the canvas. */
+  const onOverlayDoubleClick = (e) => {
+    if (tool) return;
+    const [px, py] = toCanvas(e);
+    const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
+    const c = target && S().doc.clips.find((x) => x.id === target.id);
+    const track = c && S().doc.tracks.find((t) => t.id === c.trackId);
+    if (c?.kind !== 'text' || !c.text || c.locked || track?.locked) return;
+    e.preventDefault();
+    S().select([c.id]);
+    setTextEdit(c.id);
+  };
+
   const startMove = (e, id) => {
     const c0 = S().doc.clips.find((c) => c.id === id);
     const lt = S().time - c0.start;
@@ -484,9 +658,11 @@ function Interaction({ cssW, cssH }) {
       if (inv) [dx, dy] = [inv[0] * dx + inv[2] * dy, inv[1] * dx + inv[3] * dy];
       let nx = x0 + dx / layout.w;
       let ny = y0 + dy / layout.h;
-      // snap to centre lines
-      if (Math.abs(nx) < 0.01) nx = 0;
-      if (Math.abs(ny) < 0.01) ny = 0;
+      // snap to centre lines (the Snapping toggle; Ctrl inverts it for this drag)
+      if (!!S().prefs.snapping !== !!(ev.ctrlKey || ev.metaKey)) {
+        if (Math.abs(nx) < 0.01) nx = 0;
+        if (Math.abs(ny) < 0.01) ny = 0;
+      }
       S().mutate((d) => {
         ops.setAnimated(d, id, 'x', nx, lt);
         ops.setAnimated(d, id, 'y', ny, lt);
@@ -788,6 +964,7 @@ function Interaction({ cssW, cssH }) {
 
   const startTool = (e, px, py) => {
     if (tool.type === 'pen') return penDown(e, px, py);
+    if (tool.type === 'shapeDraw') return shapeDrawDown(e, px, py);
     if (tool.type === 'puppet') return puppetDown(e, px, py);
     if (tool.type === 'paint') return paintDown(e, px, py);
     if (tool.type === 'camera3d') return startCameraTool(e, tool.mode);
@@ -837,6 +1014,53 @@ function Interaction({ cssW, cssH }) {
       window.addEventListener('pointermove', move);
       window.addEventListener('pointerup', up);
     }
+  };
+
+  // ---- shape tools (After Effects Q): drag a box to draw a shape layer; Shift keeps it square,
+  // Alt draws from the centre. A click without a drag makes a default-size shape there. ----
+  const shapeDrawDown = (e, px, py) => {
+    e.preventDefault();
+    e.stopPropagation();
+    // the viewer draws in project-frame pixels: shapes go into the project composition
+    if (S().compPath.length) return S().notify('Draw shapes in the project composition. Go back to it (Esc) to draw.', 'error');
+    const start = [px, py];
+    const boxOf = (ev, end) => {
+      let dx = end[0] - start[0], dy = end[1] - start[1];
+      if (ev.shiftKey) {
+        const m = Math.max(Math.abs(dx), Math.abs(dy));
+        dx = Math.sign(dx || 1) * m;
+        dy = Math.sign(dy || 1) * m;
+      }
+      return ev.altKey ? { a: [start[0] - dx, start[1] - dy], b: [start[0] + dx, start[1] + dy] } : { a: start, b: [start[0] + dx, start[1] + dy] };
+    };
+    // its own pointer loop: drag() takes an undo checkpoint, and adding the layer is the only undo step
+    const move = (ev) => setDraft(boxOf(ev, toCanvas(ev)));
+    const up = (ev) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      if (!ref.current) return;
+      const box = boxOf(ev, toCanvas(ev));
+      setDraft(null);
+      const W = layout.w, H = layout.h, unit = H / 1080;
+      let bw = Math.abs(box.b[0] - box.a[0]), bh = Math.abs(box.b[1] - box.a[1]);
+      let cx = (box.a[0] + box.b[0]) / 2, cy = (box.a[1] + box.b[1]) / 2;
+      // a click: a 300 x 300 shape centred on it
+      if (bw * k < 4 && bh * k < 4) {
+        bw = bh = 300 * unit;
+        cx = start[0];
+        cy = start[1];
+      }
+      const type = S().canvasTool?.shape || 'rect';
+      const base = S().canvasTool?.style || {};
+      addClip('shape', {
+        name: { rect: 'Rectangle', circle: 'Ellipse', triangle: 'Triangle', star: 'Star' }[type] || 'Shape',
+        shape: { type, fill: '#ff6b35', strokeWidth: 0, stroke: '#ffffff', anim: 'none', ...base, w: Math.max(4, bw / unit), h: Math.max(4, bh / unit) },
+        transform: { x: (cx - W / 2) / W, y: (cy - H / 2) / H, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false },
+      });
+      // the tool stays on, as in After Effects: draw the next shape, or V / Esc to leave
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
   };
 
   // ---- pen tool: click to add a corner, drag to pull out curve handles ----
@@ -923,7 +1147,7 @@ function Interaction({ cssW, cssH }) {
 
   // Esc leaves the puppet / paint tools
   useEffect(() => {
-    if (tool?.type !== 'puppet' && tool?.type !== 'paint') return undefined;
+    if (tool?.type !== 'puppet' && tool?.type !== 'paint' && tool?.type !== 'shapeDraw') return undefined;
     const onKey = (e) => e.key === 'Escape' && S().setCanvasTool(null);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1044,6 +1268,7 @@ function Interaction({ cssW, cssH }) {
       className="absolute inset-0"
       style={{ cursor: tool?.type === 'pen' ? PEN_CURSOR : tool ? 'crosshair' : 'default', touchAction: 'none' }}
       onPointerDown={onBackgroundDown}
+      onDoubleClick={onOverlayDoubleClick}
       onPointerMove={tool?.type === 'pen' ? (e) => {
         const h = toCanvas(e);
         setPen((cur) => cur && { ...cur, hover: h });
@@ -1052,9 +1277,9 @@ function Interaction({ cssW, cssH }) {
     >
       <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
         {sel.map(({ e, pts }) => (
-          <polygon key={e.id} points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke={cropMode && isMedia ? '#ffd60a' : '#ff6b35'} strokeWidth="1.5" />
+          <polygon key={e.id} points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke={cropMode && isMedia ? '#ffd60a' : 'var(--accent)'} strokeWidth="1.5" />
         ))}
-        {draft && <rect x={Math.min(draft.a[0], draft.b[0]) * k} y={Math.min(draft.a[1], draft.b[1]) * k} width={Math.abs(draft.b[0] - draft.a[0]) * k} height={Math.abs(draft.b[1] - draft.a[1]) * k} fill="rgba(255,107,53,0.15)" stroke="#ff6b35" strokeDasharray="4 3" />}
+        {draft && <rect x={Math.min(draft.a[0], draft.b[0]) * k} y={Math.min(draft.a[1], draft.b[1]) * k} width={Math.abs(draft.b[0] - draft.a[0]) * k} height={Math.abs(draft.b[1] - draft.a[1]) * k} fill="var(--accent-soft)" stroke="var(--accent)" strokeDasharray="4 3" />}
         {clip && clip.mask?.type && !['none', 'brush', 'path'].includes(clip.mask.type) && primary && <MaskOutline e={primary} clip={clip} k={k} />}
         {editing && (() => {
           const scr = editing.points.map((p) => {
@@ -1182,6 +1407,12 @@ function Interaction({ cssW, cssH }) {
           </>
         );
       })()}
+      {textEdit && (() => {
+        const entry = layout.entries.find((x) => x.id === textEdit);
+        const tclip = doc.clips.find((c) => c.id === textEdit);
+        if (!entry || tclip?.kind !== 'text') return null;
+        return <TextEditBox key={textEdit} entry={entry} clip={tclip} k={k} unit={layout.h / 1080} onDone={() => setTextEdit(null)} />;
+      })()}
     </div>
   );
 }
@@ -1219,6 +1450,57 @@ function MaskOutline({ e, clip, k }) {
   return <polygon points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke="#64d2ff" strokeDasharray="5 4" strokeWidth="1.2" />;
 }
 
+/**
+ * Typing into a text layer on the canvas: a text box over the layer, in its font, size, colour
+ * and alignment, turned with it. Each keystroke updates the layer (one undo step for the whole
+ * edit). Esc, Ctrl+Enter or clicking elsewhere finishes; Enter makes a new line.
+ */
+function TextEditBox({ entry, clip, k, unit, onDone }) {
+  const ref = useRef(null);
+  const S = useStudio.getState;
+  const s = clip.text;
+  const scale = Math.abs(entry.sx ?? 1) || 1;
+  const px = Math.max(6, s.size * unit * scale * k);
+  const w = Math.max(40, Math.abs(entry.x1 - entry.x0) * scale * k);
+  const h = Math.max(px * (s.lineHeight || 1.15), Math.abs(entry.y1 - entry.y0) * Math.abs(entry.sy ?? 1) * k);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    el.select();
+  }, []);
+  const setContent = (v) => S().commit((d) => {
+    const c = d.clips.find((x) => x.id === clip.id);
+    if (c?.text) c.text.content = v;
+  }, `${clip.id}:content`);
+  return (
+    <textarea
+      ref={ref}
+      className="st-text-edit"
+      aria-label="Edit text"
+      spellCheck={false}
+      value={s.content}
+      onChange={(e) => setContent(e.target.value)}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      onBlur={onDone}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+          e.preventDefault();
+          onDone();
+        }
+      }}
+      style={{
+        left: entry.cx * k, top: entry.cy * k, width: w + px * 0.6, height: h + px * 0.3,
+        transform: `translate(-50%, -50%) rotate(${entry.rot || 0}rad)`,
+        font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${(s.letterSpacing || 0) * unit * scale * k}px`,
+        textAlign: s.align || 'center', textTransform: s.uppercase ? 'uppercase' : 'none', color: s.color,
+      }}
+    />
+  );
+}
+
 function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {
   const size = shape === 'bar' ? [16, 6] : [10, 10];
   return (
@@ -1228,7 +1510,7 @@ function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {
       className="absolute z-10"
       style={{
         left: p[0] - size[0] / 2, top: p[1] - size[1] / 2, width: size[0], height: size[1],
-        background: shape === 'bar' ? '#ffd60a' : '#fff', border: '1.5px solid #ff6b35', borderRadius: round ? '50%' : 2, cursor,
+        background: shape === 'bar' ? '#ffd60a' : '#fff', border: '1.5px solid var(--accent)', borderRadius: round ? '50%' : 2, cursor,
       }}
     />
   );
@@ -1291,6 +1573,8 @@ function Timecode() {
 }
 
 function Transport({ fitScale }) {
+  const basicMode = useStudio((s) => s.prefs.editorMode !== 'advanced');
+  const workArea = useStudio((s) => s.doc.workArea);
   const t = useT();
   const playing = useStudio((s) => s.playing);
   const prefs = useStudio((s) => s.prefs);
@@ -1298,7 +1582,7 @@ function Transport({ fitScale }) {
   const S = useStudio.getState;
   const zoom = prefs.viewerZoom;
   const zoomLabel = zoom === 'fit' ? `Fit ${Math.round((fitScale || 1) * 100)}%` : `${Math.round(zoom * 100)}%`;
-  const qualityLabel = { auto: 'Auto', 1: 'Full', 0.5: '1/2', 0.25: '1/4' }[prefs.quality] || 'Auto';
+  const qualityLabel = prefs.quality === THIRD ? '1/3' : { auto: 'Auto', 1: 'Full', 0.5: '1/2', 0.25: '1/4' }[prefs.quality] || 'Auto';
   const media = useStudio((s) => s.doc.media);
   const videos = media.filter((m) => m.type === 'video');
   const proxiesReady = videos.filter((m) => m.proxy === 'ready').length;
@@ -1330,10 +1614,16 @@ function Transport({ fitScale }) {
     // what the editor detected, and so what Auto tunes itself for
     { label: describePerf(), disabled: true },
     '-',
-    { label: 'Resolution while playing', disabled: true },
-    ...[['auto', `Auto: adapts to this device${autoLabel}`], [1, 'Full: the real clip, sharpest'], [0.5, 'Half (1/2): smoother playback'], [0.25, 'Quarter (1/4): fastest']].map(([v, l]) => ({
+    { label: 'Playback resolution', disabled: true },
+    ...[['auto', `Auto: adapts to this device${autoLabel}`], [1, 'Full: the real clip, sharpest'], [0.5, 'Half (1/2): smoother playback'], [THIRD, 'Third (1/3)'], [0.25, 'Quarter (1/4): fastest']].map(([v, l]) => ({
       label: `${current === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('quality', v),
     })),
+    '-',
+    { label: 'Paused resolution', disabled: true },
+    ...[[1, 'Full: original files, every screen pixel'], [0.5, 'Half (1/2): lighter on slow devices']].map(([v, l]) => ({
+      label: `${(prefs.pausedQuality ?? 1) === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('pausedQuality', v),
+    })),
+    { label: `${prefs.hqPlayback ? '✓  ' : '    '}High quality playback (no device caps)`, onClick: () => S().setPref('hqPlayback', !prefs.hqPlayback) },
     '-',
     { label: 'Frame rate while playing', disabled: true },
     ...[
@@ -1374,6 +1664,13 @@ function Transport({ fitScale }) {
 
         {/* centre: transport */}
         <div className="flex items-center gap-2">
+          {basicMode && (
+            <div className="st-htools st-hide-sm st-tx-marks" role="group" aria-label="In and Out">
+              <button type="button" className="st-htool st-tx-mark" title="Mark In (I)" aria-label="Mark In" onClick={() => edit.markIn()}>{'{'}</button>
+              <button type="button" className="st-htool st-tx-mark" title="Mark Out (O)" aria-label="Mark Out" onClick={() => edit.markOut()}>{'}'}</button>
+              <button type="button" className="st-htool" title="Go to In (Shift+I)" aria-label="Go to In" disabled={!workArea} onClick={() => workArea && playback.seek(workArea.start)}><ArrowLeftToLine className="w-4 h-4" /></button>
+            </div>
+          )}
           <div className="st-htools" role="group" aria-label="Transport">
             <button type="button" className="st-htool" title="Go to start (Home)" aria-label="Go to start" onClick={playback.toStart}><ChevronFirst className="w-4 h-4" /></button>
             <button type="button" className="st-htool st-hide-sm st-tx-edit" title="Previous edit point (↑)" aria-label="Previous edit point" onClick={playback.prevEdit}><ChevronsLeft className="w-4 h-4" /></button>
@@ -1388,12 +1685,23 @@ function Transport({ fitScale }) {
             <button type="button" className="st-htool" title="Go to end (End)" aria-label="Go to end" onClick={playback.toEnd}><ChevronLast className="w-4 h-4" /></button>
           </div>
           <button type="button" className="st-htool st-solo st-tx-loop" aria-pressed={!!prefs.loop} title={`${t('Loop')} (\\)`} aria-label={t('Loop')} onClick={() => S().setPref('loop', !prefs.loop)}><Repeat className="w-4 h-4" /></button>
+          {basicMode && (
+            <div className="st-htools st-hide-sm st-tx-marks" role="group" aria-label="Lift and extract">
+              <button type="button" className="st-htool" title="Go to Out (Shift+O)" aria-label="Go to Out" disabled={!workArea} onClick={() => workArea && playback.seek(workArea.end)}><ArrowRightToLine className="w-4 h-4" /></button>
+              <button type="button" className="st-htool" title="Lift: remove In → Out, leave the gap (;)" aria-label="Lift" disabled={!workArea} onClick={edit.lift}><ArrowUpFromLine className="w-4 h-4" /></button>
+              <button type="button" className="st-htool" title="Extract: remove In → Out and close the gap (')" aria-label="Extract" disabled={!workArea} onClick={edit.extract}><FoldVertical className="w-4 h-4" /></button>
+            </div>
+          )}
         </div>
 
         {/* right: guides, viewer, output */}
         <div className="flex items-center gap-2 justify-end min-w-0">
           <div className="st-htools st-hide-sm st-tx-guides" role="group" aria-label="Guides">
             <button type="button" className="st-htool st-menu-btn" aria-pressed={guidesOn} title={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} onClick={guidesMenu}><Grid3x3 className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" /></button>
+            {!basicMode && (
+              <button type="button" className="st-htool" aria-pressed={!!prefs.transparencyGrid} title="Transparency grid: show transparent areas as a checkerboard" aria-label="Transparency grid"
+                onClick={() => S().setPref('transparencyGrid', !prefs.transparencyGrid)}><Grid2x2 className="w-4 h-4" /></button>
+            )}
           </div>
           <div className="st-htools st-hide-sm st-tx-viewgroup" role="group" aria-label="Viewer">
             <button type="button" className="st-htool st-menu-btn" title="Viewer zoom and backdrop" onClick={zoomMenu}>{zoomLabel}<ChevronDown className="w-3 h-3 opacity-60" /></button>

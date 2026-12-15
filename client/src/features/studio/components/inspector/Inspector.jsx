@@ -13,7 +13,9 @@ import { fillPlaceholder, isAudioSlot } from '../../templates';
 import { useT } from '../../i18n';
 import { CAPTIONS_ID } from '../../captions';
 import { StylePanel } from '@/features/captions/editor/components/style-panel/StylePanel';
-import { Btn, ColorInput, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
+import { PaintButton } from '../../ui-kit/paint';
+import { GRADIENT_TYPES, isGradient } from '../../engine/paint';
+import { Btn, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
 import { ColorTab } from './ColorTab';
 import { EffectsTab, MaskTab } from './FxTab';
 import { Prop, upd, useLocal } from './common';
@@ -109,7 +111,7 @@ function ClipOrProjectInspector() {
   );
 }
 
-function ClipInspector({ clip, tab }) {
+export function ClipInspector({ clip, tab }) {
   const local = useLocal(clip);
   switch (tab) {
     case 'slot': return <SoundSlotTab clip={clip} />;
@@ -197,6 +199,18 @@ function AudioTab({ clip, local }) {
 
 // ---- text ----------------------------------------------------------------------------------
 
+/** A labelled fill: solid colour, gradient (linear, radial, angular, diamond) or none. */
+function PaintRow({ label, value, onChange, allowNone = true }) {
+  const none = !value || value === 'transparent';
+  return (
+    <div className="st-row">
+      <span className="st-label w-[84px] shrink-0">{label}</span>
+      <PaintButton value={value} onChange={onChange} label={label} allowNone={allowNone} width={56} height={22} />
+      <span className="st-label truncate">{none ? 'None' : isGradient(value) ? `${GRADIENT_TYPES.find(([t]) => t === value.type)?.[1] || 'Linear'} gradient` : value}</span>
+    </div>
+  );
+}
+
 function ElementTab({ clip }) {
   if (clip.kind === 'shape') {
     const sh = clip.shape;
@@ -220,8 +234,14 @@ function ElementTab({ clip }) {
         ) : (
           <Select label="Shape" value={sh.type} onChange={(v) => set('type', v)} options={SHAPES} />
         )}
-        {(!isPath || sh.closed !== false) && <ColorInput label="Fill" value={sh.fill === 'transparent' ? '#ff6b35' : sh.fill} onChange={(v) => set('fill', v)} />}
-        <ColorInput label="Outline" value={sh.stroke || '#ffffff'} onChange={(v) => set('stroke', v)} />
+        {(!isPath || sh.closed !== false) && (
+          <PaintRow label="Fill" value={sh.fill} onChange={(v) => set('fill', v)} />
+        )}
+        <PaintRow label="Outline" value={sh.stroke || '#ffffff'} allowNone={false} onChange={(v) => upd(clip, (c) => {
+          c.shape.stroke = v;
+          // picking an outline colour shows the outline
+          if (!c.shape.strokeWidth) c.shape.strokeWidth = 4;
+        }, 'shape.stroke')} />
         <Slider label="Outline width" value={sh.strokeWidth || 0} min={0} max={40} step={1} onChange={(v) => set('strokeWidth', v)} />
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />

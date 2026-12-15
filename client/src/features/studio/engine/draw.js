@@ -1,5 +1,6 @@
 /* 2D drawing for text, shapes, stickers, generated overlays and transitions. */
 
+import { canvasPaint, isEmptyPaint } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
@@ -416,12 +417,12 @@ export function drawShape(ctx, shape, w, h) {
     case 'path': tracePath(ctx, shape.points, shape.closed !== false, w, h); break;
     default: ctx.rect(-hw, -hh, w, h);
   }
-  if (shape.fill && shape.fill !== 'transparent' && !(shape.type === 'path' && shape.closed === false)) {
-    ctx.fillStyle = shape.fill;
+  if (!isEmptyPaint(shape.fill) && !(shape.type === 'path' && shape.closed === false)) {
+    ctx.fillStyle = canvasPaint(ctx, shape.fill, -hw, -hh, w, h);
     ctx.fill();
   }
   if (shape.strokeWidth > 0) {
-    ctx.strokeStyle = shape.stroke || '#fff';
+    ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -hw, -hh, w, h);
     ctx.lineWidth = shape.strokeWidth;
     ctx.stroke();
   }

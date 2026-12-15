@@ -1,0 +1,648 @@
+================================================================================
+ CAPFLOW STUDIO - PROFESSIONAL EDITOR REDESIGN & IMPLEMENTATION PLAN
+ Basic editor  -> Premiere Pro style
+ Advanced editor -> After Effects style
+ Phones / tablets -> dedicated touch UI (Premiere-on-iPhone / CapCut class)
+ Targets: Web (PWA)  +  Windows app  +  Android app
+ Date: 2026-12-15
+================================================================================
+
+CONTENTS
+  0. Summary
+  1. What is in the code today (analysis)
+  2. Problems found (why it "looks weird / messy")
+  3. Preview blur bug - root causes and fixes
+  4. Design system (the professional look)
+  5. BASIC editor - Premiere Pro style layout
+  6. ADVANCED editor - After Effects style layout
+  7. Mobile & tablet UI
+  8. Missing features (gradient and more)
+  9. Windows & Android apps
+ 10. Code architecture / refactor plan
+ 11. Phased roadmap with tasks
+ 12. QA checklist & acceptance criteria
+ 13. Reference sources
+
+--------------------------------------------------------------------------------
+0. SUMMARY
+--------------------------------------------------------------------------------
+The engine is strong: WebGL2 compositor, WebCodecs decode/encode, keyframes,
+graph editor, expressions, tracking, 3D, render queue, captions, AI. The
+weakness is the SHELL: both modes share one CapCut-style layout (icon rail
++ library panel + preview + inspector + timeline) and only the timeline is
+swapped in Advanced mode. So Advanced does not feel like After Effects, Basic
+does not feel like Premiere, and the styling (orange->pink gradients, 8px
+rounded cards, gaps between every panel, uppercase headings everywhere) reads
+as a "consumer app", not a pro NLE.
+
+Plan:
+  A. Fix the preview blur bug first (small, high impact, engine-only).
+  B. Build a new design system (tokens + primitive components) - flat, dense,
+     neutral-grey, one accent colour, Premiere/AE-like.
+  C. Build a docking "Workspace" shell (panels, tab groups, saved workspaces).
+  D. Basic = Premiere layout preset. Advanced = After Effects layout preset.
+  E. A separate mobile shell (not a squeezed desktop) for phones.
+  F. Add missing features: gradient fills everywhere, Lumetri-style colour
+     panel, essential sound, Program/Source monitors, etc.
+  G. Package for Windows (Tauri or Electron) and Android (Capacitor).
+
+--------------------------------------------------------------------------------
+1. WHAT IS IN THE CODE TODAY (ANALYSIS)
+--------------------------------------------------------------------------------
+Stack: Next.js 16 + React 19 + Zustand + Tailwind 3 + lucide icons,
+mediabunny (WebCodecs), three.js, lottie-web, react-moveable, MediaPipe.
+Server: api / worker / shared (Node).
+
+Editor entry:  client/src/app/studio/[id]/page.jsx
+               -> features/studio/components/StudioEditor.jsx (1370 lines)
+
+Key editor files
+  components/StudioEditor.jsx   whole shell: header, rail, panels, layout
+                                 modes desktop/tablet/mobile/landscape, mode
+                                 switch (ModeSwitch ~line 1251)
+  components/Preview.jsx         viewer canvas, transport, zoom, quality menu
+  components/Timeline.jsx        Basic timeline (1856 lines)
+  advanced/CompTimeline.jsx      Advanced AE-style timeline (2077 lines)
+  advanced/*                     GraphEditor, EffectControls, EffectBrowser,
+                                 EssentialControls, RenderQueue, ScriptPanel,
+                                 tracking, camtrack, presets
+  components/inspector/*         Inspector tabs: Video, Text, Color, Fx,
+                                 Keyframes, Motion, Project, Region
+  components/panels/*            Media, Library (audio/text/stickers/effects/
+                                 transitions), Captions, Motion, Record, AI,
+                                 Templates, Brand
+  engine/*                       player, compositor, gl, frames (decode),
+                                 ramPreview, perf (device tiers), export, ...
+  studio.css (1512 lines) + refresh.css + advanced/advanced.css
+                                 - three overlapping style sheets
+
+Layout logic (StudioEditor.jsx ~585-990)
+  desktop >=1200px, tablet 768-1199, mobile <768, plus phone-landscape.
+  Desktop: [66px icon rail][library panel][Preview][Inspector]
+           [Timeline + 72px audio meters]
+  Advanced mode: same shell, only <Timeline> -> <CompTimeline>.
+  Mobile: Preview on top, timeline below, bottom tool bar, bottom sheets.
+
+Styling (studio.css top)
+  bg #0c0c0e, panel #161618, accent #ff6b35 -> #ff3377 gradient,
+  radius 7-8px, 12px Inter, uppercase 11px headers with letter-spacing.
+
+--------------------------------------------------------------------------------
+2. PROBLEMS FOUND
+--------------------------------------------------------------------------------
+P1  Advanced mode is not a different editor - only the timeline changes. AE's
+    defining panels (Project, Composition viewer with tabs, Effect Controls
+    docked left, Effects & Presets / Character / Align on the right, Timeline
+    with switches columns, Graph Editor toggle) are not laid out as in AE.
+P2  Basic mode mixes CapCut (icon rail with 12 tools: Stickers, Record, AI,
+    Brand...) with Premiere (audio meters). No Source monitor, no Project bin
+    as a real list/icon view, no tool bar (Selection/Ripple/Razor/Slip/Slide/
+    Pen/Hand/Type) next to the timeline.
+P3  Visual noise: gradient primary buttons, 8px rounded cards with 6px gaps,
+    shadows, pastel accents, uppercase labels, three CSS files fighting
+    (studio.css, refresh.css, advanced.css) -> inconsistent spacing/heights.
+P4  No docking/tab groups: panels can only be shown/hidden and resized.
+    "workspaces" pref exists but there is no real panel framework.
+P5  Mobile reuses desktop components inside sheets; timeline uses half-screen
+    "header" trick; tools are a 12-item scrolling rail. Tap targets < 44px in
+    places; Advanced timeline on a phone is unusable.
+P6  Preview looks blurry even on "Full" (section 3).
+P7  Gradients: only a "Gradient Ramp" effect exists (engine/gfx/effects.js
+    ~323). Text colour, shape fill/stroke, solid/background, caption styles and
+    the colour picker (components/color/ColorPicker.jsx) are solid-only.
+P8  Huge files (Timeline 1856, CompTimeline 2077, Preview 1423, draw.js 1826)
+    -> hard to restyle; logic and markup mixed.
+
+--------------------------------------------------------------------------------
+3. PREVIEW BLUR BUG - ROOT CAUSES AND FIXES   (do this first)
+--------------------------------------------------------------------------------
+"Full" in the quality menu only affects resolution WHILE PLAYING. Several
+other caps still shrink the picture, then the browser stretches it up:
+
+C1  dprCap per device tier (engine/perf.js lines 26-29)
+      medium dprCap 1.75, low dprCap 1.25.
+    On a 2x/3x phone or a 150%/200% Windows laptop the canvas has fewer pixels
+    than the screen -> CSS upscales -> soft image, even paused.
+    FIX: when quality === 1 (Full) or paused, use full devicePixelRatio (cap
+    only at 3 and at project size). Keep dprCap only for 'auto' while playing.
+
+C2  previewMax cap while playing (player.js renderSize ~line 188)
+      shown = min(shown, previewMax / longest side)  (1280 on low, 1920 med)
+    FIX: skip this cap when the user picked Full; keep it for Auto.
+
+C3  Decoder resolution frozen at creation (engine/frames.js)
+      FrameDecoder(blob, this.maxSide) line ~230, FrameStream({maxSide}) ~162,
+      still frames k = maxSide/... line ~173.
+      player.js ~395 updates frames.maxSide every frame, but existing
+      decoders/streams keep the OLD size. Open the editor with a small
+      preview panel (maxSide 640), then enlarge or go Fullscreen -> video
+      stays decoded at 640px -> blurry. This is the main "fullscreen still
+      blurry" bug.
+    FIX: store decodeSide on each decoder/stream; in sync(), if the needed
+      side is > 1.25x the current decodeSide, re-create (debounced 250ms,
+      after fullscreenchange / resize). Also initial maxSide should come from
+      the real view size, not min(1920, previewMax).
+
+C4  Proxies used even when paused at Full (frames.js ~266, media.js ~484:
+    proxies are 720p/480p). FIX: paused + Full => decode the original;
+    proxies only while playing/scrubbing. Show a "Proxy" badge on the viewer
+    whenever a proxy frame is displayed (Premiere has the same toggle).
+
+C5  RAM-preview cache accepts smaller frames (player.js ~400):
+      paused: accepted if cached.width >= 0.7 * width
+      playing: accepted at ANY size.
+    FIX: playing at Full -> only use cache if cached.width >= 0.95*width;
+    paused -> always render live once scrubbing stops (already partly done).
+
+C6  Fullscreen sizing: Preview.jsx ~164 requestFullscreen on wrapRef; box
+    size comes from a ResizeObserver -> setView(). Make sure setView also
+    receives devicePixelRatio changes (matchMedia('(resolution: Xdppx)'))
+    and that fullscreenchange forces player.invalidate() + decoder refresh.
+
+C7  Canvas draw smoothing 'medium' on low tier (player.js ~419) - use 'high'
+    when paused or Full.
+
+C8  Non-integer CSS scaling: the canvas is w-full h-full of a box whose size
+    is not an integer of device pixels. FIX: round box w/h to device pixels
+    (Math.round(w*dpr)/dpr), and set canvas CSS size exactly.
+
+Extra UI: viewer resolution menu like Premiere "Playback Resolution" (Full,
+1/2, 1/4) + "Paused Resolution" (Full, 1/2) + "High Quality Playback" toggle.
+Show current render size in the viewer corner when hovering (e.g. 1080x1920).
+
+Acceptance: paused frame canvas pixels == min(project size, CSS size x dpr)
+in windowed and fullscreen, on 1x, 1.5x, 2x, 3x screens; text edges crisp
+when compared to an exported frame.
+
+--------------------------------------------------------------------------------
+4. DESIGN SYSTEM (THE PROFESSIONAL LOOK)
+--------------------------------------------------------------------------------
+Principle: content (video) is the colour; UI is quiet neutral grey, dense,
+flat, 1px separators, one accent. That is how Premiere / AE / Resolve look.
+
+4.1 Colour tokens (dark - default)
+  --bg-app        #1a1a1a   window background / gutters between panels
+  --bg-panel      #232323   panel body
+  --bg-panel-head #2b2b2b   panel tab strip
+  --bg-field      #1c1c1c   inputs, timeline track area
+  --bg-hover      #333333
+  --bg-selected   #3a3a3a
+  --line          #121212   panel gutters (2px)  / #383838 inner dividers
+  --text          #d6d6d6   --text-dim #9a9a9a   --text-faint #6e6e6e
+  --accent        #2d8ceb   (Adobe-like blue; one accent only, used for
+                             focus, selection, active tab underline, CTI)
+  --cti           #2d8ceb (Premiere playhead blue) - Advanced: #4a90ff
+  --value-link    #3d9bff  (AE blue scrub-able numbers)
+  --kf            #c9c9c9 keyframe, selected #2d8ceb
+  --danger #e5484d  --ok #3fb950  --warn #d29922
+  Track/label colours (Premiere-style clip labels):
+     video #6f9bd1 (lavender-blue), audio #4f9c6b (green),
+     graphics #c07fd4 (pink/violet), adjustment #b9a36b, nested #d1a35a
+  Light theme: keep, but derived from the same token names.
+  Remove orange->pink gradient buttons. Primary button = solid accent.
+  Brand orange may stay ONLY for the Export button and the logo.
+
+4.2 Typography
+  UI font: Inter (or "Adobe Clean"-like: Source Sans 3) 11-12px, weight 400/
+  500. Numbers: tabular-nums. Timecode: JetBrains Mono / Roboto Mono 12-13px.
+  No uppercase headings; panel tabs are 12px sentence case.
+
+4.3 Spacing / sizes
+  4px grid. Row height 22px (desktop), 28px (tablet), 44px (touch).
+  Panel tab strip 26px. Header (menu bar) 32px. Button 24px. Radius 3px
+  (panels 0 - they are separated by 2px gutters, not rounded cards).
+  Icons 16px stroke 1.5 (lucide is fine), monochrome --text-dim, accent when
+  active.
+
+4.4 Primitive components (new folder features/studio/ui-kit/)
+  Panel, PanelTabs, PanelMenu (hamburger like Adobe), Splitter,
+  IconButton, ToolButton (with long-press flyout for tool groups),
+  Scrubby number field (drag left/right like AE/Premiere, shift=x10,
+  ctrl=x0.1, click to type), Twirl (disclosure triangle), PropertyRow
+  (stopwatch | name | value | reset), ColorSwatch + GradientSwatch,
+  Dropdown, Slider, Checkbox, SegmentedControl, Tooltip with shortcut,
+  ContextMenu, Toast, Modal, BottomSheet (mobile), Fab, TimecodeField.
+  Storybook-like page /lab/ui to review every primitive in both themes.
+
+4.5 Motion & feedback
+  No bouncy animation. 80-120ms fades. Focus ring 1px accent. Panel with
+  keyboard focus gets a 1px accent outline (exactly like Adobe apps - shows
+  which panel shortcuts go to).
+
+--------------------------------------------------------------------------------
+5. BASIC EDITOR - PREMIERE PRO STYLE
+--------------------------------------------------------------------------------
+5.1 Top bar (32px)
+  [logo] File Edit Clip Sequence Markers Graphics View Window Help
+  | centre: Import  Edit  Export   (Premiere 2023+ header tabs)
+  | right: project name, sync status, Basic/Advanced switch,
+           workspace dropdown, share, account.
+  The "Edit" tab is the editor; "Import" = full-screen media browser;
+  "Export" = full-screen export page (presets, destinations, preview).
+
+5.2 Default "Editing" workspace (desktop >= 1280px)
+ +-------------------------+---------------------------+--------------+
+ | Source Monitor | Effect | Program Monitor           | Properties   |
+ | Controls | Audio Clip   |                           | (context     |
+ | Mixer | Metadata (tabs) |                           |  aware)      |
+ +-------------------------+---------------------------+--------------+
+ | Project | Media Browser | Effects | Libraries |  T  |  Timeline: Seq 01   | A |
+ | (bin list / icon view)  |  O  |  V3 V2 V1 / A1 A2 A3 | M |
+ |                         |  O  |                      | E |
+ |                         |  L  |                      | T |
+ +-------------------------+--S--+----------------------+---+
+  - Tools panel (vertical, 32px): Selection V, Track Select A, Ripple B,
+    Rolling N, Rate Stretch R, Razor C, Slip Y, Slide U, Pen P, Hand H,
+    Zoom Z, Type T, Rectangle/Ellipse. Tool groups via long press.
+  - Audio meters vertical at right of the timeline (already exist).
+  - Panel tabs instead of the 12-icon rail. Our current tools map to panels:
+      Media          -> Project panel (bins, list/icon/freeform view,
+                        thumbnails hover-scrub, columns: name, fps, duration,
+                        resolution, codec, label colour)
+      Audio, Stickers, Text templates, Transitions, Effects
+                     -> one "Effects" panel with folders (Video Effects,
+                        Video Transitions, Audio Effects, Audio Transitions,
+                        Presets, Lumetri presets) + "Libraries/Graphics
+                        Templates" panel for stickers/text/MOGRTs
+      Captions       -> "Text" panel (Transcript / Captions / Graphics tabs)
+                        - exactly Premiere's Text panel
+      AI, Record, Brand, Templates, Motion
+                     -> extra panels in Window menu; also in a
+                        "Creator" workspace preset.
+  - Inspector -> "Properties" panel (Premiere 25 style, context aware):
+      clip selected: Transform (position, scale, rotation, opacity, crop),
+      Video (speed, reverse), Audio (volume, pan), Text (font, size, fill,
+      stroke, background, shadow) - with "Open in Effect Controls" link.
+  - Effect Controls panel (classic): left list of fixed effects + added
+    effects with stopwatches, right mini timeline with keyframes for the
+    selected clip (reuse KeyframesTab + KeyframeLane).
+  - Lumetri Color panel (see 8.2) as tab in the right column.
+  - Essential Sound panel (Dialogue/Music/SFX/Ambience presets on top of
+    existing audio engine).
+
+5.3 Timeline (restyle components/Timeline.jsx)
+  - Track headers: V1/A1 target buttons, lock, sync lock, eye / mute, solo,
+    voice-over record mic, track name. Height presets (S/M/L) and alt+scroll.
+  - Clips: flat label-colour fill, name top-left, thumbnails (head/tail/
+    continuous option), audio waveform, fx badge, speed % badge, keyframe
+    rubber band toggle, transition blocks with diagonal hatch.
+  - Time ruler with in/out range shading, markers (colours), work area.
+  - Playhead blue, snapping magnet button, linked selection button, add
+    marker, timeline settings (wrench) menu - top-left above headers.
+  - Zoom scrollbar with handles at the bottom (Premiere style).
+  - Nested sequences tabs above the timeline (Seq 01 x | Nest 1 x).
+
+5.4 Monitors
+  - Program: timecode left, fit/zoom dropdown, playback resolution dropdown
+    (section 3), duration right, button bar (mark in/out, go to in, step,
+    play, step, go to out, lift, extract, export frame, + button editor),
+    settings wrench (safe margins, guides, transparency grid, proxies).
+  - Source monitor (NEW): double-click a media item -> preview + mark in/out
+    -> Insert (,) / Overwrite (.) / drag video-only / audio-only.
+
+5.5 Workspaces (presets in a dropdown + saved custom)
+  Editing (default), Assembly (big Project), Color (Lumetri + scopes),
+  Effects, Audio, Captions & Graphics, Creator (our AI/Templates/Brand),
+  Learning. Reset to saved layout. Stored in prefs.workspaces (exists).
+
+--------------------------------------------------------------------------------
+6. ADVANCED EDITOR - AFTER EFFECTS STYLE
+--------------------------------------------------------------------------------
+6.1 Toolbar (36px, under the menu bar - AE style)
+  Home | Selection V, Hand H, Zoom Z, Orbit/Pan/Dolly camera (C), Pan
+  Behind (anchor) Y, Shape tools Q (rect, rounded, ellipse, polygon, star),
+  Pen G (add/delete/convert vertex), Type ctrl+T (H/V), Brush, Clone,
+  Eraser, Roto Brush alt+W, Puppet ctrl+P  | Fill swatch  Stroke swatch
+  (with gradient modes - section 8.1) stroke width | Snapping | Workspace
+  selector (Default, Animation, Motion Tracking, Effects, Text, Paint, 3D)
+  | search help.
+
+6.2 Default workspace
+ +------------------+----------------------------------+--------------+
+ | Project |        | Composition: Comp 1 (tabs) |      | Info / Audio |
+ | Effect Controls  | Layer viewer | Footage viewer    | Preview      |
+ | (tabs)           |                                  | Effects &    |
+ |                  |  viewer footer: zoom %, res      | Presets      |
+ |                  |  (Full/Half/Third/Quarter/Auto), | Align        |
+ |                  |  region of interest, transparency| Character    |
+ |                  |  grid, mask/shape path vis., 3D  | Paragraph    |
+ |                  |  view (Active Camera / Front/...)| Tracker      |
+ |                  |  1/2/4 views, exposure, channels | Properties   |
+ +------------------+----------------------------------+--------------+
+ | Timeline: Comp 1  [time][search][comp mini-flowchart][draft 3D]     |
+ | [motion blur][graph editor]                                         |
+ | # | label | source name | switches (shy, collapse, quality, fx,      |
+ |   frame blend, motion blur, adj, 3D) | mode | T | TrkMat | Parent   |
+ |   | Stretch | In | Out   ||  layer bars + keyframes / GRAPH EDITOR   |
+ +---------------------------------------------------------------------+
+  - CompTimeline.jsx already has layers, props, expressions, masks, parent,
+    track mattes - restyle to AE: grey layer bars in label colour, twirl
+    triangles, blue underlined scrubby values, stopwatch icons, keyframe
+    diamonds / ease shapes (hourglass for easy-ease, square hold), work
+    area bar, comp markers, time navigator at top.
+  - Graph Editor toggle (shift+F3) replaces the layer bars area (reuse
+    advanced/GraphEditor.jsx): value graph / speed graph, separate
+    dimensions, ease handles, fit-to-view, keyframe velocity dialog.
+  - Shortcut letters to reveal properties: P position, S scale, R rotation,
+    T opacity, A anchor, U animated, UU modified, E effects, M masks, L audio
+    levels, F feather. (Many exist in shortcuts.js - align to AE.)
+  - Effect Controls docked LEFT as a tab beside Project (AE default).
+  - Effects & Presets panel right: search box + category tree (reuse
+    EffectBrowser.jsx) with drag to layer.
+  - Properties panel (AE 2024/25 added one): context-aware - layer transform,
+    text quick controls, shape fill/stroke. Reuse EssentialControls.jsx.
+  - Render Queue as a tab next to Timeline (reuse RenderQueue.jsx).
+  - Composition settings dialog, Pre-compose dialog (ctrl+shift+C),
+    Project panel with comps + footage + folders + solids.
+  - Script panel stays (Window > Scripts) like AE's ExtendScript console.
+
+6.3 Switching Basic <-> Advanced
+  Same project document. Basic sequence <-> AE comp mapping already exists
+  (advanced/comp.js). Switch keeps selection and playhead; animate layout
+  change in 150ms. Make it a segmented control "Edit | Motion" with icons
+  (Premiere icon / AE icon style, but our own art - do not copy Adobe logos).
+
+--------------------------------------------------------------------------------
+7. MOBILE & TABLET UI
+--------------------------------------------------------------------------------
+Rule: phones get their OWN shell (features/studio/mobile/), sharing the
+store, engine and panel CONTENT components - not the desktop layout.
+
+7.1 Phone portrait (< 600px wide) - Basic
+  +----------------------------------+
+  | < back   Project name   ... [Export]  top bar 48px
+  +----------------------------------+
+  |                                  |
+  |         PREVIEW (16:9 / 9:16)    |  ~45% height, pinch zoom, tap =
+  |                                  |  select layer, double tap = full
+  +----------------------------------+
+  | 00:12:04 / 01:30:00  undo redo  [>]  fullscreen   transport row 44px
+  +----------------------------------+
+  |  TIMELINE (centered playhead,    |  pinch = zoom time, 2-finger pan,
+  |  main track big, overlays small) |  long-press clip = drag/reorder,
+  |                                  |  trim handles 24px wide
+  +----------------------------------+
+  | Edit  Audio  Text  Effects  Filters  Captions  Adjust  More ->      |
+  +----------------------------------+  bottom tab bar 64px, scrollable
+  - Clip selected -> bottom bar becomes contextual: Split, Speed, Volume,
+    Animation, Delete, Duplicate, Crop, Replace, Reverse, Freeze, Opacity,
+    Mask, Chroma, Adjust, Gradient... (CapCut / Premiere-iPhone pattern).
+  - Tools open as BOTTOM SHEETS with 3 snap points (peek 30%, half, full),
+    drag handle, the preview stays visible above the sheet.
+  - Every numeric control = large slider + value pill tap-to-type,
+    keyframe diamond button next to it (add/remove at playhead).
+  - Haptics on snap / split (Capacitor Haptics on Android).
+  - Min tap target 44x44, 16px body text, safe-area insets.
+
+7.2 Phone landscape
+  Preview left (60%), right column with segmented control
+  [Timeline | Tool | Properties] (current code has this idea - keep,
+  restyle). Fullscreen + orientation lock when entered from the editor.
+
+7.3 Advanced mode on phones ("Motion" mode)
+  Not the AE table. Instead:
+  - Layer list as a vertical list (thumbnail, name, eye, lock, parent pick)
+  - Tap layer -> property sheet with Transform / Effects / Masks / Text
+  - Keyframe strip under preview: one row per animated property of the
+    selected layer, diamonds draggable, tap diamond -> ease picker
+    (linear, ease in/out, hold, custom curve editor full screen).
+  - Graph editor available full screen in landscape only.
+
+7.4 Tablet (768-1279px)
+  Premiere-like but 2 columns: Program monitor + Properties right; timeline
+  below; Project/Effects open as left drawer. Pencil/stylus support:
+  hover previews, precise trim. Touch targets 36px.
+
+7.5 Performance on phones
+  Auto playback resolution default 1/2 while playing, Full when paused
+  (after fixes in section 3). Proxies auto-made for >1080p on phones.
+
+--------------------------------------------------------------------------------
+8. MISSING FEATURES TO ADD
+--------------------------------------------------------------------------------
+8.1 GRADIENTS (requested)
+  Data model (model.js) - new "Paint" type used everywhere a colour is:
+    paint = '#rrggbb'                                  (solid, backwards OK)
+          | { type:'linear'|'radial'|'angular'|'diamond',
+              stops:[{ pos:0..1, color:'#rrggbbaa', mid:0.5 }],
+              angle:deg, center:[x,y], radius, aspect,
+              opacityStops?:[...], dither:true, blend:'rgb'|'oklab' }
+  Where:
+    - Text fill, text stroke, text background box, caption styles
+    - Shape fill + shape stroke (AE "Gradient Fill / Gradient Stroke")
+    - Solid / color layer / project background ("Gradient background")
+    - Letterbox/blur background fill for vertical videos
+    - Effect: "4-Color Gradient", improve "Gradient Ramp" with stops
+    - Transitions: gradient wipe (luma from gradient)
+    - Overlay/Adjustment: gradient map (Lumetri-like colour tool), gradient
+      overlay with blend modes
+  UI: ColorPicker gets mode tabs [Solid | Linear | Radial | Angular] +
+    stop bar (click to add, drag, drag off to remove), stop colour + alpha,
+    midpoint diamonds, angle dial, reverse, presets row (saved in Brand kit),
+    on-canvas gradient handles in the viewer (drag start/end points).
+    All gradient params keyframeable (stops colour, positions, angle).
+  Engine: draw.js / compositor.js -> helper makePaint(ctx, paint, bbox)
+    returning CanvasGradient (linear/radial/conic via createConicGradient);
+    GL path: gradient shader in gl.js for the WebGL compositor, OkLab
+    interpolation to avoid muddy middles; dithering to avoid banding.
+  Export: export.js uses the same compositor -> no extra work. Lottie export
+    (engine/lottie.js) maps to Lottie "gf"/"gs" items.
+
+8.2 Colour: Lumetri-style panel
+  Basic Correction (WB temp/tint, exposure, contrast, highlights, shadows,
+  whites, blacks, saturation, vibrance), Creative (LUT look, faded film,
+  sharpen), Curves (RGB + Hue vs Sat / Hue vs Hue / Luma vs Sat), Color
+  Wheels (shadows/mids/highlights), HSL Secondary, Vignette. Scopes panel:
+  waveform, vectorscope, histogram, parade. (ColorTab.jsx has some - move
+  and extend.)
+
+8.3 Editing
+  Source monitor + 3-point editing, ripple/roll/slip/slide tools, track
+  targeting, J-K-L shuttle, match frame, replace clip, adjustment layers in
+  Basic, nested sequences UI, multi-cam (later), scene edit detection (AI),
+  auto reframe (AI, MediaPipe exists), remix audio length (later),
+  markers panel, history panel, keyboard shortcut editor.
+
+8.4 Audio
+  Essential Sound, Audio Track Mixer (faders, pan, mute/solo, meters),
+  clip keyframe rubber bands, ducking, loudness normalise (-14 LUFS).
+
+8.5 Text / graphics
+  Character + Paragraph panels, text on path, per-character animators
+  (TextAnimators.jsx exists - expose in AE layout), MOGRT-like templates
+  with exposed controls (EssentialControls).
+
+8.6 Output
+  Full-screen Export page: presets (YouTube 1080p/4K, Reels/Shorts 9:16,
+  ProRes-like high quality, GIF, PNG sequence), range, estimated size,
+  render queue in Advanced, background export with notification.
+
+--------------------------------------------------------------------------------
+9. WINDOWS & ANDROID APPS
+--------------------------------------------------------------------------------
+Keep ONE codebase (the Next.js client). The engine relies on WebGL2 +
+WebCodecs + OPFS/IndexedDB, which are available in Chromium-based shells.
+
+9.1 Windows - recommended: Tauri 2 (WebView2 = Chromium, small installer)
+  Alternative: Electron (bigger, but bundled Chromium = identical behaviour,
+  easier GPU flags). Pick Electron if WebView2 WebCodecs hardware encode
+  gives trouble in testing.
+  Tasks:
+   - next build with output:'export' for the editor routes (or point the
+     shell at the hosted app + offline cache).
+   - Native file access: open/save .capflow project files, drag & drop from
+     Explorer, real file paths for media (no copy into IndexedDB) via
+     Tauri fs plugin.
+   - Native menus (File/Edit/...) mapped to the same command registry
+     (CommandPalette buildCommands) - desktop shell shows the HTML menu bar
+     on web, native menu in app.
+   - Optional native FFmpeg sidecar for formats WebCodecs cannot decode
+     (ProRes, DNxHD, HEVC on some GPUs) and for faster export.
+   - Auto-update (Tauri updater), code signing (EV cert), MSIX/NSIS.
+9.2 Android - recommended: Capacitor 6
+   - Android System WebView (Chromium) supports WebGL2 + WebCodecs.
+   - Plugins: Filesystem, Share, Haptics, StatusBar, ScreenOrientation,
+     KeepAwake during export, MediaStore save to Gallery, Camera for record.
+   - Use the mobile shell (section 7) by default; tablets -> tablet layout.
+   - Background export: foreground service plugin so export survives
+     screen-off.
+   - Hardware back button closes sheets -> panels -> editor.
+   - Play Store: target SDK latest, app bundle, adaptive icons (exist in
+     public/icons).
+9.3 Platform abstraction
+   features/platform/{web,tauri,capacitor}.js with one interface:
+   pickFiles, saveFile, shareFile, keepAwake, haptic, notify, openExternal,
+   getMediaPath, storageEstimate. Editor code calls only this.
+
+--------------------------------------------------------------------------------
+10. CODE ARCHITECTURE / REFACTOR PLAN
+--------------------------------------------------------------------------------
+New folders under client/src/features/studio/
+  ui-kit/           primitives + tokens.css (replaces studio.css,
+                    refresh.css, advanced.css over time)
+  shell/
+    Workspace.jsx   docking engine: tree of rows/cols/tab-groups, splitters,
+                    drag tab to dock zones, maximize panel (` key),
+                    serialise to prefs.workspaces
+    layouts/premiere.js, layouts/aftereffects.js, layouts/*.js presets
+    MenuBar.jsx, TopBar.jsx, ToolsPanel.jsx, StatusBar.jsx
+  panels/           every panel registered: { id, title, icon, component,
+                    modes:['basic','advanced'], mobile: <sheet component> }
+                    (Project, Source, Program, Timeline, CompViewer,
+                    CompTimeline, EffectControls, Properties, Effects,
+                    Lumetri, Scopes, EssentialSound, Mixer, Text, Character,
+                    Paragraph, Align, Info, Tracker, RenderQueue, History,
+                    Markers, AI, Record, Brand, Templates, Scripts)
+  mobile/           MobileShell, BottomBar, Sheet, ContextBar,
+                    MobileTimeline, MotionLayerList, KeyframeStrip
+  paint/            gradient model, editor UI, makePaint (canvas + GL)
+Split giant files: Timeline.jsx -> TrackHeaders, Ruler, ClipView,
+  TransitionView, TimelineTools, useTimelineDrag; same for CompTimeline,
+  Preview (Viewer, Transport, Overlays, QualityMenu).
+Keep the store (store.js) and engine untouched except the blur fixes and
+paint support. StudioEditor.jsx shrinks to: load project -> <Shell/>.
+Feature flag: prefs.newUi (on by default for staff first) so the old UI
+remains available until parity.
+
+--------------------------------------------------------------------------------
+11. PHASED ROADMAP
+--------------------------------------------------------------------------------
+Phase 0  (2-3 days)   Preview blur fix
+  [ ] C1-C8 from section 3 in perf.js, player.js, frames.js, Preview.jsx
+  [ ] "Playback / Paused resolution" menus, proxy badge
+  [ ] test on 1x/2x/3x, windowed + fullscreen, phone + desktop
+
+Phase 1  (1 week)     Design system
+  [ ] tokens.css (dark+light), Inter + mono font, ui-kit primitives
+  [ ] /lab/ui review page
+  [ ] restyle Header, buttons, inputs; remove gradient buttons
+
+Phase 2  (2 weeks)    Docking shell + Basic (Premiere) workspace
+  [ ] Workspace.jsx docking + serialisation + presets + reset
+  [ ] MenuBar wired to command registry; Import / Edit / Export header tabs
+  [ ] Project panel (list/icon), Tools panel, Program monitor restyle
+  [ ] Properties panel (context aware) + Effect Controls panel
+  [ ] Timeline restyle + split file; track header controls
+  [ ] Source monitor + insert/overwrite
+
+Phase 3  (2 weeks)    Advanced (After Effects) workspace
+  [ ] AE toolbar, Composition viewer footer controls, viewer tabs
+  [ ] CompTimeline restyle (switch columns, label colours, scrubby values)
+  [ ] Graph editor toggle in place, Effect Controls left, Effects & Presets
+  [ ] Character / Paragraph / Align / Info / Tracker panels
+  [ ] Workspace presets: Animation, Motion Tracking, Text, 3D
+
+Phase 4  (1-1.5 weeks) Gradients
+  [ ] paint model + migration (strings stay valid)
+  [ ] makePaint canvas + GL shader, OkLab + dithering
+  [ ] Gradient picker UI + on-canvas handles + keyframes
+  [ ] apply to text, shapes, solids, backgrounds, captions; gradient map
+      + 4-color gradient effects; lottie export mapping
+
+Phase 5  (2 weeks)    Mobile shell
+  [ ] MobileShell, bottom tab bar, contextual clip bar, 3-snap sheets
+  [ ] Mobile timeline gestures; landscape split; Motion (advanced) mode
+  [ ] Tablet layout
+
+Phase 6  (2 weeks)    Pro features
+  [ ] Lumetri panel + scopes, Essential Sound, Audio Track Mixer
+  [ ] Export page, History, Markers, shortcut editor
+
+Phase 7  (2-3 weeks)  Apps
+  [ ] platform abstraction layer
+  [ ] Tauri Windows build, native file paths, menus, updater, signing
+  [ ] Capacitor Android build, plugins, foreground export, Play release
+  [ ] CI: add build jobs to .github/workflows/ci-cd.yml
+
+Phase 8  (ongoing)    Polish, accessibility, performance, remove old UI
+
+Total: ~12-15 weeks for one developer; ~7-8 with two (shell/desktop vs
+mobile/apps in parallel after Phase 1).
+
+--------------------------------------------------------------------------------
+12. QA CHECKLIST & ACCEPTANCE CRITERIA
+--------------------------------------------------------------------------------
+Visual
+  [ ] No rounded-card look in desktop editor; 2px gutters; one accent
+  [ ] Basic default layout matches section 5.2 at 1366x768, 1920x1080,
+      2560x1440; nothing overlaps; panels resizable and dockable
+  [ ] Advanced default layout matches section 6.2
+  [ ] Light + dark themes from the same tokens
+Function
+  [ ] Every old tool reachable from a panel or menu (no feature lost)
+  [ ] Basic <-> Advanced switch keeps playhead + selection + undo history
+  [ ] Gradients render identically in preview and export (pixel diff < 1%)
+  [ ] Preview sharp on Full paused + fullscreen (section 3 acceptance)
+Mobile
+  [ ] 360x740, 390x844, 412x915 portrait + landscape: all tap targets
+      >= 44px, no horizontal page scroll, sheets do not hide the preview
+  [ ] Split / trim / speed / text / gradient / export work one-handed
+Performance
+  [ ] 1080p 30fps timeline plays at 30fps on mid Android (Snapdragon 7xx)
+      at Auto; 4K at 1/2 on a GTX 1650-class laptop
+Apps
+  [ ] Windows: open .capflow by double-click, media from disk paths,
+      export to chosen folder, GPU encode
+  [ ] Android: import from gallery, export to gallery, export survives
+      screen-off, back button behaviour correct
+
+--------------------------------------------------------------------------------
+13. REFERENCE SOURCES (research)
+--------------------------------------------------------------------------------
+ Premiere Pro Properties panel (context aware, replaces Essential Graphics):
+   https://helpx.adobe.com/premiere-pro/using/about-properties-panel.html
+ Premiere Pro 25 feature summary:
+   https://helpx.adobe.com/vn_vi/premiere-pro/using/whats-new/2025.html
+ Premiere Pro 25.1 review:
+   https://www.creativebloq.com/reviews/adobe-premiere-pro-review
+ Premiere menu reorganisation beta:
+   https://community.adobe.com/t5/premiere-pro-beta-discussions/now-in-beta-cleaner-more-organized-menus-across-premiere-pro/m-p/15507909
+ After Effects workspaces, panels and viewers:
+   https://helpx.adobe.com/en/after-effects/using/workspaces-panels-viewers.html
+ Premiere on iPhone workspace (mobile reference):
+   https://helpx.adobe.com/au/premiere/mobile/get-started/workspace-overview.html
+ Premiere Rush (retired Sept 2025) interface:
+   https://helpx.adobe.com/premiere-rush/help/workspace-basics.html
+ Note: take the LAYOUT and INTERACTION patterns from these apps; use our own
+ icons, names, colours and branding - do not copy Adobe logos or artwork.
+================================================================================

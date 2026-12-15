@@ -8,23 +8,46 @@ import { RQ_FORMATS, RQ_SIZES, queueItemFor, runQueue, stopQueue, useRenderQueue
 
 const S = useStudio.getState;
 
+/** The Render Queue as a dialog (Ctrl+M from the layer timeline). */
 export function RenderQueue({ onClose }) {
-  const { items, running, add, update, remove, clearDone } = useRenderQueue();
-  const fps = useStudio((s) => s.doc.settings.fps || 30);
+  return (
+    <Modal title="Render Queue" onClose={onClose} width={760} footer={<RenderQueueActions />}>
+      <RenderQueueList />
+    </Modal>
+  );
+}
+
+/** The Render Queue docked as a panel (Advanced workspace, a tab beside the Timeline). */
+export function RenderQueuePanel() {
+  return (
+    <div className="rq-panel">
+      <div className="rq-panel-bar"><RenderQueueActions /></div>
+      <div className="rq-panel-body"><RenderQueueList /></div>
+    </div>
+  );
+}
+
+function RenderQueueActions() {
+  const { items, running, add, clearDone } = useRenderQueue();
   const queued = items.filter((x) => x.status === 'queued').length;
   const addCurrent = () => add(queueItemFor(S().doc, S().compPath));
-
   return (
-    <Modal title="Render Queue" onClose={onClose} width={760} footer={
-      <>
-        <Btn onClick={addCurrent}><Plus className="w-3.5 h-3.5" />Add current composition</Btn>
-        {items.some((x) => x.status === 'done') && <Btn variant="ghost" onClick={clearDone}>Clear finished</Btn>}
-        <span className="flex-1" />
-        {running
-          ? <Btn onClick={stopQueue}><Square className="w-3.5 h-3.5" />Stop</Btn>
-          : <Btn variant="primary" disabled={!queued} onClick={runQueue}><Play className="w-3.5 h-3.5" />Render {queued || ''}</Btn>}
-      </>
-    }>
+    <>
+      <Btn onClick={addCurrent}><Plus className="w-3.5 h-3.5" />Add current composition</Btn>
+      {items.some((x) => x.status === 'done') && <Btn variant="ghost" onClick={clearDone}>Clear finished</Btn>}
+      <span className="flex-1" />
+      {running
+        ? <Btn onClick={stopQueue}><Square className="w-3.5 h-3.5" />Stop</Btn>
+        : <Btn variant="primary" disabled={!queued} onClick={runQueue}><Play className="w-3.5 h-3.5" />Render {queued || ''}</Btn>}
+    </>
+  );
+}
+
+function RenderQueueList() {
+  const { items, update, remove } = useRenderQueue();
+  const fps = useStudio((s) => s.doc.settings.fps || 30);
+  return (
+    <>
       {!items.length && (
         <p className="st-label" style={{ padding: '18px 4px' }}>
           Nothing queued. Add the composition you're in (Ctrl+M): its work area, or all of it. Add as many as you like, with different formats, then render them all.
@@ -53,6 +76,6 @@ export function RenderQueue({ onClose }) {
           );
         })}
       </div>
-    </Modal>
+    </>
   );
 }

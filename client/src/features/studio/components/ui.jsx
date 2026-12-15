@@ -375,7 +375,7 @@ export function Select({ value, onChange, options, label, className = '' }) {
 export function Toggle({ label, checked, onChange, hint }) {
   return (
     <label className="st-row cursor-pointer select-none">
-      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} className="accent-[#ff6b35]" />
+      <input type="checkbox" checked={!!checked} onChange={(e) => onChange(e.target.checked)} className="accent-[var(--accent)]" />
       <span>{label}</span>
       {hint && <InfoTip>{hint}</InfoTip>}
     </label>

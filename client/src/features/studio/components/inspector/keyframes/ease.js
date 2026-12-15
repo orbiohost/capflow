@@ -97,6 +97,41 @@ export function setInfluence(frames, i, side, influence) {
 }
 
 /**
+ * A side's handle as After Effects' Keyframe Velocity shows it: { slope, influence, dt, dv } where
+ * slope is the speed at the keyframe relative to the segment's average (0 = eased, 1 = linear),
+ * so the real speed is slope * dv / dt. null when the side has no bezier handle.
+ */
+export function sideSlope(frames, i, side) {
+  const seg = side === 'out' ? i : i - 1;
+  if (seg < 0 || seg >= frames.length - 1) return null;
+  const c = curveOf(frames[seg].ease);
+  if (!Array.isArray(c)) return null;
+  const dt = frames[seg + 1].t - frames[seg].t;
+  const dv = frames[seg + 1].v - frames[seg].v;
+  // a handle with no length (plain linear, [0, 0, 1, 1]) reads as linear: average speed, 33.3%
+  if (side === 'out') return c[0] > 1e-4 ? { slope: c[1] / c[0], influence: c[0], dt, dv } : { slope: 1, influence: DEFAULT_INFLUENCE, dt, dv };
+  const dx = 1 - c[2];
+  return dx > 1e-4 ? { slope: (1 - c[3]) / dx, influence: dx, dt, dv } : { slope: 1, influence: DEFAULT_INFLUENCE, dt, dv };
+}
+
+/** Set a side's handle from a relative slope and an influence (Keyframe Velocity's OK). */
+export function setSideSlope(frames, i, side, slope, influence) {
+  const seg = side === 'out' ? i : i - 1;
+  if (seg < 0 || seg >= frames.length - 1) return;
+  if (frames[seg].ease === 'hold') return;
+  const c = editable(frames[seg].ease);
+  const inf = Math.max(0.01, Math.min(1, influence));
+  if (side === 'out') {
+    c[0] = inf;
+    c[1] = slope * inf;
+  } else {
+    c[2] = 1 - inf;
+    c[3] = 1 - slope * inf;
+  }
+  frames[seg].ease = normalizeCurve(c);
+}
+
+/**
  * The Keyframe Assistant: what F9 & co. do to keyframe i.
  *  'easy'     Easy Ease (F9): slow into and out of the keyframe
  *  'easeIn'   Easy Ease In (Shift+F9): slow into it (its incoming side)

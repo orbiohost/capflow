@@ -20,6 +20,7 @@ import { getPlayer } from '../engine/player';
 import { EXPRESSION_PRESETS, checkExpression, exprError, setExprScope } from '../engine/expressions';
 import { GraphEditor } from './GraphEditor';
 import { RenderQueue } from './RenderQueue';
+import { KeyVelocityDialog } from './KeyVelocity';
 import { ScriptPanel } from './ScriptPanel';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 import { faceTrack, rotoBrushLayer, trackCornerPin, trackMask, trackMotion, warpStabilize } from './tracking';
@@ -29,6 +30,7 @@ import { audioToKeyframes, expressionToKeyframes, levelsOf, sequenceLayers, smoo
 import { renderMix } from '../engine/audio';
 import { addEssential, clipFromTemplate, essentialsOf, exposable, templateFrom } from './essentials';
 import { useStudio, mediaResolver } from '../store';
+import { editTextOnCanvas } from '../actions';
 import * as ops from '../ops';
 import { clipEnd, formatTime, frameSize, setBaseValue, valueAt } from '../model';
 import { BLEND_MODES, EFFECTS } from '../engine/catalog';
@@ -65,6 +67,10 @@ const TRANSFORM = [
   { id: 'opacity', label: 'Opacity', keys: ['opacity'], short: 'KeyT' },
 ];
 const VOLUME = { id: 'volume', label: 'Audio Levels', keys: ['volume'] };
+// UU (two U presses close together): modified properties instead of animated ones
+let lastU = 0;
+// what "modified" compares with: the defaults of the Transform and audio properties
+const DEFAULTS = { x: 0, y: 0, z: 0, ax: 0, ay: 0, scale: 1, rotation: 0, rx: 0, ry: 0, opacity: 1, volume: 1 };
 
 // 3D layers (the 3D switch): Position gets Z, and X / Y rotations join Z
 const POS3 = { id: 'position', label: 'Position', keys: ['x', 'y', 'z'], short: 'KeyP' };
@@ -326,6 +332,8 @@ export function CompTimeline({ mobile = false } = {}) {
   const [graphMode, setGraphMode] = useState('value');
   const [graphSel, setGraphSel] = useState(null); // { id, prop } shown in the Graph Editor
   const [rqOpen, setRqOpen] = useState(false);
+  // Keyframe Velocity dialog: { clipId, propId, t }
+  const [kvOpen, setKvOpen] = useState(null);
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const laneRef = useRef(null);
   const bodyRef = useRef(null);
@@ -402,6 +410,24 @@ export function CompTimeline({ mobile = false } = {}) {
         if (!c) continue;
         const animated = propsFor(c, mediaOf(c.mediaId)).filter((p) => p.keys.some((k) => c.keyframes?.[k]?.length)).map((p) => p.id);
         next[id] = cur[id] && JSON.stringify(cur[id]) === JSON.stringify(animated) ? undefined : animated.length ? animated : undefined;
+      }
+      return next;
+    });
+
+  /** UU: every property changed from its default, keyframed, driven by an expression, or added (effects, masks). */
+  const revealModified = (ids) =>
+    setOpen((cur) => {
+      const next = { ...cur };
+      for (const id of ids) {
+        const c = comp.clips.find((x) => x.id === id);
+        if (!c) continue;
+        const changed = propsFor(c, mediaOf(c.mediaId)).filter((p) => {
+          if (p.static) return false;
+          if (p.keys.some((k) => c.keyframes?.[k]?.length) || c.expr?.[p.id]) return true;
+          if (p.group === 'Effects' || p.group === 'Masks') return true;
+          return p.keys.some((k) => k in DEFAULTS && Math.abs((valueAt(c, k, 0) ?? DEFAULTS[k]) - DEFAULTS[k]) > 1e-6);
+        }).map((p) => p.id);
+        next[id] = changed.length ? changed : undefined;
       }
       return next;
     });
@@ -532,6 +558,14 @@ export function CompTimeline({ mobile = false } = {}) {
           if (props.length) reveal([id], props, false);
         }
       };
+      else if (!mod && !e.altKey && e.code === 'KeyF' && ids.some((id) => comp.clips.find((c) => c.id === id)?.masks?.length)) fn = () => {
+        // F: mask feather
+        for (const id of ids) {
+          const c = comp.clips.find((x) => x.id === id);
+          const props = (c?.masks || []).map((m) => `mask.${m.id}.feather`);
+          if (props.length) reveal([id], props, e.shiftKey);
+        }
+      };
       else if (mod && e.altKey && e.code === 'KeyT') fn = () => {
         const c = comp.clips.find((x) => x.id === ids[0]);
         if (c && ['video', 'audio', 'gif', 'compound'].includes(c.kind)) toggleRemap(c);
@@ -541,7 +575,7 @@ export function CompTimeline({ mobile = false } = {}) {
       else if (mod && !e.shiftKey && e.code === 'KeyM') fn = () => {
         // Ctrl+M: add this composition to the Render Queue
         useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath));
-        setRqOpen(true);
+        (S().dockActive ? S().showPanel('renderQueue') : setRqOpen(true));
       };
       else if (!mod && !e.altKey && e.code === 'KeyC' && comp.clips.some((c) => c.threeD || ['camera', 'light', 'model'].includes(c.kind))) fn = () => {
         // C: cycle the camera tools, as in After Effects
@@ -559,7 +593,17 @@ export function CompTimeline({ mobile = false } = {}) {
       } else {
         const prop = TRANSFORM.find((p) => p.short === e.code);
         if (prop) fn = () => reveal(selectedOrAll(), [prop.id], e.shiftKey);
-        else if (e.code === 'KeyU') fn = () => revealAnimated(selectedOrAll());
+        else if (e.code === 'KeyU') {
+          const double = Date.now() - lastU < 450;
+          lastU = double ? 0 : Date.now();
+          fn = () => (double ? revealModified(selectedOrAll()) : revealAnimated(selectedOrAll()));
+        } else if (e.code === 'KeyL') fn = () => {
+          // L: audio levels of the layers that have sound
+          for (const id of selectedOrAll()) {
+            const c = comp.clips.find((x) => x.id === id);
+            if (c && propsFor(c, mediaOf(c.mediaId)).some((p) => p.id === 'volume')) reveal([id], ['volume'], e.shiftKey);
+          }
+        };
         else if (e.code === 'KeyE') fn = () => {
           // E: the effects of the selected layers
           for (const id of selectedOrAll()) {
@@ -595,7 +639,12 @@ export function CompTimeline({ mobile = false } = {}) {
       }
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    // the Preview panel's RAM preview button
+    window.addEventListener('studio:ram-preview', ramPreview);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('studio:ram-preview', ramPreview);
+    };
   });
 
   /** J / K: previous / next keyframe or layer edge of the selected (or all) layers. */
@@ -801,6 +850,7 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: 'Easy Ease In', shortcut: 'Shift+F9', onClick: () => assistKeys(sel, 'easeIn') },
       { label: 'Easy Ease Out', shortcut: 'Ctrl+Shift+F9', onClick: () => assistKeys(sel, 'easeOut') },
       { label: 'Toggle Hold Keyframe', onClick: () => assistKeys(sel, 'hold') },
+      { label: 'Keyframe Velocity…', disabled: sel.length > 1, onClick: () => setKvOpen({ clipId: clip.id, propId: prop.id, t }) },
       '-',
       { label: 'Go to keyframe time', onClick: () => seekComp(clip.start + t) },
       sel.length > 1 && { label: 'Time-Reverse Keyframes', onClick: () => commitComp(path, (cd) => {
@@ -1531,6 +1581,14 @@ export function CompTimeline({ mobile = false } = {}) {
         <input type="range" className="st-range ae-hscroll" style={{ marginLeft: outlineW }} min={0} max={Math.max(0, comp.duration - span)} step={span / 200} value={viewStart} onChange={(e) => setView((v) => ({ ...v, start: Number(e.target.value) }))} aria-label="Scroll the timeline" />
       )}
       {rqOpen && <RenderQueue onClose={() => setRqOpen(false)} />}
+      {kvOpen && (() => {
+        const c = comp.clips.find((x) => x.id === kvOpen.clipId);
+        const p = c && propsFor(c, mediaOf(c.mediaId)).find((x) => x.id === kvOpen.propId);
+        if (!p) return null;
+        const box = c.box || { x: 0, y: 0, w: 1, h: 1 };
+        const frame = { W, H, fps, rx: (box.x + box.w / 2) * W, ry: (box.y + box.h / 2) * H };
+        return <KeyVelocityDialog clip={c} prop={p} t={kvOpen.t} path={path} unitsOf={(k) => units(k, frame, p)} onClose={() => setKvOpen(null)} />;
+      })()}
       {scriptsOpen && <ScriptPanel onClose={() => setScriptsOpen(false)} />}
       {whip && (
         <svg className="ae-whip" aria-hidden="true">
@@ -1713,7 +1771,7 @@ function LayerRow({ row, ctx }) {
             const edge = e.clientX - r.left < 6 ? 'start' : r.right - e.clientX < 6 ? 'end' : 'body';
             ctx.onBarDown(e, layer, edge);
           }}
-          onDoubleClick={() => clip.kind === 'compound' && ctx.openComp(clip.id)}
+          onDoubleClick={() => (clip.kind === 'compound' ? ctx.openComp(clip.id) : clip.kind === 'text' && ctx.comp.root ? editTextOnCanvas(clip.id) : undefined)}
         >
           <span className="ae-bar-name">{clip.name || clip.kind}</span>
         </div>

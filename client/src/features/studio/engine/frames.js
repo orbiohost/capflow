@@ -33,6 +33,8 @@ const EPS = 0.001;
 class FrameDecoder {
   constructor(blob, maxSide, onFail, key = 'm') {
     this.key = key;
+    // the longest side this decoder outputs (re-created when the viewer needs more)
+    this.decodeSide = maxSide;
     this.want = null;
     this.busy = false;
     this.failed = false;
@@ -107,6 +109,46 @@ export class PreviewFrames {
     this.keyOf = new WeakMap();
     this.playing = false;
     this.maxSide = Math.min(1920, perfProfile().previewMax);
+    // paused exact frames from the original file even when the element plays a proxy
+    this.originalsWhenPaused = true;
+    this.lastResize = 0;
+  }
+
+  /** The viewer changed size a lot (full screen, another monitor): rebuild decoders that are too small, soon. */
+  refreshSizes() {
+    this.lastResize = performance.now();
+    this.sizeCheckAt = this.lastResize + 250;
+    clearTimeout(this.sizeTimer);
+    this.sizeTimer = setTimeout(() => this.onFrame?.(), 270);
+  }
+
+  /** Decoders / streams decoding smaller than the view needs (more than 1.25x): close them so they are made again. */
+  dropSmall() {
+    const need = this.maxSide;
+    for (const e of this.els.values()) {
+      if (e.dec && !e.dec.pending && e.dec.decodeSide && need > e.dec.decodeSide * 1.25 && e.dec.idle) {
+        // keep the current frame on screen while the sharper one decodes
+        e.dec.close();
+        e.dec = null;
+        e.stillTime = -1;
+        e.reqTime = null;
+      }
+      if (e.stream && e.stream.decodeSide && need > e.stream.decodeSide * 1.25 && !this.playing) {
+        e.stream.close();
+        e.stream = null;
+      }
+    }
+  }
+
+  /** Whether a frame on screen right now comes from a proxy file (for the viewer's badge). */
+  showingProxy() {
+    for (const e of this.els.values()) {
+      if (!e.proxy) continue;
+      // paused with an exact frame from the original: not a proxy
+      if (!this.playing && e.dec && !e.dec.pending && !e.dec.proxy && e.still && e.stillTime >= 0) continue;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -160,6 +202,7 @@ export class PreviewFrames {
         e.streamPending = false;
         if (e.released) return;
         e.stream = new FrameStream(blob, { maxSide: this.maxSide, reverse, key, onFrame: () => this.onFrame?.() });
+        e.stream.decodeSide = this.maxSide;
         this.onFrame?.();
       });
     }
@@ -220,14 +263,40 @@ export class PreviewFrames {
     return e;
   }
 
-  decoderFor(e) {
+  decoderFor(e, media) {
+    // paused at Full: decode the original even when playback uses the proxy (unless the browser
+    // can't decode the original at all)
+    const proxy = e.proxy && !(this.originalsWhenPaused && media?.playable !== false && !e.origFailed);
+    if (e.dec && !e.dec.pending && e.dec.proxy !== proxy) {
+      e.dec.close();
+      e.dec = null;
+    }
     if (!e.dec) {
       // stand-in while the file is read; the element shows frames meanwhile
-      e.dec = { pending: true, failed: false, idle: true, close() {} };
-      const key = e.proxy ? `${e.mediaId}:proxy` : e.mediaId;
+      const stand = { pending: true, failed: false, idle: true, proxy, close() {} };
+      e.dec = stand;
+      const key = proxy ? `${e.mediaId}:proxy` : e.mediaId;
       getBlob(key).then((blob) => {
-        if (e.released) return;
-        e.dec = new FrameDecoder(blob, this.maxSide, () => this.onFrame?.(), key);
+        if (e.released || e.dec !== stand) return;
+        if (!blob && !proxy && e.proxy) {
+          // the original isn't on this device: stay on the proxy
+          e.origFailed = true;
+          e.dec = null;
+          this.onFrame?.();
+          return;
+        }
+        const dec = new FrameDecoder(blob, this.maxSide, () => {
+          if (!proxy && e.proxy && e.dec === dec) {
+            e.origFailed = true;
+            e.dec = null;
+          }
+          this.onFrame?.();
+        }, key);
+        dec.proxy = proxy;
+        e.dec = dec;
+        // a new (sharper / original) decoder: decode the frame on screen again
+        e.stillTime = -1;
+        e.reqTime = null;
         e.dec.onFail = () => this.onFrame?.();
         this.onFrame?.();
       });
@@ -250,6 +319,9 @@ export class PreviewFrames {
   /** Keep elements near the playhead loaded, playing or parked on the right frame. */
   sync(doc, t, playing, proxies) {
     this.playing = playing;
+    // after a resize settles (or whenever the view outgrows the decoders), decode bigger
+    if (this.sizeCheckAt && performance.now() >= this.sizeCheckAt) this.sizeCheckAt = 0;
+    if (!this.sizeCheckAt) this.dropSmall();
     const items = flattenVideoClips(doc.clips);
     const wanted = new Set();
     for (const { clip, offset, key } of items) {
@@ -341,7 +413,7 @@ export class PreviewFrames {
       }
       // the exact frame comes from the decoder; the element follows once it's done, so it is
       // parked on the right spot when playback starts
-      const dec = active ? this.decoderFor(e) : null;
+      const dec = active ? this.decoderFor(e, media) : null;
       const exact = dec && !dec.failed && !dec.pending;
       const wantPair = !!mode;
       if (exact && (Math.abs(e.stillTime - target) > 1e-4 || e.stillPair !== wantPair) && (e.reqTime !== target || e.reqPair !== wantPair)) {
@@ -388,6 +460,7 @@ export class PreviewFrames {
   }
 
   destroy() {
+    clearTimeout(this.sizeTimer);
     for (const key of [...this.els.keys()]) this.release(key);
   }
 }

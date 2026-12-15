@@ -176,9 +176,15 @@ export function MediaPanel() {
     { label: 'New folder…', onClick: newFolder },
   ]);
 
+  const openInSource = (m) => {
+    S().setSourceMedia(m.id);
+    S().showPanel('source');
+  };
+
   const itemMenu = (e, m) =>
     openMenu(e, [
       { label: 'Preview', onClick: () => setPreviewId(m.id) },
+      S().dockActive && { label: 'Open in Source monitor', onClick: () => openInSource(m) },
       { label: t('Add to timeline'), onClick: () => addMedia(m) },
       { label: t('Rename'), onClick: async () => {
         const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });
@@ -212,13 +218,16 @@ export function MediaPanel() {
       e.dataTransfer.effectAllowed = 'copy';
     },
     // click: preview · double-click: add to the timeline (the click waits a moment to tell them apart)
+    // docking workspace (Premiere): click loads the Source monitor, double-click brings it forward
     onClick: (e) => {
       if (e.target.closest('button')) return;
       clearTimeout(clickTimer.current);
+      if (S().dockActive) return S().setSourceMedia(m.id);
       clickTimer.current = setTimeout(() => setPreviewId(m.id), 240);
     },
     onDoubleClick: () => {
       clearTimeout(clickTimer.current);
+      if (S().dockActive) return openInSource(m);
       addMedia(m);
     },
     onContextMenu: (e) => itemMenu(e, m),

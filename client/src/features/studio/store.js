@@ -56,6 +56,8 @@ export const useStudio = create((set, get) => ({
   toast: null,
   // an interaction on the preview canvas: { type: 'box' | 'brush' | 'pick', clipId, ... }
   canvasTool: null,
+  // the viewer's navigation tool (After Effects toolbar): null | 'hand' (drag pans) | 'zoom' (click zooms in, Alt out)
+  viewTool: null,
   cropMode: false,
   // Advanced mode: the composition open in the layer timeline, as a path of compound clip ids ([] = the project)
   compPath: [],
@@ -83,12 +85,32 @@ export const useStudio = create((set, get) => ({
   // 3D Camera Tracker points picked in the viewer: { clipId, ids: [point index] }
   trackPick: null,
   setActiveMask: (activeMask) => set({ activeMask }),
-  setCanvasTool: (canvasTool) => set({ canvasTool }),
+  // a canvas tool and a viewer tool never run together: picking one puts the other down
+  setCanvasTool: (canvasTool) => set(canvasTool ? { canvasTool, viewTool: null } : { canvasTool }),
+  setViewTool: (viewTool) => set(viewTool ? { viewTool, canvasTool: null } : { viewTool }),
   setCropMode: (cropMode) => set({ cropMode }),
+  // the Basic timeline's active tool (Premiere's Tools panel): 'select' | 'track' | 'ripple' |
+  // 'razor' | 'slip' | 'hand' | 'zoom'
+  tlTool: 'select',
+  setTlTool: (tlTool) => set({ tlTool }),
+  // the Source monitor (docking layout): the media item it shows, and its In / Out per item
+  sourceMediaId: null,
+  sourceMarks: {},
+  setSourceMedia: (sourceMediaId) => set({ sourceMediaId }),
+  setSourceMarks: (id, marks) => set((st) => ({ sourceMarks: { ...st.sourceMarks, [id]: marks } })),
+  // true while the docking workspace is on screen (panels then open in it, e.g. the Source monitor)
+  dockActive: false,
+  // ask the docking workspace to show a panel: { id, at }
+  panelReq: null,
+  showPanel: (id) => set({ panelReq: { id, at: Date.now() } }),
 
   prefs: {
     // playback resolution: 'auto' | 1 | 0.5 | 0.25 (a paused frame always renders in full)
     quality: readPref('quality', 'auto'),
+    // paused resolution: 1 (full, from the original files) | 0.5 (lighter on slow devices)
+    pausedQuality: readPref('pausedQuality', 1),
+    // high quality playback: no device-pixel / tier caps and best scaling while playing
+    hqPlayback: readPref('hqPlayback', false),
     safeArea: false,
     pixelInfo: false, // Advanced mode: X/Y and colour readout under the pointer in the viewer
     grid: false,
@@ -146,6 +168,10 @@ export const useStudio = create((set, get) => ({
     mogrts: readPref('mogrts', []), // Motion Graphics templates (compositions with Essential Graphics)
     scripts: readPref('scripts', []), // the user's saved scripts (advanced/scripting.js)
     workspaces: readPref('workspaces', []), // the user's saved panel layouts
+    // the docking workspace (pro layout) on desktop; false = the classic layout
+    newUi: readPref('newUi', true),
+    // the docked panel layout per editor mode: { basic: { name, tree }, advanced: { name, tree } }
+    dock: readPref('dock', {}),
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
     view3d: { kind: 'active' },
   },
@@ -153,7 +179,7 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'newUi', 'dock'].includes(key)) writePref(key, value);
   },
 
   load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null }),

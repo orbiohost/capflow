@@ -1,0 +1,309 @@
+/*
+ * Studio design tokens (v3, "pro"): the look of a professional editor (Premiere / After Effects /
+ * Resolve). Loaded LAST, after studio.css, advanced/advanced.css and refresh.css, and overriding them.
+ *
+ *  - content (the video) is the colour; the UI is quiet neutral grey, dense and flat
+ *  - panels are separated by 2px gutters of the app background, not rounded cards
+ *  - ONE accent (blue) for focus, selection, active tab and the playhead; brand orange only on
+ *    the Export button and the logo
+ *  - 4px grid; rows 22 (desktop) / 28 (tablet) / 44 (touch); tab strip 26; buttons 24; radius 3
+ *  - sentence-case labels, no letter-spaced capitals; tabular numbers; mono timecode
+ *
+ * New code uses the token names below (--bg-panel, --text, --accent, ...). The older --s-* names
+ * are mapped onto them so every existing panel follows the same palette.
+ */
+
+.studio {
+  /* ---- surfaces ---- */
+  --bg-app: #1a1a1a;          /* window background and the gutters between panels */
+  --bg-panel: #232323;        /* panel body */
+  --bg-panel-head: #2b2b2b;   /* panel tab strip */
+  --bg-field: #1c1c1c;        /* inputs, timeline track area */
+  --bg-hover: #333333;
+  --bg-selected: #3a3a3a;
+  --bg-raised: #2a2a2a;       /* buttons, chips */
+  --bg-menu: #2b2b2b;
+  --line: #121212;            /* gutters / outer edges */
+  --line-inner: #383838;      /* dividers inside a panel */
+  --line-strong: #4a4a4a;
+
+  /* ---- text ---- */
+  --text: #d6d6d6;
+  --text-dim: #9a9a9a;
+  --text-faint: #6e6e6e;
+  --text-on-accent: #ffffff;
+
+  /* ---- accent and states ---- */
+  --accent: #2d8ceb;
+  --accent-hover: #4a9df0;
+  --accent-soft: rgba(45, 140, 235, 0.16);
+  --accent-soft-2: rgba(45, 140, 235, 0.26);
+  --accent-text: #5aa9f5;
+  --cti: #2d8ceb;             /* playhead (Basic) */
+  --cti-advanced: #4a90ff;    /* current-time indicator (Advanced) */
+  --value-link: #3d9bff;      /* scrubbable numbers */
+  --kf: #c9c9c9;
+  --kf-selected: #2d8ceb;
+  --danger: #e5484d;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --brand: #f26b3a;           /* Export button + logo only */
+  --brand-hover: #ff7d4f;
+
+  /* ---- clip / layer label colours ---- */
+  --label-video: #6f9bd1;
+  --label-audio: #4f9c6b;
+  --label-graphics: #c07fd4;
+  --label-adjustment: #b9a36b;
+  --label-nested: #d1a35a;
+
+  /* ---- type ---- */
+  --font-ui: Inter, 'Source Sans 3', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Roboto Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --fs-xs: 10.5px;
+  --fs-sm: 11px;
+  --fs: 12px;
+  --fs-md: 13px;
+
+  /* ---- sizes ---- */
+  --row: 22px;
+  --tabstrip: 26px;
+  --menubar: 32px;
+  --btn: 24px;
+  --gutter: 2px;
+  --radius: 3px;
+  --radius-pop: 4px;
+  --focus-ring: 0 0 0 1px var(--accent);
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.6);
+  --dur: 100ms;
+
+  /* ---- the older names, mapped onto the tokens ---- */
+  --s-bg: var(--bg-app);
+  --s-panel: var(--bg-panel);
+  --s-raised: var(--bg-raised);
+  --s-hover: var(--bg-hover);
+  --s-line: var(--line-inner);
+  --s-line-strong: var(--line-strong);
+  --s-text: var(--text);
+  --s-dim: var(--text-dim);
+  --s-faint: var(--text-faint);
+  --s-accent: var(--accent);
+  --s-accent-2: var(--accent);
+  --s-accent-soft: var(--accent-soft);
+  --s-accent-soft-2: var(--accent-soft-2);
+  --s-accent-text: var(--accent-text);
+  --s-danger: var(--danger);
+  --s-ok: var(--ok);
+  --s-track: var(--bg-field);
+  --s-ruler: var(--bg-panel-head);
+  --s-r-sm: var(--radius);
+  --s-r: var(--radius);
+  --s-r-lg: var(--radius-pop);
+  --s-shadow-pop: var(--shadow-pop);
+
+  font-family: var(--font-ui);
+  font-size: var(--fs);
+  font-feature-settings: 'cv11', 'tnum';
+}
+
+.studio[data-theme='light'] {
+  --bg-app: #b9b9b9;
+  --bg-panel: #e8e8e8;
+  --bg-panel-head: #d8d8d8;
+  --bg-field: #f4f4f4;
+  --bg-hover: #d2d2d2;
+  --bg-selected: #c6c6c6;
+  --bg-raised: #dcdcdc;
+  --bg-menu: #efefef;
+  --line: #a8a8a8;
+  --line-inner: #c8c8c8;
+  --line-strong: #a4a4a4;
+  --text: #1f1f1f;
+  --text-dim: #505050;
+  --text-faint: #7c7c7c;
+  --accent: #1473e6;
+  --accent-hover: #0d66d0;
+  --accent-soft: rgba(20, 115, 230, 0.14);
+  --accent-soft-2: rgba(20, 115, 230, 0.24);
+  --accent-text: #0d66d0;
+  --cti: #1473e6;
+  --value-link: #0d66d0;
+  --kf: #4b4b4b;
+  --kf-selected: #1473e6;
+  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.12);
+}
+
+/* ==== desktop + tablet: dense, flat panels ================================================== */
+.studio:not([data-layout='mobile']) .st-panel {
+  border-radius: 0;
+  border: 0;
+  background: var(--bg-panel);
+  box-shadow: none;
+}
+/* the panel that has keyboard focus gets a 1px accent outline: shows where shortcuts go */
+.studio:not([data-layout='mobile']) .st-panel:focus-within {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.studio .st-head {
+  height: var(--tabstrip);
+  padding: 0 6px 0 10px;
+  gap: 6px;
+  background: var(--bg-panel-head);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+.studio[data-layout='mobile'] .st-head { height: 44px; font-size: var(--fs-md); }
+
+/* sentence-case everywhere: no letter-spaced capitals in headings and group titles */
+.studio .st-section > h4,
+.studio .st-shape-title,
+.studio .st-cap-menu-title,
+.studio .st-dd-group,
+.studio .st-xp-sech,
+.studio .st-fontmenu-sech,
+.studio .st-ai-group-title,
+.studio .st-ease-col,
+.studio .st-mg-section h4,
+.studio .ae-fxb-group,
+.studio .sp-head {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.studio .st-section > h4 { color: var(--text); }
+
+/* ==== buttons ============================================================================== */
+.studio .st-btn {
+  height: var(--btn);
+  padding: 0 9px;
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  border: 1px solid var(--line-inner);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow: none;
+  transition: background var(--dur), border-color var(--dur), color var(--dur);
+}
+/* keep the size variants: the rule above outranks studio.css's .st-btn.sm / .st-btn.icon, and the 9px
+   side padding squeezed icon-only buttons' glyphs to nothing */
+.studio .st-btn.sm { height: 24px; padding: 0 8px; }
+.studio .st-btn.icon { padding: 0; }
+.studio .st-track-head .st-btn.icon.sm { height: 22px; }
+/* viewer menu buttons (zoom, quality, proxy, guides) carry a label: refresh.css's fixed 30px clipped them */
+.studio .st-htool.st-menu-btn { width: auto; min-width: 30px; padding: 0 6px; gap: 3px; }
+.studio .st-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-strong); }
+.studio .st-btn.primary,
+.studio .st-btn.primary:hover:not(:disabled),
+.studio .st-btn.primary:active:not(:disabled) {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--text-on-accent);
+  box-shadow: none;
+  filter: none;
+}
+.studio .st-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+/* the brand colour is kept for the one action that ships the video */
+.studio .st-btn.primary.st-export { background: var(--brand); }
+.studio .st-btn.primary.st-export:hover:not(:disabled) { background: var(--brand-hover); }
+.studio .st-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.studio[data-layout='mobile'] .st-btn { height: 36px; border-radius: 6px; }
+
+/* ==== inputs =============================================================================== */
+.studio .st-input, .studio .st-select, .studio .st-textarea, .studio .st-num {
+  background: var(--bg-field);
+  border: 1px solid var(--line-inner);
+  border-radius: var(--radius);
+  color: var(--text);
+}
+.studio .st-input:focus, .studio .st-select:focus, .studio .st-textarea:focus, .studio .st-num:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.studio .st-num { font-variant-numeric: tabular-nums; color: var(--value-link); }
+.studio input[type='checkbox'] { accent-color: var(--accent); }
+.studio .st-range { accent-color: var(--accent); }
+
+/* ==== header: flat, no gradient ============================================================ */
+.studio .st-header,
+.studio:not([data-layout='mobile']) .st-header {
+  background: var(--bg-panel-head);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+.studio .st-hbtn, .studio .st-htool, .studio .st-hsearch, .studio .st-htools { border-radius: var(--radius); }
+.studio .st-hsearch { background: var(--bg-field); border-color: var(--line-inner); }
+.studio .st-htools { background: var(--bg-field); border-color: var(--line-inner); }
+.studio .st-htool[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
+.studio .st-hname:focus { border-color: var(--accent); background: var(--bg-field); }
+.studio .st-hsave { border-radius: var(--radius); }
+
+/* sync indicator and mode switch: no gradients */
+.studio .st-sync[data-state='idle'] .st-sync-icon { background: var(--accent); box-shadow: none; }
+.studio .st-modeswitch { border-radius: var(--radius); background: var(--bg-field); border: 1px solid var(--line-inner); }
+.studio .st-modeswitch button { border-radius: 2px; }
+.studio .st-modeswitch button[aria-pressed='true'] { background: var(--bg-selected); color: var(--text); box-shadow: none; }
+.studio .st-modeswitch button[aria-pressed='true'] svg { color: var(--accent); }
+
+/* ==== tool rail (until the docking shell replaces it) ===================================== */
+.studio:not([data-layout='mobile']) .st-rail { background: var(--bg-panel); }
+.studio .st-rail-btn[aria-selected='true'] .st-rail-icon {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: none;
+}
+.studio .st-rail-btn[aria-selected='true']::before { background: var(--accent); }
+.studio .st-rail-icon { border-radius: var(--radius); }
+
+/* ==== tabs / segmented controls ============================================================ */
+.studio .st-tabs { border-bottom: 1px solid var(--line-inner); }
+.studio .st-tab { border-radius: 0; font-weight: 500; }
+.studio .st-tab[aria-selected='true'] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); background: transparent; }
+.studio .st-seg { border-radius: var(--radius); background: var(--bg-field); }
+.studio .st-seg button { border-radius: 2px; }
+.studio .st-seg button[aria-pressed='true'] { background: var(--bg-selected); color: var(--text); }
+
+/* ==== menus, dialogs, toasts =============================================================== */
+.studio .st-menu, .studio .st-dd-menu, .studio .st-infotip-pop {
+  background: var(--bg-menu);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pop);
+  box-shadow: var(--shadow-pop);
+}
+.studio .st-modal { border-radius: var(--radius-pop); background: var(--bg-panel); border: 1px solid var(--line); box-shadow: var(--shadow-pop); }
+.studio .st-toast { border-radius: var(--radius-pop); }
+
+/* ==== viewer / transport =================================================================== */
+.studio .st-tc, .studio .st-tc-now, .studio .ae-timecode {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.studio .st-tc-now { color: var(--cti); }
+.studio .st-play { border-radius: var(--radius); }
+
+/* ==== progress bars: flat accent =========================================================== */
+.studio .st-xp-bar > div, .studio .st-open-bar > div, .studio .rq-bar span { background: var(--accent); }
+.studio .st-text-add { background: var(--accent); border-radius: var(--radius); box-shadow: none; }
+.studio .st-text-add:hover { background: var(--accent-hover); }
+.studio .st-storage-check { background: var(--accent); }
+.studio .st-open-glow { display: none; }
+
+/* motion: quick fades, nothing bouncy */
+@media (prefers-reduced-motion: reduce) {
+  .studio *, .studio *::before, .studio *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+/* ==== resizers ARE the 2px gutters (a wider invisible strip takes the pointer) =============== */
+.studio:not([data-layout='mobile']) .st-resizer { background: var(--bg-app); transition: background var(--dur); }
+.studio:not([data-layout='mobile']) .st-resizer.v { width: var(--gutter); margin: 0; }
+.studio:not([data-layout='mobile']) .st-resizer.h { height: var(--gutter); margin: 0; }
+.studio:not([data-layout='mobile']) .st-resizer::before { content: ''; position: absolute; }
+.studio:not([data-layout='mobile']) .st-resizer.v::before { inset: 0 -3px; }
+.studio:not([data-layout='mobile']) .st-resizer.h::before { inset: -3px 0; }
+.studio:not([data-layout='mobile']) .st-resizer:hover,
+.studio:not([data-layout='mobile']) .st-resizer.active { background: var(--accent); }
