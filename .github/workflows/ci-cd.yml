@@ -14,8 +14,8 @@
 #   APP_URL          public URL checked after the deploy, e.g. https://cap.example.com
 #                    (the Windows and Android apps open this address too)
 #
-# Apps (Windows + Android): built on pushes to main, on tags app-v*, or "Run workflow" with
-# "Build the apps". Unsigned without the secrets below (fine for testing, not for release):
+# Apps (Windows + Android): built after the deploy, on pushes to main, on tags app-v*, or
+# "Run workflow" with "Build the apps" (a failed deploy skips them). Unsigned without the secrets below (fine for testing, not for release):
 #   TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD)  updater key (npx tauri signer generate); the public
 #                                            half goes in the TAURI_UPDATER_PUBKEY variable
 #   WINDOWS_CERTIFICATE (+ _PASSWORD)        code signing certificate, a base64 .pfx
@@ -161,10 +161,14 @@ jobs:
 
   desktop:
     name: Windows app
-    needs: [client]
+    needs: [client, deploy]
+    # after the deploy, so the apps open the site as just deployed; when there is no deploy
+    # (a tag, or "Build the apps" without "Deploy") they still build, once the client build passed
     if: >-
-      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
-      (github.event_name == 'workflow_dispatch' && inputs.apps)
+      !cancelled() && needs.client.result == 'success' &&
+      (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.apps))
     runs-on: windows-latest
     defaults:
       run:
@@ -218,10 +222,14 @@ jobs:
 
   android:
     name: Android app
-    needs: [client]
+    needs: [client, deploy]
+    # after the deploy, so the apps open the site as just deployed; when there is no deploy
+    # (a tag, or "Build the apps" without "Deploy") they still build, once the client build passed
     if: >-
-      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
-      (github.event_name == 'workflow_dispatch' && inputs.apps)
+      !cancelled() && needs.client.result == 'success' &&
+      (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.apps))
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -242,7 +250,8 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - run: npm ci
+      # NODE_ENV=production would leave out the Capacitor CLI (a dev dependency)
+      - run: npm ci --include=dev
       - name: Point the app at the site
         run: |
           [ -n "$FRAMITY_APP_URL" ] || { echo "::error::Set the APP_URL repository variable: the app opens that address"; exit 1; }
