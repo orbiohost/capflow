@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   Check,
   CheckCircle2,
+  Clapperboard,
   Download,
   FolderOpen,
   HardDrive,
@@ -22,7 +24,7 @@ import { toast } from '@/components/ui/dialogs';
 import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';
 import { isStorageFull } from '@/lib/api';
 import { cn } from '@/lib/cn';
-import { importsApi, MOVING } from './api';
+import { createStudioProject, importsApi, MOVING, studioProjects } from './api';
 
 const POLL_MS = 2000;
 
@@ -291,6 +293,20 @@ function Progress({ job, onCancel, busy }) {
 }
 
 function Done({ job }) {
+  if (job.destination === 'project') {
+    return (
+      <div className="mt-3 flex flex-wrap items-center gap-2.5">
+        <p className="text-[12.5px] text-emerald-300 flex items-center gap-1.5 flex-1">
+          <CheckCircle2 className="w-3.5 h-3.5" /> Added to {job.projectName || 'your project'}: it appears in the project&apos;s Media
+        </p>
+        {job.studioId && (
+          <Button size="sm" href={`/studio/${encodeURIComponent(job.studioId)}`}>
+            <Clapperboard /> Open project
+          </Button>
+        )}
+      </div>
+    );
+  }
   if (job.destination === 'storage') {
     return (
       <div className="mt-3 flex flex-wrap items-center gap-2.5">
@@ -319,6 +335,7 @@ function Done({ job }) {
 }
 
 const DESTINATIONS = [
+  { id: 'project', icon: Clapperboard, label: 'Add to project', hint: 'Into a Studio project’s Media. Counts towards your storage.' },
   { id: 'storage', icon: HardDrive, label: 'Save to Storage', hint: 'Kept in a Downloads folder. Counts towards your storage.' },
   { id: 'device', icon: Smartphone, label: 'Download to device', hint: 'Saved to this phone or computer. Uses none of your storage.' },
 ];
@@ -330,13 +347,34 @@ function Choose({ job, onStarted }) {
   const [destination, setDestination] = useState('storage');
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [projects, setProjects] = useState(null);
+  const [project, setProject] = useState('new'); // a project id, or 'new'
+  const router = useRouter();
+
+  useEffect(() => {
+    if (destination !== 'project' || projects) return;
+    studioProjects()
+      .then(setProjects)
+      .catch(() => setProjects([]));
+  }, [destination, projects]);
 
   const start = async () => {
     setBusy(true);
+    let made = null;
     try {
+      // a new project is made on this device first, so the video has somewhere to go
+      let target = null;
+      if (destination === 'project') {
+        const option = job.options.find((o) => o.id === quality);
+        if (project === 'new') target = made = await createStudioProject(job.title || 'Downloaded video', { portrait: option?.portrait });
+        else target = projects.find((p) => p.id === project);
+      }
       for (;;) {
         try {
-          onStarted(await importsApi.start(job.id, { quality, destination }));
+          const started = await importsApi.start(job.id, { quality, destination, studioId: target?.id, projectName: target?.name });
+          onStarted(started);
+          // the new project opens in Studio; the video joins its Media when the download is done
+          if (destination === 'project' && project === 'new') router.push(`/studio/${encodeURIComponent(target.id)}`);
           return;
         } catch (e) {
           // the video does not fit: the upgrade window, and after payment it starts by itself
@@ -347,6 +385,8 @@ function Choose({ job, onStarted }) {
       }
     } catch (e) {
       if (!isStorageFull(e)) toast.error(e.message);
+      // the download never started: don't leave an empty project behind
+      if (made) import('@/features/studio/db').then(({ db }) => db.deleteProject(made.id)).catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -385,7 +425,7 @@ function Choose({ job, onStarted }) {
 
       <fieldset>
         <legend className="text-[12px] font-medium text-white/55 mb-2">Where it goes</legend>
-        <div className="grid sm:grid-cols-2 gap-2">
+        <div className="grid sm:grid-cols-3 gap-2">
           {DESTINATIONS.map((d) => (
             <button
               key={d.id}
@@ -405,6 +445,24 @@ function Choose({ job, onStarted }) {
             </button>
           ))}
         </div>
+        {destination === 'project' && (
+          <label className="mt-2.5 flex items-center gap-2 text-[12.5px] text-white/60">
+            <span className="shrink-0">Project</span>
+            <select
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+              className="h-9 min-w-0 flex-1 max-w-sm px-2.5 rounded-[9px] bg-white/[0.05] border border-white/[0.1] text-[13px] text-white focus:outline-none focus:border-white/30"
+            >
+              <option value="new">New project (opens in Studio)</option>
+              {(projects || []).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {!projects && <Loader2 className="w-3.5 h-3.5 animate-spin text-white/40" />}
+          </label>
+        )}
       </fieldset>
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">

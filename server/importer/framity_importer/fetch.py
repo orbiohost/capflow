@@ -180,6 +180,8 @@ def probe(url, site):
             "height": step,
             "sizeBytes": size,
             "codec": _codec(f),
+            # a tall picture (reel, short): a new project for it is made 9:16
+            "portrait": bool(f.get("height") and f.get("width") and f["height"] > f["width"]),
         })
     if audio or any(_has_audio(f) for f in formats):
         options.append({"id": "audio", "label": "Sound only", "kind": "audio", "height": 0, "sizeBytes": audio_size, "codec": "M4A"})

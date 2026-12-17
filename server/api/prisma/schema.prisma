@@ -485,7 +485,8 @@ model McpAuthCode {
 //   -> stored (the importer put the file in S3; the API files it) -> done
 //   or failed (errorMessage says why in plain words) / cancelled
 // destination "storage": the file goes to the user's Downloads folder and counts towards the
-// plan's storage. "device": a temporary copy under outputs/, deleted at expiresAt (24 hours).
+// plan's storage. "project": the same, but in the Studio project's own folder (studioId), which
+// the editor imports from. "device": a temporary copy under outputs/, deleted at expiresAt (24 hours).
 model ImportJob {
   id            String    @id @default(uuid()) @map("_id")
   userId        String
@@ -498,7 +499,9 @@ model ImportJob {
   uploader      String?
   options       String? // JSON: [{ id, label, kind: video|audio, height, sizeBytes, codec }]
   quality       String? // the chosen option id
-  destination   String? // storage | device
+  destination   String? // storage | project | device
+  studioId      String? // the Studio project (StudioProject.clientId) for destination "project"
+  projectName   String?
   progress      Float     @default(0.0)
   maxBytes      Float? // stop when the file passes this (the storage left when it started)
   bytes         Float? // size of the finished file
@@ -514,4 +517,5 @@ model ImportJob {
 
   @@index([status, createdAt]) // importer queue polling
   @@index([userId, createdAt])
+  @@index([userId, studioId])
 }

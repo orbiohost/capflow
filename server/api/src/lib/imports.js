@@ -6,7 +6,7 @@ import { prisma } from '../db.js';
 import { HttpError } from './errors.js';
 import { getPlan, storageUsage } from './plans.js';
 import { deleteKeys } from './s3.js';
-import { MAX_FOLDERS } from './storage.js';
+import { ensureStudioFolder, MAX_FOLDERS } from './storage.js';
 
 // Only links from these sites are accepted, and the importer only runs these sites' extractors
 // (yt-dlp's generic mode is off): otherwise anyone could make the server open any address,
@@ -166,7 +166,12 @@ async function fileOne(job) {
     await fail(job, 'Your storage filled up while the video was downloading. Free up space or upgrade, then try again.');
     return;
   }
-  const folder = await downloadsFolder(job.userId);
+  // "project": the Studio project's own folder, which the editor imports new files from (the
+  // editor points its media at the same object, so storage counts it once)
+  const folder =
+    job.destination === 'project' && job.studioId
+      ? await ensureStudioFolder(job.userId, job.studioId, { name: job.projectName })
+      : await downloadsFolder(job.userId);
   if (!folder) {
     await deleteKeys([job.fileKey]);
     await fail(job, 'You have too many Storage folders to add a Downloads folder. Delete one, then try again.');

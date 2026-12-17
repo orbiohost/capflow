@@ -2,11 +2,13 @@
 
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, List, Loader2,
+  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, Link2, List, Loader2,
   MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
 } from 'lucide-react';
 import { MediaPreview } from './MediaPreview';
 import { StorageImportDialog } from './StorageImport';
+import { LinkImportDialog } from './LinkImport';
+import { useAuth } from '@/components/AuthProvider';
 import { useStudio } from '../../store';
 import { formatTime } from '../../model';
 import { addMedia, generateProxy, importFiles, queueProxy } from '../../actions';
@@ -118,6 +120,9 @@ export function MediaPanel() {
   // the item open in the preview window (source monitor)
   const [previewId, setPreviewId] = useState(null);
   const [fromStorage, setFromStorage] = useState(false);
+  const [fromLink, setFromLink] = useState(false);
+  // Import from link: only for accounts with the Video downloader switched on
+  const canDownload = !!useAuth().user?.features?.downloader;
   const clickTimer = useRef(0);
   const [view, setViewState] = useState(() => (typeof window !== 'undefined' && localStorage.getItem(VIEW_KEY)) || 'grid');
   const S = useStudio.getState;
@@ -268,6 +273,11 @@ export function MediaPanel() {
           <button type="button" className="st-media-chip !h-[30px] !px-0 w-[30px] justify-center shrink-0" onClick={() => setFromStorage(true)} title="Import from Storage: your folders and other projects' media" aria-label="Import from Storage">
             <HardDrive className="w-3.5 h-3.5" />
           </button>
+          {canDownload && (
+            <button type="button" className="st-media-chip !h-[30px] !px-0 w-[30px] justify-center shrink-0" onClick={() => setFromLink(true)} title="Import from link: a video from YouTube, Instagram, TikTok and more" aria-label="Import from link">
+              <Link2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <label className="st-media-search">
             <Search className="w-3.5 h-3.5 shrink-0" />
             <input placeholder={`${t('Search')}…`} value={query} onChange={(e) => setQuery(e.target.value)} aria-label={t('Search')} />
@@ -396,6 +406,7 @@ export function MediaPanel() {
         </div>
       )}
 
+      {fromLink && <LinkImportDialog onClose={() => setFromLink(false)} />}
       {fromStorage && <StorageImportDialog into={folder === '*' ? '' : folder} onClose={() => setFromStorage(false)} />}
 
       {previewItem && (

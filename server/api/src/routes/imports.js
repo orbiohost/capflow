@@ -4,9 +4,9 @@
 //
 //   GET    /api/imports/access          { allowed, sites, maxQuality, concurrent }
 //   POST   /api/imports                 { urls: [...] } -> check the links (title, qualities)
-//   GET    /api/imports                 the user's downloads, newest first
+//   GET    /api/imports                 the user's downloads, newest first (?studioId= one project's)
 //   GET    /api/imports/:id             one download
-//   POST   /api/imports/:id/start       { quality, destination: storage|device, confirmed: true }
+//   POST   /api/imports/:id/start       { quality, destination: storage|project|device, studioId?, projectName?, confirmed: true }
 //   POST   /api/imports/:id/cancel
 //   POST   /api/imports/:id/retry
 //   DELETE /api/imports/:id             from the history (a device copy is deleted too)
@@ -27,11 +27,13 @@ import {
 } from '../lib/imports.js';
 import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
+import { cleanFolderName, ensureStudioFolder } from '../lib/storage.js';
 import { deleteKeys, signedUrl } from '../lib/s3.js';
 
 const router = Router();
 
 const MAX_LINKS_AT_ONCE = 10;
+const STUDIO_ID = /^[\w-]{1,80}$/;
 const HISTORY = 50;
 
 function parseOptions(job) {
@@ -59,6 +61,8 @@ function out(job, plan) {
     options: parseOptions(job).map((o) => ({ ...o, locked: o.kind === 'video' && o.height > max })),
     quality: job.quality,
     destination: job.destination,
+    studioId: job.studioId,
+    projectName: job.projectName,
     progress: job.progress,
     bytes: job.bytes,
     error: job.errorMessage,
@@ -123,7 +127,7 @@ router.get('/', async (req, res) => {
   await fileStoredJobs(req.user.id);
   const [{ plan }, jobs] = await Promise.all([
     currentUsage(req.user.id),
-    prisma.importJob.findMany({ where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
+    prisma.importJob.findMany({ where: { userId: req.user.id, ...(STUDIO_ID.test(String(req.query.studioId ?? '')) ? { studioId: req.query.studioId } : {}) }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
   ]);
   res.json({ jobs: jobs.map((j) => out(j, plan)) });
 });
@@ -143,7 +147,14 @@ router.post('/:id/start', async (req, res) => {
   if (job.status !== 'ready') throw badRequest('This download has already started.');
   if (req.body?.confirmed !== true) throw badRequest('Tick the box to confirm this is your video, or that you have permission to use it.');
   const destination = req.body?.destination;
-  if (destination !== 'storage' && destination !== 'device') throw badRequest('Choose where the video goes.');
+  if (!['storage', 'project', 'device'].includes(destination)) throw badRequest('Choose where the video goes.');
+  let studioId = null;
+  let projectName = null;
+  if (destination === 'project') {
+    studioId = String(req.body?.studioId ?? '');
+    if (!STUDIO_ID.test(studioId)) throw badRequest('Choose a project.');
+    projectName = cleanFolderName(req.body?.projectName || job.title || 'Untitled project');
+  }
   if (req.downloader.sites[job.site] === false) throw new HttpError(403, `Downloads from ${SITES[job.site]?.name} are switched off for now.`);
 
   const option = parseOptions(job).find((o) => o.id === String(req.body?.quality ?? ''));
@@ -165,14 +176,17 @@ router.post('/:id/start', async (req, res) => {
   // Storage counts towards the plan; checked now with the size the site reports (when it does),
   // and the importer stops a download that passes the space left (some sites report no size)
   let maxBytes = null;
-  if (destination === 'storage') {
+  if (destination !== 'device') {
     await assertStorageFor(req.user.id, plan, option.sizeBytes || 0);
     maxBytes = (await storageUsage(req.user.id, plan)).remaining;
   }
 
+  // the project's folder exists from now on, so the editor can list it while the video downloads
+  if (studioId) await ensureStudioFolder(req.user.id, studioId, { name: projectName });
+
   const updated = await prisma.importJob.update({
     where: { id: job.id },
-    data: { status: 'queued', quality: option.id, destination, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
+    data: { status: 'queued', quality: option.id, destination, studioId, projectName, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
   });
   res.json({ job: out(updated, plan) });
 });

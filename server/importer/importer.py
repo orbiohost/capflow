@@ -106,9 +106,9 @@ def run_download(job):
                 raise Cancelled()
 
             ext = path.suffix.lower()
-            # Storage: an upload that counts towards the plan. Device: a temporary copy under
+            # Storage or a project: an upload that counts towards the plan. Device: a temporary copy under
             # outputs/ (not counted), deleted by the API after 24 hours.
-            area = "uploads" if job["destination"] == "storage" else "outputs"
+            area = "outputs" if job["destination"] == "device" else "uploads"
             key = f"users/{job['userId']}/{area}/dl_{uuid.uuid4().hex}{ext}"
             storage.upload(path, key)
             if not jobs.update(
