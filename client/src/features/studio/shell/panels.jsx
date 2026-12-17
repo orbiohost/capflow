@@ -12,6 +12,11 @@ import { Preview } from '../components/Preview';
 import { Timeline } from '../components/Timeline';
 import { CompTimeline } from '../advanced/CompTimeline';
 import { AudioMeters } from '../components/AudioMeters';
+import { Scopes } from '../components/Scopes';
+import { AudioMixer } from '../components/AudioMixer';
+import { EssentialSound } from '../components/EssentialSound';
+import { HistoryPanel } from '../components/HistoryPanel';
+import { MarkersPanel } from '../components/MarkersPanel';
 import { Inspector, ClipInspector } from '../components/inspector/Inspector';
 import { MediaPanel } from '../components/panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
@@ -80,7 +85,10 @@ export const PANELS = {
   project: { title: 'Project', render: () => <MediaPanel /> },
   properties: { title: 'Properties', render: () => <Inspector />, near: ['color'] },
   effectControls: { title: 'Effect Controls', render: () => <EffectControlsPanel />, near: ['source'] },
+  scopes: { title: 'Lumetri Scopes', render: () => <Scopes />, near: ['source', 'effectControls', 'color'] },
   color: { title: 'Color', render: () => <ClipTab tab="color" kinds={VISUAL} what="colour" />, near: ['properties'] },
+  essentialSound: { title: 'Essential Sound', render: () => <div className="dk-scroll"><EssentialSound /></div>, near: ['properties', 'libraries'] },
+  mixer: { title: 'Audio Track Mixer', render: () => <AudioMixer />, near: ['source', 'audioClip', 'effectControls'] },
   audioClip: { title: 'Audio Clip', render: () => <ClipTab tab="audio" kinds={['audio', 'video']} what="audio" />, near: ['effectControls'] },
   effects: {
     title: 'Effects',
@@ -100,6 +108,8 @@ export const PANELS = {
   brand: { title: 'Brand kit', render: () => <BrandPanel />, near: ['project'] },
   tools: { title: 'Tools', render: () => <ToolsPanel />, modes: ['basic'] },
   meters: { title: 'Audio meters', render: () => <AudioMeters /> },
+  history: { title: 'History', render: () => <div className="dk-scroll"><HistoryPanel /></div>, near: ['project', 'effects'] },
+  markers: { title: 'Markers', render: () => <MarkersPanel />, near: ['project', 'effects'] },
   // After Effects' small panels (Advanced workspace)
   info: { title: 'Info', render: () => <InfoPanel />, near: ['preview', 'effects'], modes: ['advanced'] },
   preview: { title: 'Preview', render: () => <PreviewPanel />, near: ['info', 'effects'] },
@@ -126,7 +136,7 @@ export const panelTitle = (id, mode) => {
 
 /** Window menu order. */
 export const WINDOW_PANELS = [
-  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'audioClip', 'effects', 'libraries', 'text', 'motion', 'tools', 'meters',
+  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'libraries', 'text', 'motion', 'tools', 'meters', 'history', 'markers',
   'info', 'preview', 'align', 'character', 'paragraph', 'tracker', 'renderQueue',
   'ai', 'templates', 'brand', 'record',
 ];

@@ -194,7 +194,7 @@ function AudioTab({ clip, local }) {
   return (
     <div>
       <Section title={t('Volume')}>
-        <Prop clip={clip} k="volume" label={t('Volume')} min={0} max={2} step={0.01} local={local} format={Object.assign((v) => `${Math.round(v * 100)}`, { parse: (n) => n / 100 })} suffix="%" />
+        <Prop clip={clip} k="volume" label={t('Volume')} min={0} max={4} step={0.01} local={local} format={Object.assign((v) => `${Math.round(v * 100)}`, { parse: (n) => n / 100 })} suffix="%" />
         <Slider label={t('Fade in')} value={a.fadeIn} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} suffix="s" onChange={(v) => set('fadeIn', v)} />
         <Slider label={t('Fade out')} value={a.fadeOut} min={0} max={Math.min(10, clip.duration / 2)} step={0.05} suffix="s" onChange={(v) => set('fadeOut', v)} />
         {clip.kind === 'video' && !clip.audioDetached && <Btn size="sm" className="mt-1" onClick={edit.detachAudio}><AudioLines className="w-3.5 h-3.5" />{t('Detach audio')}</Btn>}
@@ -211,7 +211,7 @@ function AudioTab({ clip, local }) {
         <Slider label="High" value={a.eq?.high || 0} min={-12} max={12} step={0.5} suffix=" dB" onChange={(v) => upd(clip, (c) => (c.audio.eq = { ...c.audio.eq, high: v }), 'eq.high')} />
       </Section>
       <Section title="Mix">
-        <Select label="Role" value={a.role || 'auto'} onChange={(v) => set('role', v)} options={[['auto', 'Auto'], ['voice', 'Voice'], ['music', 'Music']]} />
+        <Select label="Role" value={a.role || 'auto'} onChange={(v) => set('role', v)} options={[['auto', 'Auto'], ['voice', 'Dialogue'], ['music', 'Music'], ['sfx', 'SFX'], ['ambience', 'Ambience']]} />
         <Toggle label="Duck under voice (auto-lower when someone speaks)" checked={a.duck} onChange={(v) => set('duck', v)} />
         <Btn size="sm" className="mt-1" onClick={beats}>{t('Detect beats')} → markers</Btn>
       </Section>

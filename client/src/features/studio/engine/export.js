@@ -36,6 +36,9 @@ export const PLATFORM_PRESETS = [
   { id: 'shorts', name: 'YouTube Shorts', aspect: '9:16', height: 1920, fps: 60, bitrate: 14, format: 'mp4' },
   { id: 'facebook', name: 'Facebook feed', aspect: '1:1', height: 1080, fps: 30, bitrate: 8, format: 'mp4' },
   { id: 'instagram', name: 'Instagram post', aspect: '4:5', height: 1350, fps: 30, bitrate: 8, format: 'mp4' },
+  // keep the project's own shape: an archive-grade master (very high bitrate MOV) and a light GIF
+  { id: 'master', name: 'High quality master', aspect: null, height: null, fps: null, bitrate: 'master', format: 'mov' },
+  { id: 'gif', name: 'GIF (480p)', aspect: null, height: 480, fps: 15, bitrate: null, format: 'gif' },
 ];
 
 export const QUALITY_PRESETS = { small: 0.25, low: 0.5, medium: 1, high: 1.6, max: 2.5 };

@@ -48,6 +48,12 @@ export const DEFAULT_CROP = { l: 0, t: 0, r: 0, b: 0 };
 export const DEFAULT_COLOR = {
   exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, tint: 0,
   highlights: 0, shadows: 0, sharpness: 0, vignette: 0, hue: 0,
+  // Lumetri: white / black points, faded film (0..100) and the vignette's shape (-100..100, 0 = default)
+  whites: 0, blacks: 0, fade: 0, vignetteMid: 0, vignetteRound: 0, vignetteFeather: 0,
+  // hue vs hue, hue vs saturation, luma vs saturation: points 0..1, y 0.5 = no change
+  hueCurves: { hh: [[0, 0.5], [1, 0.5]], hs: [[0, 0.5], [1, 0.5]], ls: [[0, 0.5], [1, 0.5]] },
+  // HSL secondary: { on, hue, hueRange, satMin, satMax, lumMin, lumMax, soft, show, exposure, temperature, tint, saturation, hueShift }
+  secondary: null,
   // per-colour HSL: 8 bands x [hue shift, saturation, lightness], -100..100
   hsl: Array.from({ length: 8 }, () => [0, 0, 0]),
   // curves: control points 0..1 per channel
@@ -439,6 +445,14 @@ export const ANIMATABLE = [
   { key: 'color.contrast', label: 'Contrast', get: (c) => c.color.contrast },
   { key: 'color.saturation', label: 'Saturation', get: (c) => c.color.saturation },
   { key: 'color.exposure', label: 'Exposure', get: (c) => c.color.exposure },
+  { key: 'color.temperature', label: 'Temperature', get: (c) => c.color.temperature ?? 0 },
+  { key: 'color.tint', label: 'Tint', get: (c) => c.color.tint ?? 0 },
+  { key: 'color.highlights', label: 'Highlights', get: (c) => c.color.highlights ?? 0 },
+  { key: 'color.shadows', label: 'Shadows', get: (c) => c.color.shadows ?? 0 },
+  { key: 'color.whites', label: 'Whites', get: (c) => c.color.whites ?? 0 },
+  { key: 'color.blacks', label: 'Blacks', get: (c) => c.color.blacks ?? 0 },
+  { key: 'color.vibrance', label: 'Vibrance', get: (c) => c.color.vibrance ?? 0 },
+  { key: 'color.vignette', label: 'Vignette', get: (c) => c.color.vignette ?? 0 },
 ];
 
 /** Shape operators (Advanced mode): Trim Paths and Repeater settings on a shape layer, and their defaults. */
@@ -486,7 +500,13 @@ export function baseValue(clip, key) {
     return field === 'path' ? m.points : m[field] ?? MASK_DEFAULTS[field] ?? 0;
   }
   const def = ANIMATABLE.find((a) => a.key === key);
-  return def ? def.get(clip) : 0;
+  if (def) return def.get(clip);
+  // any other numeric colour setting (fade, vignette shape…) can be keyframed too
+  if (key.startsWith('color.')) {
+    const v = clip.color?.[key.slice(6)] ?? DEFAULT_COLOR[key.slice(6)];
+    return typeof v === 'number' ? v : 0;
+  }
+  return 0;
 }
 
 export function setBaseValue(clip, key, value) {

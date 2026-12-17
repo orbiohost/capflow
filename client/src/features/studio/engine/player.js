@@ -5,7 +5,7 @@
 import { useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
 import { ensureAssets, registerFonts } from './assets';
-import { AudioPlayer } from './audio';
+import { AudioPlayer, mixOnlyChange } from './audio';
 import { Compositor } from './compositor';
 import { compAt, toCompTime } from '../advanced/comp';
 import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
@@ -154,6 +154,8 @@ export class Player {
       this.fontsKey = fontsKey;
       registerFonts(doc.fonts).then(() => this.invalidate());
     }
+    // a fader or pan moved: the live mix follows at once, no restart (and no frame to redraw)
+    if (prev && mixOnlyChange(prev, doc)) return this.audio.applyMix(doc);
     if (prev && useStudio.getState().playing) this.restartAudioSoon(150);
     this.invalidate();
   }

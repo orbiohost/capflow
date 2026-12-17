@@ -11,20 +11,21 @@ import { clipEnd, rateAt, sourceTimeAt, valueAt } from '../model';
 const processedCache = new Map(); // key -> AudioBuffer
 
 /** Every clip that makes sound, including inside compound clips (with timeline offsets). */
-export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = []) {
+export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = [], bus = null) {
   const solo = tracks.some((t) => t.solo);
   for (const c of clips) {
     const track = tracks.find((t) => t.id === c.trackId);
     if (!track || track.muted || (solo && !track.solo)) continue;
     if (c.kind === 'compound' && c.nested) {
-      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out);
+      // a compound's sound goes through the mixer channel of the track it sits on
+      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId);
       continue;
     }
     if (c.freeze || !c.mediaId) continue;
     const media = doc.media.find((m) => m.id === c.mediaId);
     if (!media?.hasAudio) continue;
     if (c.kind !== 'audio' && !(c.kind === 'video' && !c.audioDetached)) continue;
-    out.push({ clip: c, offset, media });
+    out.push({ clip: c, offset, media, bus: bus ?? c.trackId });
   }
   return out;
 }
@@ -297,7 +298,8 @@ export async function prepareMix(doc) {
 export async function duckingCurve(doc, items, depth = 0.25) {
   const ducked = items.filter((i) => i.clip.audio?.duck);
   if (!ducked.length) return null;
-  const voices = items.filter((i) => !i.clip.audio?.duck && i.clip.audio?.role !== 'music');
+  // what ducks the rest: speech (Essential Sound "Dialogue", or untagged clips)
+  const voices = items.filter((i) => !i.clip.audio?.duck && !['music', 'sfx', 'ambience'].includes(i.clip.audio?.role));
   const end = Math.max(...items.map((i) => clipEnd(i.clip) + i.offset), 0);
   const n = Math.ceil(end / ENV_HOP) + 1;
   const active = new Float32Array(n);
@@ -329,11 +331,16 @@ export async function duckingCurve(doc, items, depth = 0.25) {
  * Schedule the project's audio in `ctx`, starting at context time `when`, playing timeline
  * [from, to). Returns the started nodes (to stop them later).
  */
-export async function scheduleMix(ctx, doc, { from, to, when, destination }) {
+export async function scheduleMix(ctx, doc, { from, to, when, destination, busFor }) {
   const items = audibleClips(doc);
+  // the mixer: each track's channel (volume, pan) into the master fader
+  if (!busFor) {
+    const buses = makeBuses(ctx, doc, destination);
+    busFor = (id) => buses.track(id);
+  }
   const duck = await duckingCurve(doc, items);
   const started = [];
-  for (const { clip, offset, media } of items) {
+  for (const { clip, offset, bus: busId } of items) {
     const start = clip.start + offset;
     const end = start + clip.duration;
     if (end <= from || start >= to) continue;
@@ -381,16 +388,79 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination }) {
     gain.gain.setValueCurveAtTime(curve, at, Math.max(0.01, dur));
 
     src.connect(gain);
+    const bus = busFor(busId) || destination;
     const [fxIn, fxOut] = joinChains(effectChain(ctx, clip.audio), audioFxChain(ctx, clip));
     if (fxIn) {
       gain.connect(fxIn);
-      fxOut.connect(destination);
-    } else gain.connect(destination);
+      fxOut.connect(bus);
+    } else gain.connect(bus);
     src.start(at, offsetInBuffer, rev || curved ? undefined : Math.max(0.01, dur * clip.speed));
     src.stop(at + dur + 0.01);
     started.push(src);
   }
   return started;
+}
+
+/* ---- mixer ------------------------------------------------------------------------------- */
+
+/** Fader dB -> gain. At or below -60 dB the channel is off. */
+export const dbGain = (db) => (db == null ? 1 : db <= -60 ? 0 : Math.pow(10, db / 20));
+const trackPan = (t) => Math.max(-1, Math.min(1, (t?.pan || 0) / 100));
+
+/** One channel strip: volume -> pan, optionally metered, into `out`. */
+function makeChannel(ctx, out, meter) {
+  const gain = ctx.createGain();
+  const pan = ctx.createStereoPanner();
+  gain.connect(pan).connect(out);
+  let analyser = null;
+  if (meter) {
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    pan.connect(analyser);
+  }
+  return { gain, pan, analyser };
+}
+
+/** Buses for an offline render (export): built once, set to the project's mixer settings. */
+function makeBuses(ctx, doc, destination) {
+  const master = ctx.createGain();
+  master.gain.value = dbGain(doc.settings?.masterVolume ?? 0);
+  master.connect(destination);
+  const map = new Map();
+  return {
+    track(id) {
+      if (!map.has(id)) {
+        const t = doc.tracks.find((x) => x.id === id);
+        const ch = makeChannel(ctx, master, false);
+        ch.gain.gain.value = dbGain(t?.volume ?? 0);
+        ch.pan.pan.value = trackPan(t);
+        map.set(id, ch);
+      }
+      return map.get(id).gain;
+    },
+  };
+}
+
+/**
+ * Only the mixer settings changed (faders, pan, master): the live mix can follow without a restart.
+ * Every commit copies the whole document, so this compares content: first the small parts (tracks,
+ * settings) to see that a mixer value moved at all, then the rest to see that nothing else did.
+ */
+export function mixOnlyChange(prev, doc) {
+  if (!prev || !doc || prev.tracks.length !== doc.tracks.length) return false;
+  const { masterVolume: a, ...sa } = prev.settings || {};
+  const { masterVolume: b, ...sb } = doc.settings || {};
+  if (JSON.stringify(sa) !== JSON.stringify(sb)) return false;
+  let moved = a !== b;
+  for (let i = 0; i < doc.tracks.length; i++) {
+    const { volume: v1, pan: p1, ...r1 } = prev.tracks[i];
+    const { volume: v2, pan: p2, ...r2 } = doc.tracks[i];
+    if (JSON.stringify(r1) !== JSON.stringify(r2)) return false;
+    if (v1 !== v2 || p1 !== p2) moved = true;
+  }
+  if (!moved) return false;
+  const rest = (d) => JSON.stringify({ ...d, tracks: null, settings: null, updatedAt: null });
+  return rest(prev) === rest(doc);
 }
 
 /** Live preview audio with a level meter. */
@@ -419,6 +489,10 @@ export class AudioPlayer {
     this.master.connect(this.monitor);
     this.monitor.connect(ctx.destination);
     this.applyMonitor();
+    // mixer: track channels -> master fader -> the meters / monitor above
+    this.masterBus = ctx.createGain();
+    this.masterBus.connect(this.master);
+    this.channels = new Map();
     this.buf = new Float32Array(1024);
     return ctx;
   }
@@ -436,9 +510,43 @@ export class AudioPlayer {
     const when = ctx.currentTime + 0.06;
     this.startCtx = when;
     this.startTime = from;
-    const sources = await scheduleMix(ctx, doc, { from, to, when, destination: this.master });
+    this.applyMix(doc, true);
+    const sources = await scheduleMix(ctx, doc, { from, to, when, destination: this.masterBus, busFor: (id) => this.channel(id).gain });
     if (gen !== this.generation) sources.forEach((s) => s.stop());
     else this.sources = sources;
+  }
+
+  /** A track's channel strip in the live mix (made on first use). */
+  channel(id) {
+    if (!this.channels.has(id)) this.channels.set(id, makeChannel(this.ctx, this.masterBus, true));
+    return this.channels.get(id);
+  }
+
+  /** Follow the mixer's faders and pan (smoothly, so moving a fader while playing never clicks). */
+  applyMix(doc, instant = false) {
+    if (!this.ctx || !doc) return;
+    const now = this.ctx.currentTime;
+    const to = (param, v) => (instant ? param.setValueAtTime(v, now) : param.setTargetAtTime(v, now, 0.02));
+    to(this.masterBus.gain, dbGain(doc.settings?.masterVolume ?? 0));
+    for (const t of doc.tracks) {
+      const ch = this.channel(t.id);
+      to(ch.gain.gain, dbGain(t.volume ?? 0));
+      to(ch.pan.pan, trackPan(t));
+    }
+  }
+
+  /** Peak level of each track's channel in dBFS (after its fader), for the mixer's meters. */
+  trackLevels() {
+    const out = {};
+    if (!this.channels) return out;
+    const buf = this.mbuf || (this.mbuf = new Float32Array(512));
+    for (const [id, ch] of this.channels) {
+      ch.analyser.getFloatTimeDomainData(buf);
+      let peak = 0;
+      for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i]));
+      out[id] = 20 * Math.log10(peak || 1e-6);
+    }
+    return out;
   }
 
   /** Preview volume (0..1) and mute; only what you hear, never the export. */

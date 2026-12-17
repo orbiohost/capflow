@@ -11,7 +11,8 @@ import { AUDIO_RATES, CODEC_EFFICIENCY, EXPORT_FORMATS, PLATFORM_PRESETS, QUALIT
 import { SHORTCUTS } from '../shortcuts';
 import { useT } from '../i18n';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
-import { Btn, InfoTip, Modal, NumberBox, Select, askConfirm } from './ui';
+import { Btn, InfoTip, Modal, NumberBox, Select, Tabs, askConfirm } from './ui';
+import { ShortcutEditor } from './ShortcutEditor';
 import { RenderQueue } from '../advanced/RenderQueue';
 import { useRenderQueue } from '../advanced/renderQueue';
 
@@ -26,10 +27,20 @@ function startExport(opts, fileName) {
   const id = `export_${++exportSeq}`;
   const controller = new AbortController();
   S().addTask({ id, label: `Exporting ${fileName}`, progress: 0, cancel: () => controller.abort(), kind: 'export' });
-  const promise = exportProject(S().doc, opts, (p, label) => S().updateTask(id, { progress: p, detail: label }), controller.signal)
+  // in another tab: the tab title shows the progress, and a system notification says when it's done
+  const title = document.title;
+  const onProgress = (p, label) => {
+    S().updateTask(id, { progress: p, detail: label });
+    if (document.hidden) document.title = `${Math.round(p * 100)}% · Exporting`;
+    else if (document.title !== title) document.title = title;
+  };
+  const promise = exportProject(S().doc, opts, onProgress, controller.signal)
     .then((blob) => {
       downloadBlob(blob, fileName);
       S().notify(`Exported ${fileName}`);
+      if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try { new Notification('Export finished', { body: fileName, tag: id }); } catch {}
+      }
       return blob;
     })
     .catch((e) => {
@@ -37,7 +48,10 @@ function startExport(opts, fileName) {
       else S().notify('Export cancelled');
       return null;
     })
-    .finally(() => S().removeTask(id));
+    .finally(() => {
+      S().removeTask(id);
+      document.title = title;
+    });
   return { id, promise, cancel: () => controller.abort() };
 }
 
@@ -187,6 +201,24 @@ export function ExportDialog({ onClose, defaults = null }) {
     if (id === 'custom') return setPreset('custom');
     const p = PLATFORM_PRESETS.find((x) => x.id === id);
     if (!p) return;
+    // presets that keep the project's shape (master, GIF)
+    if (!p.aspect) {
+      const short = Math.min(full.width, full.height);
+      setHeight(Math.min(cap, p.height || short));
+      const f = p.fps || doc.settings.fps;
+      setFps(f);
+      setFormat(p.format);
+      setCodec('avc');
+      if (p.bitrate === 'master') {
+        // about 3x what a delivery file needs: an intermediate to grade, archive or re-edit
+        setSizeMode('bitrate');
+        setBitrate(Math.min(80, Math.round(suggestedBitrate(full.width, full.height, f) * 3)));
+        setAudioKbps(320);
+      }
+      setContent('all');
+      setBackground('project');
+      return setPreset(id);
+    }
     if (p.aspect !== doc.settings.aspect && await askConfirm({ title: `Switch the project to ${p.aspect}?`, message: `${p.name} videos are ${p.aspect}. Tip: AI tools → Auto reframe keeps the subject in frame.`, confirmLabel: `Use ${p.aspect}`, cancelLabel: `Keep ${doc.settings.aspect}` })) {
       S().commit((d) => (d.settings.aspect = p.aspect));
     }
@@ -323,7 +355,7 @@ export function ExportDialog({ onClose, defaults = null }) {
                 <section className="st-xp-sec">
                   <div className="st-xp-sech">Preset</div>
                   <div className="st-xp-presets">
-                    {[['custom', 'Custom', null], ...PLATFORM_PRESETS.map((p) => [p.id, p.name, p.aspect])].map(([id, label, aspect]) => (
+                    {[['custom', 'Custom', null], ...PLATFORM_PRESETS.map((p) => [p.id, p.name, p.aspect || doc.settings.aspect])].map(([id, label, aspect]) => (
                       <button key={id} type="button" className="st-xp-chip" aria-pressed={preset === id} onClick={() => applyPreset(id)}>
                         {label}
                         {aspect && <span>{aspect}</span>}
@@ -455,7 +487,11 @@ export function ExportDialog({ onClose, defaults = null }) {
           </div>
           {running ? (
             <>
-              <Btn onClick={onClose} title="Keep editing while it exports"><Minimize2 className="w-3.5 h-3.5" />{t('Run in background')}</Btn>
+              <Btn onClick={() => {
+                // ask once, so we can tell you when it's done while you work elsewhere
+                if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+                onClose();
+              }} title="Keep editing while it exports; you'll get a notification when it's done"><Minimize2 className="w-3.5 h-3.5" />{t('Run in background')}</Btn>
               <Btn variant="danger" onClick={() => running.cancel()}>{t('Cancel')} export</Btn>
             </>
           ) : (
@@ -491,21 +527,29 @@ function PlanNote({ limits }) {
 
 export function ShortcutsDialog({ onClose }) {
   const t = useT();
+  const [tab, setTab] = useState('list');
   return (
-    <Modal title={t('Keyboard shortcuts')} onClose={onClose} width={640}>
-      <div className="grid sm:grid-cols-2 gap-x-6">
-        {SHORTCUTS.map(([group, list]) => (
-          <div key={group} className="mb-3">
-            <div className="st-label uppercase tracking-wider mb-1">{group}</div>
-            {list.map(([keys, label]) => (
-              <div key={keys} className="flex justify-between gap-3 py-0.5">
-                <span>{label}</span>
-                <kbd className="font-mono text-[11px] px-1.5 rounded" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>{keys}</kbd>
-              </div>
-            ))}
-          </div>
-        ))}
+    <Modal title={t('Keyboard shortcuts')} onClose={onClose} width={680}>
+      <div className="mb-3">
+        <Tabs tabs={[['list', 'All shortcuts'], ['edit', 'Customize']]} value={tab} onChange={setTab} />
       </div>
+      {tab === 'edit' ? (
+        <ShortcutEditor />
+      ) : (
+        <div className="grid sm:grid-cols-2 gap-x-6">
+          {SHORTCUTS.map(([group, list]) => (
+            <div key={group} className="mb-3">
+              <div className="st-label uppercase tracking-wider mb-1">{group}</div>
+              {list.map(([keys, label]) => (
+                <div key={keys} className="flex justify-between gap-3 py-0.5">
+                  <span>{label}</span>
+                  <kbd className="font-mono text-[11px] px-1.5 rounded" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>{keys}</kbd>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
     </Modal>
   );
 }

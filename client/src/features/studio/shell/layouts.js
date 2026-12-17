@@ -27,7 +27,7 @@ export const BASIC_PRESETS = {
     ], [0.55, 0.45]),
   ], [0.36, 0.64]),
   Color: () => col([
-    row([group(['program']), group(['color', 'properties'])], [0.66, 0.34]),
+    row([group(['scopes']), group(['program']), group(['color', 'properties'])], [0.25, 0.47, 0.28]),
     editBottom(['project', 'effects']),
   ], [0.6, 0.4]),
   Effects: () => col([
@@ -35,7 +35,7 @@ export const BASIC_PRESETS = {
     editBottom(['project', 'libraries']),
   ], [0.58, 0.42]),
   Audio: () => col([
-    row([group(['audioClip', 'effectControls']), group(['program']), group(['libraries', 'properties'], { active: 'libraries' })], [0.3, 0.42, 0.28]),
+    row([group(['mixer', 'audioClip', 'effectControls'], { active: 'mixer' }), group(['program']), group(['essentialSound', 'libraries', 'properties'], { active: 'essentialSound' })], [0.32, 0.4, 0.28]),
     editBottom(['project', 'effects']),
   ], [0.5, 0.5]),
   'Captions & Graphics': () => col([

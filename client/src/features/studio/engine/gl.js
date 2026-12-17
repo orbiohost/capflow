@@ -22,7 +22,7 @@ precision highp float;
 precision highp sampler3D;
 in vec2 v_uv;
 out vec4 o;
-uniform sampler2D u_tex, u_curves, u_brush, u_seg;
+uniform sampler2D u_tex, u_curves, u_brush, u_seg, u_hcurves;
 uniform sampler3D u_lut;
 uniform vec2 u_res;
 uniform float u_time;
@@ -30,6 +30,12 @@ uniform float u_exposure, u_brightness, u_contrast, u_saturation, u_vibrance, u_
 uniform vec3 u_hsl[8];
 uniform vec3 u_lift, u_gamma, u_gain;
 uniform float u_useCurves, u_lutMix, u_lutSize, u_useHsl;
+// Lumetri: whites / blacks, faded film, hue & luma curves, HSL secondary, vignette shape
+uniform float u_whites, u_blacks, u_fade, u_useHueCurves;
+uniform float u_sec, u_secShow, u_secSoft, u_secHueShift;
+uniform vec2 u_secHue, u_secSat, u_secLum;
+uniform vec4 u_secAdj; // exposure, temperature, tint, saturation
+uniform vec3 u_vigShape; // midpoint, roundness, feather
 uniform float u_chroma, u_tol, u_soft, u_spill;
 uniform vec3 u_key;
 uniform int u_maskType;
@@ -254,6 +260,9 @@ vec3 grade(vec3 c) {
   float l = luma(c);
   c += u_shadow * 0.35 * (1.0 - smoothstep(0.0, 0.55, l));
   c += u_high * 0.35 * smoothstep(0.45, 1.0, l);
+  // whites / blacks: the very top and bottom of the range (Lumetri's white and black points)
+  c += u_whites * 0.22 * smoothstep(0.6, 1.0, l);
+  c += u_blacks * 0.22 * (1.0 - smoothstep(0.0, 0.4, l));
   c += vec3(u_temp, u_temp * 0.15, -u_temp) * 0.15;
   c += vec3(u_tint * 0.08, -u_tint * 0.15, u_tint * 0.08);
   // wheels: lift (shadows) / gamma (mids) / gain (highlights)
@@ -277,12 +286,44 @@ vec3 grade(vec3 c) {
     c = hsv2rgb(hsv);
   }
   c = clamp(c, 0.0, 1.0);
+  // faded film: lifted blacks and softer whites
+  if (u_fade > 0.0) c = mix(c, c * 0.8 + 0.12, u_fade);
   if (u_useCurves > 0.5) {
     c = vec3(texture(u_curves, vec2(c.r, 0.5)).r, texture(u_curves, vec2(c.g, 0.5)).g, texture(u_curves, vec2(c.b, 0.5)).b);
+  }
+  // hue vs hue (r), hue vs saturation (g), luma vs saturation (b); 0.5 = no change
+  if (u_useHueCurves > 0.5) {
+    vec3 hsv = rgb2hsv(c);
+    float hh = texture(u_hcurves, vec2(hsv.x, 0.5)).r - 0.5;
+    float hs = texture(u_hcurves, vec2(hsv.x, 0.5)).g * 2.0;
+    float ls = texture(u_hcurves, vec2(luma(c), 0.5)).b * 2.0;
+    float w = smoothstep(0.0, 0.12, hsv.y); // greys have no hue to steer
+    hsv.x = fract(hsv.x + hh * w);
+    hsv.y = clamp(hsv.y * mix(1.0, hs, w) * ls, 0.0, 1.0);
+    c = hsv2rgb(hsv);
   }
   if (u_lutMix > 0.0) {
     vec3 lc = texture(u_lut, c * ((u_lutSize - 1.0) / u_lutSize) + 0.5 / u_lutSize).rgb;
     c = mix(c, lc, u_lutMix);
+  }
+  // HSL secondary: a key on hue / saturation / luma, corrected on its own
+  if (u_sec > 0.5) {
+    vec3 hsv = rgb2hsv(c);
+    float dh = abs(hsv.x - u_secHue.x);
+    dh = min(dh, 1.0 - dh);
+    float sf = max(0.001, u_secSoft);
+    float k = 1.0 - smoothstep(u_secHue.y, u_secHue.y + sf, dh);
+    k *= smoothstep(u_secSat.x - sf, u_secSat.x, hsv.y) * (1.0 - smoothstep(u_secSat.y, u_secSat.y + sf, hsv.y));
+    float lv = luma(c);
+    k *= smoothstep(u_secLum.x - sf, u_secLum.x, lv) * (1.0 - smoothstep(u_secLum.y, u_secLum.y + sf, lv));
+    if (u_secShow > 0.5) return vec3(k);
+    vec3 s = c * pow(2.0, u_secAdj.x);
+    s += vec3(u_secAdj.y, u_secAdj.y * 0.15, -u_secAdj.y) * 0.15;
+    s += vec3(u_secAdj.z * 0.08, -u_secAdj.z * 0.15, u_secAdj.z * 0.08);
+    vec3 sh = rgb2hsv(clamp(s, 0.0, 1.0));
+    sh.x = fract(sh.x + u_secHueShift * 0.5);
+    sh.y = clamp(sh.y * (1.0 + u_secAdj.w), 0.0, 1.0);
+    c = mix(c, hsv2rgb(sh), k);
   }
   return c;
 }
@@ -475,7 +516,12 @@ void main() {
   if (u_invertFx > 0.0) c = mix(c, 1.0 - c, u_invertFx);
   if (u_flash > 0.0) c += u_flash * pow(max(0.0, sin(u_time * 6.2831 * 1.5)), 8.0);
   if (u_vignette != 0.0) {
-    float v = smoothstep(0.25, 0.85, distance(v_uv, vec2(0.5)) * 1.3);
+    // midpoint moves the edge in or out, roundness turns the frame-shaped oval into a circle, feather softens it
+    vec2 d = v_uv - 0.5;
+    d.x *= mix(1.0, u_res.x / max(1.0, u_res.y), clamp(u_vigShape.y, 0.0, 1.0));
+    float mid = 0.55 - u_vigShape.x * 0.3;
+    float fe = 0.3 + u_vigShape.z * 0.28;
+    float v = smoothstep(mid - fe, mid + fe, length(d) * 1.3);
     c = u_vignette > 0.0 ? c * (1.0 - u_vignette * v) : mix(c, vec3(1.0), -u_vignette * v);
   }
 
@@ -501,12 +547,16 @@ export function effectiveColor(color = DEFAULT_COLOR) {
   return out;
 }
 
+const FLAT = [[0, 0.5], [1, 0.5]];
+const isFlatCurve = (pts) => !pts || pts.every((p) => Math.abs(p[1] - 0.5) < 1e-4);
 const isIdentityCurve = (pts) => pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 1 && pts[1][1] === 1;
 
 export function colorIsNeutral(c) {
-  for (const k of ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue']) {
+  for (const k of ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'sharpness', 'vignette', 'hue']) {
     if (Math.abs(c[k] || 0) > 1e-3) return false;
   }
+  if (c.hueCurves && !Object.values(c.hueCurves).every(isFlatCurve)) return false;
+  if (c.secondary?.on) return false;
   if (c.lutId && c.lutIntensity > 0) return false;
   if (c.hsl?.some((b) => b.some((v) => v))) return false;
   if (c.curves && !Object.values(c.curves).every(isIdentityCurve)) return false;
@@ -607,6 +657,8 @@ class GLFx {
     this.curvesTex = this.makeTex();
     this.brushTex = this.makeTex();
     this.segTex = this.makeTex();
+    this.hcurvesTex = this.makeTex();
+    this.hcurvesKey = null;
     this.lutTex = gl.createTexture();
     this.lutKey = null;
     this.curvesKey = null;
@@ -616,9 +668,10 @@ class GLFx {
     gl.uniform1i(this.u.u_lut, 2);
     gl.uniform1i(this.u.u_brush, 3);
     gl.uniform1i(this.u.u_seg, 4);
+    gl.uniform1i(this.u.u_hcurves, 5);
     // 1x1 defaults
     const white = new Uint8Array([255, 255, 255, 255]);
-    for (const [unit, t] of [[1, this.curvesTex], [3, this.brushTex], [4, this.segTex]]) {
+    for (const [unit, t] of [[1, this.curvesTex], [3, this.brushTex], [4, this.segTex], [5, this.hcurvesTex]]) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, t);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, white);
@@ -660,6 +713,23 @@ class GLFx {
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.curvesTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  }
+
+  /** Hue vs hue / hue vs saturation / luma vs saturation as one 256x1 texture (r, g, b). */
+  setHueCurves(hc) {
+    const key = JSON.stringify(hc);
+    if (key === this.hcurvesKey) return;
+    this.hcurvesKey = key;
+    const ch = ['hh', 'hs', 'ls'].map((k) => sampleCurve(hc[k] || FLAT));
+    const px = new Uint8Array(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(ch[c][i] * 255);
+      px[i * 4 + 3] = 255;
+    }
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, this.hcurvesTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
   }
 
@@ -812,6 +882,25 @@ class GLFx {
     const useCurves = !Object.values(curves).every(isIdentityCurve);
     if (useCurves) this.setCurves(curves);
     gl.uniform1f(u.u_useCurves, useCurves ? 1 : 0);
+    gl.uniform1f(u.u_whites, f('whites'));
+    gl.uniform1f(u.u_blacks, f('blacks'));
+    gl.uniform1f(u.u_fade, Math.max(0, f('fade')));
+    const hc = c.hueCurves;
+    const useHc = !!hc && !Object.values(hc).every(isFlatCurve);
+    if (useHc) this.setHueCurves(hc);
+    gl.uniform1f(u.u_useHueCurves, useHc ? 1 : 0);
+    const sec = c.secondary;
+    gl.uniform1f(u.u_sec, sec?.on ? 1 : 0);
+    if (sec?.on) {
+      gl.uniform1f(u.u_secShow, sec.show ? 1 : 0);
+      gl.uniform1f(u.u_secSoft, (sec.soft ?? 10) / 100);
+      gl.uniform2f(u.u_secHue, ((sec.hue ?? 0) % 360) / 360, (sec.hueRange ?? 30) / 360);
+      gl.uniform2f(u.u_secSat, (sec.satMin ?? 10) / 100, (sec.satMax ?? 100) / 100);
+      gl.uniform2f(u.u_secLum, (sec.lumMin ?? 0) / 100, (sec.lumMax ?? 100) / 100);
+      gl.uniform4f(u.u_secAdj, (sec.exposure || 0) / 100, (sec.temperature || 0) / 100, (sec.tint || 0) / 100, (sec.saturation || 0) / 100);
+      gl.uniform1f(u.u_secHueShift, (sec.hueShift || 0) / 100);
+    }
+    gl.uniform3f(u.u_vigShape, f('vignetteMid'), f('vignetteRound'), f('vignetteFeather'));
     if (opts.lut && c.lutIntensity > 0) {
       this.setLut(opts.lut);
       gl.uniform1f(u.u_lutMix, c.lutIntensity ?? 1);

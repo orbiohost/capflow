@@ -59,6 +59,7 @@ import { PerfStatus } from './PerfStatus';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
+import { useCustomShortcuts } from '../shell/keymap';
 
 const TOOLS = [
   ['media', 'Media', Film],
@@ -685,6 +686,7 @@ function Workspace() {
   const onFullscreen = useCallback(() => window.dispatchEvent(new Event('studio:fullscreen')), []);
   const onHelp = useCallback(() => setModal('shortcuts'), []);
   useStudioShortcuts({ onFullscreen, onHelp, onFit });
+  useCustomShortcuts();
   const router = useRouter();
   const isAdmin = useAuth().user?.role === 'admin';
   // desktop: the docking workspace (Premiere / After Effects style) unless the classic layout is chosen
@@ -693,6 +695,12 @@ function Workspace() {
   const openTool = useCallback((id) => (S().dockActive ? S().showPanel(TOOL_PANEL[id] || 'project') : setTool(id)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router }), [router, openTool]);
   // Ctrl + Shift + S (and the project menu) save the project as a .framity file
+  // the "Export" command (a custom shortcut) opens the export screen
+  useEffect(() => {
+    const open = () => setModal('export');
+    window.addEventListener('studio:open-export', open);
+    return () => window.removeEventListener('studio:open-export', open);
+  }, []);
   useEffect(() => {
     const open = () => setModal('saveFile');
     window.addEventListener('studio:save-project-file', open);

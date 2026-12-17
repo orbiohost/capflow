@@ -532,11 +532,13 @@ export { mediaResolver };
 
 // dev-only handle for the browser console and smoke tests
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
-  window.__studioActions = { edit, playback, importFiles, addMedia, addClip, addClips, saveFrame, runTask, store: useStudio };
+  window.__studioActions = { edit, playback, importFiles, addMedia, addAudioBuffer, addClip, addClips, saveFrame, runTask, store: useStudio };
   import('./ops').then((m) => (window.__studioOps = m));
   import('./engine/export').then((m) => (window.__studioExport = m));
   import('./engine/ai').then((m) => (window.__studioAi = m));
   import('./engine/audio').then((m) => (window.__studioAudio = m));
+  import('./engine/player').then((m) => (window.__studioPlayer = m.getPlayer));
+  import('./engine/loudness').then((m) => (window.__studioLoudness = m));
   import('./media').then((m) => (window.__studioMedia = m));
   import('./engine/captionRender').then((m) => (window.__studioCaptions = m));
   import('@/features/captions/editor/store').then((m) => (window.__captionEditorStore = m.useEditorStore));
