@@ -371,10 +371,22 @@ export function transitionWindow(cutTime, tr) {
 }
 
 export const TEXT_ANIMS = {
-  in: [['none', 'None'], ['fade', 'Fade'], ['slideUp', 'Slide up'], ['slideDown', 'Slide down'], ['slideLeft', 'Slide left'], ['slideRight', 'Slide right'], ['pop', 'Pop'], ['bounce', 'Bounce'], ['typewriter', 'Typewriter'], ['blur', 'Blur in'], ['rotate', 'Rotate in'], ['letters', 'Letter by letter']],
+  in: [['none', 'None'], ['fade', 'Fade'], ['slideUp', 'Slide up'], ['slideDown', 'Slide down'], ['slideLeft', 'Slide left'], ['slideRight', 'Slide right'], ['pop', 'Pop'], ['bounce', 'Bounce'], ['typewriter', 'Typewriter'], ['blur', 'Blur in'], ['rotate', 'Rotate in'], ['letters', 'Letter by letter'],
+    ['wordPop', 'Word pop'], ['wordRise', 'Word rise'], ['lineSlide', 'Line slide'], ['boxReveal', 'Box reveal'], ['highlight', 'Highlight sweep'], ['softBlur', 'Soft blur by word'], ['wordBounce', 'Bounce by word'], ['splitUpDown', 'Split up / down']],
   out: [['none', 'None'], ['fade', 'Fade'], ['slideUp', 'Slide up'], ['slideDown', 'Slide down'], ['slideLeft', 'Slide left'], ['slideRight', 'Slide right'], ['pop', 'Shrink'], ['typewriter', 'Erase'], ['blur', 'Blur out']],
   loop: [['none', 'None'], ['pulse', 'Pulse'], ['wave', 'Wave'], ['shake', 'Shake'], ['float', 'Float'], ['flicker', 'Flicker'], ['swing', 'Swing'], ['rainbow', 'Rainbow']],
 };
+
+/** In animations that go piece by piece, and the piece each one uses unless anim.inUnit says otherwise. */
+export const TEXT_UNIT_ANIMS = {
+  letters: 'letter', typewriter: 'letter', wordPop: 'word', wordRise: 'word', lineSlide: 'line', boxReveal: 'line',
+  highlight: 'word', softBlur: 'word', wordBounce: 'word', splitUpDown: 'word',
+};
+export const TEXT_UNITS = ['letter', 'word', 'line'];
+
+/** Text background shapes and how they appear (text.bgMode, text.bgAnim). */
+export const TEXT_BG_MODES = [['block', 'Block'], ['fit', 'Fit lines'], ['bars', 'Line bars'], ['words', 'Word boxes'], ['underline', 'Underline']];
+export const TEXT_BG_ANIMS = [['none', 'None'], ['grow', 'Grow'], ['fade', 'Fade'], ['pop', 'Pop'], ['follow', 'Follow text']];
 
 export const STICKER_ANIMS = [['none', 'None'], ['bounce', 'Bounce'], ['spin', 'Spin'], ['pulse', 'Pulse'], ['float', 'Float'], ['shake', 'Shake'], ['wiggle', 'Wiggle'], ['pop', 'Pop in']];
 
@@ -428,5 +440,5 @@ export const SUBTITLE_PRESETS = [
 export const FONT_FAMILIES = [
   'Montserrat', 'Poppins', 'Inter', 'Anton', 'Bebas Neue', 'Bangers', 'Archivo Black', 'Alfa Slab One', 'Playfair Display',
   'Luckiest Guy', 'Great Vibes', 'Dancing Script', 'Oswald', 'Outfit', 'Nunito', 'Fredoka', 'DM Serif Display', 'Plus Jakarta Sans',
-  'Inter Tight', 'Hind', 'Mukta', 'Noto Sans Devanagari', 'Allura', 'Alex Brush',
+  'Inter Tight', 'Hind', 'Mukta', 'Noto Sans Devanagari', 'Allura', 'Alex Brush', 'Khand', 'Anek Devanagari',
 ];

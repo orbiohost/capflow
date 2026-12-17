@@ -12,7 +12,7 @@ import {
   ANIMATABLE, ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, setBaseValue, uid,
 } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
-import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
+import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
 
 // ---- small helpers ----------------------------------------------------------------------------
 
@@ -113,7 +113,7 @@ async function edit(user, args, fn) {
 
 // clip fields an assistant may set, by group (merged into the clip)
 const TRANSFORM_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'flipH', 'flipV'];
-const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'lineHeight'];
+const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim'];
 const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
 const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
 
@@ -132,6 +132,11 @@ function applyClipChanges(doc, clip, a) {
     const t = pick(a.text, TEXT_KEYS);
     if (t.content !== undefined) t.content = str(t.content, 'text.content', 5000);
     if (t.size !== undefined) t.size = num(t.size, 'text.size', { min: 4, max: 1000 });
+    if (t.bgMode !== undefined) t.bgMode = oneOf(t.bgMode, TEXT_BG_MODES.map(([v]) => v), 'text.bgMode');
+    if (t.bgAnim !== undefined) t.bgAnim = oneOf(t.bgAnim, TEXT_BG_ANIMS.map(([v]) => v), 'text.bgAnim');
+    if (t.bgGap !== undefined) t.bgGap = num(t.bgGap, 'text.bgGap', { min: 0, max: 200 });
+    if (t.bgPadding !== undefined) t.bgPadding = num(t.bgPadding, 'text.bgPadding', { min: 0, max: 200 });
+    if (t.bgRadius !== undefined) t.bgRadius = num(t.bgRadius, 'text.bgRadius', { min: 0, max: 999 });
     clip.text = { ...clip.text, ...t };
     if (a.text.animation) {
       const an = a.text.animation;
@@ -140,6 +145,7 @@ function applyClipChanges(doc, clip, a) {
         ...(an.in ? { in: oneOf(an.in, TEXT_ANIMS.in.map(([v]) => v), 'text in animation') } : {}),
         ...(an.out ? { out: oneOf(an.out, TEXT_ANIMS.out.map(([v]) => v), 'text out animation') } : {}),
         ...(an.loop ? { loop: oneOf(an.loop, TEXT_ANIMS.loop.map(([v]) => v), 'text loop animation') } : {}),
+        ...(an.in_unit ? { inUnit: oneOf(an.in_unit, TEXT_UNITS, 'text animation unit') } : {}),
       };
     }
   }
@@ -167,7 +173,7 @@ const BASE = { base_version: { type: 'integer', description: 'Optional: the vers
 const CLIP_CHANGES = {
   name: { type: 'string' },
   transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
-  text: { type: 'object', description: 'Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, align, uppercase, animation { in, out, loop }' },
+  text: { type: 'object', description: 'Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, animation { in, out, loop, in_unit (letter | word | line) }' },
   audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
   color: { type: 'object', description: `Colour correction, each -100..100: ${COLOR_KEYS.join(', ')}` },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
@@ -288,7 +294,7 @@ export const TOOLS = [
     title: 'Add a title',
     description: 'Add a text clip (title, lower third, label). Placed on a video track above the footage.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, align, uppercase' }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
+    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase' }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
     run: (user, a) => edit(user, a, (doc) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
       applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });

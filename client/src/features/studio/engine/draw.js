@@ -4,7 +4,8 @@ import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
-import { clusters, fontEpoch, hasDevanagari } from './textLayout';
+import { clusters, fontEpoch, fusedOutlines, hasDevanagari, traceRounded } from './textLayout';
+import { TEXT_UNIT_ANIMS } from './catalog';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
 import { drawShakeTransition, isShakeTransition } from './transitionsShake';
 
@@ -40,7 +41,9 @@ export function roundRect(ctx, x, y, w, h, r) {
 
 export function fontString(s, px) {
   const family = /\s/.test(s.font) ? `"${s.font}"` : s.font;
-  return `${s.italic ? 'italic ' : ''}${s.weight || 700} ${Math.max(1, px)}px ${family}, "Noto Sans Devanagari", sans-serif`;
+  // hiFont: the Devanagari font picked for a font without Hindi letters (older text: Noto only)
+  const hi = s.hiFont && s.hiFont !== s.font ? `"${s.hiFont}", ` : '';
+  return `${s.italic ? 'italic ' : ''}${s.weight || 700} ${Math.max(1, px)}px ${family}, ${hi}"Noto Sans Devanagari", sans-serif`;
 }
 
 /**
@@ -69,9 +72,13 @@ export function textAnimState(anim, t, dur, unit) {
       case 'rotate': st.rotation += (1 - e) * -35; st.scale *= 0.6 + 0.4 * e; st.alpha *= k; break;
       case 'letters': st.perChar = { kind: 'letters', k }; break;
       default:
+        // piece by piece (letter / word / line): drawAnimatedLines gives each piece its own look
+        if (UNIT_LOOKS[type] && dir > 0) st.perChar = { kind: type, k };
     }
   };
   if (anim.in && anim.in !== 'none' && t < inD) apply(anim.in, pin, 1);
+  // the highlight stays once it has swept in
+  else if (anim.in === 'highlight') st.perChar = { kind: 'highlight', k: 1 };
   if (anim.out && anim.out !== 'none' && dur - t < outD) apply(anim.out, pout, -1);
   switch (anim.loop) {
     case 'pulse': st.scale *= 1 + 0.06 * Math.sin(t * Math.PI * 3); break;
@@ -85,6 +92,22 @@ export function textAnimState(anim, t, dur, unit) {
   }
   return st;
 }
+
+/**
+ * How a piece (letter, word or line) of the piece-by-piece in animations looks at its own
+ * progress k (0..1). i = the piece's number. Returns changes to { dy, dx, alpha, scale, blur, wipe, mark }.
+ */
+const UNIT_LOOKS = {
+  wordPop: (k) => ({ scale: Math.max(0, backOut(k)), alpha: clamp01(k * 3) }),
+  wordRise: (k, i, size) => ({ dy: (1 - easeOut(k)) * size * 0.6, alpha: k }),
+  lineSlide: (k, i, size) => ({ dx: -(1 - easeOut(k)) * size * 1.5, alpha: k }),
+  boxReveal: (k) => ({ wipe: easeInOut(k) }),
+  highlight: (k) => ({ mark: easeOut(k) }),
+  softBlur: (k) => ({ alpha: k, blur: (1 - easeOut(k)) * 10 }),
+  wordBounce: (k, i, size) => ({ dy: -(1 - bounceOut(k)) * size * 0.7, alpha: clamp01(k * 4) }),
+  splitUpDown: (k, i, size) => ({ dy: (i % 2 ? 1 : -1) * (1 - easeOut(k)) * size * 0.8, alpha: k }),
+};
+const UNIT_SPREAD = { letter: 4, word: 2, line: 1.2 };
 
 /**
  * The text background's padding on each side, in design units. `bgPad` ({ top, right, bottom,
@@ -296,7 +319,9 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   ctx.globalAlpha *= st.alpha;
   if (st.blur > 0.5) ctx.filter = `blur(${st.blur * px}px)`;
 
-  if (s.background) {
+  const bgMode = s.bgMode || 'block';
+  const bgAnim = s.bgAnim && s.bgAnim !== 'none' ? s.bgAnim : null;
+  if (s.background && bgMode === 'block' && !bgAnim) {
     ctx.fillStyle = canvasPaint(ctx, s.bgColor, -box.w / 2, -box.h / 2, box.w, box.h);
     roundRect(ctx, -box.w / 2, -box.h / 2, box.w, box.h, s.bgRadius * px);
     ctx.fill();
@@ -307,7 +332,8 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
     ctx.clip();
   }
   // the box stays centred on the clip; uneven padding moves the words inside it instead
-  ctx.translate(((pad.left - pad.right) / 2) * px, ((pad.top - pad.bottom) / 2) * px);
+  const shiftX = ((pad.left - pad.right) / 2) * px, shiftY = ((pad.top - pad.bottom) / 2) * px;
+  ctx.translate(shiftX, shiftY);
 
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
@@ -317,6 +343,10 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   // a gradient fill / stroke spans the whole block of lines, not each glyph
   const area = { x: -w / 2, y: top, w, h };
   const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
+  if (s.background && (bgMode !== 'block' || bgAnim)) {
+    const blockRect = { x: -box.w / 2 - shiftX, y: -box.h / 2 - shiftY, w: box.w, h: box.h };
+    drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect });
+  }
 
   // After Effects style text animators (Animation tab > Advanced): a transform per letter
   const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;
@@ -332,6 +362,180 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   return box;
 }
 
+// ---- text backgrounds ----------------------------------------------------------------------------
+
+/** A rounded rectangle added to a path (Path2D or a context). */
+function addRound(p, x, y, w, h, r) {
+  if (!(w > 0) || !(h > 0)) return;
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  p.moveTo(x + rr, y);
+  p.arcTo(x + w, y, x + w, y + h, rr);
+  p.arcTo(x + w, y + h, x, y + h, rr);
+  p.arcTo(x, y + h, x, y, rr);
+  p.arcTo(x, y, x + w, y, rr);
+  p.closePath();
+}
+
+/**
+ * The rectangles a background mode is made of, in the text's own coordinates (after the padding
+ * shift). `grow(i, n)`: how much of piece i is shown (0..1), or null. `visible`: per line, how many
+ * of its letters are shown (Follow text), or null.
+ */
+function bgPieces(ctx, s, L, { px, top, lineXOf, grow, visible }) {
+  const mode = s.bgMode;
+  const pad = bgPads(s);
+  const P = { top: pad.top * px, right: pad.right * px, bottom: pad.bottom * px, left: pad.left * px };
+  const gap = Math.max(0, s.bgGap ?? 8) * px;
+  const n = L.lines.length;
+  const units = mode === 'words' || visible ? lineUnits(ctx, L) : null;
+  // a line's text extent, cut down to its shown letters
+  const lineW = (li) => {
+    if (!visible) return L.widths[li];
+    const u = units[li], k = visible[li];
+    if (k <= 0) return 0;
+    if (k >= u.cl.length) return L.widths[li];
+    return u.xs[k - 1].x + u.xs[k - 1].w;
+  };
+  const anchor = (x, w, k) => (s.align === 'left' ? x : s.align === 'right' ? x + w * (1 - k) : x + (w * (1 - k)) / 2);
+  const lines = L.lines.map((_, li) => {
+    const full = L.widths[li], x = lineXOf(full, 0);
+    // typed text is drawn from the start of its full line, so the shown part starts there too
+    let w = lineW(li), lx = x;
+    const k = grow ? grow(li, n) : 1;
+    if (k < 1) { lx = anchor(lx, w, k); w *= k; }
+    return { x: lx, w, top: top + L.lineH * li, bottom: top + L.lineH * (li + 1) };
+  });
+  // vertical extent of a bar on line li: the padding outside the block, half the gap between lines
+  const barTop = (li) => (li === 0 ? lines[li].top - P.top : lines[li].top + gap / 2);
+  const barBottom = (li) => (li === n - 1 ? lines[li].bottom + P.bottom : lines[li].bottom - gap / 2);
+  const rects = [];
+  if (mode === 'fit') return { outlines: fusedOutlines(lines, P, (s.bgRadius ?? 12) * px), lines };
+  if (mode === 'bars') {
+    lines.forEach((q, li) => q.w > 0 && rects.push({ x: q.x - P.left, y: barTop(li), w: q.w + P.left + P.right, h: barBottom(li) - barTop(li) }));
+  } else if (mode === 'underline') {
+    // a marker behind the lower 40% of each line
+    lines.forEach((q) => q.w > 0 && rects.push({ x: q.x - P.left / 2, y: q.bottom - L.lineH * 0.4, w: q.w + (P.left + P.right) / 2, h: L.lineH * 0.4 }));
+  } else if (mode === 'words') {
+    let wordNo = 0;
+    const total = L.wordTotal || 1;
+    units.forEach((u, li) => {
+      const x0 = lineXOf(L.widths[li], 0);
+      const limit = visible ? visible[li] : u.cl.length;
+      let i = 0;
+      while (i < limit) {
+        if (!u.cl[i].trim()) { i++; continue; }
+        const wd = u.wd[i];
+        let j = i;
+        while (j + 1 < limit && u.wd[j + 1] === wd && u.cl[j + 1].trim()) j++;
+        let x = x0 + u.xs[i].x, w = u.xs[j].x + u.xs[j].w - u.xs[i].x;
+        const k = grow ? grow(wordNo, total) : 1;
+        if (k < 1) { x = anchor(x, w, k); w *= k; }
+        rects.push({ x: x - P.left / 2, y: barTop(li), w: w + (P.left + P.right) / 2, h: barBottom(li) - barTop(li) });
+        wordNo++;
+        i = j + 1;
+        while (i < limit && u.wd[i] === wd) i++;
+      }
+    });
+  } else {
+    // block: one box around the shown lines
+    const shown = lines.filter((q) => q.w > 0);
+    if (shown.length) {
+      const x = Math.min(...shown.map((q) => q.x)), r = Math.max(...shown.map((q) => q.x + q.w));
+      rects.push({ x: x - P.left, y: lines[0].top - P.top, w: r - x + P.left + P.right, h: lines[n - 1].bottom - lines[0].top + P.top + P.bottom });
+    }
+  }
+  return { rects, lines };
+}
+
+/** One path for the whole background (one fill: no darker overlaps) and its bounds. */
+function bgShape(ctx, s, L, opts) {
+  const { rects, outlines } = bgPieces(ctx, s, L, opts);
+  const r = (s.bgRadius ?? 12) * opts.px;
+  const path = new Path2D();
+  const xs = [], ys = [];
+  if (outlines) {
+    for (const o of outlines) {
+      traceRounded(path, o, r);
+      for (const [x, y] of o) xs.push(x), ys.push(y);
+    }
+  } else {
+    for (const q of rects) {
+      addRound(path, q.x, q.y, q.w, q.h, r);
+      xs.push(q.x, q.x + q.w);
+      ys.push(q.y, q.y + q.h);
+    }
+  }
+  if (!xs.length) return null;
+  const x = Math.min(...xs), y = Math.min(...ys);
+  return { path, bounds: { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y } };
+}
+
+/**
+ * Draw the text background for every mode but a still Block (drawn the old way). The shape is
+ * cached with the layout; while bgAnim plays it is built for each frame.
+ */
+function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
+  const anim = s.bgAnim && s.bgAnim !== 'none' ? s.bgAnim : null;
+  const D = Math.max(0.05, s.anim?.inDuration ?? 0.5);
+  const STAGGER = 0.06;
+  let shape = null, alpha = 1, scale = 1;
+  const pieceCount = s.bgMode === 'words' ? L.wordTotal || 1 : L.lines.length;
+  const growing = anim === 'grow' || (anim === 'follow' && st.reveal >= 1);
+  const playing = anim && t < D + (growing ? STAGGER * pieceCount : 0);
+  if (playing && growing) {
+    const grow = (i) => easeOut(clamp01((t - i * STAGGER) / D));
+    if ((s.bgMode || 'block') === 'block') {
+      // block: the one box opens from the aligned side
+      const k = grow(0);
+      const w = blockRect.w * k, x = s.align === 'left' ? blockRect.x : s.align === 'right' ? blockRect.x + blockRect.w - w : blockRect.x + (blockRect.w - w) / 2;
+      shape = { path: new Path2D(), bounds: { ...blockRect, x, w } };
+      addRound(shape.path, x, blockRect.y, w, blockRect.h, s.bgRadius * px);
+    } else shape = bgShape(ctx, s, L, { px, top, lineXOf, grow });
+  } else if (anim === 'follow' && st.reveal < 1) {
+    // typewriter: the box grows with the letters shown
+    const units = lineUnits(ctx, L);
+    const byWord = s.anim?.inUnit === 'word', byLine = s.anim?.inUnit === 'line';
+    const total = byLine ? L.lines.length : byWord ? L.wordTotal : L.clusterTotal;
+    const shownCount = Math.floor(total * st.reveal + 1e-6);
+    let ci = 0;
+    const visible = units.map((u, li) => {
+      let k = 0;
+      while (k < u.cl.length && (byLine ? li : byWord ? u.wd[k] : ci + k) < shownCount) k++;
+      ci += u.cl.length;
+      return k;
+    });
+    shape = bgShape(ctx, { ...s, bgMode: s.bgMode || 'block' }, L, { px, top, lineXOf, visible });
+  } else {
+    if (playing && anim === 'fade') alpha = easeOut(clamp01(t / D));
+    if (playing && anim === 'pop') scale = Math.max(0, backOut(clamp01(t / D)));
+    if ((s.bgMode || 'block') === 'block') {
+      shape = { path: new Path2D(), bounds: blockRect };
+      addRound(shape.path, blockRect.x, blockRect.y, blockRect.w, blockRect.h, s.bgRadius * px);
+    } else {
+      const key = [s.bgMode, s.bgGap, s.bgRadius, s.align, s.box ? s.vAlign : '', top].join('|');
+      L.bg ||= new Map();
+      shape = L.bg.get(key);
+      if (shape === undefined) {
+        shape = bgShape(ctx, s, L, { px, top, lineXOf });
+        L.bg.set(key, shape);
+      }
+    }
+  }
+  if (!shape || alpha <= 0.001 || scale <= 0.001) return;
+  const b = shape.bounds;
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  if (scale !== 1) {
+    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(scale, scale);
+    ctx.translate(-cx, -cy);
+  }
+  ctx.fillStyle = canvasPaint(ctx, s.bgColor, b.x, b.y, b.w, b.h);
+  ctx.fill(shape.path);
+  ctx.restore();
+}
+
 /**
  * Text that moves or appears letter by letter (or word by word). Every index here counts
  * grapheme clusters, the same units the animators use, so per[i] is always the letter drawn.
@@ -341,10 +545,12 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
   const { lines, lineH, size } = L;
   const anim = s.anim || {};
   const byWordIn = anim.inUnit === 'word';
-  const revealByWord = (st.reveal < 1 ? anim.inUnit : anim.outUnit) === 'word';
-  const revealTotal = revealByWord ? L.wordTotal : L.clusterTotal;
+  const revealUnit = st.reveal < 1 ? anim.inUnit : anim.outUnit;
+  const revealByWord = revealUnit === 'word';
+  const revealByLine = revealUnit === 'line';
+  const revealTotal = revealByLine ? lines.length : revealByWord ? L.wordTotal : L.clusterTotal;
   const visible = Math.floor(revealTotal * Math.min(st.reveal, st.erase) + 1e-6);
-  const shown = (ci, wi) => (revealByWord ? wi : ci) < visible;
+  const shown = (ci, wi, li) => (revealByLine ? li : revealByWord ? wi : ci) < visible;
   ctx.textAlign = 'left';
 
   // typewriter alone: the visible part of each line is ONE string, so the font shapes it
@@ -353,7 +559,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
     lines.forEach((line, li) => {
       const u = units[li];
       let n = 0;
-      while (n < u.cl.length && shown(ci + n, u.wd[n])) n++;
+      while (n < u.cl.length && shown(ci + n, u.wd[n], li)) n++;
       if (n > 0) paintGlyphs(ctx, s, n === u.cl.length ? line : u.cl.slice(0, n).join(''), lineXOf(L.widths[li], 0), top + lineH * (li + 0.5), px, area);
       ci += u.cl.length;
     });
@@ -365,6 +571,13 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
   const groupWords = !per && !pc.wave && !pc.rainbow && pc.kind === 'letters' && byWordIn && (revealByWord || st.reveal >= 1 && st.erase >= 1);
   const lettersTotal = byWordIn ? L.wordTotal : L.clusterTotal;
   const spread = byWordIn ? 2 : 4;
+  // the piece-by-piece animations (Word pop, Line slide...): a piece is a letter, a word or a line
+  const look = UNIT_LOOKS[pc.kind];
+  const unit = look ? anim.inUnit || TEXT_UNIT_ANIMS[pc.kind] || 'word' : null;
+  const unitTotal = unit === 'line' ? lines.length : unit === 'word' ? L.wordTotal : L.clusterTotal;
+  const unitOf = (p) => (unit === 'line' ? p.li : unit === 'word' ? p.wi : p.ci);
+  // whole words / lines move as one string (better shaping) unless a loop or animator needs letters
+  const groupBy = groupWords ? 'word' : look && unit !== 'letter' && !per && !pc.wave && !pc.rainbow && st.reveal >= 1 && st.erase >= 1 ? unit : null;
   const gradText = isGradient(s.color) || isGradient(s.strokeColor);
   const baseFilter = ctx.filter;
   const pieces = [];
@@ -377,19 +590,20 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
     for (let g = 0; g < u.cl.length; g++) {
       const c = ci + g;
       const wi = u.wd[g];
-      if (groupWords && g > 0 && u.wd[g - 1] === wi) {
+      if (g > 0 && (groupBy === 'line' || (groupBy === 'word' && u.wd[g - 1] === wi))) {
         const last = linePieces[linePieces.length - 1];
         last.text += u.cl[g];
         last.w = u.xs[g].x + u.xs[g].w - last.x0;
+        if (u.cl[g].trim()) last.ink = last.w; // width without trailing spaces
         continue;
       }
-      linePieces.push({ text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ci: c, wi, y });
+      linePieces.push({ text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
       if (per) tracked += (per[c]?.tracking || 0) * px;
     }
     const x0 = lineXOf(L.widths[li], tracked);
     for (const p of linePieces) {
       p.x += x0;
-      if (!shown(p.ci, p.wi)) break;
+      if (!shown(p.ci, p.wi, p.li)) break;
       pieces.push(p);
     }
     ci += u.cl.length;
@@ -397,12 +611,24 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
 
   // what each piece looks like this frame
   const looks = pieces.map((p) => {
-    let dy = 0, alpha = 1, scale = 1, blur = 0;
+    let dy = 0, dx = 0, alpha = 1, scale = 1, blur = 0, wipe = 1, mark = 0;
     if (pc.wave) dy = Math.sin(t * 6 - p.ci * 0.55) * size * 0.12;
     if (pc.kind === 'letters') {
       const k = clamp01((pc.k * (lettersTotal + spread)) / spread - (byWordIn ? p.wi : p.ci) / spread);
       alpha = k;
       dy += (1 - easeOut(k)) * size * 0.5;
+    } else if (look) {
+      const sp = UNIT_SPREAD[unit];
+      const i = unitOf(p);
+      const o = look(clamp01((pc.k * (unitTotal + sp)) / sp - i / sp), i, size);
+      dy += o.dy || 0;
+      dx = o.dx || 0;
+      alpha = o.alpha ?? 1;
+      scale = o.scale ?? 1;
+      blur = fast ? 0 : (o.blur || 0) * px;
+      if (fast && o.blur) alpha *= 1 / (1 + o.blur * 0.1);
+      wipe = o.wipe ?? 1;
+      mark = o.mark || 0;
     }
     let fill = pc.rainbow ? `hsl(${(p.ci * 28 + t * 160) % 360} 95% 60%)` : null;
     const a = per?.[p.ci];
@@ -418,12 +644,12 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
         blur = 0;
       }
     }
-    return { p, a, dy, alpha, scale, blur, ss: fill ? { ...s, color: fill } : s };
+    return { p, a, dy, dx, alpha, scale, blur, wipe, mark, ss: fill ? { ...s, color: fill } : s };
   });
 
   const paintPiece = (L2, mode) => {
-    const { p, a, dy, alpha, scale, blur, ss } = L2;
-    if (alpha <= 0.001 || (a && scale <= 0.001)) return;
+    const { p, a, dy, dx, alpha, scale, blur, wipe, mark, ss } = L2;
+    if (alpha <= 0.001 || scale <= 0.001 || wipe <= 0.001) return;
     ctx.save();
     ctx.globalAlpha *= alpha;
     if (a) {
@@ -435,6 +661,26 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
       if (scale !== 1) ctx.scale(scale, scale);
       if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur * px}px)`;
       // the gradient stays put in the block while the letter moves through it
+      const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
+      paintGlyphs(ctx, ss, p.text, -p.w / 2, 0, px, local, mode);
+    } else if (dx || scale !== 1 || blur > 0.3 || wipe < 1 || mark > 0) {
+      // a piece-by-piece animation: move / grow it around its own centre
+      const ox = p.x + p.w / 2 + dx, oy = p.y + dy;
+      ctx.translate(ox, oy);
+      if (scale !== 1) ctx.scale(scale, scale);
+      const ink = p.ink || p.w;
+      if (mark > 0 && mode !== 'fill') {
+        // Highlight sweep: a marker behind the lower part of the piece, drawn left to right
+        ctx.fillStyle = 'rgba(255, 214, 10, 0.9)';
+        ctx.fillRect(-p.w / 2 - size * 0.06, -size * 0.05, (ink + size * 0.12) * mark, size * 0.5);
+      }
+      if (wipe < 1) {
+        // Box reveal: the piece shows from left to right
+        ctx.beginPath();
+        ctx.rect(-p.w / 2 - size * 0.3, -size * 2, (ink + size * 0.6) * wipe, size * 4);
+        ctx.clip();
+      }
+      if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur}px)`;
       const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
       paintGlyphs(ctx, ss, p.text, -p.w / 2, 0, px, local, mode);
     } else paintGlyphs(ctx, ss, p.text, p.x, p.y + dy, px, area, mode);

@@ -1167,6 +1167,20 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-skin:hover { transform: scale(1.15); }
 .st-skin[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--s-panel), 0 0 0 3.5px var(--s-accent); }
 .st-chip { height: 26px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; font-weight: 500; color: var(--s-dim); background: var(--s-raised); border: 1px solid var(--s-line); transition: background .15s, color .15s, border-color .15s; }
+/* a scrolling row of chips (text style categories) */
+.st-chips { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.st-chips::-webkit-scrollbar { display: none; }
+.st-chips .st-chip { flex-shrink: 0; }
+@media (pointer: coarse) { .st-chips .st-chip { min-height: 36px; } }
+/* text background shapes: five picture buttons (TextInspector) */
+.st-bgmodes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.st-bgmodes button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 2px 4px; border-radius: 8px; color: var(--s-dim);
+  background: var(--s-bg); border: 1px solid var(--s-line); font-size: 9.5px; line-height: 1.1; min-height: 44px; }
+.st-bgmodes button[aria-checked='true'] { color: var(--s-accent-text, var(--s-accent)); border-color: var(--s-accent); background: var(--s-accent-soft); }
+.st-bgmodes button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.st-bgmodes span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+/* a text tile drawn by the real text engine (TextPreview.jsx) */
+.st-tx-engine { display: block; }
 .st-chip:hover { color: var(--s-text); border-color: var(--s-line-strong); }
 .st-chip[aria-pressed='true'] { color: var(--s-text); background: var(--s-accent-soft); border-color: var(--s-accent); }
 

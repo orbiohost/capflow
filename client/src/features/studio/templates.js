@@ -223,6 +223,86 @@ export const TITLE_TEMPLATES = [
     name: 'Countdown 3-2-1',
     build: () => ['3', '2', '1'].map((n, i) => text(n, { duration: 1, start: i }, { font: 'Anton', weight: 400, size: 320, anim: { in: 'pop', out: 'fade', inDuration: 0.3, outDuration: 0.25 } })),
   },
+  // ---- these fit 9:16, 1:1 and 16:9: every text is a shrink-to-fit box at most BOX_W wide
+  {
+    id: 'hook-fit',
+    name: 'Two-line hook',
+    build: () => [boxed('Stop scrolling!\nThis changes everything', -0.22, 260, { font: 'Poppins', weight: 800, size: 70, color: '#111111', background: true, bgMode: 'fit', bgColor: '#ffffff', bgPadding: 20, bgRadius: 16, bgAnim: 'grow', anim: { in: 'wordRise', inUnit: 'word', out: 'fade' } })],
+  },
+  {
+    id: 'lower-third-hi',
+    name: 'लोअर थर्ड',
+    build: () => [
+      boxed('राहुल शर्मा', 0.27, 110, { font: 'Mukta', weight: 700, size: 64, align: 'left', color: '#ffffff', background: true, bgMode: 'bars', bgColor: '#e11d48', bgPadding: 16, bgRadius: 6, anim: { in: 'lineSlide', inUnit: 'line', out: 'fade' } }, { duration: 5 }),
+      boxed('फ़ूड ब्लॉगर • दिल्ली', 0.37, 80, { font: 'Mukta', weight: 600, size: 40, align: 'left', color: '#111111', background: true, bgMode: 'bars', bgColor: '#ffffff', bgPadding: 12, bgRadius: 6, anim: { in: 'lineSlide', inUnit: 'line', out: 'fade', inDuration: 0.7 } }, { duration: 5 }),
+    ],
+  },
+  {
+    id: 'quote-fit',
+    name: 'Quote card',
+    build: () => [boxed('“Small steps every day\nadd up to big results.”', 0, 320, { font: 'Playfair Display', weight: 700, italic: true, size: 64, color: '#1f1a14', background: true, bgMode: 'fit', bgColor: '#f5efe3', bgPadding: 24, bgRadius: 18, bgAnim: 'fade', anim: { in: 'softBlur', inUnit: 'word', inDuration: 1.2, out: 'fade' } }, { duration: 5 })],
+  },
+  {
+    id: 'three-points',
+    name: '3-point list',
+    build: () => [boxed('1. Plan your shots\n2. Cut on the beat\n3. Add captions', 0, 380, { font: 'Montserrat', weight: 800, size: 58, align: 'left', lineHeight: 1.5, color: '#ffffff', background: true, bgMode: 'bars', bgGap: 14, bgColor: 'rgba(0,0,0,0.72)', bgPadding: 16, bgRadius: 10, bgAnim: 'grow', anim: { in: 'lineSlide', inUnit: 'line', inDuration: 1.2, out: 'fade' } }, { duration: 6 })],
+  },
+  {
+    id: 'question-answer',
+    name: 'Question and answer',
+    build: () => [
+      boxed('Can you edit a video\non your phone?', -0.18, 220, { font: 'Poppins', weight: 800, size: 60, color: '#ffffff', background: true, bgMode: 'fit', bgColor: '#2563eb', bgPadding: 18, bgRadius: 14, bgAnim: 'grow', anim: { in: 'wordPop', inUnit: 'word', out: 'fade' } }, { duration: 6 }),
+      boxed('Yes, in five minutes.', 0.12, 140, { font: 'Poppins', weight: 700, size: 56, color: '#111111', background: true, bgMode: 'fit', bgColor: '#ffffff', bgPadding: 18, bgRadius: 14, bgAnim: 'pop', anim: { in: 'wordRise', inUnit: 'word', out: 'fade' } }, { duration: 4.5, start: 1.5 }),
+    ],
+  },
+  {
+    id: 'date-event',
+    name: 'तारीख और कार्यक्रम',
+    build: () => [
+      boxed('15 अगस्त', -0.12, 200, { font: 'Khand', weight: 700, size: 150, color: '#ff9933', strokeColor: '#3b1d00', strokeWidth: 4, anim: { in: 'splitUpDown', inUnit: 'word', out: 'fade' } }, { duration: 5 }),
+      boxed('स्वतंत्रता दिवस समारोह', 0.08, 120, { font: 'Mukta', weight: 700, size: 56, color: '#ffffff', background: true, bgMode: 'fit', bgColor: '#138808', bgPadding: 16, bgRadius: 12, bgAnim: 'grow', anim: { in: 'wordRise', inUnit: 'word', out: 'fade', inDuration: 0.8 } }, { duration: 4.5, start: 0.5 }),
+    ],
+  },
+  {
+    id: 'rashifal',
+    name: 'राशिफल कार्ड',
+    build: () => [
+      boxed('आज का राशिफल', -0.1, 180, { font: 'Anek Devanagari', weight: 800, size: 110, color: '#ffd60a', strokeColor: '#2a0a4a', strokeWidth: 5, shadow: true, shadowColor: 'rgba(168,85,247,0.8)', shadowBlur: 30, anim: { in: 'wordPop', inUnit: 'word', out: 'fade' } }, { duration: 5 }),
+      boxed('मेष • वृषभ • मिथुन', 0.1, 110, { font: 'Hind', weight: 600, size: 52, color: '#ffffff', background: true, bgMode: 'words', bgGap: 10, bgColor: '#7c3aed', bgPadding: 14, bgRadius: 10, bgAnim: 'pop', anim: { in: 'wordRise', inUnit: 'word', out: 'fade' } }, { duration: 4.5, start: 0.5 }),
+    ],
+  },
+  {
+    id: 'mantra',
+    name: 'मंत्र और अर्थ',
+    build: () => [
+      boxed('ॐ नमः शिवाय', -0.08, 180, { font: 'Hind', weight: 700, size: 110, color: '#e0f2fe', shadow: true, shadowColor: 'rgba(56,189,248,0.85)', shadowBlur: 30, anim: { in: 'softBlur', inUnit: 'word', inDuration: 1.2, out: 'fade' } }, { duration: 6 }),
+      boxed('I bow to Shiva, the auspicious one', 0.1, 110, { font: 'Playfair Display', weight: 700, italic: true, size: 40, color: '#f8fafc', shadow: true, shadowColor: 'rgba(0,0,0,0.6)', shadowBlur: 10, anim: { in: 'fade', inDuration: 1, out: 'fade' } }, { duration: 5, start: 1 }),
+    ],
+  },
+  {
+    id: 'cta-follow',
+    name: 'Follow करें',
+    build: () => [
+      boxed('Follow करें 🙏', 0.18, 150, { font: 'Poppins', weight: 800, size: 80, color: '#ffffff', background: true, bgMode: 'fit', bgColor: '#e11d48', bgPadding: 20, bgRadius: 999, bgAnim: 'pop', anim: { in: 'wordBounce', inUnit: 'word', loop: 'pulse', out: 'fade' } }, { duration: 4 }),
+      boxed('रोज़ नई वीडियो के लिए', 0.3, 90, { font: 'Mukta', weight: 600, size: 44, color: '#ffffff', shadow: true, shadowColor: 'rgba(0,0,0,0.7)', shadowBlur: 12, anim: { in: 'fade', out: 'fade' } }, { duration: 3.5, start: 0.5 }),
+    ],
+  },
+  {
+    id: 'chapter',
+    name: 'Chapter title',
+    build: () => [
+      boxed('CHAPTER 2', -0.1, 80, { font: 'Inter', weight: 600, size: 36, letterSpacing: 10, color: '#d4d4d8', anim: { in: 'boxReveal', inUnit: 'line', out: 'fade' } }, { duration: 5 }),
+      boxed('The Big Idea', 0.02, 160, { font: 'DM Serif Display', weight: 400, size: 110, color: '#ffffff', background: true, bgMode: 'underline', bgColor: '#f59e0b', bgPadding: 12, bgRadius: 4, bgAnim: 'grow', anim: { in: 'wordRise', inUnit: 'word', out: 'fade', inDuration: 0.8 } }, { duration: 4.6, start: 0.4 }),
+    ],
+  },
 ];
+
+/** Width of every template text box: fits a 9:16 frame (607 units wide) with a margin. */
+export const BOX_W = 540;
+
+/** A template text in a shrink-to-fit box at height y (frame fraction), boxH units tall. */
+function boxed(content, y, boxH, textFields, fields = {}) {
+  return text(content, { duration: 4, transform: { x: 0, y, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false }, ...fields }, { box: true, boxW: BOX_W, boxH, boxFit: 'shrink', vAlign: 'middle', shadow: false, ...textFields });
+}
 
 export { clipsOnTrack };

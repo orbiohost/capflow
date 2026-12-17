@@ -73,6 +73,11 @@ export const DEFAULT_TEXT = {
   content: 'Your text', font: 'Montserrat', weight: 800, italic: false, size: 80, color: '#ffffff',
   strokeColor: '#000000', strokeWidth: 0, shadow: true, shadowColor: 'rgba(0,0,0,0.6)', shadowBlur: 12,
   background: false, bgColor: 'rgba(0,0,0,0.6)', bgPadding: 18, bgPad: null, bgRadius: 12,
+  // background shape: 'block' (one box, the old look) | 'fit' (follows each line) | 'bars' (a bar per line,
+  // bgGap apart) | 'words' (a box per word) | 'underline' (a marker under each line); bgAnim: how it appears
+  bgMode: 'block', bgGap: 8, bgAnim: 'none',
+  // the Devanagari font for Hindi letters when `font` has none (null: Noto Sans Devanagari, as before)
+  hiFont: null,
   letterSpacing: 0, lineHeight: 1.15, align: 'center', uppercase: false,
   // text box: words wrap inside boxW x boxH (design units); boxFit 'shrink' | 'height' | 'none'
   box: false, boxW: 800, boxH: 300, boxFit: 'shrink', vAlign: 'middle',

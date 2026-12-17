@@ -22,37 +22,13 @@ import { TextAnimators } from './TextAnimators';
 import { Card, IconToggle, Row, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
+import { TextStyleGrid } from '../TextStyles';
 import { bgPads, measureTextClip } from '../../engine/draw';
-import { paintColor } from '../../engine/paint';
-import { hasDevanagari } from '../../engine/textLayout';
+import { devanagariMatch, hasDevanagari } from '../../engine/textLayout';
+import { TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNIT_ANIMS } from '../../engine/catalog';
 import { useT } from '../../i18n';
-import { paintToCss } from '../../ui-kit/swatches';
 
 const S = () => useStudio.getState();
-
-/** One-click looks: everything but the words. */
-const PRESETS = [
-  { name: 'Plain', s: { color: '#ffffff', strokeWidth: 0, shadow: false, background: false, weight: 700 } },
-  { name: 'Shadow', s: { color: '#ffffff', strokeWidth: 0, shadow: true, shadowColor: 'rgba(0,0,0,0.75)', shadowBlur: 14, background: false, weight: 800 } },
-  { name: 'Outline', s: { color: '#ffffff', strokeWidth: 5, strokeColor: '#000000', shadow: false, background: false, weight: 900 } },
-  { name: 'Hype', s: { color: '#ffd60a', strokeWidth: 6, strokeColor: '#000000', shadow: true, shadowColor: 'rgba(0,0,0,0.8)', shadowBlur: 0, background: false, weight: 900, uppercase: true } },
-  { name: 'Label', s: { color: '#111111', strokeWidth: 0, shadow: false, background: true, bgColor: '#ffffff', bgPadding: 16, bgRadius: 10, weight: 700 } },
-  { name: 'Dark box', s: { color: '#ffffff', strokeWidth: 0, shadow: false, background: true, bgColor: 'rgba(0,0,0,0.65)', bgPadding: 16, bgRadius: 10, weight: 600 } },
-  { name: 'Red tag', s: { color: '#ffffff', strokeWidth: 0, shadow: false, background: true, bgColor: '#ff3b30', bgPadding: 14, bgRadius: 6, weight: 800, uppercase: true } },
-  { name: 'Neon', s: { color: '#ffe4f1', strokeWidth: 0, shadow: true, shadowColor: '#ff3377', shadowBlur: 36, background: false, weight: 800 } },
-  { name: 'Cyber', s: { color: '#64d2ff', strokeWidth: 3, strokeColor: '#1e1b4b', shadow: true, shadowColor: '#bf5af2', shadowBlur: 20, background: false, weight: 800 } },
-  { name: 'Sticker', s: { color: '#ff3b8b', strokeWidth: 8, strokeColor: '#ffffff', shadow: true, shadowColor: 'rgba(0,0,0,0.35)', shadowBlur: 8, background: false, weight: 900 } },
-];
-
-/** CSS that approximates how a preset looks, for its tile. */
-function previewCss(p, font) {
-  const css = { fontFamily: font, fontWeight: p.weight || 700, color: paintColor(p.color), textTransform: p.uppercase ? 'uppercase' : 'none' };
-  if (p.strokeWidth) css.WebkitTextStroke = `${Math.min(2.5, p.strokeWidth / 3)}px ${paintColor(p.strokeColor, '#000')}`;
-  if (p.strokeWidth) css.paintOrder = 'stroke fill';
-  if (p.shadow) css.textShadow = p.shadowBlur ? `0 0 ${Math.min(10, p.shadowBlur / 3)}px ${p.shadowColor}` : `2px 2px 0 ${p.shadowColor}`;
-  if (p.background) Object.assign(css, { background: paintToCss(p.bgColor), padding: '1px 6px', borderRadius: 4 });
-  return css;
-}
 
 const WEIGHTS = [[300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'], [800, 'Extra'], [900, 'Black']];
 
@@ -185,14 +161,18 @@ export function TextStyleTab({ clip }) {
   const area = useRef(null);
   const kits = useBrand((st) => st.kits);
   // the words belong to this layer; every other change styles all selected text layers
-  const set = (k, v, key) => (k === 'content' ? upd : updText)(clip, (c) => (c.text[k] = structuredClone(v)), key ?? `text.${k}`);
+  const set = (k, v, key) => (k === 'content' ? upd : updText)(clip, (c) => {
+    c.text[k] = structuredClone(v);
+    // Hindi typed into a font without Hindi letters: use a matching Devanagari font for them
+    if (k === 'content' && !c.text.hiFont && hasDevanagari(v)) c.text.hiFont = devanagariMatch(c.text.font);
+  }, key ?? `text.${k}`);
   const setMany = (obj) => updText(clip, (c) => Object.assign(c.text, structuredClone(obj)));
-  const activePreset = PRESETS.find((p) => Object.entries(p.s).every(([k, v]) => s[k] === v || (k === 'uppercase' && !v && !s[k])))?.name;
 
   const pickFont = (family, addToDoc) =>
     updText(clip, (c, d) => {
       if (c.id === clip.id) addToDoc?.(d);
       c.text.font = family;
+      if (hasDevanagari(c.text.content) || c.text.hiFont) c.text.hiFont = devanagariMatch(family);
     });
 
   // saved brand text (name, website, handle...) goes in where the cursor is
@@ -249,26 +229,10 @@ export function TextStyleTab({ clip }) {
         onChange={(e) => set('content', e.target.value, 'content')}
       />
 
-      {/* presets */}
+      {/* styles (one list with the Text panel): the words stay */}
       <div>
         <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--s-dim)' }}>Styles</div>
-        <div className="grid grid-cols-5 gap-1.5">
-          {PRESETS.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              title={p.name}
-              onClick={() => setMany(p.s.background ? { ...p.s, bgPad: null } : p.s)}
-              className="aspect-square rounded-lg flex items-center justify-center text-[17px] transition-all hover:scale-[1.04]"
-              style={{
-                background: p.s.color === '#111111' || p.s.background ? '#2b2b31' : '#3a3a42',
-                boxShadow: activePreset === p.name ? '0 0 0 2px var(--s-accent)' : 'inset 0 0 0 1px var(--s-line)',
-              }}
-            >
-              <span style={previewCss(p.s, s.font)}>Aa</span>
-            </button>
-          ))}
-        </div>
+        <TextStyleGrid columns={3} />
       </div>
 
       {/* font */}
@@ -278,6 +242,7 @@ export function TextStyleTab({ clip }) {
           <div className="flex-1 min-w-0"><FontPicker value={s.font} onPick={pickFont} /></div>
           <Dropdown className="!h-9 !w-[100px]" value={s.weight} onChange={(v) => set('weight', Number(v))} title="Weight" options={WEIGHTS} />
         </div>
+        <HindiFontNote s={s} />
       </div>
 
       {/* size + format */}
@@ -314,16 +279,63 @@ export function TextStyleTab({ clip }) {
           <Swatches compact value={s.shadowColor} onChange={(v) => set('shadowColor', v)} />
           <Row label="Blur" value={s.shadowBlur} min={0} max={60} onChange={(v) => set('shadowBlur', v)} />
         </Card>
-        <Card title="Background" enabled={s.background} onToggle={(on) => set('background', on)}>
+        <Card title="Background" enabled={s.background} onToggle={(on) => (on ? setMany({ background: true, bgMode: 'fit' }) : set('background', false))}>
+          <BgModes s={s} set={set} />
           <Swatches compact gradient value={s.bgColor} onChange={(v) => set('bgColor', v)} />
           <BgPadding s={s} set={set} />
           <Row label="Roundness" value={s.bgRadius} min={0} max={80} onChange={(v) => set('bgRadius', v)} />
+          {(s.bgMode === 'bars' || s.bgMode === 'words') && <Row label="Gap" value={s.bgGap ?? 8} min={0} max={60} onChange={(v) => set('bgGap', v)} />}
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Appear</span>
+            <Dropdown className="flex-1" value={s.bgAnim || 'none'} onChange={(v) => set('bgAnim', v)} options={TEXT_BG_ANIMS} ariaLabel="How the background appears" searchable={false} />
+          </div>
         </Card>
         <Card title="Spacing" defaultOpen={false}>
           <LetterSpacing s={s} set={set} />
           <Row label="Lines" value={s.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => set('lineHeight', v)} />
         </Card>
       </div>
+    </div>
+  );
+}
+
+// small pictures of the five background shapes (two lines of text, the second one longer)
+const BG_PICS = {
+  block: <rect x="3" y="3" width="26" height="16" rx="3" />,
+  fit: <path d="M10 3h12a2 2 0 0 1 2 2v6h2a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h2V5a2 2 0 0 1 2-2z" />,
+  bars: <><rect x="8" y="3" width="16" height="7" rx="2" /><rect x="4" y="12" width="24" height="7" rx="2" /></>,
+  words: <><rect x="7" y="3" width="8" height="7" rx="2" /><rect x="17" y="3" width="8" height="7" rx="2" /><rect x="4" y="12" width="10" height="7" rx="2" /><rect x="16" y="12" width="12" height="7" rx="2" /></>,
+  underline: <><rect x="8" y="7" width="16" height="3" rx="1" /><rect x="4" y="16" width="24" height="3" rx="1" /></>,
+};
+
+/** The five background shapes as picture buttons. */
+function BgModes({ s, set }) {
+  const t = useT();
+  const mode = s.bgMode || 'block';
+  return (
+    <div className="st-bgmodes" role="radiogroup" aria-label={t('Background shape')}>
+      {TEXT_BG_MODES.map(([id, label]) => (
+        <button key={id} type="button" role="radio" aria-checked={mode === id} title={t(label)} onClick={() => set('bgMode', id)}>
+          <svg viewBox="0 0 32 22" width="32" height="22" aria-hidden="true">
+            <g fill="currentColor" opacity={id === 'underline' ? 1 : 0.85}>{BG_PICS[id]}</g>
+            {id === 'underline' && <g fill="var(--s-text)" opacity=".7"><rect x="9" y="5" width="14" height="2" /><rect x="5" y="14" width="22" height="2" /></g>}
+          </svg>
+          <span>{t(label)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Which font draws the Hindi letters, when the chosen font has none. */
+function HindiFontNote({ s }) {
+  const t = useT();
+  if (!hasDevanagari(s.content)) return null;
+  const hi = s.hiFont || devanagariMatch(s.font);
+  if (!hi || hi === s.font) return null;
+  return (
+    <div className="text-[11px] mt-1" style={{ color: 'var(--s-faint)' }}>
+      {t('Hindi letters use')} <span style={{ fontFamily: `'${hi}', sans-serif`, color: 'var(--s-dim)' }}>{hi}</span>
     </div>
   );
 }
@@ -342,14 +354,17 @@ function LetterSpacing({ s, set }) {
 
 // ---- animations --------------------------------------------------------------------------
 
-// animations that can go letter by letter or word by word
-const UNIT_ANIMS = ['letters', 'typewriter'];
+// animations that go piece by piece: letter, word or line (TEXT_UNIT_ANIMS: the piece each starts with)
+const UNIT_ANIMS = Object.keys(TEXT_UNIT_ANIMS);
+const SPEEDS = [['slow', 'Slow', 1], ['normal', 'Normal', 0.5], ['fast', 'Fast', 0.3]];
 
 const ANIMS = {
   in: [
     ['none', 'None', Ban], ['fade', 'Fade', Sparkles], ['pop', 'Pop', ZoomIn], ['bounce', 'Bounce', MoveVertical], ['slideUp', 'Rise', ArrowUp],
     ['slideDown', 'Drop', ArrowDown], ['slideLeft', 'From right', ArrowLeft], ['slideRight', 'From left', ArrowRight], ['typewriter', 'Typewriter', Keyboard],
     ['blur', 'Blur in', Droplets], ['rotate', 'Spin in', RotateCw], ['letters', 'Letters', Type],
+    ['wordPop', 'Word pop', ZoomIn], ['wordRise', 'Word rise', ArrowUp], ['lineSlide', 'Line slide', ArrowRight], ['boxReveal', 'Box reveal', ArrowRight],
+    ['highlight', 'Highlight', Sparkles], ['softBlur', 'Soft blur', Droplets], ['wordBounce', 'Word bounce', MoveVertical], ['splitUpDown', 'Split', MoveVertical],
   ],
   out: [
     ['none', 'None', Ban], ['fade', 'Fade', Sparkles], ['pop', 'Shrink', ZoomOut], ['slideUp', 'Rise', ArrowUp], ['slideDown', 'Sink', ArrowDown],
@@ -381,7 +396,7 @@ export function TextAnimTab({ clip }) {
   const choose = (id) => {
     const patch = { [which]: id };
     // Hindi reads better (and draws faster) word by word
-    if (UNIT_ANIMS.includes(id) && !anim[unitKey] && hasDevanagari(clip.text.content)) patch[unitKey] = 'word';
+    if (UNIT_ANIMS.includes(id) && !anim[unitKey] && hasDevanagari(clip.text.content) && TEXT_UNIT_ANIMS[id] === 'letter') patch[unitKey] = 'word';
     const next = { ...anim, ...patch };
     updText(clip, (c) => (c.text.anim = { ...c.text.anim, ...patch }));
     if (id !== 'none') previewAnim(clip, which, next);
@@ -412,7 +427,7 @@ export function TextAnimTab({ clip }) {
                   <Icon className="w-4 h-4" style={{ color: 'var(--s-faint)' }} />
                 ) : (
                   // the clip's own text style, so the preview looks like what you'll get
-                  <TextSample content="Aa" text={{ ...clip.text, background: false, size: 18 }} anim={{ [which]: id }} phase={which} fontSize={18} u={(px) => `${((px * 18) / Math.max(clip.text.size || 80, 40)).toFixed(2)}px`} />
+                  <TextSample content="Aa" text={{ ...clip.text, background: false, size: 18 }} anim={{ [which]: id, [unitKey]: anim[unitKey], inDuration: anim.inDuration }} phase={which} fontSize={18} u={(px) => `${((px * 18) / Math.max(clip.text.size || 80, 40)).toFixed(2)}px`} />
                 )}
               </span>
               <span className="st-tpv-name text-center !text-[10.5px]">{label}</span>
@@ -426,12 +441,21 @@ export function TextAnimTab({ clip }) {
             <div className="flex items-center gap-2.5">
               <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('By')}</span>
               <div className="st-seg flex-1 !flex" role="group" aria-label={t('Animate by')}>
-                {[['letter', 'Letter'], ['word', 'Word']].map(([id, label]) => (
-                  <button key={id} type="button" aria-pressed={(anim[unitKey] || 'letter') === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setUnit(id)}>{t(label)}</button>
+                {[['letter', 'Letter'], ['word', 'Word'], ['line', 'Line']].map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={(anim[unitKey] || TEXT_UNIT_ANIMS[anim[which]] || 'letter') === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setUnit(id)}>{t(label)}</button>
                 ))}
               </div>
             </div>
           )}
+          <div className="flex items-center gap-2.5">
+            <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('Speed')}</span>
+            <div className="st-seg flex-1 !flex" role="group" aria-label={t('Speed')}>
+              {SPEEDS.map(([id, label, d]) => (
+                <button key={id} type="button" aria-pressed={Math.abs((anim[durKey] ?? 0.5) - Math.min(d, clip.duration)) < 0.01} className="flex-1 !h-7 !text-[12px]"
+                  onClick={() => updText(clip, (c) => (c.text.anim = { ...c.text.anim, [durKey]: Math.min(d, c.duration) }))}>{t(label)}</button>
+              ))}
+            </div>
+          </div>
           <Row label="Duration" value={anim[durKey]} min={0.1} max={Math.min(3, clip.duration)} step={0.05} suffix="s" onChange={(v) => updText(clip, (c) => (c.text.anim = { ...c.text.anim, [durKey]: v }), `anim.${durKey}`)} />
         </div>
       )}

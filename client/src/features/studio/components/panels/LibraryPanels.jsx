@@ -8,6 +8,7 @@ import * as ops from '../../ops';
 import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask, selectedClip } from '../../actions';
 import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
+import { TextStyleGrid } from '../TextStyles';
 import { EffectsLibrary } from '../effects/EffectsLibrary';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
 import { synthMusic, synthSfx } from '../../engine/audio';
@@ -367,21 +368,6 @@ function VoiceoverRecorder() {
 
 // ---- text ----------------------------------------------------------------------------------
 
-const TEXT_PRESETS = [
-  { name: 'Title', text: { content: 'Title', font: 'Montserrat', weight: 900, size: 130, anim: { in: 'pop' } } },
-  { name: 'Subtitle', text: { content: 'Subtitle', size: 64, weight: 600, anim: { in: 'slideUp' } } },
-  { name: 'Body', text: { content: 'Body text', font: 'Inter', size: 44, weight: 500, shadow: false } },
-  { name: 'Neon', text: { content: 'NEON', font: 'Outfit', weight: 800, size: 120, color: '#ffe4f1', shadowColor: '#ff3377', shadowBlur: 40, anim: { in: 'blur', out: 'fade', loop: 'flicker', inDuration: 0.6, outDuration: 0.4 } } },
-  { name: 'Outline', text: { content: 'OUTLINE', font: 'Anton', weight: 400, size: 140, color: '#ffd60a', strokeColor: '#000000', strokeWidth: 6, anim: { in: 'bounce' } } },
-  { name: 'Boxed', text: { content: 'Boxed text', size: 60, background: true, bgColor: '#ffffff', color: '#111111', shadow: false, anim: { in: 'pop' } } },
-  { name: 'Label', text: { content: 'NEW DROP', font: 'Inter', weight: 800, size: 46, letterSpacing: 4, background: true, bgColor: '#ff6b35', bgRadius: 999, shadow: false, anim: { in: 'slideRight' } } },
-  { name: 'Minimal', text: { content: 'minimal', font: 'Inter', weight: 300, size: 70, letterSpacing: 14, shadow: false, anim: { in: 'letters', inDuration: 0.9 } } },
-  { name: 'Elegant', text: { content: 'Elegant', font: 'Playfair Display', weight: 700, italic: true, size: 110, anim: { in: 'blur', inDuration: 0.8 } } },
-  { name: 'Retro', text: { content: 'RETRO', font: 'Alfa Slab One', weight: 400, size: 120, color: '#ffb340', shadowColor: '#d1361f', shadowBlur: 0, anim: { in: 'slideDown', loop: 'swing' } } },
-  { name: 'Handwritten', text: { content: 'hello there', font: 'Dancing Script', weight: 700, size: 110, anim: { in: 'fade' } } },
-  { name: 'Typewriter', text: { content: 'Typing…', font: 'Plus Jakarta Sans', size: 70, anim: { in: 'typewriter', out: 'fade', loop: 'none', inDuration: 1.2, outDuration: 0.3 } } },
-];
-
 const ANIM_GROUPS = [
   ['in', 'In', TEXT_ANIMS.in],
   ['loop', 'Loop', TEXT_ANIMS.loop],
@@ -393,9 +379,6 @@ function newTextFields(text = {}) {
   // no animation unless the preset (or the picked animation) asks for one
   return { text: { ...base, ...text, anim: { ...base.anim, ...(text.anim || {}) } } };
 }
-
-// a style tile shows the preset at a readable size, with strokes and shadows scaled to match
-const styleU = (size) => (px) => `${((px * 22) / Math.max(size, 60)).toFixed(2)}px`;
 
 export function TextPanel() {
   const t = useT();
@@ -430,18 +413,8 @@ export function TextPanel() {
         </button>
       </Section>
 
-      <Section title={t('Text styles')} info="Hover a style to preview it; click to add it.">
-        <div className="grid grid-cols-2 gap-x-2 gap-y-2.5">
-          {TEXT_PRESETS.map((p) => (
-            <button key={p.name} type="button" className="st-tpv" title={`Add “${p.name}” at the playhead`} onClick={() => addClip('text', newTextFields(p.text))}>
-              <span className="st-tpv-frame px-2">
-                <span className="st-tpv-add"><Plus className="w-2.5 h-2.5" />Add</span>
-                <TextSample content={p.text.content} text={{ ...p.text, size: 22 }} anim={p.text.anim} u={styleU(p.text.size)} fontSize={22} />
-              </span>
-              <span className="st-tpv-name">{p.name}</span>
-            </button>
-          ))}
-        </div>
+      <Section title={t('Text styles')} info="Hover a style to preview it. Click: restyle the selected text (your words stay), or add new text when none is selected.">
+        <TextStyleGrid />
       </Section>
 
       <Section title={t('Animations')}>
