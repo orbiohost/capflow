@@ -170,8 +170,6 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'Maximize panel under pointer', shortcut: '`', onClick: () => window.dispatchEvent(new Event('studio:maximize-panel')) },
       '-',
       ...WINDOW_PANELS.filter((id) => panelInMode(id, mode)).map((id) => ({ label: check(open.includes(id), panelTitle(id, mode)), onClick: () => S().showPanel(id) })),
-      '-',
-      { label: 'Classic layout (icon rail)', onClick: () => S().setPref('newUi', false) },
     ]],
     ['Help', [
       { label: 'Keyboard shortcuts', shortcut: '?', onClick: onShortcuts },

@@ -4,10 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, HelpCircle, Keyboard, LayoutTemplate,
+  Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
   AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, Crosshair,
-  Cloud, CloudOff, CloudUpload, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Moon, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Sun, Type, Undo2, WandSparkles, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  Cloud, CloudOff, CloudUpload, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
@@ -21,7 +21,7 @@ import { edit, ensureProxies } from '../actions';
 import { getPlayer } from '../engine/player';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
-import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles } from './ui';
+import { ContextMenuHost, Resizer, Btn, askConfirm, openMenu, pickFiles } from './ui';
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
@@ -30,7 +30,6 @@ import { align, distribute } from '../align';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
 import { CompTimeline } from '../advanced/LazyCompTimeline';
-import { AudioMeters } from './AudioMeters';
 import { Inspector } from './inspector/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from './panels/LibraryPanels';
@@ -650,7 +649,6 @@ function Workspace() {
   }, [landscape, clipSelected]);
   // tablets: the tool panel is a drawer over the preview (closed to start with), the inspector stays docked
   const [tabLeft, setTabLeft] = useState(false);
-  const leftOpen = mode === 'tablet' ? tabLeft : !!prefs.showLeft;
   // the header's panel toggle drives the drawer too (not on first render: the drawer starts closed)
   const seenLeft = useRef(prefs.showLeft);
   useEffect(() => {
@@ -692,10 +690,16 @@ function Workspace() {
   // the Windows app's menu bar, and .framity files opened from Explorer
   useNativeMenu({ openModal: setModal, openProjectFile: useCallback((file) => openProjectFile(router, file), [router]) });
   const isAdmin = useAuth().user?.role === 'admin';
-  // desktop: the docking workspace (Premiere / After Effects style) unless the classic layout is chosen
-  const pro = !!prefs.newUi && mode === 'desktop' && !landscape;
-  // a tool of the old icon rail: in the docking workspace, the panel that holds it now
-  const openTool = useCallback((id) => (S().dockActive ? S().showPanel(TOOL_PANEL[id] || 'project') : setTool(id)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // desktop: the docking workspace (Premiere / After Effects style); tablets and phones keep the tool rail
+  const pro = mode === 'desktop';
+  // a tool from the command palette or the AI panel: in the docking workspace, the panel that holds it;
+  // on a tablet or a phone in landscape, that tool's panel, opened
+  const openTool = useCallback((id) => {
+    if (S().dockActive) return S().showPanel(TOOL_PANEL[id] || 'project');
+    setTool(id);
+    if (mode === 'tablet') setTabLeft(true);
+    else if (landscape) setSide('tool');
+  }, [mode, landscape]); // eslint-disable-line react-hooks/exhaustive-deps
   const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router }), [router, openTool]);
   // Ctrl + Shift + S (and the project menu) save the project as a .framity file
   // the "Export" command (a custom shortcut) opens the export screen
@@ -741,16 +745,9 @@ function Workspace() {
     }
     // portrait phones: MobileShell opens the tool in its own sheet
     if (mode === 'mobile') return setTool(id);
-    if (mode === 'tablet') {
-      setTabLeft((open) => !(open && id === tool));
-      setTool(id);
-      return;
-    }
-    if (id === tool && prefs.showLeft) S().setPref('showLeft', false);
-    else {
-      setTool(id);
-      if (!prefs.showLeft) S().setPref('showLeft', true);
-    }
+    // tablets: the open tool again folds the drawer away
+    setTabLeft((open) => !(open && id === tool));
+    setTool(id);
   };
 
   // panel sizes (dragged, then remembered)
@@ -763,12 +760,11 @@ function Workspace() {
   sizesRef.current = sizes;
   const baseRef = useRef(sizes);
   const PREF = { left: 'leftWidth', right: 'rightWidth', bottom: 'timelineHeight' };
-  // on smaller screens the remembered sizes are capped so the preview never gets squeezed
-  const sideMax = Math.max(240, Math.round(vw * 0.22));
-  const leftW = mode === 'tablet' ? Math.min(Math.max(sizes.left, 300), 360) : Math.min(sizes.left, sideMax);
-  const rightW = mode === 'tablet' ? Math.max(280, Math.min(sizes.right, Math.round(vw * 0.32))) : Math.min(sizes.right, sideMax);
+  // tablets: the remembered sizes are capped so the preview never gets squeezed
+  const leftW = Math.min(Math.max(sizes.left, 300), 360);
+  const rightW = Math.max(280, Math.min(sizes.right, Math.round(vw * 0.32)));
   const bottomMax = Math.max(160, Math.min(Math.round(vh * 0.6), 640));
-  const bottomH = Math.max(160, Math.min(sizes.bottom, mode === 'tablet' ? 300 : bottomMax));
+  const bottomH = Math.max(160, Math.min(sizes.bottom, 300));
   const resize = (key, sign, min, max) => ({
     // start from what is on screen, which may be the capped size rather than the remembered one
     onStart: () => (baseRef.current = { ...sizesRef.current, left: leftW, right: rightW, bottom: bottomH }),
@@ -898,35 +894,34 @@ function Workspace() {
         <MobileShell tools={TOOLS} tool={tool} setTool={setTool} panel={panel} timelineKey={`m${halfW}`}
           onExport={() => setModal('export')} onMore={mobileMore} onLeave={() => leaveEditor(router)} />
       ) : (
+        /* tablets: the tool rail, the tool panel as a drawer over the preview, Properties docked on the right */
         <div className="flex-1 min-h-0 flex flex-col p-0.5 gap-0" style={{ background: 'var(--bg-app)' }}>
           <div className="flex-1 min-h-0 flex">
             <nav className="st-panel st-rail w-[66px] shrink-0 mr-0.5" role="tablist" aria-label="Tools" data-tour="rail">
               {TOOLS.map(([id, label, Icon]) => (
-                <button key={id} type="button" role="tab" aria-selected={tool === id && leftOpen} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
+                <button key={id} type="button" role="tab" aria-selected={tool === id && tabLeft} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
                   <span className="st-rail-icon"><Icon className="w-[18px] h-[18px]" strokeWidth={tool === id ? 2.2 : 1.8} /></span>
                   <span className="truncate max-w-full px-0.5">{t(label)}</span>
                 </button>
               ))}
             </nav>
-            {/* tablets: the panels slide over the preview instead of squeezing it */}
-            <div className={`flex-1 min-w-0 flex ${mode === 'tablet' ? 'relative' : ''}`}>
+            {/* the tool panel slides over the preview instead of squeezing it */}
+            <div className="flex-1 min-w-0 flex relative">
               {/* kept mounted while hidden so panels keep their scroll and edits */}
-              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'st-drawer left' : ''}`} style={{ width: leftW, display: leftOpen ? 'flex' : 'none' }} data-tour="left">
+              <div className="st-panel shrink-0 flex-col min-h-0 st-drawer left" style={{ width: leftW, display: tabLeft ? 'flex' : 'none' }} data-tour="left">
                 <div className="st-head">
                   <span className="flex-1">{t(TOOLS.find((x) => x[0] === tool)[1])}</span>
-                  <button type="button" className="st-btn ghost icon sm" title="Hide panel" onClick={() => (mode === 'tablet' ? setTabLeft(false) : S().setPref('showLeft', false))}><PanelLeft className="w-3.5 h-3.5" /></button>
+                  <button type="button" className="st-btn ghost icon sm" title="Hide panel" aria-label="Hide panel" onClick={() => setTabLeft(false)}><PanelLeft className="w-3.5 h-3.5" /></button>
                 </div>
                 <div className="flex-1 min-h-0">{panel}</div>
               </div>
-              {/* tablets: tapping anywhere beside the open drawer closes it */}
-              {mode === 'tablet' && tabLeft && <div className="st-drawer-scrim" onPointerDown={() => setTabLeft(false)} />}
-              {prefs.showLeft && mode === 'desktop' && <Resizer dir="v" {...resize('left', 1, 240, Math.min(560, sideMax))} />}
-              <div className={`st-panel flex-1 min-w-[260px] flex flex-col `}>
+              {/* tapping anywhere beside the open drawer closes it */}
+              {tabLeft && <div className="st-drawer-scrim" onPointerDown={() => setTabLeft(false)} />}
+              <div className="st-panel flex-1 min-w-[260px] flex flex-col">
                 <Preview />
               </div>
-              {prefs.showRight && mode === 'desktop' && <Resizer dir="v" {...resize('right', -1, 260, Math.min(560, sideMax))} />}
-              {/* tablets: Properties stays docked on the right (two columns: monitor + properties) */}
-              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'ml-0.5' : ''}`} style={{ width: rightW, display: prefs.showRight ? 'flex' : 'none' }}>
+              {/* Properties stays docked on the right (two columns: monitor + properties) */}
+              <div className="st-panel shrink-0 flex-col min-h-0 ml-0.5" style={{ width: rightW, display: prefs.showRight ? 'flex' : 'none' }}>
                 <Inspector />
               </div>
             </div>
@@ -936,16 +931,10 @@ function Workspace() {
               <Resizer dir="h" {...resize('bottom', -1, 160, bottomMax)} />
             </div>
           )}
-          {/* timeline with the audio meters on its right, as in Premiere / Resolve */}
           <div className="shrink-0 gap-0.5" style={{ height: bottomH, display: prefs.showTimeline ? 'flex' : 'none' }}>
             <div className="st-panel flex-1 min-w-0 flex flex-col">
               {prefs.editorMode === 'advanced' ? <CompTimeline /> : <Timeline key={mode} />}
             </div>
-            {mode === 'desktop' && (
-              <div className="st-panel shrink-0 flex flex-col" style={{ width: 72 }}>
-                <AudioMeters />
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -960,7 +949,7 @@ function Workspace() {
       {modal === 'reelTemplate' && <SaveReelTemplateDialog onClose={() => setModal(null)} />}
       {modal === 'shortcuts' && <ShortcutsDialog onClose={() => setModal(null)} />}
       {modal === 'palette' && <CommandPalette commands={commands} onClose={() => setModal(null)} />}
-      {tour && mode !== 'mobile' && !pro && <Tour onDone={() => {
+      {tour && mode !== 'mobile' && <Tour pro={pro} onDone={() => {
         setTour(false);
         S().setPref('toured', true);
       }} />}
@@ -984,40 +973,6 @@ async function openProjectFile(router, picked) {
   } finally {
     s.removeTask(task);
   }
-}
-
-/**
- * Workspaces (After Effects): saved panel layouts. Built-in ones for editing, animation, effects,
- * 3D / tracking and a minimal view; the user's own are kept in prefs.workspaces.
- */
-const WORKSPACE_KEYS = ['editorMode', 'showLeft', 'showRight', 'showTimeline', 'leftWidth', 'rightWidth', 'timelineHeight'];
-const vh = () => (typeof window === 'undefined' ? 900 : window.innerHeight);
-const WORKSPACES = [
-  ['Editing', () => ({ editorMode: 'basic', showLeft: true, showRight: true, showTimeline: true, leftWidth: 320, rightWidth: 320, timelineHeight: Math.round(vh() * 0.32) })],
-  ['Animation', () => ({ editorMode: 'advanced', showLeft: false, showRight: true, showTimeline: true, rightWidth: 320, timelineHeight: Math.round(vh() * 0.48) })],
-  ['Effects', () => ({ editorMode: 'advanced', showLeft: true, showRight: true, showTimeline: true, leftWidth: 300, rightWidth: 380, timelineHeight: Math.round(vh() * 0.34) })],
-  ['3D & Tracking', () => ({ editorMode: 'advanced', showLeft: false, showRight: true, showTimeline: true, rightWidth: 340, timelineHeight: Math.round(vh() * 0.3) })],
-  ['Minimal', () => ({ showLeft: false, showRight: false, showTimeline: true, timelineHeight: Math.round(vh() * 0.26) })],
-];
-function applyWorkspace(values) {
-  const s = useStudio.getState();
-  for (const [k, v] of Object.entries(values)) if (WORKSPACE_KEYS.includes(k) && v != null) s.setPref(k, v);
-}
-function workspaceItems() {
-  const s = useStudio.getState();
-  const mine = s.prefs.workspaces || [];
-  return [
-    ...WORKSPACES.map(([name, make]) => ({ label: name, onClick: () => applyWorkspace(make()) })),
-    mine.length > 0 && '-',
-    ...mine.map((w) => ({ label: w.name, items: [{ label: 'Use', onClick: () => applyWorkspace(w.values) }, { label: 'Delete', danger: true, onClick: () => s.setPref('workspaces', mine.filter((x) => x.name !== w.name)) }] })),
-    '-',
-    { label: 'Save current layout as a workspace…', onClick: async () => {
-      const name = await askText({ title: 'Save workspace', label: 'Name', value: 'My workspace' });
-      if (!name) return;
-      const values = Object.fromEntries(WORKSPACE_KEYS.map((k) => [k, s.prefs[k]]));
-      s.setPref('workspaces', [...mine.filter((w) => w.name !== name), { name, values }]);
-    } },
-  ].filter(Boolean);
 }
 
 /** Remove media nothing in the edit uses (their files are cleaned up with the storage clean-up). */
@@ -1074,9 +1029,6 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
       { label: prefs.theme === 'dark' ? `${t('Light')} theme` : `${t('Dark')} theme`, onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
       { label: t('Keyboard shortcuts'), shortcut: '?', onClick: onShortcuts },
       { label: t('Tour'), onClick: onTour },
-      '-',
-      { label: 'Workspace', items: workspaceItems() },
-      { label: 'Pro layout (docking panels)', onClick: () => S().setPref('newUi', true) },
     ]);
   // phones: put the built-in section sizes back
   const resetLayout = () => {

@@ -575,11 +575,21 @@ const TOUR = [
   { target: '[data-tour="export"]', title: 'Export', body: 'MP4, WebM, MOV, GIF or audio only, with presets for YouTube, Reels and TikTok. Exports run in the background. Press ? any time for shortcuts.' },
 ];
 
-export function Tour({ onDone }) {
+/** The desktop docking layout: menus and panels instead of the tool rail. */
+const PRO_TOUR = [
+  { target: '.dk-menus', title: 'Menus', body: 'Every tool and action is in these menus. Window opens any panel: effects, libraries, captions, color, audio mixer, AI tools and more. Ctrl + K searches all of them.' },
+  { target: '.dk-group[data-panel="project"]', title: 'Import media', body: 'Drag video, audio, images, GIFs or Lottie files into the Project panel (or onto the timeline). Double-click an item to add it at the playhead.' },
+  ...TOUR.slice(2, 5),
+  { target: '.dk-ws', title: 'Workspaces', body: 'Drag a panel by its tab to dock it somewhere else. Pick a ready-made layout here or save your own. ` makes the panel under the pointer full size.' },
+  TOUR[5],
+];
+
+export function Tour({ pro = false, onDone }) {
   const t = useT();
   const [i, setI] = useState(0);
   const [rect, setRect] = useState(null);
-  const step = TOUR[i];
+  const steps = pro ? PRO_TOUR : TOUR;
+  const step = steps[i];
   useEffect(() => {
     const update = () => {
       const el = document.querySelector(step.target);
@@ -596,13 +606,13 @@ export function Tour({ onDone }) {
     <>
       {rect && <div className="st-tour-hole" style={{ left: rect.left - 4, top: rect.top - 4, width: rect.width + 8, height: rect.height + 8 }} />}
       <div className="st-tour" style={pos}>
-        <div className="st-label mb-1">{i + 1} / {TOUR.length}</div>
+        <div className="st-label mb-1">{i + 1} / {steps.length}</div>
         <div className="font-semibold text-[14px] mb-1">{step.title}</div>
         <p className="mb-3" style={{ color: 'var(--s-dim)' }}>{step.body}</p>
         <div className="flex gap-1 justify-end">
           <Btn size="sm" variant="ghost" onClick={onDone}>{t('Skip tour')}</Btn>
           {i > 0 && <Btn size="sm" onClick={() => setI(i - 1)}>{t('Back')}</Btn>}
-          <Btn size="sm" variant="primary" onClick={() => (i < TOUR.length - 1 ? setI(i + 1) : onDone())}>{i < TOUR.length - 1 ? t('Next') : t('Done')}</Btn>
+          <Btn size="sm" variant="primary" onClick={() => (i < steps.length - 1 ? setI(i + 1) : onDone())}>{i < steps.length - 1 ? t('Next') : t('Done')}</Btn>
         </div>
       </div>
     </>
