@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Framity Studio</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      display: grid; place-items: center; background: #0b0908; color: #e8e6e3;
+      font: 14px/1.5 "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    }
+    .box { text-align: center; max-width: 420px; padding: 24px; }
+    .logo {
+      width: 56px; height: 56px; margin: 0 auto 18px; border-radius: 14px;
+      background: linear-gradient(135deg, #ff4d8d, #7b5cff 55%, #22d3ee);
+    }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+    p { margin: 0 0 18px; color: #a19d98; }
+    button {
+      font: inherit; color: #fff; background: #2a2622; border: 1px solid #3a3530;
+      border-radius: 8px; padding: 8px 18px; cursor: pointer;
+    }
+    button:hover { background: #34302b; }
+    .spin {
+      width: 22px; height: 22px; margin: 0 auto; border-radius: 50%;
+      border: 2px solid #3a3530; border-top-color: #ff4d8d; animation: s 0.8s linear infinite;
+    }
+    @keyframes s { to { transform: rotate(360deg); } }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <!-- The app's start page: opens the editor, or says so when it can't be reached. -->
+  <div class="box">
+    <div class="logo"></div>
+    <div id="wait"><h1>Framity Studio</h1><p>Opening the editor…</p><div class="spin"></div></div>
+    <div id="off" hidden>
+      <h1>Can't reach Framity</h1>
+      <p>Check your internet connection. Projects you have opened before still work offline once the editor has loaded.</p>
+      <button id="retry">Try again</button> <button id="anyway">Open offline</button>
+    </div>
+  </div>
+  <script>
+    const url = window.__FRAMITY_URL__ || 'http://localhost:3000';
+    const wait = document.getElementById('wait');
+    const off = document.getElementById('off');
+    async function go() {
+      wait.hidden = false;
+      off.hidden = true;
+      try {
+        // any answer means the server is there (no-cors: the response itself can't be read)
+        await fetch(url + '/api/health', { mode: 'no-cors', cache: 'no-store' });
+        location.replace(url + '/studio');
+      } catch {
+        wait.hidden = true;
+        off.hidden = false;
+      }
+    }
+    document.getElementById('retry').onclick = go;
+    // the editor's offline copy (its service worker), from an earlier visit
+    document.getElementById('anyway').onclick = () => location.replace(url + '/studio');
+    go();
+  </script>
+</body>
+</html>

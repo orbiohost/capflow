@@ -18,6 +18,7 @@ import { createGfxEngine } from './gfx/engine';
 import { ensureModels, load3D, needs3D } from './three/scene3d';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
+import { download, isApp, saveFile } from '../../platform';
 
 export const EXPORT_FORMATS = [
   { id: 'mp4', label: 'MP4 (H.264)', kind: 'video', ext: 'mp4' },
@@ -203,7 +204,7 @@ export async function exportProject(docIn, opts, onProgress, signal) {
         comp.render(ctx, doc, frameTimes[i], width, height, renderOpts);
         gif.addFrame(ctx);
         onProgress?.((i + 1) / count, `Frame ${i + 1} / ${count}`);
-        if (i % 4 === 0) await new Promise((r) => setTimeout(r, 0));
+        if (i % 4 === 0) await yieldTask();
       }
       return gif.finish();
     }
@@ -279,13 +280,28 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   }
 }
 
-export function downloadBlob(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+/**
+ * Let the page breathe between frames. Not setTimeout: in a hidden tab (or a phone with the
+ * screen off) timers are slowed to once a second or less, which would stall the export.
+ */
+function yieldTask() {
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => resolve();
+    ch.port2.postMessage(0);
+  });
+}
+
+/**
+ * Hand a finished file to the user: a download in the browser; in the apps a save (the Windows
+ * app asks where, the Android app puts videos and pictures in the Gallery). Resolves
+ * { name, path? }, or null when the user cancels the save dialog.
+ */
+export async function downloadBlob(blob, name) {
+  if (!isApp()) {
+    download(blob, name);
+    return { name };
+  }
+  const ext = /\.[^.]+$/.exec(name)?.[0] || '';
+  return saveFile(blob, name, { types: ext ? [{ description: `${ext.slice(1).toUpperCase()} file`, mime: blob.type || 'application/octet-stream', ext }] : [] });
 }

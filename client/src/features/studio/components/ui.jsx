@@ -606,17 +606,8 @@ export function Resizer({ dir = 'v', onStart, onDrag, onEnd }) {
   );
 }
 
-/** Pick files with a hidden input. */
-export function pickFiles({ accept = '*', multiple = true } = {}) {
-  return new Promise((resolve) => {
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = accept;
-    input.multiple = multiple;
-    input.onchange = () => resolve([...(input.files || [])]);
-    input.click();
-  });
-}
+/** Pick files: a hidden input in the browser, the native dialog in the Windows app. */
+export { pickFiles } from '../../platform';
 
 
 // ---- dialogs: in-app replacements for prompt() / confirm() ---------------------------------

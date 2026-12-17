@@ -18,6 +18,7 @@ import { thumbAt, usePeaks, useThumbs } from './timeline-media';
 import { drawShape } from '../engine/draw';
 import { RenderBar, RenderButton } from './CacheSettings';
 import { KeyframeLane, animatedKeys } from './KeyframeLane';
+import { haptic } from '../../platform';
 
 // track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
 let HEADER_W = 190;
@@ -517,7 +518,7 @@ export function Timeline({ mobile = false } = {}) {
     const blockScroll = (ev) => ev.cancelable && ev.preventDefault();
     const timer = setTimeout(() => {
       cleanup();
-      navigator.vibrate?.(12);
+      haptic('medium');
       // from here on the finger moves the clip, not the timeline
       window.addEventListener('touchmove', blockScroll, { passive: false });
       const end = () => {

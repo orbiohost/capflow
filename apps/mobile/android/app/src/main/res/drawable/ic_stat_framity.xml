@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar icon: the Framity mark in one colour (Android tints it). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M8,4.5h8.5a1.25,1.25 0,0 1,0 2.5H9.25V18.5a1.25,1.25 0,0 1,-2.5 0V5.75A1.25,1.25 0,0 1,8 4.5z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M11.2,10.6l3.6,-0.4a1.25,1.25 0,0 1,0.28 2.48l-3.6,0.4a1.25,1.25 0,0 1,-0.28 -2.48z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M16.75,13a1.25,1.25 0,0 1,1.25 1.25v3a1.25,1.25 0,0 1,-1.25 1.25h-3a1.25,1.25 0,0 1,0 -2.5h1.75v-1.75A1.25,1.25 0,0 1,16.75 13z" />
+</vector>

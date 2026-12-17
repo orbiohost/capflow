@@ -16,6 +16,7 @@
 import { db, remapMedia, unlinkCaptions } from './db';
 import { uid } from './model';
 import { readZip, writeZip } from './engine/zip';
+import { chooseSaveTarget as platformSaveTarget } from '../platform';
 
 export const PROJECT_EXT = '.framity';
 // files saved before the rename to Framity (.capflow) still open
@@ -121,41 +122,12 @@ export async function buildProjectFile(doc, { withMedia = true, onProgress, sign
 }
 
 /**
- * Ask where to save (where the browser can), before the slow part: the browser only allows the
- * save dialog straight after a click. Resolves to a writer, or null when the user cancels.
+ * Ask where to save before the slow part (the browser only allows the save dialog straight after
+ * a click). Resolves to { name, write(blob) }, or null when the user cancels. In the Windows app
+ * this is the native dialog; on Android the file goes to Downloads/Framity.
  */
-export async function chooseSaveTarget(fileName) {
-  if (typeof window.showSaveFilePicker !== 'function') {
-    return { write: (blob) => download(blob, fileName), name: fileName };
-  }
-  try {
-    const handle = await window.showSaveFilePicker({
-      suggestedName: fileName,
-      types: [{ description: 'Framity project', accept: { [PROJECT_MIME]: [PROJECT_EXT] } }],
-    });
-    return {
-      name: handle.name,
-      async write(blob) {
-        const out = await handle.createWritable();
-        await out.write(blob);
-        await out.close();
-      },
-    };
-  } catch (e) {
-    if (e.name === 'AbortError') return null;
-    return { write: (blob) => download(blob, fileName), name: fileName };
-  }
-}
-
-function download(blob, name) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5 * 60_000);
+export function chooseSaveTarget(fileName) {
+  return platformSaveTarget(fileName, { types: [{ description: 'Framity project', mime: PROJECT_MIME, ext: PROJECT_EXT }] });
 }
 
 /**

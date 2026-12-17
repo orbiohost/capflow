@@ -12,12 +12,22 @@
 # Repository variables (optional):
 #   VPS_PATH         live folder on the server, default /opt/capflow
 #   APP_URL          public URL checked after the deploy, e.g. https://cap.example.com
+#                    (the Windows and Android apps open this address too)
+#
+# Apps (Windows + Android): built on pushes to main, on tags app-v*, or "Run workflow" with
+# "Build the apps". Unsigned without the secrets below (fine for testing, not for release):
+#   TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD)  updater key (npx tauri signer generate); the public
+#                                            half goes in the TAURI_UPDATER_PUBKEY variable
+#   WINDOWS_CERTIFICATE (+ _PASSWORD)        code signing certificate, a base64 .pfx
+#   ANDROID_KEYSTORE (+ _PASSWORD), ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#                                            Play upload key, a base64 .jks
 
 name: CI/CD
 
 on:
   push:
     branches: ['**']
+    tags: ['app-v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -25,6 +35,10 @@ on:
         description: Deploy this branch to the server
         type: boolean
         default: true
+      apps:
+        description: Build the apps (Windows + Android)
+        type: boolean
+        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -123,7 +137,7 @@ jobs:
         run: |
           ssh vps "mkdir -p '${VPS_PATH}-incoming' && (command -v rsync >/dev/null || (apt-get update -qq && apt-get install -y -qq rsync))"
           rsync -az --delete \
-            --exclude=.git/ --exclude=.github/ --exclude=node_modules/ --exclude=.next/ \
+            --exclude=.git/ --exclude=.github/ --exclude=apps/ --exclude=node_modules/ --exclude=.next/ \
             --include='.env.example' --exclude='.env' --exclude='.env.*' \
             --exclude=server/storage/ --exclude=server/.work/ --exclude=server/deploy/certbot/ \
             ./ "vps:${VPS_PATH}-incoming/"
@@ -144,3 +158,117 @@ jobs:
             sleep 10
           done
           echo "::error::$APP_URL did not answer after the deploy"; exit 1
+
+  desktop:
+    name: Windows app
+    needs: [client]
+    if: >-
+      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.apps)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: apps/desktop
+    env:
+      FRAMITY_APP_URL: ${{ vars.APP_URL }}
+      FRAMITY_UPDATER_PUBKEY: ${{ vars.TAURI_UPDATER_PUBKEY }}
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - run: npm ci
+      - name: Check the site address
+        run: if (-not $env:FRAMITY_APP_URL) { Write-Host "::error::Set the APP_URL repository variable: the app opens that address"; exit 1 }
+      - name: Load the code signing certificate
+        env:
+          CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $config = @{ bundle = @{ windows = @{} } }
+          if ($env:CERT) {
+            $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT))
+            $pw = ConvertTo-SecureString $env:CERT_PASSWORD -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+            Remove-Item $pfx
+            $config.bundle.windows.certificateThumbprint = $cert.Thumbprint
+          } else { Write-Host "::warning::No WINDOWS_CERTIFICATE: the installer is unsigned (SmartScreen will warn)" }
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) { $config.bundle.createUpdaterArtifacts = $true }
+          $config | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 build-config.json
+      - name: Build the installers
+        run: npx tauri build --config build-config.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: framity-windows
+          path: |
+            apps/desktop/src-tauri/target/release/bundle/nsis/*
+            apps/desktop/src-tauri/target/release/bundle/msi/*
+          if-no-files-found: error
+
+  android:
+    name: Android app
+    needs: [client]
+    if: >-
+      github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
+      (github.event_name == 'workflow_dispatch' && inputs.apps)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      FRAMITY_APP_URL: ${{ vars.APP_URL }}
+      FRAMITY_VERSION_CODE: ${{ github.run_number }}
+      NODE_ENV: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # the Capacitor CLI needs 24+
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - name: Point the app at the site
+        run: |
+          [ -n "$FRAMITY_APP_URL" ] || { echo "::error::Set the APP_URL repository variable: the app opens that address"; exit 1; }
+          npx cap sync android
+      - name: Load the upload key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/upload.jks"
+            echo "FRAMITY_KEYSTORE=$RUNNER_TEMP/upload.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE: building a debug APK only (not for Play)"
+          fi
+      - name: Build
+        working-directory: apps/mobile/android
+        env:
+          FRAMITY_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FRAMITY_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FRAMITY_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$FRAMITY_KEYSTORE" ]; then ./gradlew --no-daemon bundleRelease assembleRelease; else ./gradlew --no-daemon assembleDebug; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: framity-android
+          path: |
+            apps/mobile/android/app/build/outputs/bundle/**/*.aab
+            apps/mobile/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error

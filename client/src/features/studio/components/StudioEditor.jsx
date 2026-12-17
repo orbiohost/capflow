@@ -60,6 +60,7 @@ import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
 import { useCustomShortcuts } from '../shell/keymap';
+import { useNativeMenu } from '../shell/nativeMenu';
 
 const TOOLS = [
   ['media', 'Media', Film],
@@ -688,6 +689,8 @@ function Workspace() {
   useStudioShortcuts({ onFullscreen, onHelp, onFit });
   useCustomShortcuts();
   const router = useRouter();
+  // the Windows app's menu bar, and .framity files opened from Explorer
+  useNativeMenu({ openModal: setModal, openProjectFile: useCallback((file) => openProjectFile(router, file), [router]) });
   const isAdmin = useAuth().user?.role === 'admin';
   // desktop: the docking workspace (Premiere / After Effects style) unless the classic layout is chosen
   const pro = !!prefs.newUi && mode === 'desktop' && !landscape;
@@ -966,8 +969,8 @@ function Workspace() {
 }
 
 /** Open a .framity file as a new project and switch to it (this one is saved on the way out). */
-async function openProjectFile(router) {
-  const [file] = await pickFiles({ accept: PROJECT_ACCEPT, multiple: false });
+async function openProjectFile(router, picked) {
+  const file = picked || (await pickFiles({ accept: PROJECT_ACCEPT, multiple: false }))[0];
   if (!file) return;
   const s = useStudio.getState();
   const task = `open_${Date.now()}`;

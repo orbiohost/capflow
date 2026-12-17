@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, ListOrdered, Loader2, Lock, Minimize2, Package, X } from 'lucide-react';
+import { backgroundWork, haptic, keepAwake, notify, requestNotifications } from '../../platform';
 import { PROJECT_EXT, buildProjectFile, chooseSaveTarget, planProjectFile, safeFileName } from '../projectFile';
 import { useStudio } from '../store';
 import { ASPECTS, formatTime, frameSize, projectDuration } from '../model';
@@ -29,18 +30,27 @@ function startExport(opts, fileName) {
   S().addTask({ id, label: `Exporting ${fileName}`, progress: 0, cancel: () => controller.abort(), kind: 'export' });
   // in another tab: the tab title shows the progress, and a system notification says when it's done
   const title = document.title;
+  // keep the screen on; on Android a foreground service keeps the export going with it off
+  keepAwake(true);
+  const work = backgroundWork(`Exporting ${fileName}`);
   const onProgress = (p, label) => {
     S().updateTask(id, { progress: p, detail: label });
+    work.then((w) => w.update(p, label));
     if (document.hidden) document.title = `${Math.round(p * 100)}% · Exporting`;
     else if (document.title !== title) document.title = title;
   };
   const promise = exportProject(S().doc, opts, onProgress, controller.signal)
-    .then((blob) => {
-      downloadBlob(blob, fileName);
-      S().notify(`Exported ${fileName}`);
-      if (document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        try { new Notification('Export finished', { body: fileName, tag: id }); } catch {}
+    .then(async (blob) => {
+      work.then((w) => w.done());
+      const saved = await downloadBlob(blob, fileName);
+      if (!saved) {
+        S().notify('Export finished, but not saved (the save was cancelled)', 'error');
+        return blob;
       }
+      const where = saved.where === 'gallery' ? ' to the Gallery' : saved.path ? ` to ${saved.path}` : '';
+      S().notify(`Exported ${saved.name || fileName}${where}`);
+      haptic('success');
+      notify('Export finished', saved.name || fileName, { tag: id });
       return blob;
     })
     .catch((e) => {
@@ -49,6 +59,8 @@ function startExport(opts, fileName) {
       return null;
     })
     .finally(() => {
+      work.then((w) => w.done());
+      keepAwake(false);
       S().removeTask(id);
       document.title = title;
     });
@@ -489,7 +501,7 @@ export function ExportDialog({ onClose, defaults = null }) {
             <>
               <Btn onClick={() => {
                 // ask once, so we can tell you when it's done while you work elsewhere
-                if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
+                requestNotifications();
                 onClose();
               }} title="Keep editing while it exports; you'll get a notification when it's done"><Minimize2 className="w-3.5 h-3.5" />{t('Run in background')}</Btn>
               <Btn variant="danger" onClick={() => running.cancel()}>{t('Cancel')} export</Btn>
@@ -626,8 +638,8 @@ export function SaveProjectDialog({ onClose }) {
         onProgress: (p) => setState({ step: 'saving', progress: p * 0.9, label: 'Packing files' }),
       });
       setState({ step: 'saving', progress: 0.95, label: 'Writing file' });
-      await target.write(blob);
-      setState({ step: 'done', name: target.name, size: blob.size });
+      const out = await target.write(blob);
+      setState({ step: 'done', name: out?.name || target.name, size: blob.size });
     } catch (e) {
       if (e.name === 'AbortError') return setState({ step: 'idle' });
       setState({ step: 'error', message: e.message });

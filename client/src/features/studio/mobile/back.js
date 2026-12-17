@@ -3,6 +3,8 @@
  * Escape uses it now; the Android back button (Capacitor, Phase 7) will call handleBack() too.
  */
 
+import { haptic as platformHaptic } from '../../platform';
+
 const stack = [];
 
 /** Register something back can close; returns the function that unregisters it. */
@@ -24,11 +26,5 @@ export function handleBack() {
 
 /** A short tap of vibration (snaps, splits), where the device has it. */
 export function haptic(ms = 8) {
-  try {
-    // browsers refuse (and log) vibration before the user has tapped the page
-    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
-    navigator.vibrate?.(ms);
-  } catch {
-    // some browsers refuse vibration without a recent tap: it's only a nicety
-  }
+  platformHaptic(ms);
 }

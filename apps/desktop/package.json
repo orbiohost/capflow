@@ -1,0 +1,14 @@
+{
+  "name": "@framity/desktop",
+  "private": true,
+  "version": "1.3.0",
+  "description": "Framity Studio for Windows: a Tauri 2 shell around the hosted editor",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "tauri icon ../../client/public/icons/icon-512.png"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.5.0"
+  }
+}

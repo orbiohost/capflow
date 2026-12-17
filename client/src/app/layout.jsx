@@ -2,6 +2,7 @@ import './globals.css';
 import { Providers } from '@/components/Providers';
 import { Navbar } from '@/components/Navbar';
 import { PWA_BOOT_SCRIPT } from '@/features/install/bootScript';
+import { NativeBridge } from '@/features/platform/NativeBridge';
 
 export const metadata = {
   title: 'Framity - Free AI Caption Generator for Reels & Shorts',
@@ -34,6 +35,7 @@ export default function RootLayout({ children }) {
       </head>
       <body className="min-h-screen flex flex-col bg-ink text-slate-100 antialiased selection:bg-brand-pink/80 selection:text-white">
         <Providers>
+          <NativeBridge />
           <Navbar />
           <main className="flex-1 flex flex-col">{children}</main>
         </Providers>

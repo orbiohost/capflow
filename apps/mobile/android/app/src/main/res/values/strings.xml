@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Framity</string>
+    <string name="title_activity_main">Framity</string>
+    <string name="package_name">app.framity.studio</string>
+    <string name="custom_url_scheme">app.framity.studio</string>
+</resources>
