@@ -1,0 +1,43 @@
+'use client';
+
+import { useStudio } from '../store';
+import { formatTime } from '../model';
+import { toCompTime } from './comp';
+import { S, OUTLINE_MIN } from './compShared';
+export function OutlineResizer({ width }) {
+  return (
+    <span
+      className="ae-col-resize"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const x0 = e.clientX;
+        const move = (ev) => useStudio.setState((s) => ({ prefs: { ...s.prefs, compOutlineW: Math.max(OUTLINE_MIN, Math.min(900, width + ev.clientX - x0)) } }));
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          S().setPref('compOutlineW', S().prefs.compOutlineW);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      }}
+    />
+  );
+}
+
+export function CompTimecode({ comp, fps }) {
+  const t = useStudio((s) => toCompTime(comp, s.time));
+  return <span className="ae-timecode" title="Current time in this composition">{formatTime(Math.max(0, t), fps)}</span>;
+}
+
+export function CtiHead({ comp, xOf }) {
+  const t = useStudio((s) => toCompTime(comp, s.time));
+  return <span className="ae-cti-head" style={{ left: xOf(t) }} />;
+}
+
+export function Cti({ comp, xOf, left }) {
+  const t = useStudio((s) => toCompTime(comp, s.time));
+  const x = xOf(t);
+  if (x < 0) return null;
+  return <div className="ae-cti" style={{ left: left + x }} />;
+}
