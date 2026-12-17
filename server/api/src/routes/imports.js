@@ -1,0 +1,225 @@
+// Video downloader: fetch a video from a link (YouTube, Instagram, Facebook, TikTok, X, Vimeo,
+// Pinterest) into Storage or onto the user's device. The importer service does the work; these
+// routes queue it and report on it. See lib/imports.js.
+//
+//   GET    /api/imports/access          { allowed, sites, maxQuality, concurrent }
+//   POST   /api/imports                 { urls: [...] } -> check the links (title, qualities)
+//   GET    /api/imports                 the user's downloads, newest first
+//   GET    /api/imports/:id             one download
+//   POST   /api/imports/:id/start       { quality, destination: storage|device, confirmed: true }
+//   POST   /api/imports/:id/cancel
+//   POST   /api/imports/:id/retry
+//   DELETE /api/imports/:id             from the history (a device copy is deleted too)
+//   GET    /api/imports/:id/file        the finished file, saved under the video's title
+import { Router } from 'express';
+import { prisma } from '../db.js';
+import { badRequest, HttpError, notFound } from '../lib/errors.js';
+import {
+  ACTIVE_STATUSES,
+  assertDownloader,
+  concurrentFor,
+  downloaderAllowed,
+  fileStoredJobs,
+  getDownloaderSettings,
+  maxQualityFor,
+  parseLink,
+  SITES,
+} from '../lib/imports.js';
+import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
+import { rateLimit } from '../lib/rate-limit.js';
+import { deleteKeys, signedUrl } from '../lib/s3.js';
+
+const router = Router();
+
+const MAX_LINKS_AT_ONCE = 10;
+const HISTORY = 50;
+
+function parseOptions(job) {
+  try {
+    const list = JSON.parse(job.options || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function out(job, plan) {
+  const max = maxQualityFor(plan);
+  return {
+    id: job.id,
+    url: job.url,
+    site: job.site,
+    siteName: SITES[job.site]?.name || job.site,
+    status: job.status === 'filing' ? 'saving' : job.status === 'stored' ? 'saving' : job.status,
+    title: job.title,
+    thumbnail: job.thumbnail,
+    duration: job.duration,
+    uploader: job.uploader,
+    // qualities above the plan's stay listed, marked locked, so the user sees what an upgrade gives
+    options: parseOptions(job).map((o) => ({ ...o, locked: o.kind === 'video' && o.height > max })),
+    quality: job.quality,
+    destination: job.destination,
+    progress: job.progress,
+    bytes: job.bytes,
+    error: job.errorMessage,
+    storageFileId: job.storageFileId,
+    fileReady: job.status === 'done' && job.destination === 'device' && !!job.fileKey && (!job.expiresAt || job.expiresAt > new Date()),
+    expiresAt: job.expiresAt,
+    createdAt: job.createdAt,
+  };
+}
+
+async function ownJob(req) {
+  const job = await prisma.importJob.findFirst({ where: { id: String(req.params.id), userId: req.user.id } });
+  if (!job) throw notFound('This download is not in your list any more.');
+  return job;
+}
+
+router.get('/access', async (req, res) => {
+  const settings = await getDownloaderSettings();
+  const allowed = await downloaderAllowed(req.user, settings);
+  const { plan } = await currentUsage(req.user.id);
+  res.json({
+    allowed,
+    sites: Object.entries(SITES).map(([id, s]) => ({ id, name: s.name, on: settings.sites[id] !== false })),
+    maxQuality: maxQualityFor(plan),
+    concurrent: concurrentFor(plan),
+  });
+});
+
+// everything below needs the downloader switched on for this account
+router.use(async (req, _res, next) => {
+  try {
+    req.downloader = await assertDownloader(req.user);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post(
+  '/',
+  // 30 links an hour: this limits load on the server, not file size
+  rateLimit({ name: 'imports', limit: 30, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id, message: 'You have checked 30 links in the last hour. Please wait a little.' }),
+  async (req, res) => {
+    const raw = Array.isArray(req.body?.urls) ? req.body.urls : [req.body?.url];
+    const links = [...new Set(raw.map((u) => String(u ?? '').trim()).filter(Boolean))];
+    if (!links.length) throw badRequest('Paste a link to a video.');
+    if (links.length > MAX_LINKS_AT_ONCE) throw badRequest(`Paste up to ${MAX_LINKS_AT_ONCE} links at a time.`);
+    const parsed = links.map(parseLink);
+    const off = parsed.find((p) => req.downloader.sites[p.site] === false);
+    if (off) throw new HttpError(403, `Downloads from ${SITES[off.site].name} are switched off for now. Upload the file instead.`);
+
+    const { plan } = await currentUsage(req.user.id);
+    const jobs = [];
+    for (const { site, url } of parsed) {
+      jobs.push(await prisma.importJob.create({ data: { userId: req.user.id, url, site, status: 'checking' } }));
+    }
+    res.status(201).json({ jobs: jobs.map((j) => out(j, plan)) });
+  },
+);
+
+router.get('/', async (req, res) => {
+  await fileStoredJobs(req.user.id);
+  const [{ plan }, jobs] = await Promise.all([
+    currentUsage(req.user.id),
+    prisma.importJob.findMany({ where: { userId: req.user.id }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
+  ]);
+  res.json({ jobs: jobs.map((j) => out(j, plan)) });
+});
+
+router.get('/:id', async (req, res) => {
+  let job = await ownJob(req);
+  if (job.status === 'stored') {
+    await fileStoredJobs(req.user.id);
+    job = await ownJob(req);
+  }
+  const { plan } = await currentUsage(req.user.id);
+  res.json({ job: out(job, plan) });
+});
+
+router.post('/:id/start', async (req, res) => {
+  const job = await ownJob(req);
+  if (job.status !== 'ready') throw badRequest('This download has already started.');
+  if (req.body?.confirmed !== true) throw badRequest('Tick the box to confirm this is your video, or that you have permission to use it.');
+  const destination = req.body?.destination;
+  if (destination !== 'storage' && destination !== 'device') throw badRequest('Choose where the video goes.');
+  if (req.downloader.sites[job.site] === false) throw new HttpError(403, `Downloads from ${SITES[job.site]?.name} are switched off for now.`);
+
+  const option = parseOptions(job).find((o) => o.id === String(req.body?.quality ?? ''));
+  if (!option) throw badRequest('Choose one of the qualities this video has.');
+  const { plan } = await currentUsage(req.user.id);
+  const max = maxQualityFor(plan);
+  if (option.kind === 'video' && option.height > max) {
+    throw new HttpError(402, `${option.label} needs a bigger plan. Your ${plan.name} plan downloads up to ${max >= 2160 ? '4K' : `${max}p`}.`, {
+      code: 'PLAN_QUALITY',
+    });
+  }
+
+  const active = await prisma.importJob.count({ where: { userId: req.user.id, status: { in: ACTIVE_STATUSES } } });
+  const limit = concurrentFor(plan);
+  if (active >= limit) {
+    throw new HttpError(429, `You can run ${limit} download${limit === 1 ? '' : 's'} at a time on the ${plan.name} plan. Start this one when the current one finishes.`);
+  }
+
+  // Storage counts towards the plan; checked now with the size the site reports (when it does),
+  // and the importer stops a download that passes the space left (some sites report no size)
+  let maxBytes = null;
+  if (destination === 'storage') {
+    await assertStorageFor(req.user.id, plan, option.sizeBytes || 0);
+    maxBytes = (await storageUsage(req.user.id, plan)).remaining;
+  }
+
+  const updated = await prisma.importJob.update({
+    where: { id: job.id },
+    data: { status: 'queued', quality: option.id, destination, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
+  });
+  res.json({ job: out(updated, plan) });
+});
+
+router.post('/:id/cancel', async (req, res) => {
+  const job = await ownJob(req);
+  // the importer sees this on its next progress update and stops, deleting what it has
+  const done = await prisma.importJob.updateMany({
+    where: { id: job.id, status: { in: ['checking', 'ready', 'queued', 'downloading', 'joining'] } },
+    data: { status: 'cancelled', errorMessage: null },
+  });
+  if (!done.count) throw badRequest('This download can no longer be cancelled.');
+  const { plan } = await currentUsage(req.user.id);
+  res.json({ job: out(await ownJob(req), plan) });
+});
+
+router.post('/:id/retry', async (req, res) => {
+  const job = await ownJob(req);
+  if (job.status !== 'failed' && job.status !== 'cancelled') throw badRequest('Only a failed or cancelled download can be tried again.');
+  // never checked: check again; checked: back to choosing a quality
+  const status = parseOptions(job).length ? 'ready' : 'checking';
+  const updated = await prisma.importJob.update({
+    where: { id: job.id },
+    data: { status, progress: 0, errorMessage: null, claimedAt: null, attempts: 0, fileKey: null, bytes: null },
+  });
+  const { plan } = await currentUsage(req.user.id);
+  res.json({ job: out(updated, plan) });
+});
+
+router.delete('/:id', async (req, res) => {
+  const job = await ownJob(req);
+  if (['downloading', 'joining', 'saving', 'stored', 'filing'].includes(job.status)) {
+    throw badRequest('Cancel the download first, or wait until it finishes.');
+  }
+  // a device copy goes with it; a Storage download stays in Storage
+  if (job.destination === 'device' && job.fileKey) await deleteKeys([job.fileKey]);
+  await prisma.importJob.delete({ where: { id: job.id } });
+  res.json({ ok: true });
+});
+
+router.get('/:id/file', async (req, res) => {
+  const job = await ownJob(req);
+  if (job.status !== 'done' || !job.fileKey) throw notFound('This file is not ready.');
+  if (job.destination === 'device' && job.expiresAt && job.expiresAt < new Date()) {
+    throw new HttpError(410, 'This copy was deleted after 24 hours. Download it again.');
+  }
+  res.redirect(302, await signedUrl(job.fileKey, { filename: job.fileName, expiresIn: 3600 }));
+});
+
+export default router;

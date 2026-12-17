@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Clapperboard, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
+import { Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
 import { Brand } from './Brand';
@@ -15,7 +15,7 @@ import { Tip, TooltipProvider } from './ui/tooltip';
 import { AnnouncementBar } from './AnnouncementBar';
 
 // Pages that live inside the signed-in app shell. Keep in sync with app/(app)/.
-const APP_PREFIXES = ['/dashboard', '/projects', '/storage', '/brand', '/connectors', '/usage', '/billing', '/account'];
+const APP_PREFIXES = ['/dashboard', '/projects', '/storage', '/brand', '/tools', '/connectors', '/usage', '/billing', '/account'];
 export const isAppRoute = (pathname = '') => APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 const SECTIONS = [
@@ -38,6 +38,11 @@ const SECTIONS = [
     ],
   },
   {
+    // `feature`: only shown when the account has it switched on (user.features from /api/auth/me)
+    title: 'Tools',
+    items: [{ href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader' }],
+  },
+  {
     title: 'Integrations',
     items: [{ href: '/connectors', label: 'AI connectors', icon: Plug }],
   },
@@ -46,8 +51,9 @@ const SECTIONS = [
 const COLLAPSE_KEY = 'capflow:sidebar-collapsed';
 
 function Sidebar({ pathname, collapsed, onToggle, onClose }) {
-  const { status, usage } = useAuth();
+  const { status, usage, user } = useAuth();
   const studio = useStudio();
+  const sections = SECTIONS.map((s) => ({ ...s, items: s.items.filter((i) => !i.feature || user?.features?.[i.feature]) })).filter((s) => s.items.length);
   const isActive = ({ href, exact }) =>
     !!href && (exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`));
 
@@ -77,7 +83,7 @@ function Sidebar({ pathname, collapsed, onToggle, onClose }) {
       </div>
 
       <nav className={cn('flex-1 overflow-y-auto scrollbar-none pb-3 space-y-6', collapsed ? 'px-2' : 'px-3')}>
-        {SECTIONS.map((section) => (
+        {sections.map((section) => (
           <div key={section.title}>
             {!collapsed && <div className="px-2.5 mb-1.5 text-[11.5px] font-medium text-white/35">{section.title}</div>}
             {collapsed && <div className="mx-auto mb-2 w-5 h-px bg-white/10" />}

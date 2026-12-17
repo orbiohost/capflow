@@ -35,6 +35,8 @@ export const adminApi = {
   saveCosts: (body) => api('/api/admin/settings/costs', { method: 'PUT', body }),
 
   transcription: () => api('/api/admin/transcription'),
+  downloader: () => api('/api/admin/downloader'),
+  saveDownloader: (settings) => api('/api/admin/downloader', { method: 'PUT', body: settings }),
   saveTranscription: (settings) => api('/api/admin/transcription', { method: 'PUT', body: settings }),
 
   customization: () => api('/api/admin/customization').then((d) => d.site),

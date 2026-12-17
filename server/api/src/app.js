@@ -25,6 +25,7 @@ import studioRoutes from './routes/studio.js';
 import brandRoutes from './routes/brand.js';
 import renderRoutes from './routes/render.js';
 import uploadRoutes from './routes/upload.js';
+import importRoutes from './routes/imports.js';
 import mcpRoutes from './routes/mcp.js';
 import oauthRoutes from './routes/oauth.js';
 import { razorpayWebhook } from './routes/webhooks.js';
@@ -101,6 +102,7 @@ export function createApp() {
   app.use('/api/projects', requireUser, projectRoutes);
   app.use('/api/storage', requireUser, storageRoutes);
   app.use('/api/upload', requireUser, uploadRoutes);
+  app.use('/api/imports', requireUser, importRoutes);
   app.use('/api/render', requireUser, renderRoutes);
   app.use('/api/jobs', requireUser, jobRoutes);
   app.use('/api/media', requireUser, mediaRoutes);

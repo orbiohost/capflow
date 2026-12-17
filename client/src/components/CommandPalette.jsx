@@ -7,6 +7,7 @@ import {
   BarChart3,
   CornerDownLeft,
   CreditCard,
+  Download,
   FileVideo,
   FolderOpen,
   Palette,
@@ -32,6 +33,7 @@ const PAGES = [
   { href: '/projects', label: 'Projects', icon: FolderOpen, keywords: 'videos all list' },
   { href: '/brand', label: 'Brand kit', icon: Palette, keywords: 'logo colours colors fonts brand assets saved text' },
   { href: '/templates/dynamic', label: 'Caption templates', icon: Sparkles, templates: true, keywords: 'styles presets gallery' },
+  { href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader', keywords: 'tools download link youtube instagram facebook tiktok x twitter vimeo pinterest save import' },
   { href: '/connectors', label: 'AI connectors', icon: Plug, keywords: 'mcp claude chatgpt antigravity cursor ai assistant token integration' },
   { href: '/usage', label: 'Usage', icon: BarChart3, keywords: 'minutes credits quota' },
   { href: '/billing', label: 'Plan & billing', icon: CreditCard, keywords: 'subscription upgrade renew gst' },
@@ -62,7 +64,7 @@ const groupClass =
 
 export function CommandPaletteProvider({ children }) {
   const router = useRouter();
-  const { status, logout } = useAuth();
+  const { status, logout, user } = useAuth();
   const [open, setOpen] = useState(false);
   const [projects, setProjects] = useState(null);
   const studio = useStudio();
@@ -152,7 +154,7 @@ export function CommandPaletteProvider({ children }) {
           )}
 
           <Command.Group heading="Go to" className={groupClass}>
-            {PAGES.map((p) => (
+            {PAGES.filter((p) => !p.feature || user?.features?.[p.feature]).map((p) => (
               <Item key={p.href} icon={p.icon} value={p.label} keywords={p.keywords} onSelect={() => (p.templates && studio ? (setOpen(false), studio.openTemplates()) : go(p.href))}>
                 {p.label}
               </Item>

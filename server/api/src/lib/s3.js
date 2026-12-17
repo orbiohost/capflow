@@ -239,8 +239,20 @@ export async function listOlderThan(prefix, olderThan) {
 // downloaded (seeking back, reopening the editor) instead of fetching a "new" file each time.
 const SIGNING_WINDOW_MS = 30 * 60 * 1000;
 
+/** Content-Disposition for saving a file as `name` (any language): an ASCII fallback plus the
+ *  UTF-8 name for browsers that read it (RFC 6266). */
+export function attachmentHeader(name) {
+  const clean = String(name || 'download').replace(/[\r\n"\\/]/g, ' ').trim().slice(0, 180) || 'download';
+  let ascii = clean.normalize('NFKD').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim() || 'download';
+  const ext = path.extname(clean);
+  if (ext && (ascii === ext || !ascii.endsWith(ext))) ascii = `download${/^\.[\w]+$/.test(ext) ? ext : ''}`;
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(clean)}`;
+}
+
 // Short-lived link straight to S3, so the bucket itself can stay private.
-export function signedUrl(key, { download = false, expiresIn = 3600 } = {}) {
+// `filename`: the name the browser saves the file as (implies download); otherwise the key's name.
+export function signedUrl(key, { download = false, expiresIn = 3600, filename = null } = {}) {
+  if (filename) download = true;
   const windowStart = Math.floor(Date.now() / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS;
   // valid for at least `expiresIn` from now, even when signed at the start of the window
   const lifetime = expiresIn + SIGNING_WINDOW_MS / 1000;
@@ -252,7 +264,7 @@ export function signedUrl(key, { download = false, expiresIn = 3600 } = {}) {
       ResponseContentType: contentTypeFor(key),
       // objects never change once written, so the browser may keep what it fetched
       ...(download ? {} : { ResponseCacheControl: 'private, max-age=86400, immutable' }),
-      ...(download ? { ResponseContentDisposition: `attachment; filename="${path.basename(key)}"` } : {}),
+      ...(download ? { ResponseContentDisposition: filename ? attachmentHeader(filename) : `attachment; filename="${path.basename(key)}"` } : {}),
     }),
     { expiresIn: lifetime, signingDate: new Date(windowStart) },
   );

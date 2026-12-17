@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { fixedMonthlyCost, minuteCost, planEconomics } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
+import { DEFAULT_DOWNLOADER, getDownloaderSettings, saveDownloaderSettings, SITES } from '../../lib/imports.js';
 import { listPlans } from '../../lib/plans.js';
 import { bucketSize } from '../../lib/s3.js';
 import {
@@ -26,6 +27,34 @@ router.use('/plans', planRoutes);
 router.use('/designs', designRoutes);
 router.use('/reel-templates', reelTemplateRoutes);
 router.use(billingRoutes); // /settings, /invoices, /gst
+
+// Video downloader: on for everyone, or only for chosen accounts while it is tried out; and a
+// switch per site. Also the downloads that failed lately and how much was downloaded today.
+const downloaderInfo = async () => {
+  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const [settings, failed, today] = await Promise.all([
+    getDownloaderSettings(),
+    prisma.importJob.findMany({
+      where: { status: 'failed', updatedAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: { id: true, userId: true, url: true, site: true, errorMessage: true, updatedAt: true },
+    }),
+    prisma.importJob.aggregate({ where: { status: 'done', updatedAt: { gt: since } }, _sum: { bytes: true }, _count: true }),
+  ]);
+  return {
+    settings,
+    defaults: DEFAULT_DOWNLOADER,
+    sites: Object.entries(SITES).map(([id, s]) => ({ id, name: s.name })),
+    failed,
+    today: { count: today._count, bytes: today._sum.bytes || 0 },
+  };
+};
+router.get('/downloader', async (_req, res) => res.json(await downloaderInfo()));
+router.put('/downloader', async (req, res) => {
+  await saveDownloaderSettings(req.body ?? {});
+  res.json(await downloaderInfo());
+});
 
 // Customization: public site content (hero video, ...)
 router.get('/customization', async (_req, res) => res.json({ site: await getSite() }));

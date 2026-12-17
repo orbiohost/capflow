@@ -2,6 +2,7 @@ import { config } from './config.js';
 import { createApp } from './app.js';
 import { prisma } from './db.js';
 import { scheduleCleanup } from './lib/cleanup.js';
+import { scheduleImports } from './lib/imports.js';
 import { migrate } from './lib/migrate.js';
 
 const app = createApp();
@@ -15,6 +16,7 @@ server.requestTimeout = 15 * 60 * 1000;
 server.headersTimeout = 60 * 1000;
 
 scheduleCleanup();
+scheduleImports();
 migrate().catch((err) => console.error('migrate failed:', err.message));
 
 function shutdown() {

@@ -478,3 +478,40 @@ model McpAuthCode {
   expiresAt     DateTime
   createdAt     DateTime @default(now())
 }
+
+// A video fetched from a link by the importer service (server/importer), for the Tools →
+// Video downloader page. Steps (status):
+//   checking -> ready (the user picks a quality) -> queued -> downloading -> joining -> saving
+//   -> stored (the importer put the file in S3; the API files it) -> done
+//   or failed (errorMessage says why in plain words) / cancelled
+// destination "storage": the file goes to the user's Downloads folder and counts towards the
+// plan's storage. "device": a temporary copy under outputs/, deleted at expiresAt (24 hours).
+model ImportJob {
+  id            String    @id @default(uuid()) @map("_id")
+  userId        String
+  url           String
+  site          String // youtube | instagram | facebook | tiktok | x | vimeo | pinterest
+  status        String    @default("checking")
+  title         String?
+  thumbnail     String?
+  duration      Float?
+  uploader      String?
+  options       String? // JSON: [{ id, label, kind: video|audio, height, sizeBytes, codec }]
+  quality       String? // the chosen option id
+  destination   String? // storage | device
+  progress      Float     @default(0.0)
+  maxBytes      Float? // stop when the file passes this (the storage left when it started)
+  bytes         Float? // size of the finished file
+  fileKey       String?
+  fileName      String? // what the file is called when saved: the video's title
+  storageFileId String?
+  errorMessage  String?
+  attempts      Int?      @default(0)
+  claimedAt     DateTime? // when an importer took the current step
+  expiresAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt]) // importer queue polling
+  @@index([userId, createdAt])
+}

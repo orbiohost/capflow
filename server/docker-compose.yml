@@ -1,7 +1,7 @@
 # Framity in Docker. Run every command from this folder (server/). See deploy/README.md.
 #
 #   ./deploy/deploy.sh                       first install / update (build, init DB, start)
-#   docker compose up -d                     client + api + worker
+#   docker compose up -d                     client + api + worker + importer
 #   docker compose up -d --scale worker=3    more parallel jobs
 #   COMPOSE_PROFILES=https (in .env)         also run nginx + certbot on 80/443
 #
@@ -61,6 +61,24 @@ services:
     volumes:
       - huggingface_cache:/models
     # lets a worker hand its current job back to the queue before it stops
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  # Video downloader (Tools -> Video downloader): yt-dlp + FFmpeg, separate from the worker so a
+  # long 4K download never holds up captions. Rebuild weekly for the newest yt-dlp:
+  #   docker compose build --pull --no-cache importer && docker compose up -d importer
+  importer:
+    env_file: .env
+    build:
+      context: .
+      dockerfile: importer/Dockerfile
+    image: framity-importer:latest
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
+      S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET in .env}
+      AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
+      IMPORTER_DOWNLOADS: ${IMPORTER_DOWNLOADS:-2}
+    # running downloads go back to the queue before it stops
     stop_grace_period: 30s
     restart: unless-stopped
 

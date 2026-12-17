@@ -8,6 +8,7 @@ import {
   AudioLines,
   Calculator,
   Clapperboard,
+  Download,
   ExternalLink,
   FileText,
   Globe,
@@ -50,6 +51,7 @@ const SECTIONS = [
       { href: '/admin/jobs', label: 'Jobs', icon: Activity },
       { href: '/admin/transcription', label: 'Transcription', icon: AudioLines },
       { href: '/admin/device', label: 'On-device processing', icon: Laptop },
+      { href: '/admin/downloader', label: 'Video downloader', icon: Download },
     ],
   },
   {
