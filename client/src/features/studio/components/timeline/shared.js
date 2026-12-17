@@ -1,0 +1,55 @@
+
+// track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
+export let HEADER_W = 190;
+export function setTrackHeaderWidth(w) {
+  HEADER_W = w;
+}
+export let RULER_H = 26;
+// phones in landscape: a shorter ruler and slimmer tracks, so more of the timeline fits the short screen
+let TRACK_SCALE = 1;
+export function setTimelineDensity(compact) {
+  RULER_H = compact ? 20 : 26;
+  TRACK_SCALE = compact ? 0.72 : 1;
+}
+const TRACK_H = { main: 64, video: 52, audio: 52 };
+/** The timeline-wide track height (prefs.trackSize) scales every track, like Resolve's track height setting. */
+export const TRACK_SIZES = { compact: 0.55, normal: 1, large: 1.6 };
+export const COLLAPSED_H = 24;
+export const MIN_TRACK_H = 24;
+export const MAX_TRACK_H = 220;
+/**
+ * How tall a track is drawn: collapsed tracks are just a name bar; otherwise its own height
+ * (dragged at the bottom of its header, else the default for its type) times the timeline's size.
+ */
+export function trackHeight(track, size) {
+  if (track.collapsed) return COLLAPSED_H;
+  const base = track.height || (track.main ? TRACK_H.main : TRACK_H[track.type]) || 48;
+  return Math.max(MIN_TRACK_H, Math.min(MAX_TRACK_H, Math.round(base * (TRACK_SIZES[size] || 1) * TRACK_SCALE)));
+}
+/** Clip-type colours for the name bar: muted, as in Resolve, so they label the clip without tinting the picture. */
+export const KIND_COLORS = {
+  video: '#46648c', image: '#6a5a9c', gif: '#7a5a9c', audio: '#2f7a58', text: '#9a5a32', sticker: '#9c4a72', shape: '#9a7432', motion: '#2f7f86',
+  overlay: '#4f5b6b', adjustment: '#5c6573', compound: '#5e4f94', placeholder: '#3f3f46', color: '#3d4756', lottie: '#2f7482', null: '#7a6f52',
+  camera: '#6b5a2e', light: '#8a7a2a', model: '#2e6b5f',
+};
+export const CLIP_HEAD_H = 15;
+
+/** Label colours, as in Premiere / Resolve (null = the default colour for the clip type). */
+export const LABEL_COLORS = [
+  [null, 'Default'], ['#e11d48', 'Rose'], ['#f97316', 'Mango'], ['#eab308', 'Yellow'], ['#16a34a', 'Forest'], ['#14b8a6', 'Teal'],
+  ['#0ea5e9', 'Cerulean'], ['#6366f1', 'Iris'], ['#8b5cf6', 'Violet'], ['#d946ef', 'Magenta'], ['#78716c', 'Stone'],
+];
+
+/** Fade handle: video clips fade picture and sound together, audio clips their sound. */
+export function setFade(clip, side, value) {
+  if (!clip) return;
+  const key = side === 'in' ? 'fadeIn' : 'fadeOut';
+  if (clip.kind === 'audio' || clip.kind === 'video') clip.audio = { ...clip.audio, [key]: value };
+  if (clip.kind !== 'audio') clip.fade = { in: 0, out: 0, ...clip.fade, [side]: value };
+}
+export const fadeOf = (clip, side) => (clip.kind === 'audio' ? clip.audio?.[side === 'in' ? 'fadeIn' : 'fadeOut'] : clip.fade?.[side]) || 0;
+
+export const MEDIA_MIME = 'application/x-studio-media';
+export const TRANSITION_MIME = 'application/x-studio-transition';
+export const EFFECT_MIME = 'application/x-studio-effect';
+export const FILTER_MIME = 'application/x-studio-filter';
