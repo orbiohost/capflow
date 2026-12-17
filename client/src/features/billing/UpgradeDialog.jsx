@@ -1,10 +1,10 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, Check, CheckCircle2, Loader2, Lock, Sparkles, X } from 'lucide-react';
+import { ArrowUpRight, Check, CheckCircle2, HardDrive, Loader2, Lock, Sparkles, X } from 'lucide-react';
 import ShinyText from '@/components/reactbits/ShinyText';
-import { formatMb, formatUploadLimit, GST_STATES } from '@framity/shared';
+import { formatMb, GST_STATES } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { billingApi } from './api';
 import { PaymentsOffNote } from './PaymentsOffNote';
@@ -13,21 +13,124 @@ import { useCheckout } from './useCheckout';
 const inr = (n, d = 0) => `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: 2 })}`;
 
 const UpgradeContext = createContext(null);
+const MB = 1024 * 1024;
 
-/** openUpgrade() shows the plan picker from anywhere (sidebar, usage page, upload limits...). */
+// Only these are reasons; anything else passed to openUpgrade (a click event from onClick) is ignored
+const REASONS = new Set(['storage']);
+const cleanReason = (opts) =>
+  opts && typeof opts === 'object' && REASONS.has(opts.reason)
+    ? {
+        reason: opts.reason,
+        neededBytes: Math.max(Number(opts.neededBytes) || 0, 0),
+        usedBytes: Number.isFinite(Number(opts.usedBytes)) ? Number(opts.usedBytes) : null,
+        limitBytes: Number.isFinite(Number(opts.limitBytes)) ? Number(opts.limitBytes) : null,
+      }
+    : null;
+
+// the provider's opener, so code outside React (Studio sync) can open the window too
+let opener = null;
+
+/**
+ * Open the plan window from outside a component. Resolves true once the user has paid for a
+ * plan, false when they close it without paying. Without the provider: goes to /billing.
+ */
+export function openUpgradeWindow(opts) {
+  if (opener) return opener(opts);
+  if (typeof window !== 'undefined') window.location.assign('/billing');
+  return Promise.resolve(false);
+}
+
+/**
+ * The storage-full window for an error from the API (err.code STORAGE_FULL, see isStorageFull in
+ * lib/api). Resolves true after payment, so the caller can carry on with the same upload.
+ */
+export const askForStorage = (err) => openUpgradeWindow({ reason: 'storage', ...(err?.details || {}) });
+
+/**
+ * openUpgrade() shows the plan picker from anywhere (sidebar, usage page, upload limits...).
+ * openUpgrade({ reason: 'storage', neededBytes, usedBytes, limitBytes }) says why and picks the
+ * smallest plan that fits. Either way it returns a promise: true once the user has paid.
+ */
 export function useUpgrade() {
-  return useContext(UpgradeContext) || { openUpgrade: () => window.location.assign('/billing') };
+  return useContext(UpgradeContext) || { openUpgrade: openUpgradeWindow };
 }
 
 export function UpgradeProvider({ children }) {
-  const [open, setOpen] = useState(false);
-  const openUpgrade = useCallback(() => setOpen(true), []);
+  const [open, setOpen] = useState(null); // null = closed, else { reason? }
+  // everyone waiting on this window: resolved with true after payment, false on close
+  const waiting = useRef([]);
+  const settle = useCallback((paid) => {
+    const list = waiting.current;
+    waiting.current = [];
+    for (const resolve of list) resolve(paid);
+    // background work (Studio sync) listens for this to carry on with files that waited for room
+    if (paid && typeof window !== 'undefined') window.dispatchEvent(new Event('capflow:upgraded'));
+  }, []);
+
+  const openUpgrade = useCallback((opts) => {
+    const reason = cleanReason(opts);
+    setOpen((cur) => (cur && cur.reason && !reason ? cur : { ...(reason || {}) }));
+    return new Promise((resolve) => waiting.current.push(resolve));
+  }, []);
+
+  useEffect(() => {
+    opener = openUpgrade;
+    return () => {
+      if (opener === openUpgrade) opener = null;
+    };
+  }, [openUpgrade]);
+
   const value = useMemo(() => ({ openUpgrade }), [openUpgrade]);
   return (
     <UpgradeContext.Provider value={value}>
       {children}
-      {open && <UpgradeDialog onClose={() => setOpen(false)} />}
+      {open && (
+        <UpgradeDialog
+          reason={open.reason ? open : null}
+          onPaid={() => settle(true)}
+          onClose={() => {
+            setOpen(null);
+            settle(false);
+          }}
+        />
+      )}
     </UpgradeContext.Provider>
+  );
+}
+
+const bytesText = (bytes) => formatMb(Math.max(bytes, 0) / MB);
+
+/** The smallest plan whose storage holds what is used now plus the new file. */
+function planThatFits(plans, reason) {
+  if (!reason || reason.usedBytes === null) return null;
+  const need = reason.usedBytes + reason.neededBytes;
+  return [...plans].sort((a, b) => a.storageMb - b.storageMb).find((p) => p.storageMb * MB >= need) || null;
+}
+
+function StorageReason({ reason, fits, onClose }) {
+  const free = reason.limitBytes !== null && reason.usedBytes !== null ? reason.limitBytes - reason.usedBytes : null;
+  return (
+    <div className="mt-5 mx-auto max-w-[560px] rounded-[14px] border border-ios-orange/30 bg-ios-orange/[0.07] px-4 py-3.5 text-left flex gap-3">
+      <HardDrive className="w-5 h-5 text-ios-orange shrink-0 mt-0.5" />
+      <div className="min-w-0 text-[13px]">
+        <p className="font-semibold text-white">
+          {reason.neededBytes ? `This file needs ${bytesText(reason.neededBytes)}.` : 'Your storage is full.'}
+          {free !== null && ` You have ${bytesText(free)} free.`}
+        </p>
+        <p className="mt-0.5 text-white/55">
+          {fits
+            ? `${fits.name} has room for it. After you pay, the upload carries on by itself.`
+            : 'No plan has room for this file. Free up space, or contact us for more storage.'}
+        </p>
+        <Link
+          href="/storage"
+          onClick={onClose}
+          className="mt-2 inline-flex items-center gap-1 text-[12.5px] font-semibold text-white/80 hover:text-white"
+        >
+          Free up space <ArrowUpRight className="w-3.5 h-3.5" />
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -37,14 +140,13 @@ function featuresOf(p) {
   return [
     `${p.minutesPerMonth} minutes / month`,
     `${formatMb(p.storageMb)} storage`,
-    p.maxUploadMb ? `${formatUploadLimit(p.maxUploadMb)} uploads` : 'Unlimited upload size',
     p.maxResolution === 'original' ? 'Original resolution (up to 4K)' : `${p.maxResolution} export`,
     ...(p.watermark ? [] : ['No watermark']),
     ...(p.transparentExport ? ['Transparent & green-screen export'] : []),
   ];
 }
 
-function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy }) {
+function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy, recommended = false }) {
   const yearly = cycle === 'yearly';
   const perMonth = yearly ? plan.priceYearly / 12 : plan.priceMonthly;
   const featured = plan.isFeatured;
@@ -59,6 +161,9 @@ function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy }) {
         <h3 className="text-[14px] font-semibold">{plan.name}</h3>
         {current && (
           <span className="text-[11px] font-medium text-white/60 px-2 py-0.5 rounded-full border border-white/[0.12]">Current</span>
+        )}
+        {recommended && !current && (
+          <span className="text-[11px] font-semibold text-ios-orange px-2 py-0.5 rounded-full border border-ios-orange/40">Fits this file</span>
         )}
       </div>
       <p className="mt-1 text-[12px] leading-snug text-white/45 min-h-[32px]">{plan.tagline || plan.category}</p>
@@ -100,7 +205,16 @@ function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy }) {
   );
 
   if (!featured) {
-    return <div className="flex flex-col rounded-[16px] border border-white/[0.08] bg-white/[0.015] p-5">{body}</div>;
+    return (
+      <div
+        className={cn(
+          'flex flex-col rounded-[16px] border p-5',
+          recommended ? 'border-ios-orange/60 bg-ios-orange/[0.04] ring-1 ring-ios-orange/40' : 'border-white/[0.08] bg-white/[0.015]',
+        )}
+      >
+        {body}
+      </div>
+    );
   }
 
   // same treatment as the featured card on the landing page
@@ -121,7 +235,7 @@ function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy }) {
   );
 }
 
-function UpgradeDialog({ onClose }) {
+function UpgradeDialog({ onClose, onPaid, reason = null }) {
   const [summary, setSummary] = useState(null);
   const [plans, setPlans] = useState(null);
   const [error, setError] = useState('');
@@ -160,6 +274,7 @@ function UpgradeDialog({ onClose }) {
   const needsState = summary && !summary.details.billingState;
   const paymentsOn = !!summary?.payments.enabled;
   const gst = summary?.payments.gstRate || 0;
+  const fits = plans && reason ? planThatFits(plans, reason) : null;
 
   const pay = async (plan) => {
     setError('');
@@ -170,7 +285,10 @@ function UpgradeDialog({ onClose }) {
         setSummary((s) => ({ ...s, details }));
       }
       const result = await buy(plan, cycle);
-      if (result) setDone(result);
+      if (result) {
+        setDone(result);
+        onPaid?.(); // a waiting upload carries on now, while this says thank you
+      }
     } catch (e) {
       setError(e.message);
     }
@@ -224,11 +342,15 @@ function UpgradeDialog({ onClose }) {
             {/* heading */}
             <div className="text-center max-w-[520px] mx-auto">
               <h2 id="upgrade-title" className="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em]">
-                Choose a plan
+                {reason?.reason === 'storage' ? 'More storage needed' : 'Choose a plan'}
               </h2>
               <p className="mt-1.5 text-[13px] text-white/50">
-                {current ? `You're on the ${current.name} plan. ` : ''}Upgrade for more caption minutes, more storage and watermark-free exports.
+                {current ? `You're on the ${current.name} plan. ` : ''}
+                {reason?.reason === 'storage'
+                  ? 'Upgrade for more room, or free up space.'
+                  : 'Upgrade for more caption minutes, more storage and watermark-free exports.'}
               </p>
+              {reason?.reason === 'storage' && <StorageReason reason={reason} fits={fits} onClose={onClose} />}
               <div role="radiogroup" aria-label="Billing cycle" className="mt-5 inline-flex p-[3px] rounded-full bg-white/[0.05] border border-white/[0.08] text-[12.5px] font-medium">
                 {[
                   ['monthly', 'Monthly'],
@@ -266,6 +388,7 @@ function UpgradeDialog({ onClose }) {
                     busy={busy === p.code}
                     disabled={!paymentsOn || locked || !!busy || (needsState && !state)}
                     onBuy={() => pay(p)}
+                    recommended={fits?.code === p.code}
                   />
                 );
               })}

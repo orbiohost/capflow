@@ -1,6 +1,6 @@
 // Plan comparison data: what each plan includes, built from the limits the app enforces, so the
 // pricing page stays right when an admin changes a plan.
-import { formatMb, formatUploadLimit } from '@framity/shared';
+import { formatMb } from '@framity/shared';
 
 const RES_LONG = { '720p': '720p HD', '1080p': '1080p Full HD', original: 'Up to 4K' };
 const RES_SHORT = { '720p': '720p', '1080p': '1080p', original: '4K' };
@@ -28,7 +28,6 @@ export function planPoints(p) {
     p.watermark ? null : ['', 'No watermark'],
     p.transparentExport ? ['', 'Transparent & green-screen export'] : null,
     [formatMb(p.storageMb), ' cloud storage'],
-    p.maxUploadMb ? [formatUploadLimit(p.maxUploadMb), ' per upload'] : ['Unlimited', ' upload size'],
     p.retentionDays ? ['', `Videos kept for ${p.retentionDays} days`] : ['', 'Videos kept until you delete them'],
     ['', 'All templates, Hindi, Hinglish & English'],
   ].filter(Boolean);
@@ -70,7 +69,6 @@ export const COMPARE_GROUPS = [
     name: 'Storage',
     rows: [
       { label: 'Cloud storage', value: (p) => formatMb(p.storageMb) },
-      { label: 'Max upload size', value: (p) => formatUploadLimit(p.maxUploadMb) },
       { label: 'Videos kept', value: kept, short: (p) => (p.retentionDays ? `${p.retentionDays}d` : 'Always') },
     ],
   },

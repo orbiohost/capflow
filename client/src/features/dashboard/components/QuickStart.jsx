@@ -3,13 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Captions, Instagram, Loader2, RectangleVertical, Smartphone, Youtube } from 'lucide-react';
-import { formatUploadLimit } from '@framity/shared';
 import { toast } from '@/components/ui/dialogs';
 import { db } from '@/features/studio/db';
 import { newProject } from '@/features/studio/model';
 import { cn } from '@/lib/cn';
 import { TRANSCRIBE_ACCEPT } from '@/features/studio/formats';
-import { dashboardApi } from '../api';
 
 // One click: a blank Studio project in the shape the user posts to
 const FORMATS = [
@@ -52,12 +50,7 @@ export function QuickStart({ onUpload }) {
   const router = useRouter();
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
-  const [plan, setPlan] = useState(null);
   const [creating, setCreating] = useState(null);
-
-  useEffect(() => {
-    dashboardApi.uploadContext().then(setPlan);
-  }, []);
 
   // a file dragged over the page: catch it wherever it is dropped
   useEffect(() => {
@@ -101,7 +94,6 @@ export function QuickStart({ onUpload }) {
   };
 
   const browse = () => inputRef.current?.click();
-  const limit = plan?.uploadLimitMb ? `Up to ${formatUploadLimit(plan.uploadLimitMb)}` : 'Video or audio';
 
   return (
     <section aria-labelledby="start-heading" className="mt-8">
@@ -141,7 +133,7 @@ export function QuickStart({ onUpload }) {
               <Shape w={1} h={1} dashed />
             </span>
           </span>
-          <CardText title={dragging ? 'Drop to start captions' : 'Auto-caption a video'} hint={`Drop or browse · ${limit}`} />
+          <CardText title={dragging ? 'Drop to start captions' : 'Auto-caption a video'} hint="Drop or browse · Video or audio" />
         </button>
 
         {FORMATS.map((f) => {

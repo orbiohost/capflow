@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, Star, Trash2 } from 'lucide-react';
-import { formatMb, formatUploadLimit, RESOLUTIONS, planEconomics } from '@framity/shared';
+import { formatMb, RESOLUTIONS, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import {
   Badge,
@@ -28,7 +28,7 @@ const BLANK = {
   priceMonthly: 0,
   priceYearly: 0,
   minutesPerMonth: 60,
-  maxUploadMb: 1024,
+  maxUploadMb: 0,
   storageMb: 5120,
   retentionDays: 0,
   maxResolution: '1080p',
@@ -125,8 +125,8 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
       minutesPerMonth: Math.round(Number(rest.minutesPerMonth) || 0),
       // free plan only: a number of days makes it a time-limited trial, empty or 0 = free forever
       trialDays: isFree && Number(rest.trialDays) > 0 ? Math.round(Number(rest.trialDays)) : null,
-      // 0 = unlimited; anything else is at least 10 MB
-      maxUploadMb: Number(rest.maxUploadMb) === 0 && rest.maxUploadMb !== '' ? 0 : Math.max(10, Math.round(Number(rest.maxUploadMb) || 10)),
+      // plans no longer limit the size of one file: only their storage stops an upload
+      maxUploadMb: 0,
       storageMb: Math.max(50, Math.round(Number(rest.storageMb) || 0)),
       retentionDays: Math.max(0, Math.round(Number(rest.retentionDays) || 0)),
       sortOrder: Math.round(Number(rest.sortOrder) || 0),
@@ -193,30 +193,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
             <NumberInput value={form.trialDays ?? 0} onChange={set('trialDays')} min={0} />
           </Field>
         )}
-        <Field
-          label="Max upload"
-          hint={
-            form.maxUploadMb === 0
-              ? 'No size limit (files over 4.5 GB need PUT in the bucket CORS rule)'
-              : `${form.maxUploadMb ? formatUploadLimit(form.maxUploadMb) : 'Enter a size'} · in MB, e.g. 1024 = 1 GB, 10240 = 10 GB`
-          }
-        >
-          <div className="flex items-center gap-2">
-            {form.maxUploadMb !== 0 && (
-              <NumberInput value={form.maxUploadMb} onChange={set('maxUploadMb')} min={10} />
-            )}
-            <label className="flex items-center gap-1.5 text-xs text-white/75 whitespace-nowrap cursor-pointer">
-              <input
-                type="checkbox"
-                checked={form.maxUploadMb === 0}
-                onChange={(e) => set('maxUploadMb')(e.target.checked ? 0 : 1024)}
-                className="accent-[#ff6b35]"
-              />
-              Unlimited
-            </label>
-          </div>
-        </Field>
-        <Field label="Storage (MB)" hint={`${formatMb(form.storageMb)} · video kept at once: uploads, previews, Studio media`}>
+        <Field label="Storage (MB)" hint={`${formatMb(form.storageMb)} · video kept at once: uploads, previews, Studio media. Also the largest file a user can upload`}>
           <NumberInput value={form.storageMb} onChange={set('storageMb')} min={50} />
         </Field>
         <Field label="Keep videos for (days)" hint={Number(form.retentionDays) ? `Source videos deleted ${form.retentionDays} days after upload` : '0 = until the user deletes them'}>
@@ -325,7 +302,6 @@ export default function AdminPlansPage() {
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
                 <Spec label="Minutes" value={plan.code === 'free' ? `${plan.minutesPerMonth} once` : `${plan.minutesPerMonth}/mo`} />
                 <Spec label="Storage" value={formatMb(plan.storageMb)} />
-                <Spec label="Upload" value={formatUploadLimit(plan.maxUploadMb)} />
                 <Spec label="Export" value={plan.maxResolution} />
                 <Spec label="Keeps videos" value={plan.retentionDays ? `${plan.retentionDays} days` : 'until deleted'} />
                 <Spec label="Subscribers" value={plan.users} />

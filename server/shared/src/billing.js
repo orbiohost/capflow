@@ -8,6 +8,8 @@ export const INVOICE_STATUSES = ['unpaid', 'paid', 'void', 'refunded'];
 export const PAYMENT_METHODS = ['upi', 'bank_transfer', 'card', 'razorpay', 'cash', 'other'];
 
 // Upload size limits are in MB; 0 means unlimited (bounded only by S3's 5 TB object limit).
+// Plans no longer limit the size of one file: only the storage left on the plan can stop it.
+// maxUploadMb stays in the data (0 everywhere) so older saved plans and clients still read it.
 export const UNLIMITED_UPLOAD = 0;
 export const S3_MAX_OBJECT_MB = 5 * 1024 * 1024;
 export const isUnlimitedUpload = (mb) => !mb || Number(mb) <= 0;
@@ -50,7 +52,7 @@ export const DEFAULT_PLANS = [
     trialDays: null, // set a number of days here to turn the free plan back into a time-limited trial
     storageMb: 200,
     retentionDays: 7,
-    maxUploadMb: 200,
+    maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: '720p',
     watermark: true,
     transparentExport: false,
@@ -69,11 +71,11 @@ export const DEFAULT_PLANS = [
     minutesPerMonth: 45,
     storageMb: 5 * 1024,
     retentionDays: 0,
-    maxUploadMb: 2048,
+    maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: '1080p',
     watermark: false,
     transparentExport: true,
-    features: ['45 minutes / month', '5 GB storage', '2 GB uploads', '1080p Full HD export', 'No watermark', 'All caption presets', 'Transparent & green-screen export'],
+    features: ['45 minutes / month', '5 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: false,
     sortOrder: 1,
@@ -88,11 +90,11 @@ export const DEFAULT_PLANS = [
     minutesPerMonth: 100,
     storageMb: 20 * 1024,
     retentionDays: 0,
-    maxUploadMb: 10240,
+    maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: 'original',
     watermark: false,
     transparentExport: true,
-    features: ['100 minutes / month', '20 GB storage', '10 GB uploads', 'Up to 4K export', 'No watermark', 'Both speech engines', 'Hindi / Hinglish / English translation', 'Transparent & green-screen export'],
+    features: ['100 minutes / month', '20 GB storage', 'Up to 4K export', 'No watermark', 'Both speech engines', 'Hindi / Hinglish / English translation', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: true,
     sortOrder: 2,
@@ -111,7 +113,7 @@ export const DEFAULT_PLANS = [
     maxResolution: 'original',
     watermark: false,
     transparentExport: true,
-    features: ['280 minutes / month', '50 GB storage', 'Unlimited upload size', 'Original resolution (up to 4K)', 'No watermark', 'Transparent WebM & green screen', 'Custom saved presets'],
+    features: ['280 minutes / month', '50 GB storage', 'Original resolution (up to 4K)', 'No watermark', 'Transparent WebM & green screen', 'Custom saved presets'],
     isActive: true,
     isFeatured: false,
     sortOrder: 3,
@@ -130,7 +132,7 @@ export const DEFAULT_PLANS = [
     maxResolution: 'original',
     watermark: false,
     transparentExport: true,
-    features: ['850 minutes / month', '200 GB storage', 'Original resolution (up to 4K)', 'Unlimited upload size', 'Transparent WebM & green screen', 'GST invoice & priority support'],
+    features: ['850 minutes / month', '200 GB storage', 'Original resolution (up to 4K)', 'Transparent WebM & green screen', 'GST invoice & priority support'],
     isActive: true,
     isFeatured: false,
     sortOrder: 4,

@@ -23,6 +23,7 @@ import {
 } from '@framity/shared';
 import { Modal } from '@/components/ui/Modal';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
+import { isStorageFull } from '@/lib/api';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { clearPendingTemplate, pendingTemplate } from '@/features/captions/pendingTemplate';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
@@ -91,18 +92,43 @@ export function UploadModal({ onClose, initialFile = null }) {
     dashboardApi.uploadContext().then(setPlan);
   }, []);
 
-  const limitMb = plan?.uploadLimitMb ?? null;
+  const { openUpgrade } = useUpgrade();
 
-  // a file dropped on the home page was taken before the plan loaded; size-check it now
+  // No limit on the size of one file: only the storage left on the plan can stop it
+  const needsRoom = (f, p = plan) => p?.storageFreeBytes != null && f.size > p.storageFreeBytes;
+  const storageReason = (f, p = plan) => ({ neededBytes: f.size, usedBytes: p?.storageUsedBytes, limitBytes: p?.storageLimitBytes });
+
+  const acceptFile = (chosen) => {
+    setFile(chosen);
+    setMedia(null);
+    setTitle(chosen.name.replace(/\.[^/.]+$/, ''));
+    setError(null);
+  };
+
+  // The file does not fit: say so, and open the upgrade window with a plan that fits picked.
+  // Once paid, the file is taken as if it had fitted.
+  const askRoom = (chosen, p = plan) => {
+    const takeIt = async () => {
+      const fresh = await dashboardApi.uploadContext();
+      if (fresh) setPlan(fresh);
+      if (!fresh || !needsRoom(chosen, fresh)) acceptFile(chosen);
+    };
+    setFile(null);
+    setError({
+      message: p.storageFreeBytes > 0
+        ? `${chosen.name} is ${formatMb(chosen.size)}, but only ${formatMb(p.storageFreeBytes)} of storage is free on your ${p.planName} plan. Delete old files, or upgrade for more space.`
+        : `Your storage on the ${p.planName} plan is full. Delete old files, or upgrade for more space.`,
+      upgrade: 'Upgrade for more storage',
+      storage: storageReason(chosen, p),
+      onPaid: takeIt,
+    });
+    openUpgrade({ reason: 'storage', ...storageReason(chosen, p) }).then((paid) => paid && takeIt());
+  };
+
+  // a file dropped on the home page was taken before the plan loaded; check it fits now
   useEffect(() => {
     if (!plan || !initialFile || file !== initialFile) return;
-    if (plan.uploadLimitMb && initialFile.size > plan.uploadLimitMb * MB) {
-      setFile(null);
-      setError({
-        message: `${initialFile.name} is ${formatMb(initialFile.size)}, over the ${formatUploadLimit(plan.uploadLimitMb)} upload limit on your ${plan.planName} plan.`,
-        upgrade: 'Upgrade for bigger uploads',
-      });
-    }
+    if (needsRoom(initialFile)) askRoom(initialFile);
   }, [plan]);
 
   const chooseFile = (chosen) => {
@@ -111,27 +137,12 @@ export function UploadModal({ onClose, initialFile = null }) {
       setError({ message: `${chosen.name} is not a video or audio file. Captions need a video (MP4, MOV, WebM, MKV…) or audio (MP3, M4A, WAV, OGG…). Open the Video Studio to edit images.` });
       return;
     }
-    // catch an oversized file now, not after a long upload (the server checks again anyway)
-    if (limitMb && chosen.size > limitMb * MB) {
-      setError({
-        message: `${chosen.name} is ${formatMb(chosen.size)}, over the ${formatUploadLimit(limitMb)} upload limit on your ${plan.planName} plan.`,
-        upgrade: 'Upgrade for bigger uploads',
-      });
+    // catch a file that will not fit now, not after a long upload (the server checks again anyway)
+    if (needsRoom(chosen)) {
+      askRoom(chosen);
       return;
     }
-    if (plan?.storageFreeBytes != null && chosen.size > plan.storageFreeBytes) {
-      setError({
-        message: plan.storageFreeBytes > 0
-          ? `${chosen.name} is ${formatMb(chosen.size)}, but only ${formatMb(plan.storageFreeBytes)} of storage is free on your ${plan.planName} plan. Delete old projects to make room.`
-          : `Your storage on the ${plan.planName} plan is full. Delete old projects to make room.`,
-        upgrade: 'Upgrade for more storage',
-      });
-      return;
-    }
-    setFile(chosen);
-    setMedia(null);
-    setTitle(chosen.name.replace(/\.[^/.]+$/, ''));
-    setError(null);
+    acceptFile(chosen);
   };
 
   // A writing system the spoken language can't use falls back to the native script
@@ -155,24 +166,39 @@ export function UploadModal({ onClose, initialFile = null }) {
     setError(null);
     startedAt.current = 0;
 
-    try {
-      const project = await dashboardApi.uploadVideo(
-        file,
-        title,
-        { spoken, writing: effectiveWriting },
-        effectiveEngine,
-        (update) => {
-          if (update.phase === 'uploading' && !startedAt.current) startedAt.current = performance.now();
-          setProgress(update);
-        },
-        template?.id,
-      );
-      clearPendingTemplate();
-      setProgress({ phase: 'done', fraction: 1, total: file.size });
-      router.push(`/studio/open/${project.id}`);
-    } catch (err) {
-      setError({ message: err instanceof Error ? err.message : 'Failed to upload the file' });
-      setUploading(false);
+    for (;;) {
+      try {
+        const project = await dashboardApi.uploadVideo(
+          file,
+          title,
+          { spoken, writing: effectiveWriting },
+          effectiveEngine,
+          (update) => {
+            if (update.phase === 'uploading' && !startedAt.current) startedAt.current = performance.now();
+            setProgress(update);
+          },
+          template?.id,
+        );
+        clearPendingTemplate();
+        setProgress({ phase: 'done', fraction: 1, total: file.size });
+        router.push(`/studio/open/${project.id}`);
+        return;
+      } catch (err) {
+        // storage ran out (checked at the start, and again once the file arrived): offer a plan
+        // that fits; after payment the same file goes up again without choosing it again
+        if (isStorageFull(err) && (await openUpgrade({ reason: 'storage', ...err.details }))) {
+          dashboardApi.uploadContext().then((fresh) => fresh && setPlan(fresh));
+          startedAt.current = 0;
+          setProgress({ phase: 'preparing', fraction: 0, total: file.size });
+          continue;
+        }
+        setError({
+          message: err instanceof Error ? err.message : 'Failed to upload the file',
+          ...(isStorageFull(err) ? { upgrade: 'Upgrade for more storage', storage: err.details, onPaid: submit } : {}),
+        });
+        setUploading(false);
+        return;
+      }
     }
   };
 
@@ -314,9 +340,8 @@ function Section({ label, icon: Icon, children }) {
 function PickStep({ onFile, plan, error, template, onRemoveTemplate }) {
   const inputRef = useRef(null);
   const [dragging, setDragging] = useState(false);
-  const limitMb = plan?.uploadLimitMb;
-  const limitText =
-    limitMb === null || limitMb === undefined ? '' : limitMb === 0 ? 'No size limit on your plan' : `Up to ${formatUploadLimit(limitMb)} on your plan`;
+  // no limit on the size of one file: the storage left is what counts
+  const limitText = plan?.storageFreeBytes != null ? `${formatMb(plan.storageFreeBytes)} of storage free` : '';
 
   return (
     <div>
@@ -566,7 +591,6 @@ function PlanLine({ plan, clipMinutes = null, className = '' }) {
   if (!plan) return null;
   const parts = [
     plan.planName,
-    plan.uploadLimitMb === 0 ? 'unlimited uploads' : plan.uploadLimitMb ? `${formatUploadLimit(plan.uploadLimitMb)} uploads` : null,
     `${formatMinutes(plan.minutesLeft)} min left`,
     clipMinutes !== null ? `this video uses ≈${formatMinutes(Math.max(0.1, clipMinutes))} min` : null,
   ].filter(Boolean);
@@ -575,6 +599,11 @@ function PlanLine({ plan, clipMinutes = null, className = '' }) {
 
 function ErrorBanner({ error }) {
   const { openUpgrade } = useUpgrade();
+  const upgrade = async () => {
+    // a storage error opens the window with the file's size, and carries on once paid
+    const paid = await openUpgrade(error.storage ? { reason: 'storage', ...error.storage } : undefined);
+    if (paid) error.onPaid?.();
+  };
   return (
     <div className="p-3 rounded-[12px] bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
       <AlertCircle className="w-4 h-4 shrink-0 mt-px" />
@@ -583,7 +612,7 @@ function ErrorBanner({ error }) {
         {error.upgrade && (
           <>
             {' '}
-            <button type="button" onClick={openUpgrade} className="underline font-semibold text-rose-200 hover:text-white">
+            <button type="button" onClick={upgrade} className="underline font-semibold text-rose-200 hover:text-white">
               {error.upgrade}
             </button>
           </>

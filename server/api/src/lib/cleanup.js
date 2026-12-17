@@ -46,10 +46,14 @@ export async function deleteExpiredUploads() {
   console.log(`cleanup: expired ${expired.length} projects, removed ${removed} files from S3`);
 }
 
-// Videos the browser sent to S3 but never finished (tab closed, network died) have no project.
-// The upload window is 2 hours, so anything older than 6 without a project is abandoned.
+// Files the browser sent to S3 but never finished (tab closed, network died) have no database row.
+// An upload token lives 7 days, and S3 dates a multipart file from when its upload *started*, so a
+// big upload that took days and was just finished looks old already. Only files older than 8 days
+// without a row are abandoned.
+const ABANDONED_AFTER_MS = 8 * 24 * HOUR;
+
 export async function deleteAbandonedUploads() {
-  const before = new Date(Date.now() - 6 * 60 * 60 * 1000);
+  const before = new Date(Date.now() - ABANDONED_AFTER_MS);
   // old flat layout (uploads/...) and per-user folders (users/<id>/uploads/...); outputs are never "abandoned"
   const keys = [...(await listOlderThan('uploads/', before)), ...(await listOlderThan('users/', before)).filter(isUploadKey)];
   const abandoned = [];

@@ -24,6 +24,7 @@ export async function migrate() {
   await starterTo4k();
   await renamePlans();
   await featurePlus();
+  await removeUploadLimits();
 
   // free accounts from before trials existed get a full trial from today instead of being cut off
   const trialEndsAt = await trialEndFor();
@@ -170,6 +171,27 @@ async function featurePlus() {
     await prisma.plan.update({ where: { code: 'starter' }, data: { isFeatured: true } });
     clearPlanCache();
     console.log('migrate: Plus is now the highlighted plan');
+  }
+  await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
+}
+
+// Plans stopped limiting the size of one file: only the storage left can stop an upload. Runs once
+// (a Setting row marks it): every saved plan gets maxUploadMb 0 and loses its "2 GB uploads" /
+// "Unlimited upload size" feature line, which no longer means anything.
+async function removeUploadLimits() {
+  const marker = 'migration:no-upload-limit';
+  if (await prisma.setting.findUnique({ where: { id: marker } })) return;
+  const plans = await prisma.plan.findMany();
+  let updated = 0;
+  for (const plan of plans) {
+    const features = (plan.features || []).filter((f) => !UPLOAD_FEATURE.test(f));
+    if (plan.maxUploadMb === 0 && features.length === (plan.features || []).length) continue;
+    await prisma.plan.update({ where: { id: plan.id }, data: { maxUploadMb: 0, features } });
+    updated += 1;
+  }
+  if (updated) {
+    clearPlanCache();
+    console.log(`migrate: removed the file size limit from ${updated} plan(s)`);
   }
   await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
 }

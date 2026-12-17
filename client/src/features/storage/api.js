@@ -1,17 +1,16 @@
 import { api } from '@/lib/api';
-import { sendMultipart, sendToS3, StorageBlockedError } from '@/features/dashboard/api';
+import { fileFingerprint, finishUpload, sendResumable } from '@/features/dashboard/api';
 import { MEDIA_ACCEPT_3D } from '@/features/studio/formats';
 import { probeFile } from './probe';
 
 // What Storage takes: the files the editor can import (the server checks the same list)
 export const STORAGE_ACCEPT = MEDIA_ACCEPT_3D;
 
-// the bucket refused PUT once (its CORS rule lacks it): single POSTs for the rest of the visit
-let partsBlocked = false;
-
 export const storageApi = {
   /** { folders, storage: { used, limit, remaining }, accept } */
   list: () => api('/api/storage'),
+  /** { used, limit, remaining } bytes, before a batch of uploads */
+  room: () => api('/api/storage/room').then((d) => d.storage),
   /** { folder, project, files } */
   folder: (id) => api(`/api/storage/folders/${encodeURIComponent(id)}`),
   createFolder: (name) => api('/api/storage/folders', { method: 'POST', body: { name } }).then((d) => d.folder),
@@ -26,23 +25,20 @@ export const storageApi = {
    */
   async upload(folderId, file, onProgress) {
     const meta = await probeFile(file).catch(() => ({}));
-    const start = (parts) => api('/api/storage/upload/start', { method: 'POST', body: { folderId, name: file.name, size: file.size, parts } });
-    const progress = ({ fraction }) => onProgress?.(fraction);
-    let started = await start(!partsBlocked);
-    if (started.upload.method === 'multipart') {
-      try {
-        await sendMultipart(started.upload, started.token, file, progress, { base: '/api/storage/upload' });
-      } catch (e) {
-        if (!(e instanceof StorageBlockedError)) throw e;
-        partsBlocked = true;
-        started = await start(false);
-        await sendToS3(started.upload, file, progress);
-      }
-    } else {
-      await sendToS3(started.upload, file, progress);
-    }
+    // the same file sent to the same folder again (after a dropped connection or a reload)
+    // carries on from the parts already sent
+    const resumeKey = `storage:${folderId}:${fileFingerprint(file)}`;
+    const { token } = await sendResumable({
+      resumeKey,
+      file,
+      base: '/api/storage/upload',
+      onProgress: ({ fraction }) => onProgress?.(fraction),
+      start: (parts) => api('/api/storage/upload/start', { method: 'POST', body: { folderId, name: file.name, size: file.size, parts } }),
+    });
     onProgress?.(1);
-    const { file: saved } = await api('/api/storage/upload/finish', { method: 'POST', body: { token: started.token, mime: file.type || null, meta } });
+    const { file: saved } = await finishUpload(resumeKey, () =>
+      api('/api/storage/upload/finish', { method: 'POST', body: { token, mime: file.type || null, meta } }),
+    );
     return saved;
   },
 };

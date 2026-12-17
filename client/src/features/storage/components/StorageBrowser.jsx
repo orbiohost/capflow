@@ -10,6 +10,8 @@ import { Button } from '@/components/ui/button';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import StorageBar from '@/features/billing/StorageBar';
+import { askForStorage } from '@/features/billing/UpgradeDialog';
+import { isStorageFull } from '@/lib/api';
 import { STORAGE_ACCEPT, storageApi } from '../api';
 import { fileKind } from '../probe';
 import { FolderNameDialog } from './FolderNameDialog';
@@ -314,14 +316,35 @@ function FolderView({ folder, onBack, onChanged, onRename, onDelete }) {
     const queue = files.filter((f) => fileKind(f.name, f.type)).map((file) => ({ id: `${file.name}-${file.size}-${Math.random()}`, file }));
     if (!queue.length) return;
     setUploads((u) => [...u, ...queue.map(({ id, file }) => ({ id, name: file.name, fraction: 0 }))]);
+
+    // Each file is checked alone on the server, so first check the whole batch fits: if not, the
+    // upgrade window opens once with the total, rather than files failing one by one.
+    let asked = false;
+    const room = await storageApi.room().catch(() => null);
+    const total = queue.reduce((n, { file }) => n + file.size, 0);
+    if (room && total > room.limit - room.used) {
+      asked = true;
+      await askForStorage({ details: { neededBytes: total, usedBytes: room.used, limitBytes: room.limit } });
+    }
+
     for (const { id, file } of queue) {
       const set = (changes) => setUploads((u) => u.map((x) => (x.id === id ? { ...x, ...changes } : x)));
-      try {
-        const saved = await storageApi.upload(folder.id, file, (fraction) => set({ fraction }));
-        setState((s) => ({ ...s, files: [saved, ...(s?.files || [])] }));
-        setUploads((u) => u.filter((x) => x.id !== id));
-      } catch (e) {
-        set({ error: e.message || 'Upload failed' });
+      for (;;) {
+        try {
+          set({ error: null });
+          const saved = await storageApi.upload(folder.id, file, (fraction) => set({ fraction }));
+          setState((s) => ({ ...s, files: [saved, ...(s?.files || [])] }));
+          setUploads((u) => u.filter((x) => x.id !== id));
+        } catch (e) {
+          // storage ran out: offer a plan that fits (once per batch); after payment this file
+          // goes up again by itself
+          if (isStorageFull(e) && !asked) {
+            asked = true;
+            if (await askForStorage(e)) continue;
+          }
+          set({ error: e.message || 'Upload failed' });
+        }
+        break;
       }
     }
     onChanged();

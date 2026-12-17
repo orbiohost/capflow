@@ -2,6 +2,7 @@
 // follow their projects).
 //
 //   GET    /api/storage                        folders + storage used
+//   GET    /api/storage/room                   { storage: { used, limit, remaining } } only
 //   POST   /api/storage/folders                { name } -> a folder of the user's own
 //   GET    /api/storage/folders/:id            one folder and its files
 //   PATCH  /api/storage/folders/:id            { name } (own folders; project folders follow the project)
@@ -18,9 +19,9 @@ import crypto from 'crypto';
 import path from 'path';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
-import { assertStorageFor, currentUsage, storageUsage, uploadLimitBytes } from '../lib/plans.js';
+import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { addPartRoutes, readUploadToken, startDirectUpload } from '../lib/direct-upload.js';
+import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import {
   backfillProjectFolders,
@@ -41,8 +42,6 @@ const router = Router();
 
 const AUDIENCE = 'storage-upload';
 const ID = /^[\w-]{1,80}$/;
-// 8 MB parts x S3's 10,000-part limit
-const MAX_FILE_BYTES = 75 * 1024 * 1024 * 1024;
 
 function cleanId(value, what = 'id') {
   const id = String(value ?? '');
@@ -153,6 +152,12 @@ router.delete('/folders/:id', async (req, res) => {
 
 // ---- uploads ------------------------------------------------------------------------------------
 
+// How much room is left, before a batch of uploads starts (each file is also checked on its own)
+router.get('/room', async (req, res) => {
+  const { plan } = await currentUsage(req.user.id);
+  res.json({ storage: await storageUsage(req.user.id, plan) });
+});
+
 router.post(
   '/upload/start',
   rateLimit({ name: 'storage-upload', limit: 600, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }),
@@ -164,9 +169,8 @@ router.post(
     if (!type) throw badRequest(`"${name.slice(0, 80)}" is not a file the editor can use. Upload video, audio, images, GIF or Lottie (.json).`);
     if (!Number.isFinite(size) || size <= 0) throw badRequest('Invalid file size');
 
+    // no limit on the size of one file: only the storage left on the plan can stop it
     const { plan } = await currentUsage(req.user.id);
-    const limit = Math.min(uploadLimitBytes(plan), MAX_FILE_BYTES);
-    if (size > limit) throw badRequest(`"${name.slice(0, 80)}" is larger than your ${plan.name} plan allows.`);
     await assertStorageFor(req.user.id, plan, size);
 
     const ext = path.extname(name).toLowerCase();
@@ -174,7 +178,6 @@ router.post(
       await startDirectUpload({
         key: userKey(req.user.id, 'uploads', `drive_${crypto.randomUUID()}${ext}`),
         size,
-        maxBytes: limit,
         parts: req.body?.parts,
         audience: AUDIENCE,
         claims: { sub: req.user.id, folderId: folder.id, name, type },
@@ -194,14 +197,23 @@ router.post('/upload/finish', async (req, res) => {
 
   const size = await objectSize(details.key);
   if (size === null) throw badRequest('The file never arrived. Please upload it again.');
-  if (details.maxBytes && size > details.maxBytes) {
+  // the upload is locked to the size declared at the start
+  if (tooBigForToken(details, size)) {
     await deleteKeys([details.key]);
-    throw badRequest('This file is larger than your plan allows.');
+    throw badRequest('The file that arrived is bigger than the one the upload was started for. Please upload it again.');
   }
   const folder = await prisma.folder.findFirst({ where: { id: details.folderId, userId: req.user.id } });
   if (!folder) {
     await deleteKeys([details.key]);
     throw new HttpError(404, 'The folder was deleted while the file was uploading.');
+  }
+  // checked again with the real size: other uploads may have finished since /start
+  const { plan } = await currentUsage(req.user.id);
+  try {
+    await assertStorageFor(req.user.id, plan, size);
+  } catch (err) {
+    await deleteKeys([details.key]);
+    throw err;
   }
 
   const file = await prisma.storageFile.create({

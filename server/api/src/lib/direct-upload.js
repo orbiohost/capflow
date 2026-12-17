@@ -3,6 +3,7 @@
 // several at a time. A signed token carries the upload's details between the steps.
 import jwt from 'jsonwebtoken';
 import { config } from '../config.js';
+import { S3_MAX_OBJECT_MB } from '@framity/shared';
 import { badRequest } from './errors.js';
 import {
   abortMultipartUpload,
@@ -17,23 +18,40 @@ const MB = 1024 * 1024;
 export const MAX_SINGLE_BYTES = 4.5 * 1024 * MB;
 // a multipart upload holds up to 10,000 parts (5 TB): parts grow with the file to stay under that
 const MAX_PARTS = 10_000;
-export const MAX_MULTIPART_BYTES = 75 * 1024 * MB;
+// S3's own limit for one object (5 TB): plans no longer cap the size of a file
+export const MAX_MULTIPART_BYTES = S3_MAX_OBJECT_MB * MB;
 // one POST is a single TCP stream, which rarely fills a fast connection: from this size up the
 // file goes in parts (S3's smallest part is 5 MB)
 const MULTIPART_FROM = 16 * MB;
 const PART_BYTES = 8 * MB;
+// above 10 GB, 64 MB parts: fewer parts keep the browser's resume record small
+const BIG_FILE_FROM = 10 * 1024 * MB;
+const BIG_PART_BYTES = 64 * MB;
+// a 100 GB file at 10 Mbps takes ~22 hours: the token (and the S3 rule that clears unfinished
+// multipart uploads) give a week, so a slow or resumed upload is not cut off
+export const UPLOAD_WINDOW = '7d';
 const PART_URLS_PER_REQUEST = 50;
+
+/** Part size for a file of `size` bytes: 8 MB, 64 MB above 10 GB, and more past ~640 GB so the
+ *  count stays within S3's 10,000 parts. */
+export function partSizeFor(size, smallest = PART_BYTES) {
+  const base = size > BIG_FILE_FROM ? Math.max(smallest, BIG_PART_BYTES) : smallest;
+  return Math.max(base, Math.ceil(size / MAX_PARTS / MB) * MB);
+}
 
 /**
  * Sign how the browser should send `size` bytes to `key`. Returns { upload, token }.
  * `parts`: the browser can do multipart (older clients only know the single POST).
+ * The upload is locked to the declared size: the signed form refuses more, and /finish deletes a
+ * multipart file that came out bigger (see tooBigForToken), so nobody declares 1 MB and sends 4 GB.
  */
-export async function startDirectUpload({ key, size, maxBytes, parts, audience, claims }) {
+export async function startDirectUpload({ key, size, parts, audience, claims }) {
+  const maxBytes = Math.ceil(size);
+  if (maxBytes > MAX_MULTIPART_BYTES) throw badRequest('Files larger than 5 TB cannot be stored.');
   const sign = (extra = {}) =>
-    jwt.sign({ ...claims, key, maxBytes, ...extra }, config.sessionSecret, { algorithm: 'HS256', audience, expiresIn: '24h' });
+    jwt.sign({ ...claims, key, maxBytes, ...extra }, config.sessionSecret, { algorithm: 'HS256', audience, expiresIn: UPLOAD_WINDOW });
   if (parts === true && size >= MULTIPART_FROM) {
-    // 8 MB parts up to ~78 GB; bigger files get bigger parts (whole MBs) so the count fits
-    const partSize = Math.max(PART_BYTES, Math.ceil(size / MAX_PARTS / MB) * MB);
+    const partSize = partSizeFor(size);
     const partCount = Math.ceil(size / partSize);
     const uploadId = await startMultipartUpload(key);
     return { upload: { method: 'multipart', partSize, partCount }, token: sign({ uploadId, partCount }) };
@@ -45,6 +63,9 @@ export async function startDirectUpload({ key, size, maxBytes, parts, audience, 
   const form = await signedUploadForm(key, maxBytes, { expiresIn: 6 * 3600 });
   return { upload: { method: 'post', ...form }, token: sign() };
 }
+
+/** True when the file that arrived is bigger than the size declared at the start. */
+export const tooBigForToken = (details, size) => Boolean(details.maxBytes) && size > details.maxBytes;
 
 /** The details of an upload this user started, from its token. */
 export function readUploadToken(req, audience) {

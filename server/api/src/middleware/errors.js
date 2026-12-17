@@ -8,7 +8,11 @@ export function notFoundHandler(_req, res) {
 // eslint-disable-next-line no-unused-vars
 export function errorHandler(err, req, res, _next) {
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ error: err.message });
+    return res.status(err.status).json({
+      error: err.message,
+      ...(err.code ? { code: err.code } : {}),
+      ...(err.details || {}),
+    });
   }
 
   if (err instanceof ZodError) {

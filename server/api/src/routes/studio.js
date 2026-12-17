@@ -22,9 +22,9 @@ import crypto from 'crypto';
 import path from 'path';
 import { prisma } from '../db.js';
 import { badRequest, notFound } from '../lib/errors.js';
-import { assertStorageFor, currentUsage, uploadLimitBytes } from '../lib/plans.js';
+import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { addPartRoutes, MAX_MULTIPART_BYTES, MAX_SINGLE_BYTES, readUploadToken, startDirectUpload } from '../lib/direct-upload.js';
+import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
 import { SUMMARY_FIELDS, cleanId, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
@@ -136,17 +136,15 @@ router.post(
     if (existing) return res.json({ exists: true, key: existing.key });
 
     if (!Number.isFinite(size) || size <= 0) throw badRequest('Invalid file size');
+    // no limit on the size of one file: only the storage left on the plan can stop it
+    // (one signed POST stops at 4.5 GB; startDirectUpload says so if parts are off)
     const { plan } = await currentUsage(req.user.id);
-    // one signed POST stops at 4.5 GB; a multipart upload (what the editor uses) goes far beyond
-    const limit = Math.min(uploadLimitBytes(plan), req.body?.parts === true ? MAX_MULTIPART_BYTES : MAX_SINGLE_BYTES);
-    if (size > limit) throw badRequest(`"${String(name).slice(0, 80)}" is too large to sync on your ${plan.name} plan.`);
     await assertStorageFor(req.user.id, plan, size);
 
     res.json(
       await startDirectUpload({
         key: userKey(req.user.id, 'uploads', `studio_${crypto.randomUUID()}${mediaExt(name)}`),
         size,
-        maxBytes: limit,
         parts: req.body?.parts,
         audience: AUDIENCE,
         claims: { sub: req.user.id, projectId, mediaId },
@@ -162,10 +160,10 @@ router.post('/media/finish', async (req, res) => {
 
   const size = await objectSize(details.key);
   if (size === null) throw badRequest('The file never arrived. Please sync again.');
-  // a signed POST enforces the size itself; parts don't, so check what arrived
-  if (details.maxBytes && size > details.maxBytes) {
+  // a signed POST enforces the declared size itself; parts don't, so check what arrived
+  if (tooBigForToken(details, size)) {
     await deleteKeys([details.key]);
-    throw badRequest('This file is larger than your plan allows.');
+    throw badRequest('The file that arrived is bigger than the one the sync was started for. Please sync again.');
   }
 
   const where = { userId_mediaId: { userId: req.user.id, mediaId: details.mediaId } };
@@ -174,6 +172,14 @@ router.post('/media/finish', async (req, res) => {
     // two syncs raced: keep the first copy
     if (existing.key !== details.key) await deleteKeys([details.key]);
     return res.json({ key: existing.key });
+  }
+  // checked again with the real size: several files may have passed /start together
+  const { plan } = await currentUsage(req.user.id);
+  try {
+    await assertStorageFor(req.user.id, plan, size);
+  } catch (err) {
+    await deleteKeys([details.key]);
+    throw err;
   }
   await prisma.studioMedia.create({ data: { userId: req.user.id, projectId: details.projectId, mediaId: details.mediaId, key: details.key, size } });
   res.json({ key: details.key });

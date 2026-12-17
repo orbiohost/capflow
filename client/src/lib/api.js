@@ -13,7 +13,17 @@ export async function api(url, { body, ...init } = {}) {
   if (!res.ok) {
     const error = new Error(data.error || `Request failed (${res.status})`);
     error.status = res.status;
+    // a code lets callers tell errors apart without reading the text (e.g. STORAGE_FULL, which
+    // also carries neededBytes / usedBytes / limitBytes)
+    if (data.code) {
+      error.code = data.code;
+      const { error: _message, code: _code, ...details } = data;
+      error.details = details;
+    }
     throw error;
   }
   return data;
 }
+
+/** The plan's storage cannot take this file. err.details: { neededBytes, usedBytes, limitBytes }. */
+export const isStorageFull = (err) => err?.code === 'STORAGE_FULL';

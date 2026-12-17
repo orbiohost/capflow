@@ -1,4 +1,4 @@
-import { DEFAULT_PLANS, formatMb, isUnlimitedUpload, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@framity/shared';
+import { DEFAULT_PLANS, formatMb, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { HttpError } from './errors.js';
@@ -125,12 +125,13 @@ export function addCycle(from, cycle) {
 
 const MB = 1024 * 1024;
 
-/** Biggest file a plan may upload, in bytes: the plan's limit (0 = unlimited), the optional
- *  server-wide MAX_UPLOAD_SIZE_MB, and S3's own 5 TB per-object limit. */
+/** Biggest file anyone may upload, in bytes. Plans no longer limit the size of one file (only the
+ *  storage left on the plan can stop it); what remains is the optional server-wide
+ *  MAX_UPLOAD_SIZE_MB and S3's own 5 TB per-object limit. `plan` is unused, kept for callers. */
+// eslint-disable-next-line no-unused-vars
 export function uploadLimitBytes(plan) {
-  const planMb = isUnlimitedUpload(plan.maxUploadMb) ? S3_MAX_OBJECT_MB : plan.maxUploadMb;
   const serverMb = config.maxUploadMb > 0 ? config.maxUploadMb : S3_MAX_OBJECT_MB;
-  return Math.min(planMb, serverMb, S3_MAX_OBJECT_MB) * MB;
+  return Math.min(serverMb, S3_MAX_OBJECT_MB) * MB;
 }
 
 /** What the upload dialog shows: the limit in MB, or 0 when it is effectively unlimited. */
@@ -182,17 +183,26 @@ export async function storageUsage(userId, plan) {
   return { used, limit, remaining: Math.max(limit - used, 0) };
 }
 
-/** Throws when adding `size` bytes would go over the plan's storage. */
+/**
+ * Throws when adding `size` bytes would go over the plan's storage. The error carries the code
+ * STORAGE_FULL with neededBytes / usedBytes / limitBytes, so the app can open the upgrade window
+ * with a plan that fits already picked.
+ */
 export async function assertStorageFor(userId, plan, size) {
   const { used, limit } = await storageUsage(userId, plan);
   if (used + size <= limit) return;
+  throw storageFullError(plan, { needed: size, used, limit });
+}
+
+export function storageFullError(plan, { needed, used, limit }) {
   const free = Math.max(limit - used, 0) / MB;
   const total = formatMb(planStorageMb(plan));
-  throw new HttpError(
+  return new HttpError(
     402,
     used >= limit
-      ? `Your ${total} of storage on the ${plan.name} plan is full. Delete old projects or upgrade for more space.`
-      : `This file needs ${formatMb(size / MB)} but only ${formatMb(free)} of your ${total} storage is free. Delete old projects or upgrade for more space.`,
+      ? `Your ${total} of storage on the ${plan.name} plan is full. Delete old files or upgrade for more space.`
+      : `This file needs ${formatMb(needed / MB)} but only ${formatMb(free)} of your ${total} storage is free. Delete old files or upgrade for more space.`,
+    { code: 'STORAGE_FULL', details: { neededBytes: needed, usedBytes: used, limitBytes: limit, plan: plan.code } },
   );
 }
 

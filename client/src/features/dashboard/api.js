@@ -144,6 +144,121 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
   }
 }
 
+// --- Resumable uploads ---------------------------------------------------------------------
+// A big file that stops halfway (connection dropped, tab closed, laptop asleep) carries on from
+// the parts already sent the next time the same file is sent, even after a reload, instead of
+// starting again from zero. The server's upload token lives 7 days; a little less here.
+const RESUME_FOR_MS = 6.5 * 24 * 3600 * 1000;
+const RESUME_PREFIX = 'capflow:upload:';
+
+/** Identifies a file the user picks again after a reload (same name, size and date). */
+export const fileFingerprint = (file) => `${file.name || 'file'}|${file.size}|${file.lastModified || 0}`;
+
+function readResume(key, size) {
+  try {
+    const st = JSON.parse(localStorage.getItem(RESUME_PREFIX + key) || 'null');
+    if (st && st.size === size && Date.now() - st.at < RESUME_FOR_MS && st.token && st.upload) return { ...st, etags: st.etags || {} };
+    if (st) localStorage.removeItem(RESUME_PREFIX + key);
+  } catch {}
+  return null;
+}
+function writeResume(key, value) {
+  try {
+    if (value) localStorage.setItem(RESUME_PREFIX + key, JSON.stringify(value));
+    else localStorage.removeItem(RESUME_PREFIX + key);
+  } catch {}
+}
+/** Forget a saved upload once its /finish went through. */
+export const clearResume = (key) => writeResume(key, null);
+
+/**
+ * Run /finish for a resumable upload. Done, or refused for good (the server deleted the file):
+ * the next try starts fresh. A dropped connection keeps the record, so the next try only
+ * finishes.
+ */
+export async function finishUpload(resumeKey, finish) {
+  try {
+    const result = await finish();
+    writeResume(resumeKey, null);
+    return result;
+  } catch (e) {
+    if (uploadIsDead(e)) writeResume(resumeKey, null);
+    throw e;
+  }
+}
+
+// the upload itself is gone or refused (expired token, aborted on S3): start a new one
+const uploadIsDead = (e) => e?.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
+
+// the bucket refused PUT once (its CORS rule lacks it): single POSTs for the rest of the visit
+let partsBlocked = false;
+
+/**
+ * Send `file` to S3 and return what /finish needs: { token } (or { exists, key } when the server
+ * already has it). start(parts) asks the server how to send it (POST .../start). `base` is the
+ * API folder for /parts, /complete and /abort. `resumeKey` names this upload in localStorage:
+ * a multipart upload under the same key carries on where it stopped. Call clearResume(resumeKey)
+ * after /finish succeeds.
+ */
+export async function sendResumable({ resumeKey, file, start, base, onProgress, concurrency = PART_CONCURRENCY }) {
+  const sendParts = async (state) => {
+    if (!state.completed) {
+      await sendMultipart(state.upload, state.token, file, onProgress, {
+        base,
+        concurrency,
+        resume: {
+          etags: state.etags,
+          onPart: (n, etag) => {
+            state.etags[n] = etag;
+            writeResume(resumeKey, state);
+          },
+          onComplete: () => {
+            state.completed = true;
+            writeResume(resumeKey, state);
+          },
+        },
+      });
+    }
+    return { token: state.token };
+  };
+
+  // carry on with an upload started earlier
+  const saved = partsBlocked ? null : readResume(resumeKey, file.size);
+  if (saved) {
+    try {
+      return await sendParts(saved);
+    } catch (e) {
+      if (e instanceof StorageBlockedError) partsBlocked = true;
+      else if (!uploadIsDead(e)) throw e; // still resumable: the next try carries on
+      writeResume(resumeKey, null);
+      onProgress?.({ phase: 'uploading', fraction: 0, total: file.size });
+    }
+  }
+
+  let started = await start(!partsBlocked);
+  if (started.exists) return started;
+  if (started.upload.method === 'multipart') {
+    const state = { token: started.token, upload: started.upload, size: file.size, etags: {}, at: Date.now() };
+    writeResume(resumeKey, state);
+    try {
+      return await sendParts(state);
+    } catch (e) {
+      if (!(e instanceof StorageBlockedError)) {
+        if (uploadIsDead(e)) writeResume(resumeKey, null);
+        throw e;
+      }
+      writeResume(resumeKey, null);
+      partsBlocked = true;
+      onProgress?.({ phase: 'uploading', fraction: 0, total: file.size });
+      started = await start(false);
+      if (started.exists) return started;
+      if (started.upload.method === 'multipart') throw e;
+    }
+  }
+  await sendToS3(started.upload, file, onProgress);
+  return { token: started.token };
+}
+
 export const dashboardApi = {
   listProjects: () => api('/api/projects').then((d) => d.projects || []),
 
@@ -153,16 +268,17 @@ export const dashboardApi = {
 
   /**
    * What the upload dialog needs to know about the user's plan, or null if it couldn't be loaded:
-   * { planName, uploadLimitMb (0 = unlimited), minutesLeft, storageFreeBytes, trialExpired }
+   * { planName, minutesLeft, storageFreeBytes, storageUsedBytes, storageLimitBytes, trialExpired }
    */
   uploadContext: () =>
     api('/api/billing')
       .then((d) => ({
         planName: d.plan?.name ?? '',
-        uploadLimitMb: d.plan?.uploadLimitMb ?? null,
         minutesLeft: Math.max(0, (d.usage?.limit ?? 0) - (d.usage?.used ?? 0)),
         // bytes of storage still free, or null when the server didn't say
         storageFreeBytes: d.storage ? Math.max(0, d.storage.remaining ?? d.storage.limit - d.storage.used) : null,
+        storageUsedBytes: d.storage?.used ?? null,
+        storageLimitBytes: d.storage?.limit ?? null,
         trialExpired: Boolean(d.trial?.expired),
       }))
       .catch(() => null),
@@ -173,27 +289,34 @@ export const dashboardApi = {
   // choice: { spoken, writing } (see SPOKEN_LANGUAGES / WRITING_SYSTEMS in @framity/shared)
   uploadVideo: async (file, title, choice, engine, onProgress, templateId) => {
     onProgress?.({ phase: 'preparing', fraction: 0, total: file.size });
-    const { upload, token } = await api('/api/upload/start', {
-      method: 'POST',
-      body: {
-        filename: file.name,
-        size: file.size,
-        title,
-        spoken: choice.spoken,
-        writing: choice.writing,
-        engine,
-        ...(templateId ? { template: templateId } : {}),
-      },
+    // the same file picked again (after a dropped connection or a reload) carries on where it stopped
+    // (its settings are part of the upload, so changing them starts a new one)
+    const resumeKey = `caption:${fileFingerprint(file)}|${title}|${choice.spoken}|${choice.writing}|${engine}|${templateId || ''}`;
+    const { token } = await sendResumable({
+      resumeKey,
+      file,
+      base: '/api/upload',
+      onProgress,
+      // multipart only above 4.5 GB on this route (the server decides); `parts` is ignored there
+      start: () =>
+        api('/api/upload/start', {
+          method: 'POST',
+          body: {
+            filename: file.name,
+            size: file.size,
+            title,
+            spoken: choice.spoken,
+            writing: choice.writing,
+            engine,
+            ...(templateId ? { template: templateId } : {}),
+          },
+        }),
+    }).catch((err) => {
+      if (!(err instanceof StorageBlockedError)) throw err;
+      throw new Error('Uploads over 4.5 GB are not enabled on this server yet. Please upload a smaller file, or contact support.');
     });
-    if (upload.method === 'multipart') {
-      await sendMultipart(upload, token, file, onProgress).catch((err) => {
-        if (!(err instanceof StorageBlockedError)) throw err;
-        throw new Error('Uploads over 4.5 GB are not enabled on this server yet. Please upload a smaller file, or contact support.');
-      });
-    }
-    else await sendToS3(upload, file, onProgress);
     onProgress?.({ phase: 'finishing', fraction: 1, total: file.size });
-    const { project } = await api('/api/upload/finish', { method: 'POST', body: { token } });
+    const project = await finishUpload(resumeKey, () => api('/api/upload/finish', { method: 'POST', body: { token } })).then((d) => d.project);
     return project;
   },
 };

@@ -10,19 +10,12 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import jwt from 'jsonwebtoken';
-import {
-  DEFAULT_STYLE,
-  engineSupportsLanguage,
-  findTemplate,
-  formatUploadLimit,
-  isUnlimitedUpload,
-  normalizeEngine,
-  resolveLanguageChoice,
-} from '@framity/shared';
+import { DEFAULT_STYLE, engineSupportsLanguage, findTemplate, normalizeEngine, resolveLanguageChoice } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
-import { badRequest, HttpError } from '../lib/errors.js';
+import { badRequest } from '../lib/errors.js';
 import { assertCanProcess, assertStorageFor, uploadLimitBytes } from '../lib/plans.js';
+import { partSizeFor, tooBigForToken, UPLOAD_WINDOW } from '../lib/direct-upload.js';
 import { queueTranscription } from '../lib/projects.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import {
@@ -43,30 +36,20 @@ import { ensureCaptionFolder } from '../lib/storage.js';
 const router = Router();
 
 const MB = 1024 * 1024;
-// how long the browser has to finish sending the file (10 GB on a slow line takes hours)
-const UPLOAD_WINDOW = '24h';
 // S3 accepts at most 5 GB in one POST; anything bigger goes up in parts
 const SINGLE_POST_MAX_BYTES = 4.5 * 1024 * MB;
-// S3 allows 10,000 parts; 64 MB parts keep retries cheap and cover files up to ~600 GB
+// 64 MB parts keep the part count (and the browser's resume record) small
 const MIN_PART_BYTES = 64 * MB;
-const MAX_PARTS = 10_000;
 const PART_URLS_PER_REQUEST = 50;
 
-// Returns the biggest file this user may upload. Throws once the trial or the month's minutes are used up.
+// Throws once the trial or the month's minutes are used up. Plans no longer limit the size of one
+// file; `limit` is only the server-wide MAX_UPLOAD_SIZE_MB / S3 maximum.
 async function checkQuota(user) {
   const usage = await assertCanProcess(user.id);
   return { limit: uploadLimitBytes(usage.plan), plan: usage.plan };
 }
 
-function tooBig(plan, limit) {
-  const label = isUnlimitedUpload(plan.maxUploadMb) ? formatUploadLimit(limit / MB) : formatUploadLimit(plan.maxUploadMb);
-  return badRequest(`This file is larger than ${label}, the upload limit on your ${plan.name} plan. Upgrade on the Billing page for bigger uploads.`);
-}
-
-function partSizeFor(size) {
-  const needed = Math.ceil(size / MAX_PARTS / MB) * MB;
-  return Math.max(MIN_PART_BYTES, needed);
-}
+const tooBig = () => badRequest('This file is larger than this server accepts. Please contact support.');
 
 function readToken(req) {
   let details;
@@ -87,7 +70,7 @@ function readMultipartToken(req) {
 
 router.post(
   '/start',
-  rateLimit({ name: 'upload', limit: 20, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }),
+  rateLimit({ name: 'upload', limit: 200, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }),
   async (req, res) => {
     const { filename, size, title, language, spoken, writing, engine, template } = req.body ?? {};
 
@@ -99,7 +82,7 @@ router.post(
     }
     if (!Number.isFinite(size) || size <= 0) throw badRequest('Invalid file size');
     const { limit, plan } = await checkQuota(req.user);
-    if (size > limit) throw tooBig(plan, limit);
+    if (size > limit) throw tooBig();
     await assertStorageFor(req.user.id, plan, size);
 
     const key = userKey(req.user.id, 'uploads', `upload_${crypto.randomUUID()}${ext}`);
@@ -109,6 +92,8 @@ router.post(
     const details = {
       key,
       kind,
+      // the upload is locked to this size: /finish deletes anything bigger
+      maxBytes: Math.ceil(size),
       title: cleanTitle(title || String(filename).replace(/\.[^.]+$/, '')),
       language: choice.language,
       ...(choice.translateTo ? { translateTo: choice.translateTo } : {}),
@@ -127,11 +112,11 @@ router.post(
       });
 
     if (size <= SINGLE_POST_MAX_BYTES) {
-      const form = await signedUploadForm(key, Math.min(limit, 5 * 1024 * MB), { expiresIn: 6 * 3600 });
+      const form = await signedUploadForm(key, Math.ceil(size), { expiresIn: 6 * 3600 });
       return res.json({ upload: { method: 'post', ...form }, token: sign() });
     }
 
-    const partSize = partSizeFor(size);
+    const partSize = partSizeFor(size, MIN_PART_BYTES);
     const partCount = Math.ceil(size / partSize);
     const uploadId = await startMultipartUpload(key);
     res.json({ upload: { method: 'multipart', partSize, partCount }, token: sign({ uploadId, size, partSize, partCount }) });
@@ -187,7 +172,11 @@ router.post('/finish', async (req, res) => {
   const { limit, plan } = await checkQuota(req.user);
   if (size > limit) {
     await deleteKeys([details.key]);
-    throw tooBig(plan, limit);
+    throw tooBig();
+  }
+  if (tooBigForToken(details, size)) {
+    await deleteKeys([details.key]);
+    throw badRequest('The file that arrived is bigger than the one the upload was started for. Please upload it again.');
   }
   // checked again with the real size: other uploads may have finished since /start
   try {

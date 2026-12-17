@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, CheckCircle2, ChevronRight, Download, Loader2, Minus, Pencil, ShieldCheck } from 'lucide-react';
-import { formatMb, formatUploadLimit, GST_STATES, isValidGstin, stateName } from '@framity/shared';
+import { formatMb, GST_STATES, isValidGstin, stateName } from '@framity/shared';
 import { billingApi, invoicePdfUrl } from '@/features/billing/api';
 import { PaymentsOffNote } from '@/features/billing/PaymentsOffNote';
 import { useCheckout } from '@/features/billing/useCheckout';
@@ -79,7 +79,6 @@ const no = <Minus className="w-4 h-4 text-white/20" aria-label="Not included" />
 const ROWS = [
   ['AI minutes', 'Minutes', (p) => `${p.minutesPerMonth} / month`],
   ['Storage', 'Storage', (p) => formatMb(p.storageMb)],
-  ['Max upload size', 'Upload', (p) => formatUploadLimit(p.maxUploadMb)],
   ['Export quality', 'Export', (p) => RES[p.maxResolution] || p.maxResolution],
   ['No watermark', 'No watermark', (p) => (p.watermark ? no : yes)],
   ['Transparent & green screen', 'Transparent', (p) => (p.transparentExport ? yes : no)],

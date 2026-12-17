@@ -103,7 +103,7 @@ from Google's model storage the first time background removal / face detection i
 - Every write request must come from `APP_URL` (CSRF check on `Origin` / `Sec-Fetch-Site`).
 - Rate limits on login (per account and per IP), sign-up, uploads, renders and the API as a whole. Failed logins take the same time whether or not the email exists.
 - Uploads stream to disk under random names, only video extensions are accepted, and the file's first bytes are checked. Quota is checked before the body is read.
-- All files live in a **private S3 bucket**. `/api/media/...` checks that you own the file (or are an admin), then redirects to a signed S3 link that expires after an hour. Anyone else gets a 404. Uploads go from the browser straight to S3 through a signed form the API hands out (only that one key, a video content type, at most `MAX_UPLOAD_SIZE_MB`), so the browser never holds AWS credentials. The API then checks the file really is a video before creating the project.
+- All files live in a **private S3 bucket**. `/api/media/...` checks that you own the file (or are an admin), then redirects to a signed S3 link that expires after an hour. Anyone else gets a 404. Uploads go from the browser straight to S3 through a signed form the API hands out (only that one key, a video content type, at most the size declared when the upload started), so the browser never holds AWS credentials. The API then checks the file really is a video before creating the project.
 - Strict security headers on both halves. The API container isn't published on the host.
 - The server refuses to start with a missing or weak `SESSION_SECRET`.
 
@@ -161,7 +161,7 @@ cd server && npm run make-admin -- you@example.com
    }
    ```
 3. Put `S3_BUCKET`, `AWS_REGION`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in `server/.env`.
-4. Recommended: add a lifecycle rule that aborts incomplete multipart uploads after 1 day.
+4. Recommended: add a lifecycle rule that aborts incomplete multipart uploads after **7 days**. Uploads have no size limit, and a resumable upload token lives 7 days, so a shorter rule would delete the parts of a big upload that is still going. Keep `MAX_UPLOAD_SIZE_MB` at 0 (or unset) in `server/.env` unless you want a server-wide cap.
 
 5. Add a CORS rule so browsers may upload straight to the bucket (S3 → bucket → Permissions → CORS):
    ```json

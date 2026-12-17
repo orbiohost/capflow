@@ -1,7 +1,13 @@
 export class HttpError extends Error {
-  constructor(status, message) {
+  /**
+   * `code` (optional) lets the app tell this error from others without reading the text, for
+   * example STORAGE_FULL. `details` (optional) are extra fields sent with it.
+   */
+  constructor(status, message, { code, details } = {}) {
     super(message);
     this.status = status;
+    if (code) this.code = code;
+    if (details) this.details = details;
   }
 }
 

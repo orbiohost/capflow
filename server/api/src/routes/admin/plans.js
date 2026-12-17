@@ -15,13 +15,14 @@ const planSchema = z.object({
   priceYearly: z.number().min(0).max(10_000_000),
   minutesPerMonth: z.number().int().min(0).max(1_000_000),
   trialDays: z.number().int().min(1).max(365).nullable().optional(),
-  // 0 = unlimited; otherwise at least 10 MB, at most S3's 5 TB object limit
+  // plans no longer limit the size of one file (only their storage does): always saved as 0
   maxUploadMb: z
     .number()
     .int()
     .min(0)
     .max(S3_MAX_OBJECT_MB)
-    .refine((mb) => mb === 0 || mb >= 10, 'Use 0 for unlimited, or at least 10 MB'),
+    .optional()
+    .transform(() => 0),
   // storage a user may keep at once, at least 50 MB, at most 100 TB
   storageMb: z.number().int().min(50).max(100 * 1024 * 1024),
   // 0 = keep videos until the user deletes them

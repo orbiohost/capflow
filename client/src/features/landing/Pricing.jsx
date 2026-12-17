@@ -148,7 +148,7 @@ function BusinessSection({ plan, cycle }) {
   const from = cycle === 'yearly' ? Math.round(plan.priceYearly / 12) : plan.priceMonthly;
   const points = [
     `${plan.minutesPerMonth}+ AI caption minutes a month, or a custom amount`,
-    `${formatMbSafe(plan.storageMb)} cloud storage${plan.maxUploadMb ? '' : ', unlimited upload size'}`,
+    `${formatMbSafe(plan.storageMb)} cloud storage`,
     `${plan.maxResolution === 'original' ? 'Up to 4K' : plan.maxResolution} export${plan.transparentExport ? ', transparent & green screen' : ''}`,
     'GST invoice with your company GSTIN',
     'Priority support on WhatsApp and email',
