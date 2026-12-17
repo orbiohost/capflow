@@ -13,7 +13,9 @@ Settings (environment):
 """
 import json
 import os
+import shutil
 import signal
+import subprocess
 import threading
 import time
 import traceback
@@ -159,8 +161,25 @@ def loop(claim, run, name):
             traceback.print_exc()
 
 
+def report_tools():
+    """yt-dlp's version, and whether YouTube can work: it needs Deno to solve its challenges."""
+    import yt_dlp
+
+    print(f"[importer] yt-dlp {yt_dlp.version.__version__}")
+    deno = shutil.which("deno")
+    if not deno:
+        print("[importer] WARNING: Deno is not installed: YouTube will offer few qualities or refuse links (https://deno.com)")
+        return
+    try:
+        out = subprocess.run([deno, "--version"], capture_output=True, text=True, timeout=20).stdout.split("\n")[0]
+        print(f"[importer] JavaScript runtime for YouTube: {out}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[importer] WARNING: Deno did not start ({e}): YouTube will offer few qualities or refuse links")
+
+
 def main():
     print(f"[importer] database {database_host()}, {DOWNLOADS} download(s) and {CHECKS} check(s) at once")
+    report_tools()
     ping()
     storage.check_bucket()
     WORK_DIR.mkdir(parents=True, exist_ok=True)

@@ -1,8 +1,10 @@
 # yt-dlp changes often as sites change: rebuild this image weekly (see README.md) so it is new.
-# [default] brings yt-dlp-ejs, which YouTube needs together with Deno (installed in the Dockerfile).
+# [default] brings yt-dlp-ejs, which YouTube needs together with Deno (below).
 yt-dlp[default]
 requests>=2.31.0
 # shared with the worker (its framity_worker package is copied into the image for S3 and the database)
 python-dotenv>=1.0.0
 pymongo[srv]>=4.6.0
 boto3>=1.34
+# YouTube's challenges are solved in JavaScript: yt-dlp runs Deno (the same version here and in Docker)
+deno

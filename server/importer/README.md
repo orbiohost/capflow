@@ -15,7 +15,7 @@ long 4K download never holds up anyone's captions.
 docker compose up -d importer
 ```
 
-Locally, from `server/` (Python 3.12, FFmpeg and Deno on the PATH):
+Locally, from `server/` (Python 3.12 and FFmpeg on the PATH; Deno comes with the requirements):
 
 ```sh
 python -m venv importer/venv
@@ -42,7 +42,9 @@ Give each site a test link in Admin -> Video downloader: the importer checks the
 (and when you press "Test now") and the page shows which sites stopped working.
 
 YouTube needs Deno as well as yt-dlp ([notice](https://github.com/yt-dlp/yt-dlp/issues/15012));
-the image includes it.
+it is in `requirements.txt`, so the image and `npm run importer` both have it.
+The importer logs `JavaScript runtime for YouTube: deno …` when it starts; a WARNING there
+means YouTube offers few qualities or refuses links.
 
 ## Safety
 
