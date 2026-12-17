@@ -55,6 +55,7 @@ import { MenuBar } from '../shell/MenuBar';
 import { AeToolbar } from '../shell/AeToolbar';
 import { TOOL_PANEL } from '../shell/panels';
 import { PerfStatus } from './PerfStatus';
+import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
@@ -1252,6 +1253,7 @@ function LayoutToggle({ on, onClick, title, children }) {
     <button
       type="button"
       aria-pressed={on}
+      aria-label={`${on ? 'Hide' : 'Show'} ${title.toLowerCase()}`}
       title={`${on ? 'Hide' : 'Show'} ${title.toLowerCase()}`}
       onClick={onClick}
       className="st-htool"
@@ -1271,6 +1273,7 @@ function StatusBar() {
       <span className="shrink-0">{settings.aspect} · {settings.resolution} · {settings.fps} fps · {clips} clips</span>
       <PerfStatus />
       <RenderStatus />
+      <PageBar />
       {/* running jobs (import, proxies, analysis…): they shrink to fit, phones show the first one + a count */}
       <div className="st-tasks flex-1 min-w-0 flex items-center justify-end gap-3 overflow-hidden">
         {tasks.map((task) => (

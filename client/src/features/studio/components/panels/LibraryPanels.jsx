@@ -178,7 +178,7 @@ function MusicRow({ id, name, bpm }) {
       <PlayButton playing={playingKey === key} loading={busy === 'preview'} onClick={() => run('preview', async () => togglePreview(key, await cached(`${key}:8`, () => synthMusic(id, bpm, 8))))} />
       <div className="flex-1 min-w-0">
         <div className="text-[12px] font-medium truncate">{name}</div>
-        <div className="text-[10.5px]" style={{ color: 'var(--s-faint)' }}>{bpm} BPM</div>
+        <div className="text-[11px]" style={{ color: 'var(--s-faint)' }}>{bpm} BPM</div>
       </div>
       <Btn size="sm" disabled={!!busy} onClick={() => run('add', async () => {
         const bars = barsFor(bpm);
@@ -209,7 +209,7 @@ function SfxTile({ id, name }) {
   return (
     <div className="st-tile !p-1.5 flex items-center gap-1.5 text-left" onClick={add} title={`Add “${name}” at the playhead`}>
       <PlayButton playing={playingKey === key} onClick={async () => togglePreview(key, await get())} />
-      <span className="flex-1 min-w-0 truncate text-[11.5px]">{name}</span>
+      <span className="flex-1 min-w-0 truncate text-[12px]">{name}</span>
       {busy && <Loader2 className="w-3 h-3 animate-spin shrink-0" style={{ color: 'var(--s-faint)' }} />}
     </div>
   );

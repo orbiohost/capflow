@@ -118,7 +118,7 @@ export function VideoBasicTab({ clip, local }) {
       <Card title="Opacity & blend" defaultOpen>
         <KRow clip={clip} k="opacity" label="Opacity" min={0} max={100} scale={100} suffix="%" local={local} />
         <div className="flex items-center gap-2.5">
-          <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
+          <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
           <Dropdown className="flex-1" value={clip.blend || 'normal'} onChange={(v) => upd(clip, (c) => (c.blend = v))} options={BLEND_MODES} ariaLabel="Blend mode" searchable={false} />
         </div>
       </Card>
@@ -665,7 +665,7 @@ function SpeedCurveEditor({ clip, points, raw, onChange, selected, setSelected }
       </svg>
       {tip && (
         <div
-          className="absolute pointer-events-none px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold tabular-nums whitespace-nowrap"
+          className="absolute pointer-events-none px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums whitespace-nowrap"
           style={{ left: Math.max(36, Math.min(width - 36, tip.x)), top: Math.max(0, tip.y - 30), transform: 'translateX(-50%)', background: 'rgba(10,10,12,.88)', color: '#fff', boxShadow: '0 2px 8px rgba(0,0,0,.4)' }}
         >
           {tip.text}
@@ -794,7 +794,7 @@ export function VideoSpeedTab({ clip }) {
         <>
           <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
             <div className="flex items-end justify-between">
-              <span className="text-[28px] font-bold leading-none tabular-nums">{Math.round(clip.speed * 100) / 100}<span className="text-[16px] ml-0.5" style={{ color: 'var(--s-dim)' }}>x</span></span>
+              <span className="text-[28px] font-bold leading-none tabular-nums">{Math.round(clip.speed * 100) / 100}<span className="text-[13px] ml-0.5" style={{ color: 'var(--s-dim)' }}>x</span></span>
               <span className="text-[11px] tabular-nums" style={{ color: 'var(--s-dim)' }}>
                 {srcLen.toFixed(1)}s → <span style={{ color: 'var(--s-text)' }}>{clip.duration.toFixed(1)}s</span>
               </span>
@@ -802,13 +802,13 @@ export function VideoSpeedTab({ clip }) {
             <div className="relative pt-1 pb-4">
               <input type="range" className="st-range w-full" min={-1} max={2} step={0.001} value={Math.log10(clip.speed)} onChange={(e) => setSpeed(Math.round(Math.pow(10, Number(e.target.value)) * 100) / 100)} onDoubleClick={() => setSpeed(1)} />
               {MARKS.map((m) => (
-                <button key={m} type="button" onClick={() => setSpeed(m)} className="absolute text-[10px] -translate-x-1/2 tabular-nums" style={{ left: `${markPos(m)}%`, top: 20, color: clip.speed === m ? 'var(--s-accent-text)' : 'var(--s-faint)' }}>
+                <button key={m} type="button" onClick={() => setSpeed(m)} className="absolute text-[11px] -translate-x-1/2 tabular-nums" style={{ left: `${markPos(m)}%`, top: 20, color: clip.speed === m ? 'var(--s-accent-text)' : 'var(--s-faint)' }}>
                   {m}x
                 </button>
               ))}
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[11.5px]" style={{ color: 'var(--s-dim)' }}>Exact</span>
+              <span className="text-[12px]" style={{ color: 'var(--s-dim)' }}>Exact</span>
               <NumberBox value={Math.round(clip.speed * 100) / 100} suffix="x" width={64} onChange={(v) => setSpeed(Math.max(0.1, Math.min(100, v)))} />
             </div>
           </div>
@@ -844,7 +844,7 @@ export function VideoSpeedTab({ clip }) {
                 <span className="truncate">{title}</span>
                 <InfoTip>{CURVE_HELP}</InfoTip>
               </span>
-              <span className="text-[10.5px] tabular-nums px-1.5 h-5 rounded-md flex items-center" style={{ background: 'var(--s-bg)', color: 'var(--s-dim)' }} title="Speed at the playhead">
+              <span className="text-[11px] tabular-nums px-1.5 h-5 rounded-md flex items-center" style={{ background: 'var(--s-bg)', color: 'var(--s-dim)' }} title="Speed at the playhead">
                 {fmtX(rateAt(clip, local) || mul)}
               </span>
               <CardAction title="Reset to a flat curve" onClick={() => { setSelected(null); setRamp({ v: 2, points: structuredClone(FLAT) }); }}><ResetIcon className="w-3.5 h-3.5" /></CardAction>
@@ -867,7 +867,7 @@ export function VideoSpeedTab({ clip }) {
                           aria-pressed={on}
                           title={off ? 'The last point has nothing to hold to' : `${label} interpolation`}
                           onClick={() => setKind(k)}
-                          className="flex-1 h-7 rounded flex items-center justify-center gap-1 text-[10.5px] font-medium transition-colors disabled:opacity-40"
+                          className="flex-1 h-7 rounded flex items-center justify-center gap-1 text-[11px] font-medium transition-colors disabled:opacity-40"
                           style={{ background: on ? 'var(--s-hover)' : 'transparent', color: on ? 'var(--s-text)' : 'var(--s-dim)', boxShadow: on ? 'inset 0 0 0 1px var(--s-line-strong)' : 'none' }}
                         >
                           <KindGlyph k={k} />
@@ -900,17 +900,17 @@ export function VideoSpeedTab({ clip }) {
                   <Row label="Ease" value={Math.round((sp.ii ?? 0.45) * 100)} min={5} max={100} suffix="%" onChange={(v) => setPoint(sel, (p) => ((p.ii = p.io = Math.max(0.05, Math.min(1, v / 100))), p))} />
                 )}
                 {sp.k === 'free' && (
-                  <p className="text-[10.5px]" style={{ color: 'var(--s-faint)' }}>Shaped by hand. Pick an interpolation above to go back to automatic handles.</p>
+                  <p className="text-[11px]" style={{ color: 'var(--s-faint)' }}>Shaped by hand. Pick an interpolation above to go back to automatic handles.</p>
                 )}
               </div>
             ) : (
               <div className="flex items-center gap-2">
                 <button type="button" className="st-btn sm" onClick={addAtPlayhead} title="Add a speed point at the playhead"><Plus className="w-3.5 h-3.5" />Point at playhead</button>
-                <span className="text-[10.5px]" style={{ color: 'var(--s-faint)' }}>or click the line</span>
+                <span className="text-[11px]" style={{ color: 'var(--s-faint)' }}>or click the line</span>
               </div>
             )}
 
-            <div className="flex justify-between text-[10.5px] tabular-nums" style={{ color: 'var(--s-dim)' }}>
+            <div className="flex justify-between text-[11px] tabular-nums" style={{ color: 'var(--s-dim)' }}>
               <span>Source {srcLen.toFixed(2)}s</span>
               <span>Timeline {clip.duration.toFixed(2)}s</span>
             </div>

@@ -17,14 +17,12 @@ export function StudioLoading({ name, thumb, label = 'Loading', progress = null,
 
       <div className="st-open-center">
         <div className="st-open-frame">
-          <span className="st-open-glow" aria-hidden="true" />
           {thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={thumb} alt="" />
           ) : (
             <span className="st-open-placeholder"><Clapperboard className="w-8 h-8" /></span>
           )}
-          <span className="st-open-shine" aria-hidden="true" />
         </div>
 
         <h1 className="st-open-name" title={name || undefined}>{name || 'Opening project'}</h1>

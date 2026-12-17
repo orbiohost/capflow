@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Check } from 'lucide-react';
 import { useStudio } from '../../store';
 import { clipEnd, formatTime, sourceTimeAt } from '../../model';
@@ -58,7 +58,7 @@ function showOnClipItems(clip) {
 
 function clipMenu(e, clip) {
   const S = useStudio.getState;
-  if (!S().selection.includes(clip.id)) S().select(ops.groupOf(S().doc, clip.id));
+  if (!S().selection.includes(clip.id)) S().select(ops.linkedOf(S().doc, clip.id));
   const sel = S().selection;
   openMenu(e, [
     { label: 'Split at playhead', shortcut: 'S', onClick: edit.split },
@@ -423,6 +423,12 @@ function Waveform({ clip, zoom, left, width, height }) {
   const ref = useRef(null);
   const peaks = usePeaks(clip.mediaId);
   const win = useDrawWindow(left, width);
+  // scaled to the media's loudest peak, so the waveform fills the clip's height (once per media)
+  const gain = useMemo(() => {
+    let top = 0;
+    for (let i = 0; i < (peaks?.length || 0); i++) if (peaks[i] > top) top = peaks[i];
+    return top > 0.02 ? 1 / top : 1;
+  }, [peaks]);
   useLayoutEffect(() => {
     const c = ref.current;
     if (!c || !win || !peaks?.length) return;
@@ -430,7 +436,7 @@ function Waveform({ clip, zoom, left, width, height }) {
     c.width = x1 - x0;
     c.height = height;
     const ctx = c.getContext('2d');
-    ctx.fillStyle = '#5fcf8f';
+    ctx.fillStyle = getComputedStyle(c).getPropertyValue('--label-audio').trim() || '#4f9c6b';
     const vol = Math.min(2, clip.audio?.volume ?? 1);
     for (let x = x0; x < x1; x++) {
       const a = sourceTimeAt(clip, x / zoom);
@@ -440,10 +446,10 @@ function Waveform({ clip, zoom, left, width, height }) {
       let m = 0;
       for (; i0 < i1 && i0 < peaks.length; i0++) m = Math.max(m, peaks[i0]);
       // centred around a midline, as editors draw audio
-      const hh = Math.max(1, Math.min(1, m * vol) * (height - 2));
+      const hh = Math.max(1, Math.min(1, m * gain * vol) * (height - 2));
       ctx.fillRect(x - x0, Math.round((height - hh) / 2), 1, hh);
     }
-  }, [peaks, win?.[0], win?.[1], height, zoom, clip.in, clip.speed, clip.reverse, clip.ramp, clip.duration, clip.audio?.volume, clip.kind]);
+  }, [peaks, gain, win?.[0], win?.[1], height, zoom, clip.in, clip.speed, clip.reverse, clip.ramp, clip.duration, clip.audio?.volume, clip.kind]);
   if (!win) return null;
   return <canvas ref={ref} className="absolute bottom-0 pointer-events-none" style={{ left: win[0], width: win[1] - win[0], height }} />;
 }

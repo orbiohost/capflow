@@ -42,10 +42,10 @@ function BgPadding({ s, set }) {
     <>
       <div className="flex items-center gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
         <IconToggle title="Same padding on every side" on={!custom} onClick={() => custom && set('bgPad', null, 'text.bgPad')}>
-          <span className="text-[11.5px]">All sides</span>
+          <span className="text-[12px]">All sides</span>
         </IconToggle>
         <IconToggle title="Set the padding of each side" on={custom} onClick={() => !custom && set('bgPad', { ...pads }, 'text.bgPad')}>
-          <span className="text-[11.5px]">Custom sides</span>
+          <span className="text-[12px]">Custom sides</span>
         </IconToggle>
       </div>
       {custom ? (
@@ -94,7 +94,7 @@ function TextBox({ clip, s, set }) {
           <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
             {FITS.map(([id, label, tip]) => (
               <IconToggle key={id} title={tip} on={fit === id} onClick={() => set('boxFit', id)}>
-                <span className="text-[11.5px]">{label}</span>
+                <span className="text-[12px]">{label}</span>
               </IconToggle>
             ))}
           </div>
@@ -137,7 +137,7 @@ function OpacityBlend({ clip }) {
         <KeyframeNav kf={keyframeNav(clip, 'opacity', local)} />
       </div>
       <div className="flex items-center gap-2.5">
-        <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
+        <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
         <Dropdown className="flex-1" value={blend} onChange={(v) => updText(clip, (c) => (c.blend = v))} options={BLEND_MODES} ariaLabel="Blend mode" searchable={false} />
       </div>
     </div>
@@ -149,7 +149,7 @@ function MultiTextNote() {
   const n = useSelectedTextCount();
   if (n < 2) return null;
   return (
-    <div className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium" style={{ background: 'var(--s-accent-soft)', color: 'var(--s-text)' }}>
+    <div className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] font-medium" style={{ background: 'var(--s-accent-soft)', color: 'var(--s-text)' }}>
       <span className="flex-1">Styling {n} text layers</span>
       <InfoTip>Font, size, colour, effects, opacity, blend, text box and animation changes apply to every selected text layer. The words stay separate: the text field edits this layer only.</InfoTip>
     </div>
@@ -219,7 +219,7 @@ export function TextStyleTab({ clip }) {
       </div>
       <textarea
         ref={area}
-        className="w-full rounded-xl px-3 py-2.5 text-[14px] leading-snug resize-none outline-none transition-colors"
+        className="w-full rounded-xl px-3 py-2.5 text-[13px] leading-snug resize-none outline-none transition-colors"
         style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)', color: 'var(--s-text)', minHeight: 64, fontFamily: s.font }}
         rows={Math.min(6, Math.max(2, s.content.split('\n').length))}
         value={s.content}
@@ -286,7 +286,7 @@ export function TextStyleTab({ clip }) {
           <Row label="Roundness" value={s.bgRadius} min={0} max={80} onChange={(v) => set('bgRadius', v)} />
           {(s.bgMode === 'bars' || s.bgMode === 'words') && <Row label="Gap" value={s.bgGap ?? 8} min={0} max={60} onChange={(v) => set('bgGap', v)} />}
           <div className="flex items-center gap-2.5">
-            <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Appear</span>
+            <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Appear</span>
             <Dropdown className="flex-1" value={s.bgAnim || 'none'} onChange={(v) => set('bgAnim', v)} options={TEXT_BG_ANIMS} ariaLabel="How the background appears" searchable={false} />
           </div>
         </Card>
@@ -430,7 +430,7 @@ export function TextAnimTab({ clip }) {
                   <TextSample content="Aa" text={{ ...clip.text, background: false, size: 18 }} anim={{ [which]: id, [unitKey]: anim[unitKey], inDuration: anim.inDuration }} phase={which} fontSize={18} u={(px) => `${((px * 18) / Math.max(clip.text.size || 80, 40)).toFixed(2)}px`} />
                 )}
               </span>
-              <span className="st-tpv-name text-center !text-[10.5px]">{label}</span>
+              <span className="st-tpv-name text-center !text-[11px]">{label}</span>
             </button>
           );
         })}
@@ -439,7 +439,7 @@ export function TextAnimTab({ clip }) {
         <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
           {UNIT_ANIMS.includes(anim[which]) && (
             <div className="flex items-center gap-2.5">
-              <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('By')}</span>
+              <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('By')}</span>
               <div className="st-seg flex-1 !flex" role="group" aria-label={t('Animate by')}>
                 {[['letter', 'Letter'], ['word', 'Word'], ['line', 'Line']].map(([id, label]) => (
                   <button key={id} type="button" aria-pressed={(anim[unitKey] || TEXT_UNIT_ANIMS[anim[which]] || 'letter') === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setUnit(id)}>{t(label)}</button>
@@ -448,7 +448,7 @@ export function TextAnimTab({ clip }) {
             </div>
           )}
           <div className="flex items-center gap-2.5">
-            <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('Speed')}</span>
+            <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('Speed')}</span>
             <div className="st-seg flex-1 !flex" role="group" aria-label={t('Speed')}>
               {SPEEDS.map(([id, label, d]) => (
                 <button key={id} type="button" aria-pressed={Math.abs((anim[durKey] ?? 0.5) - Math.min(d, clip.duration)) < 0.01} className="flex-1 !h-7 !text-[12px]"

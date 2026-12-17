@@ -90,14 +90,14 @@ export function LayerRow({ row, ctx }) {
       <div className="ae-cell" style={{ width: outlineW }}>
         <span className="ae-col-sw">
           {!audio ? (
-            <button type="button" className="ae-sw" aria-pressed={!clip.hidden} onClick={() => ctx.toggleSwitch(clip, 'hidden')} title={clip.hidden ? 'Show the layer' : 'Hide the layer (video switch)'}>
+            <button type="button" className="ae-sw" aria-pressed={!clip.hidden} onClick={() => ctx.toggleSwitch(clip, 'hidden')} title={clip.hidden ? 'Show the layer' : 'Hide the layer (video switch)'} aria-label={clip.hidden ? 'Show the layer' : 'Hide the layer'}>
               {clip.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
             </button>
           ) : <span className="ae-sw" />}
           <button type="button" className="ae-sw solo" aria-pressed={!!clip.solo} onClick={() => ctx.toggleSwitch(clip, 'solo')} title="Solo: show only soloed layers">
             <span className="ae-dot" />
           </button>
-          <button type="button" className="ae-sw" aria-pressed={!!clip.locked} onClick={() => ctx.toggleSwitch(clip, 'locked')} title={clip.locked ? 'Unlock' : 'Lock'}>
+          <button type="button" className="ae-sw" aria-pressed={!!clip.locked} onClick={() => ctx.toggleSwitch(clip, 'locked')} title={clip.locked ? 'Unlock' : 'Lock'} aria-label={clip.locked ? 'Unlock the layer' : 'Lock the layer'}>
             {clip.locked ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3 opacity-30" />}
           </button>
         </span>
@@ -106,7 +106,7 @@ export function LayerRow({ row, ctx }) {
           {layer.index}
         </span>
         <span className="ae-col-name" onPointerDown={(e) => ctx.startReorder(e, layer)} onDoubleClick={() => (clip.kind === 'compound' ? ctx.openComp(clip.id) : ctx.rename(clip))} title={clip.kind === 'compound' ? 'Double-click to open the composition; drag to restack' : 'Double-click to rename; drag to restack'}>
-          <button type="button" className="ae-twirl" onPointerDown={(e) => e.stopPropagation()} onClick={twirl} aria-expanded={twirled} aria-label="Show properties">
+          <button type="button" className="ae-twirl" onPointerDown={(e) => e.stopPropagation()} onClick={twirl} aria-expanded={twirled} aria-label="Show properties" title={twirled ? 'Hide properties' : 'Show properties'}>
             {twirled ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
           </button>
           <Icon className="w-3.5 h-3.5 shrink-0 opacity-70" />
@@ -143,7 +143,7 @@ export function LayerRow({ row, ctx }) {
               {clip.matte ? MATTE_MODES.find(([m]) => m === clip.matte.mode)?.[1].replace(' matte', '').replace('inverted', 'inv.') : 'None'}
             </button>
             <span className="ae-col-parent">
-              <button type="button" className="ae-whip-btn" onPointerDown={(e) => ctx.startWhip(e, clip)} title="Pick whip: drag onto a layer to make it this layer's parent">
+              <button type="button" className="ae-whip-btn" onPointerDown={(e) => ctx.startWhip(e, clip)} title="Pick whip: drag onto a layer to make it this layer's parent" aria-label="Pick whip">
                 <Link2 className="w-3 h-3" />
               </button>
               <button type="button" className="ae-pick flex-1 min-w-0" onClick={parentMenu} title="Parent layer">
@@ -322,6 +322,7 @@ function ValueRow({ clip, prop, ctx }) {
         <button
           type="button"
           className="ae-stopwatch"
+          aria-label={animated ? `${prop.label}: stop animating` : `${prop.label}: animate`}
           aria-pressed={animated}
           disabled={clip.locked}
           onClick={(e) => commitComp(path, (cd) => (e.altKey && !prop.path && !prop.paint && prop.param?.type !== 'point' ? setExpression(cd, clip.id, prop.id, expr ? null : {}) : toggleStopwatch(cd, clip.id, prop.keys, lt)))}
@@ -343,11 +344,11 @@ function ValueRow({ clip, prop, ctx }) {
         <span className="ae-kfnav">
           {animated && (
             <>
-              <button type="button" disabled={prev == null} onClick={() => ctx.seekComp(clip.start + prev)} title="Previous keyframe"><ChevronLeft className="w-3 h-3" /></button>
-              <button type="button" aria-pressed={onKey} disabled={clip.locked} onClick={() => commitComp(path, (cd) => toggleKeyAt(cd, clip.id, prop.keys, lt))} title={onKey ? 'Remove the keyframe here' : 'Add a keyframe here'}>
+              <button type="button" disabled={prev == null} onClick={() => ctx.seekComp(clip.start + prev)} aria-label={`${prop.label}: previous keyframe`} title="Previous keyframe"><ChevronLeft className="w-3 h-3" /></button>
+              <button type="button" aria-label={`${prop.label}: ${onKey ? 'remove' : 'add'} keyframe`} aria-pressed={onKey} disabled={clip.locked} onClick={() => commitComp(path, (cd) => toggleKeyAt(cd, clip.id, prop.keys, lt))} title={onKey ? 'Remove the keyframe here' : 'Add a keyframe here'}>
                 <Diamond className="w-3 h-3" />
               </button>
-              <button type="button" disabled={next == null} onClick={() => ctx.seekComp(clip.start + next)} title="Next keyframe"><ChevronRight className="w-3 h-3" /></button>
+              <button type="button" disabled={next == null} onClick={() => ctx.seekComp(clip.start + next)} aria-label={`${prop.label}: next keyframe`} title="Next keyframe"><ChevronRight className="w-3 h-3" /></button>
             </>
           )}
         </span>

@@ -60,3 +60,11 @@ export function resetLayout(mode) {
   else if (customWorkspaces(mode).some((w) => w.name === name)) applyCustom(mode, name);
   else applyPreset(mode, defaultPreset(mode));
 }
+
+/** Basic / Advanced: what the header's mode switch does. */
+export function switchEditorMode(m) {
+  if ((S().prefs.editorMode || 'basic') === m) return;
+  S().setPref('editorMode', m);
+  if (!S().prefs.showTimeline) S().setPref('showTimeline', true);
+  if (m === 'basic') S().setCompPath([]);
+}

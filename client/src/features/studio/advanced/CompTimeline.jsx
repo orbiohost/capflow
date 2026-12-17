@@ -33,7 +33,7 @@ import { EffectsLibrary } from '../components/effects/EffectsLibrary';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS } from '../engine/gfx/effects';
 import { DEFAULTS, REPEATER, SHAPE_GROUPS, propsFor, units } from './layerProps';
 import './advanced.css';
-import { S, near, tickStep, OUTLINE_MIN } from './compShared';
+import { S, near, tickStep, OUTLINE_MIN, SWITCH_COLS_W } from './compShared';
 import { OutlineResizer, CtiHead, Cti } from './CompRuler';
 import { LayerRow, PropRow, ExprRow } from './CompRows';
 import { useCompKeys } from './useCompKeys';
@@ -61,7 +61,14 @@ export function CompTimeline({ mobile = false } = {}) {
     return () => ro.disconnect();
   }, []);
   const compact = mobile || (rootW > 0 && rootW < 980);
-  const outlineW = compact ? Math.round(Math.max(150, Math.min(300, (rootW || 400) * 0.42))) : prefOutlineW;
+  // Switches / Modes: the layer switches, blend mode and track matte columns (hidden until asked for)
+  const [switches, setSwitches] = useState(() => typeof localStorage !== 'undefined' && localStorage.getItem('capflow:studio:aeSwitches') === '1');
+  const toggleSwitches = () => setSwitches((v) => {
+    try { localStorage.setItem('capflow:studio:aeSwitches', v ? '0' : '1'); } catch {}
+    return !v;
+  });
+  const hiddenW = compact || switches ? 0 : SWITCH_COLS_W;
+  const outlineW = compact ? Math.round(Math.max(150, Math.min(300, (rootW || 400) * 0.42))) : prefOutlineW - hiddenW;
   const comp = useMemo(() => compAt(doc, rawPath), [doc, rawPath]);
   const path = comp.path;
   const fps = doc.settings.fps || 30;
@@ -814,19 +821,26 @@ export function CompTimeline({ mobile = false } = {}) {
   const wa = comp.root ? doc.workArea : null;
 
   return (
-    <div className="ae-tl" ref={rootRef} onWheel={onWheel} data-compact={compact || undefined} data-touch={mobile || undefined}>
-      <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
+    <div className="ae-tl" ref={rootRef} onWheel={onWheel} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
+      <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
 
       <div className="ae-head">
         <div className="ae-cols" style={{ width: outlineW }}>
           <span title="Video / Solo / Lock" className="ae-col-sw"><Eye className="w-3 h-3" /><Headphones className="w-3 h-3 opacity-0" /><Lock className="w-3 h-3" /></span>
           <span className="ae-col-num">#</span>
-          <span className="ae-col-name">Layer name</span>
+          <span className="ae-col-name">
+            <span className="truncate">Layer name</span>
+            {!compact && (
+              <button type="button" className="ae-swtoggle" aria-pressed={switches} onClick={toggleSwitches} title={switches ? 'Hide the layer switches, blend modes and track mattes' : 'Show the layer switches (solo, shy, effects, motion blur, 3D), blend modes and track mattes'}>
+                Switches / Modes
+              </button>
+            )}
+          </span>
           <span className="ae-col-sw2" title="Shy / Effects / Motion blur / 3D layer"><Ghost className="w-3 h-3" /><Sparkles className="w-3 h-3" /><Wind className="w-3 h-3" /><Box className="w-3 h-3" /></span>
           <span className="ae-col-mode">Mode</span>
           <span className="ae-col-mat">TrkMat</span>
           <span className="ae-col-parent">Parent &amp; Link</span>
-          <OutlineResizer width={outlineW} />
+          <OutlineResizer width={outlineW} extra={hiddenW} />
         </div>
         <div ref={laneRef} className="ae-ruler" onPointerDown={onRulerDown}>
           {ticks.map((t) => (

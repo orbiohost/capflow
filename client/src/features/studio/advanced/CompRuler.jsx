@@ -4,7 +4,8 @@ import { useStudio } from '../store';
 import { formatTime } from '../model';
 import { toCompTime } from './comp';
 import { S, OUTLINE_MIN } from './compShared';
-export function OutlineResizer({ width }) {
+/** Drag to resize the layer outline. `extra`: the width of columns hidden right now (Switches / Modes off), saved with it. */
+export function OutlineResizer({ width, extra = 0 }) {
   return (
     <span
       className="ae-col-resize"
@@ -12,7 +13,7 @@ export function OutlineResizer({ width }) {
         e.preventDefault();
         e.stopPropagation();
         const x0 = e.clientX;
-        const move = (ev) => useStudio.setState((s) => ({ prefs: { ...s.prefs, compOutlineW: Math.max(OUTLINE_MIN, Math.min(900, width + ev.clientX - x0)) } }));
+        const move = (ev) => useStudio.setState((s) => ({ prefs: { ...s.prefs, compOutlineW: Math.max(OUTLINE_MIN, Math.min(900, width + extra + ev.clientX - x0)) } }));
         const up = () => {
           window.removeEventListener('pointermove', move);
           window.removeEventListener('pointerup', up);

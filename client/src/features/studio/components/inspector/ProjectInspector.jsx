@@ -56,7 +56,7 @@ export function ProjectSettings() {
       {/* name + summary */}
       <div className="rounded-xl p-3 mb-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
         <input
-          className="w-full bg-transparent outline-none text-[15px] font-semibold rounded-md px-1.5 py-1 -mx-1.5 transition-colors hover:bg-[var(--s-hover)] focus:bg-[var(--s-raised)]"
+          className="w-full bg-transparent outline-none text-[13px] font-semibold rounded-md px-1.5 py-1 -mx-1.5 transition-colors hover:bg-[var(--s-hover)] focus:bg-[var(--s-raised)]"
           value={doc.name}
           aria-label="Project name"
           onChange={(e) => set((d) => (d.name = e.target.value), 'name')}
@@ -86,7 +86,7 @@ export function ProjectSettings() {
             );
           })}
         </div>
-        <div className="text-[10.5px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{ASPECT_INFO[st.aspect]}</div>
+        <div className="text-[11px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{ASPECT_INFO[st.aspect]}</div>
 
         <SubLabel>Resolution</SubLabel>
         <Segmented value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))} options={Object.keys(RESOLUTIONS).map((r) => [r, r])} />
@@ -112,7 +112,7 @@ export function ProjectSettings() {
       <Card
         title={`Markers${markers.length ? ` · ${markers.length}` : ''}`}
         actions={
-          <button type="button" title="Add a marker at the playhead (M)" onClick={(e) => { e.stopPropagation(); edit.addMarker(); }} className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--s-hover)]" style={{ color: 'var(--s-dim)' }}>
+          <button type="button" title="Add a marker at the playhead (M)" aria-label="Add a marker" onClick={(e) => { e.stopPropagation(); edit.addMarker(); }} className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--s-hover)]" style={{ color: 'var(--s-dim)' }}>
             <Plus className="w-3.5 h-3.5" />
           </button>
         }
@@ -120,7 +120,7 @@ export function ProjectSettings() {
         {markers.length === 0 ? (
           <button type="button" onClick={() => edit.addMarker()} className="rounded-lg py-4 flex flex-col items-center gap-1.5 transition-colors hover:bg-[var(--s-hover)]" style={{ border: '1.5px dashed var(--s-line-strong)', color: 'var(--s-dim)' }}>
             <Flag className="w-4 h-4" />
-            <span className="text-[11.5px]">Add a marker at the playhead <kbd className="st-kbd">M</kbd></span>
+            <span className="text-[12px]">Add a marker at the playhead <kbd className="st-kbd">M</kbd></span>
           </button>
         ) : (
           <div className="flex flex-col gap-1">
@@ -136,7 +136,7 @@ export function ProjectSettings() {
                     mk.color = MARKER_COLORS[(MARKER_COLORS.indexOf(mk.color) + 1) % MARKER_COLORS.length];
                   })}
                 />
-                <button type="button" className="font-mono text-[10.5px] tabular-nums px-1.5 py-0.5 rounded" style={{ background: 'var(--s-bg)', color: 'var(--s-accent-text)' }} title="Jump here" onClick={() => S().setTime(m.time)}>
+                <button type="button" className="font-mono text-[11px] tabular-nums px-1.5 py-0.5 rounded" style={{ background: 'var(--s-bg)', color: 'var(--s-accent-text)' }} title="Jump here" onClick={() => S().setTime(m.time)}>
                   {formatTime(m.time, st.fps)}
                 </button>
                 <input className="flex-1 min-w-0 bg-transparent outline-none text-[12px] rounded px-1 focus:bg-[var(--s-raised)]" value={m.label} onChange={(e) => set((d) => (d.markers.find((x) => x.id === m.id).label = e.target.value), `mk.${m.id}`)} />

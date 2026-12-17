@@ -1,12 +1,13 @@
 /*
  * Studio design tokens (v3, "pro"): the look of a professional editor (Premiere / After Effects /
- * Resolve). Loaded LAST, after studio.css and advanced/advanced.css, and overriding them.
+ * Resolve). Loaded after studio.css and advanced/advanced.css (see ../styles.js), and overriding them.
  *
  *  - content (the video) is the colour; the UI is quiet neutral grey, dense and flat
- *  - panels are separated by 2px gutters of the app background, not rounded cards
+ *  - panels are flat 6px-rounded surfaces separated by 3px gutters of the app background
  *  - ONE accent (blue) for focus, selection, active tab and the playhead; brand orange only on
  *    the Export button and the logo
- *  - 4px grid; rows 22 (desktop) / 28 (tablet) / 44 (touch); tab strip 26; buttons 24; radius 3
+ *  - 4px grid; rows 26 (desktop) / 32 (tablet) / 44 (phone); tab strip 26; buttons 24; radius 4 / 6
+ *  - type in three sizes only: 11, 12, 13
  *  - sentence-case labels, no letter-spaced capitals; tabular numbers; mono timecode
  *
  * New code uses the token names below (--bg-panel, --text, --accent, ...). The older --s-* names
@@ -15,29 +16,30 @@
 
 .studio {
   /* ---- surfaces ---- */
-  --bg-app: #1a1a1a;          /* window background and the gutters between panels */
-  --bg-panel: #232323;        /* panel body */
-  --bg-panel-head: #2b2b2b;   /* panel tab strip */
-  --bg-field: #1c1c1c;        /* inputs, timeline track area */
-  --bg-hover: #333333;
-  --bg-selected: #3a3a3a;
-  --bg-raised: #2a2a2a;       /* buttons, chips */
-  --bg-menu: #2b2b2b;
-  --line: #121212;            /* gutters / outer edges */
-  --line-inner: #383838;      /* dividers inside a panel */
-  --line-strong: #4a4a4a;
+  --bg-app: #141416;          /* window background and the gutters between panels */
+  --bg-panel: #1c1c1f;        /* panel body */
+  --bg-panel-head: #212125;   /* panel tab strip */
+  --bg-field: #151517;        /* inputs, timeline track area */
+  --bg-hover: #303036;
+  --bg-selected: #38383f;
+  --bg-raised: #29292e;       /* buttons, chips */
+  --bg-menu: #242428;
+  --line: #0c0c0e;            /* gutters / outer edges */
+  --line-inner: #2c2c31;      /* dividers inside a panel */
+  --line-strong: #45454d;
 
   /* ---- text ---- */
-  --text: #d6d6d6;
-  --text-dim: #9a9a9a;
-  --text-faint: #6e6e6e;
+  --text: #e2e2e6;            /* 13.2:1 on panels */
+  --text-dim: #a0a0a8;        /* 6.5:1 */
+  --text-faint: #888891;      /* 4.8:1 (the plan's #7c7c85 is 4.1:1, under the 4.5:1 floor for normal text) */
   --text-on-accent: #ffffff;
 
   /* ---- accent and states ---- */
-  --accent: #2d8ceb;
-  --accent-hover: #4a9df0;
-  --accent-soft: rgba(45, 140, 235, 0.16);
-  --accent-soft-2: rgba(45, 140, 235, 0.26);
+  /* fills: white text on it is 4.7:1. Blue TEXT uses --accent-text (6.8:1 on panels). */
+  --accent: #2272dc;
+  --accent-hover: #2b7de3;
+  --accent-soft: rgba(34, 114, 220, 0.18);
+  --accent-soft-2: rgba(34, 114, 220, 0.3);
   --accent-text: #5aa9f5;
   --cti: #2d8ceb;             /* playhead (Basic) */
   --cti-advanced: #4a90ff;    /* current-time indicator (Advanced) */
@@ -47,8 +49,8 @@
   --danger: #e5484d;
   --ok: #3fb950;
   --warn: #d29922;
-  --brand: #f26b3a;           /* Export button + logo only */
-  --brand-hover: #ff7d4f;
+  --brand: #c94a17;           /* Export button + logo only; white text on it is 4.7:1 */
+  --brand-hover: #d4541f;
 
   /* ---- clip / layer label colours ---- */
   --label-video: #6f9bd1;
@@ -60,19 +62,20 @@
   /* ---- type ---- */
   --font-ui: Inter, 'Source Sans 3', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', 'Roboto Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  --fs-xs: 10.5px;
+  --fs-xs: 11px;              /* three sizes only: 11, 12, 13 */
   --fs-sm: 11px;
   --fs: 12px;
   --fs-md: 13px;
 
   /* ---- sizes ---- */
-  --row: 22px;
+  --row: 26px;                /* property rows: 26 desktop, 32 tablet, 44 phone */
   --tabstrip: 26px;
   --menubar: 32px;
   --btn: 24px;
-  --gutter: 2px;
-  --radius: 3px;
-  --radius-pop: 4px;
+  --gutter: 3px;
+  --radius: 4px;              /* controls */
+  --radius-panel: 6px;
+  --radius-pop: 6px;          /* menus, dialogs */
   --focus-ring: 0 0 0 1px var(--accent);
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(0, 0, 0, 0.6);
   --dur: 100ms;
@@ -120,12 +123,12 @@
   --line-strong: #a4a4a4;
   --text: #1f1f1f;
   --text-dim: #505050;
-  --text-faint: #7c7c7c;
+  --text-faint: #646464;      /* 4.8:1 on panels */
   --accent: #1473e6;
   --accent-hover: #0d66d0;
   --accent-soft: rgba(20, 115, 230, 0.14);
   --accent-soft-2: rgba(20, 115, 230, 0.24);
-  --accent-text: #0d66d0;
+  --accent-text: #0b5cbd;      /* 5.2:1 on panels */
   --cti: #1473e6;
   --value-link: #0d66d0;
   --kf: #4b4b4b;
@@ -133,9 +136,12 @@
   --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.12);
 }
 
+.studio[data-layout='tablet'] { --row: 32px; }
+.studio[data-layout='mobile'] { --row: 44px; }
+
 /* ==== desktop + tablet: dense, flat panels ================================================== */
 .studio:not([data-layout='mobile']) .st-panel {
-  border-radius: 0;
+  border-radius: var(--radius-panel);
   border: 0;
   background: var(--bg-panel);
   box-shadow: none;
@@ -246,7 +252,7 @@
 .studio .st-modeswitch { border-radius: var(--radius); background: var(--bg-field); border: 1px solid var(--line-inner); }
 .studio .st-modeswitch button { border-radius: 2px; }
 .studio .st-modeswitch button[aria-pressed='true'] { background: var(--bg-selected); color: var(--text); box-shadow: none; }
-.studio .st-modeswitch button[aria-pressed='true'] svg { color: var(--accent); }
+.studio .st-modeswitch button[aria-pressed='true'] svg { color: var(--accent-text); }
 
 /* ==== tool rail (until the docking shell replaces it) ===================================== */
 .studio:not([data-layout='mobile']) .st-rail { background: var(--bg-panel); }
@@ -290,7 +296,6 @@
 .studio .st-text-add { background: var(--accent); border-radius: var(--radius); box-shadow: none; }
 .studio .st-text-add:hover { background: var(--accent-hover); }
 .studio .st-storage-check { background: var(--accent); }
-.studio .st-open-glow { display: none; }
 
 /* motion: quick fades, nothing bouncy */
 @media (prefers-reduced-motion: reduce) {

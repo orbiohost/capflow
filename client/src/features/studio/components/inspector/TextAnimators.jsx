@@ -24,7 +24,7 @@ const EASE_NAMES = { linear: 'Linear', easeIn: 'Ease in', easeOut: 'Ease out', e
 function Select({ label, value, options, onChange }) {
   return (
     <label className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
+      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
       <Dropdown className="flex-1 !h-7" value={value} onChange={onChange} options={options} ariaLabel={label} />
     </label>
   );
@@ -34,14 +34,14 @@ function Check({ label, checked, onChange, title }) {
   return (
     <label className="flex items-center gap-2 cursor-pointer select-none min-h-[26px]" title={title}>
       <input type="checkbox" className="w-3.5 h-3.5 cursor-pointer" style={{ accentColor: 'var(--s-accent)' }} checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
-      <span className="text-[11.5px]" style={{ color: 'var(--s-dim)' }}>{label}</span>
+      <span className="text-[12px]" style={{ color: 'var(--s-dim)' }}>{label}</span>
     </label>
   );
 }
 
 const Heading = ({ children, action, info }) => (
   <div className="flex items-center mt-1">
-    <span className="flex-1 flex items-center gap-1 text-[10.5px] font-semibold uppercase tracking-wide" style={{ color: 'var(--s-faint)' }}>{children}{info && <InfoTip>{info}</InfoTip>}</span>
+    <span className="flex-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--s-faint)' }}>{children}{info && <InfoTip>{info}</InfoTip>}</span>
     {action}
   </div>
 );
@@ -113,7 +113,7 @@ function ExpressionSelector({ sel, set }) {
   return (
     <>
       <div className="flex items-center">
-        <span className="flex-1 text-[11.5px]" style={{ color: 'var(--s-dim)' }}>Expression</span>
+        <span className="flex-1 text-[12px]" style={{ color: 'var(--s-dim)' }}>Expression</span>
         <InfoTip>
           Returns the amount in % (100 = fully selected). Names: <b>textIndex</b> (from 1), <b>textTotal</b>, <b>time</b>, <b>duration</b>, <b>progress</b> (0–1), <b>selectorValue</b>, <b>wordIndex</b>, <b>lineIndex</b>.
           Functions: sin cos abs min max pow sqrt floor round clamp linear(v,a,b,c,d) ease(v,a,b,c,d) random(seed) noise(x) mod. Also ?: and comparisons.
@@ -136,7 +136,7 @@ function SelectorBlock({ sel, index, count, set, remove, move }) {
   return (
     <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>
       <div className="flex items-center gap-1">
-        <span className="flex-1 text-[11.5px] font-semibold">{title}</span>
+        <span className="flex-1 text-[12px] font-semibold">{title}</span>
         {index > 0 && <CardAction title="Move up" onClick={() => move(-1)}><ArrowUp className="w-3.5 h-3.5" /></CardAction>}
         {index < count - 1 && <CardAction title="Move down" onClick={() => move(1)}><ArrowDown className="w-3.5 h-3.5" /></CardAction>}
         <CardAction title="Remove selector" onClick={remove}><X className="w-3.5 h-3.5" /></CardAction>
@@ -200,7 +200,7 @@ function AnimatorCard({ anim, index, count, edit, remove, duplicate, move }) {
             <div className="flex-1 min-w-0">
               {p.color ? (
                 <div className="flex items-center gap-2.5">
-                  <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{p.label}</span>
+                  <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{p.label}</span>
                   <div className="flex-1 min-w-0"><Swatches compact value={v} onChange={(c) => setProp(k, c)} /></div>
                 </div>
               ) : (

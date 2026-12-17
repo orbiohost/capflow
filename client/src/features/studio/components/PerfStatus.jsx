@@ -117,7 +117,7 @@ function PerfPanel({ p, live, advice, busy, onClose }) {
 
   return (
     <div
-      className="absolute bottom-7 left-0 z-50 w-[360px] max-w-[calc(100vw-16px)] max-h-[70vh] overflow-auto rounded-xl p-3 text-[11.5px] shadow-2xl"
+      className="absolute bottom-7 left-0 z-50 w-[360px] max-w-[calc(100vw-16px)] max-h-[70vh] overflow-auto rounded-xl p-3 text-[12px] shadow-2xl"
       style={{ background: 'var(--s-panel)', border: '1px solid var(--s-line-strong, var(--s-line))', color: 'var(--s-text)' }}
       role="dialog"
       aria-label="GPU and performance"
@@ -127,7 +127,7 @@ function PerfPanel({ p, live, advice, busy, onClose }) {
           {p.mobile ? <Smartphone className="w-4 h-4" /> : <Cpu className="w-4 h-4" />}
         </span>
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-[12.5px] truncate">{p.gpu.software ? 'Software rendering (no GPU)' : p.gpu.name}</div>
+          <div className="font-semibold text-[13px] truncate">{p.gpu.software ? 'Software rendering (no GPU)' : p.gpu.name}</div>
           <div style={{ color: 'var(--s-dim)' }}>
             {[p.gpu.label, p.gpu.api, soc, p.gpu.discrete ? 'dedicated GPU' : p.mobile ? null : 'integrated GPU'].filter(Boolean).join(' · ')}
           </div>

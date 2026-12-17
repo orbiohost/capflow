@@ -57,6 +57,7 @@ export function Swatches({ value, onChange, compact, gradient }) {
         onChange={onChange}
         alpha
         title="Custom colour"
+        aria-label="Custom colour"
         className="relative rounded-full flex items-center justify-center overflow-hidden"
         style={{
           width: size, height: size,
@@ -83,7 +84,7 @@ export function Swatches({ value, onChange, compact, gradient }) {
 export function Row({ label, value, min, max, step = 1, onChange, suffix }) {
   return (
     <div className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
+      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
       <input type="range" className="st-range flex-1" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => onChange(Number(e.target.value))} />
       <NumberBox value={Math.round(value * 100) / 100} onChange={onChange} suffix={suffix} width={50} />
     </div>
@@ -144,6 +145,7 @@ export function IconToggle({ on, onClick, title, children }) {
     <button
       type="button"
       title={title}
+      aria-label={title}
       aria-pressed={!!on}
       onClick={onClick}
       className="h-8 flex-1 rounded-lg flex items-center justify-center transition-colors"
@@ -175,7 +177,7 @@ export function KRow({ clip, k, label, min, max, step = 1, scale = 1, suffix, lo
   const set = (v) => edit.setProp(clip, k, v / scale);
   return (
     <div className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
+      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
       <input type="range" className="st-range flex-1" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => set(Number(e.target.value))} onDoubleClick={() => set(min < 0 && max > 0 ? 0 : scale)} />
       <NumberBox value={Math.round(value * 100) / 100} onChange={set} suffix={suffix} width={54} />
       <KeyframeNav kf={keyframeNav(clip, k, local)} />
@@ -195,7 +197,7 @@ export function Segmented({ value, onChange, options, iconOnly = false }) {
         const bare = iconOnly && Icon;
         return (
           <button key={v} type="button" aria-pressed={on} onClick={() => onChange(v)} title={bare ? label : undefined} aria-label={bare ? label : undefined}
-            className="flex-1 h-7 rounded-md text-[11.5px] font-medium flex items-center justify-center gap-1.5 transition-colors"
+            className="flex-1 h-7 rounded-md text-[12px] font-medium flex items-center justify-center gap-1.5 transition-colors"
             style={{ background: on ? 'var(--s-raised)' : 'transparent', color: on ? 'var(--s-text)' : 'var(--s-dim)', boxShadow: on ? '0 1px 2px rgba(0,0,0,.3), inset 0 0 0 1px var(--s-line-strong)' : 'none' }}>
             {Icon && <Icon className="w-3.5 h-3.5" />}
             {!bare && label}
@@ -217,7 +219,7 @@ export function TileGrid({ items, value, onChange, cols = 4 }) {
             className="rounded-xl flex flex-col items-center justify-center gap-1.5 py-2 transition-all hover:scale-[1.03]"
             style={{ background: on ? 'var(--s-accent-soft)' : 'var(--s-bg)', boxShadow: on ? '0 0 0 2px var(--s-accent)' : 'inset 0 0 0 1px var(--s-line)', color: on ? 'var(--s-text)' : 'var(--s-dim)' }}>
             {art || (Icon && <span className="w-7 h-7 rounded-lg flex items-center justify-center" style={{ background: on ? 'var(--s-accent)' : 'var(--s-raised)', color: on ? '#fff' : 'var(--s-dim)' }}><Icon className="w-4 h-4" /></span>)}
-            <span className="text-[10.5px] font-medium leading-none text-center px-0.5">{label}</span>
+            <span className="text-[11px] font-medium leading-none text-center px-0.5">{label}</span>
           </button>
         );
       })}

@@ -3,7 +3,7 @@
  * document and records undo history around each call), so they stay simple and testable.
  */
 import {
-  clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
+  clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
   setBaseValue, sourceLength, trackKind, trackTypeFor, uid, valueAt,
 } from './model.js';
 
@@ -602,4 +602,4 @@ export function removeTrack(doc, id) {
   doc.clips = doc.clips.filter((c) => c.trackId !== id);
 }
 
-export { groupOf };
+export { groupOf, linkedOf };

@@ -203,7 +203,7 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
       <div className="st-mprev" data-orient={orient} role="dialog" aria-label={`Preview: ${m.name}`}>
         <div className="st-mprev-head">
           <div className="flex-1 min-w-0">
-            <div className="font-semibold text-[12.5px] truncate">{m.name}</div>
+            <div className="font-semibold text-[13px] truncate">{m.name}</div>
             <div className="text-[11px] truncate" style={{ color: 'var(--s-dim)' }}>{info}</div>
           </div>
           {list.length > 1 && (
@@ -251,7 +251,7 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
               <div className="st-mprev-head-dot" style={{ left: pct(time) }} />
             </div>
             <div className="st-mprev-row">
-              <span className="tabular-nums text-[11.5px]" style={{ color: 'var(--s-text)' }}>
+              <span className="tabular-nums text-[12px]" style={{ color: 'var(--s-text)' }}>
                 {formatTime(time, fps)}<span style={{ color: 'var(--s-faint)' }}> / {formatTime(dur, fps)}</span>
               </span>
               <div className="flex items-center gap-1 mx-auto">

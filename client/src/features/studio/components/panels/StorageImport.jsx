@@ -134,7 +134,7 @@ export function StorageImportDialog({ onClose, into = '' }) {
                         {f.thumb ? <img src={f.thumb} alt="" draggable={false} /> : <Icon className="w-6 h-6 opacity-50" />}
                         {(on || done) && <span className="st-storage-check"><Check className="w-3 h-3" /></span>}
                       </span>
-                      <span className="block truncate text-[11.5px] font-medium mt-1">{f.name}</span>
+                      <span className="block truncate text-[12px] font-medium mt-1">{f.name}</span>
                       <span className="st-label block truncate">{done ? 'In this project' : formatBytes(f.size)}</span>
                     </button>
                   );

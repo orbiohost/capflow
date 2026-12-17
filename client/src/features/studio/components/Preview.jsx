@@ -1815,7 +1815,7 @@ function Transport({ fitScale }) {
         {/* right: guides, viewer, output */}
         <div className="flex items-center gap-2 justify-end min-w-0">
           <div className="st-htools st-hide-sm st-tx-guides" role="group" aria-label="Guides">
-            <button type="button" className="st-htool st-menu-btn" aria-pressed={guidesOn} title={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} onClick={guidesMenu}><Grid3x3 className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" /></button>
+            <button type="button" className="st-htool st-menu-btn" aria-pressed={guidesOn} aria-label={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} title={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} onClick={guidesMenu}><Grid3x3 className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" /></button>
             {!basicMode && (
               <button type="button" className="st-htool" aria-pressed={!!prefs.transparencyGrid} title="Transparency grid: show transparent areas as a checkerboard" aria-label="Transparency grid"
                 onClick={() => S().setPref('transparencyGrid', !prefs.transparencyGrid)}><Grid2x2 className="w-4 h-4" /></button>

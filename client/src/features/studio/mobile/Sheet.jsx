@@ -72,7 +72,7 @@ export function Sheet({ title, onClose, children, initial = 'half', actions, pro
           <div className="m-sheet-head">
             <span className="m-sheet-title">{title}</span>
             {actions}
-            <button type="button" className="m-icon-btn" aria-label="Close" onClick={onClose}><X className="w-5 h-5" /></button>
+            <button type="button" className="m-icon-btn" aria-label="Close" title="Close" onClick={onClose}><X className="w-5 h-5" /></button>
           </div>
         </div>
         <div className="m-sheet-body">{children}</div>

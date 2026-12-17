@@ -85,8 +85,8 @@ export function TemplatesPanel() {
               <div className="w-full aspect-[9/16] rounded-md overflow-hidden bg-black/30 flex items-center justify-center">
                 {tpl.cover ? <img src={tpl.cover} alt="" className="w-full h-full object-cover" /> : <LayoutTemplate className="w-5 h-5 opacity-50" />}
               </div>
-              <div className="font-medium text-[11.5px] leading-tight line-clamp-2">{opening === tpl.id ? 'Opening…' : tpl.name}</div>
-              <div className="st-label text-[10.5px]">{tpl.slots} clips · {tpl.seconds}s</div>
+              <div className="font-medium text-[12px] leading-tight line-clamp-2">{opening === tpl.id ? 'Opening…' : tpl.name}</div>
+              <div className="st-label text-[11px]">{tpl.slots} clips · {tpl.seconds}s</div>
             </button>
           ))}
         </div>
@@ -96,7 +96,7 @@ export function TemplatesPanel() {
         <div className="flex flex-col gap-2">
           {PROJECT_TEMPLATES.map((tpl) => (
             <div key={tpl.id} className="st-tile !text-left flex gap-2 items-start" onClick={() => use(tpl.build(), tpl.name)}>
-              <LayoutTemplate className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--s-accent)' }} />
+              <LayoutTemplate className="w-4 h-4 mt-0.5 shrink-0" style={{ color: 'var(--s-accent-text)' }} />
               <div>
                 <div className="font-medium">{tpl.name} <span className="st-badge ml-1">{tpl.aspect}</span></div>
                 <div className="st-label">{tpl.description}</div>

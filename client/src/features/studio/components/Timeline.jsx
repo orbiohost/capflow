@@ -317,7 +317,7 @@ export function Timeline({ mobile = false } = {}) {
     // Razor: cut this clip where it was clicked (Shift: every unlocked track there)
     if (tlTool === 'razor') {
       const at = snap(timeAt(e.clientX), snapTargets([])).value;
-      s.commit((d) => ops.splitAt(d, at, e.shiftKey ? null : ops.groupOf(d, clip.id)));
+      s.commit((d) => ops.splitAt(d, at, e.shiftKey ? null : ops.linkedOf(d, clip.id)));
       return;
     }
     // Slip: drag to change which part of the source plays, without moving the clip
@@ -332,8 +332,8 @@ export function Timeline({ mobile = false } = {}) {
     if (touch) touchDragging = true;
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     const already = s.selection.includes(clip.id);
-    if (!already) s.select(ops.groupOf(s.doc, clip.id), additive);
-    const ids = [...new Set((already || additive ? [...S().selection, clip.id] : [clip.id]).flatMap((id) => ops.groupOf(s.doc, id)))].filter((id) =>
+    if (!already) s.select(ops.linkedOf(s.doc, clip.id), additive);
+    const ids = [...new Set((already || additive ? [...S().selection, clip.id] : [clip.id]).flatMap((id) => ops.linkedOf(s.doc, id)))].filter((id) =>
       S().doc.clips.some((c) => c.id === id && !s.doc.tracks.find((x) => x.id === c.trackId)?.locked),
     );
     const orig = Object.fromEntries(s.doc.clips.filter((c) => ids.includes(c.id)).map((c) => [c.id, { start: c.start, trackId: c.trackId }]));
@@ -426,7 +426,7 @@ export function Timeline({ mobile = false } = {}) {
         });
       }
       if (moved) S().mutate((d) => ops.settleClips(d, ids, orig));
-      else if (!additive && mode === 'move') S().select(ops.groupOf(S().doc, clip.id));
+      else if (!additive && mode === 'move') S().select(ops.linkedOf(S().doc, clip.id));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -462,7 +462,7 @@ export function Timeline({ mobile = false } = {}) {
     const up = () => {
       clearTimeout(timer);
       cleanup();
-      if (!moved) S().select(ops.groupOf(S().doc, clip.id));
+      if (!moved) S().select(ops.linkedOf(S().doc, clip.id));
     };
     const cleanup = () => {
       window.removeEventListener('pointermove', move);
@@ -634,7 +634,7 @@ export function Timeline({ mobile = false } = {}) {
 
   return (
     <div className="flex flex-col h-full min-h-0" data-tour="timeline">
-      <TimelineToolbar fit={fit} />
+      <TimelineToolbar fit={fit} mobile={mobile} />
       <div
         ref={scrollRef}
         className="flex-1 min-h-0 overflow-auto st-scroll relative"

@@ -1,11 +1,12 @@
 'use client';
 
 import {
-  ChevronRight, Ghost, Layers2, Magnet, Plus, Search, Sparkles, X, ZoomIn, ZoomOut, Crosshair, LineChart, Wind, Zap, Orbit, Move, ArrowUpDown, Camera, SlidersHorizontal, Database, Terminal, Brush, Eraser, Stamp, Gauge, TrendingUp, TimerReset, ArrowLeft,
+  ChevronDown, ChevronRight, Layers2, Plus, Search, Sparkles, X, ZoomIn, ZoomOut, LineChart, Orbit, Move, ArrowUpDown, Camera, Brush, Eraser, Stamp, Gauge, TrendingUp, ArrowLeft, Wrench,
 } from 'lucide-react';
 import { cacheSettings, cancelRamPreview, clearRamPreview, setCacheSettings } from '../engine/ramPreview';
 import { createAtTrackPoints } from './camtrack';
 import { essentialsOf } from './essentials';
+import { queueItemFor, useRenderQueue } from './renderQueue';
 import { useStudio } from '../store';
 import { openMenu } from '../components/ui';
 import { NEW_LAYERS, setWorkArea, LIGHT_TYPES } from './comp';
@@ -15,9 +16,48 @@ import { S } from './compShared';
 import { CompTimecode } from './CompRuler';
 
 const VIEWS = [['active', 'Active Camera'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['custom', 'Custom View']];
+const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
 
-/** The Advanced timeline's toolbar: breadcrumbs, timecode, search and the tool groups. */
-export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
+/**
+ * The Advanced timeline's toolbar: breadcrumb, timecode and search | + Layer, Effects, Graph | one
+ * Tools menu (Tracker & AI, data, scripts, precompose, render queue, cache and the comp switches).
+ * Paint, puppet and 3D tools add their own bars while they're in use.
+ */
+export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
+  const openRenderQueue = () => (S().dockActive ? S().showPanel('renderQueue') : setRqOpen(true));
+  const layerMenu = (e) => openMenu(e, [
+    ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
+    '-',
+    { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
+  ]);
+  const toolsMenu = (e) => {
+    const bpc = doc.settings.bitDepth || 8;
+    const shutter = doc.settings.shutterAngle ?? 180;
+    const building = ram.building && !ram.auto;
+    openMenu(e, [
+      { label: 'Tracker & AI', items: trackMenu(selLayers()) },
+      { label: `Data files${sources.length ? ` (${sources.length})` : ''}`, items: dataMenu() },
+      owner && { label: `Essential Graphics (${essentialsOf(owner).length})`, items: essentialsMenu() },
+      { label: 'Scripts…', onClick: () => setScriptsOpen(true) },
+      { label: 'Precompose', shortcut: 'Ctrl+Shift+C', disabled: !compSel.length, onClick: doPrecompose },
+      '-',
+      { label: 'Add to Render Queue', shortcut: 'Ctrl+M', onClick: () => (useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath)), openRenderQueue()) },
+      { label: 'Render Queue…', onClick: openRenderQueue },
+      { label: 'Cache', items: [
+        { label: building ? 'Stop RAM preview' : 'RAM preview: render the work area, then play it', shortcut: 'Num 0', onClick: () => (building ? cancelRamPreview() : ramPreview()) },
+        { label: `Purge preview cache${ram.frames.size ? ` (${ram.frames.size} frames, ${Math.round(ram.bytes / 1048576)} MB)` : ''}`, onClick: clearRamPreview },
+        '-',
+        ...[['auto', 'Cache when idle: heavy timelines only'], ['always', 'Cache when idle: always'], ['off', 'Cache when idle: off']].map(([v, l]) => ({ label: check(cacheSettings().mode === v, l), onClick: () => setCacheSettings({ mode: v }) })),
+      ] },
+      '-',
+      { label: check(!!doc.settings.motionBlur, 'Motion blur (layers with the switch on)'), onClick: () => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur)) },
+      { label: `Shutter angle: ${shutter}°`, items: [90, 180, 270, 360].map((a) => ({ label: check(shutter === a, `${a}°`), onClick: () => S().commit((d) => (d.settings.shutterAngle = a)) })) },
+      { label: `Colour depth: ${bpc} bits`, items: [[8, '8 bits per channel'], [16, '16 bits per channel'], [32, '32 bits (float, for glows past white)']].map(([v, l]) => ({ label: check(bpc === v, l), onClick: () => S().commit((d) => (d.settings.bitDepth = v)) })) },
+      { label: check(hideShy, 'Hide shy layers'), onClick: () => setHideShy((v) => !v) },
+      comp.root && { label: check(!!doc.settings.magnetic, 'Magnetic main track'), onClick: () => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic)) },
+      wa && { label: 'Clear work area', onClick: () => S().commit((d) => setWorkArea(d, null)) },
+    ].filter(Boolean));
+  };
   return (
     <div className="ae-toolbar">
       {!comp.root && (
@@ -39,65 +79,26 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       <div className="ae-search">
         <Search className="w-3.5 h-3.5 shrink-0 opacity-60" />
         <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search properties" aria-label="Search layer properties" />
-        {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search"><X className="w-3 h-3" /></button>}
+        {query && <button type="button" onClick={() => setQuery('')} aria-label="Clear search" title="Clear search"><X className="w-3 h-3" /></button>}
       </div>
       <span className="flex-1" />
-      {/* create: new layers, effects, data, precompose */}
-      <div className="ae-tgroup" role="group" aria-label="Create">
-        <button type="button" className="ae-ticon" data-menu aria-label="New layer" onClick={(e) => openMenu(e, [
-          ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
-          '-',
-          { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
-        ])} title="New layer">
-          <Plus className="w-3.5 h-3.5" />
+      <div className="ae-tlabels" role="group" aria-label="Layers and animation">
+        <button type="button" className="ae-tbtn" data-menu aria-haspopup="menu" onClick={layerMenu} title="New layer: text, solid, shape, null, adjustment, camera, light…">
+          <Plus className="w-3.5 h-3.5" />Layer
         </button>
-        <button type="button" className="ae-ticon" data-menu aria-label="Effects and presets" onClick={(e) => effectBrowser(e, selLayers())} title="Effects & Presets: search effects and presets for the selected layers">
-          <Sparkles className="w-3.5 h-3.5" />
+        <button type="button" className="ae-tbtn" data-menu aria-haspopup="menu" onClick={(e) => effectBrowser(e, selLayers())} title="Effects & Presets for the selected layers">
+          <Sparkles className="w-3.5 h-3.5" />Effects
         </button>
-        <button type="button" className="ae-ticon" data-menu aria-label="Data files" onClick={(e) => openMenu(e, dataMenu())} title={`Data files (CSV / JSON) for data-driven animation: charts, scoreboards, counters${sources.length ? ` · ${sources.length} loaded` : ''}`}>
-          <Database className="w-3.5 h-3.5" />{sources.length > 0 && <span className="ae-tbadge">{sources.length}</span>}
-        </button>
-        <button type="button" className="ae-ticon" aria-label="Precompose" onClick={doPrecompose} disabled={!compSel.length} title="Precompose the selected layers (Ctrl+Shift+C)">
-          <Layers2 className="w-3.5 h-3.5" />
-        </button>
-      </div>
-      {/* animate: tracking, templates, curves */}
-      <div className="ae-tgroup" role="group" aria-label="Animate">
-        <button type="button" className="ae-ticon" data-menu aria-label="Tracker and AI" onClick={(e) => openMenu(e, trackMenu(selLayers()))} title="Tracker & AI: motion tracking, corner pin, stabilizer, face tracking, Roto Brush (all on this device)">
-          <Crosshair className="w-3.5 h-3.5" />
-        </button>
-        {owner && (
-          <button type="button" className="ae-ticon" data-menu aria-label="Essential Graphics" onClick={(e) => openMenu(e, essentialsMenu())} title={`Essential Graphics (${essentialsOf(owner).length}): the controls this composition shows when it's used as a template`}>
-            <SlidersHorizontal className="w-3.5 h-3.5" />{essentialsOf(owner).length > 0 && <span className="ae-tbadge">{essentialsOf(owner).length}</span>}
-          </button>
-        )}
-        <button type="button" className="ae-ticon" aria-label="Graph Editor" aria-pressed={graph} onClick={() => setGraph((g) => !g)} title="Graph Editor (Shift+F3)">
-          <LineChart className="w-3.5 h-3.5" />
+        <button type="button" className="ae-tbtn" aria-pressed={graph} onClick={() => setGraph((g) => !g)} title="Graph Editor (Shift+F3)">
+          <LineChart className="w-3.5 h-3.5" />Graph
         </button>
         {graph && (
           <button type="button" className="ae-ticon" aria-label={graphMode === 'value' ? 'Value graph' : 'Speed graph'} onClick={() => setGraphMode((m) => (m === 'value' ? 'speed' : 'value'))} title={`${graphMode === 'value' ? 'Value graph' : 'Speed graph'}: click to show the ${graphMode === 'value' ? 'speed' : 'value'} graph`}>
             {graphMode === 'value' ? <TrendingUp className="w-3.5 h-3.5" /> : <Gauge className="w-3.5 h-3.5" />}
           </button>
         )}
-      </div>
-      {/* render: preview cache, motion blur, colour depth */}
-      <div className="ae-tgroup" role="group" aria-label="Render">
-        <button type="button" className="ae-ticon" aria-label="RAM preview" aria-pressed={ram.building && !ram.auto} onClick={() => (ram.building && !ram.auto ? cancelRamPreview() : ramPreview())}
-          onContextMenu={(e) => openMenu(e, [
-            { label: 'Purge preview cache', onClick: clearRamPreview },
-            '-',
-            ...[['auto', 'Cache when idle: heavy timelines only'], ['always', 'Cache when idle: always'], ['off', 'Cache when idle: off']].map(([v, l]) => ({ label: `${cacheSettings().mode === v ? '✓  ' : '    '}${l}`, onClick: () => setCacheSettings({ mode: v }) })),
-          ])}
-          title={`RAM preview (Numpad 0): render the work area ahead, then play it in real time. ${ram.frames.size ? `${ram.frames.size} frames cached (${Math.round(ram.bytes / 1048576)} MB). ` : ''}${ram.building && ram.auto ? 'Caching in the background… ' : ''}Right-click to purge or for idle caching.`}>
-          <Zap className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" className="ae-ticon" aria-label="Motion blur" aria-pressed={!!doc.settings.motionBlur} onClick={() => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur))}
-          onContextMenu={(e) => openMenu(e, [90, 180, 270, 360].map((a) => ({ label: `${(doc.settings.shutterAngle ?? 180) === a ? '✓  ' : '    '}Shutter angle ${a}°`, onClick: () => S().commit((d) => (d.settings.shutterAngle = a)) })))}
-          title={`Motion blur for layers with their motion blur switch on (shutter ${doc.settings.shutterAngle ?? 180}°, right-click to change)`}>
-          <Wind className="w-3.5 h-3.5" />
-        </button>
-        <button type="button" className="ae-ticon ae-bpc" aria-label={`Colour depth ${doc.settings.bitDepth || 8} bits per channel`} data-hi={(doc.settings.bitDepth || 8) > 8 || undefined} onClick={() => S().commit((d) => (d.settings.bitDepth = { 8: 16, 16: 32, 32: 8 }[d.settings.bitDepth || 8]))} title={`Colour depth: ${doc.settings.bitDepth || 8} bits per channel. Click to cycle 8 → 16 → 32 (float, for glows past white)`}>
-          {doc.settings.bitDepth || 8}
+        <button type="button" className="ae-tbtn" data-menu aria-haspopup="menu" onClick={toolsMenu} title="Tools: Tracker & AI, data files, scripts, precompose, render queue, cache, motion blur…">
+          <Wrench className="w-3.5 h-3.5" />Tools<ChevronDown className="w-3 h-3 opacity-60" />
         </button>
       </div>
       {trackPick?.ids?.length > 0 && (
@@ -151,25 +152,6 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
           ))}
         </div>
       )}
-      {/* view: what the timeline shows, scripts */}
-      <div className="ae-tgroup" role="group" aria-label="View">
-        <button type="button" className="ae-ticon" aria-label={hideShy ? 'Show shy layers' : 'Hide shy layers'} aria-pressed={hideShy} onClick={() => setHideShy((v) => !v)} title={hideShy ? 'Show shy layers' : 'Hide shy layers'}>
-          <Ghost className="w-3.5 h-3.5" />
-        </button>
-        {comp.root && (
-          <button type="button" className="ae-ticon" aria-label="Magnetic main track" aria-pressed={!!doc.settings.magnetic} onClick={() => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic))} title={doc.settings.magnetic ? 'Magnetic main track is on: its footage stays packed at the bottom. Click to move it freely.' : 'Magnetic main track is off'}>
-            <Magnet className="w-3.5 h-3.5" />
-          </button>
-        )}
-        {wa && (
-          <button type="button" className="ae-ticon" aria-label="Clear work area" aria-pressed onClick={() => S().commit((d) => setWorkArea(d, null))} title="Work area is set: click to preview and play the whole composition again">
-            <TimerReset className="w-3.5 h-3.5" />
-          </button>
-        )}
-        <button type="button" className="ae-ticon" aria-label="Scripts" onClick={() => setScriptsOpen(true)} title="Scripts: automate the editor with JavaScript (runs sandboxed)">
-          <Terminal className="w-3.5 h-3.5" />
-        </button>
-      </div>
       {/* zoom */}
       <div className="ae-tgroup" role="group" aria-label="Zoom">
         <button type="button" className="ae-ticon" aria-label="Zoom out" onClick={() => setView((v) => ({ ...v, zoom: Math.max(1, v.zoom / 1.5) }))} title="Zoom out (Alt + wheel)"><ZoomOut className="w-3.5 h-3.5" /></button>

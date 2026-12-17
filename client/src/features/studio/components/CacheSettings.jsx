@@ -67,7 +67,7 @@ export function RenderButton() {
   const red = loadSegments(doc).some((x) => x.level === 'red');
   const tip = `${manual ? 'Stop rendering' : 'Render the timeline and play it (Enter)'}\n${renderTip(ram, doc)}`;
   return (
-    <button type="button" className="st-render-btn flex items-center gap-1 h-5 px-1 rounded-md shrink-0 hover:bg-[var(--s-hover)] tabular-nums text-[10px]" title={tip} aria-label={manual ? 'Stop rendering' : 'Render the timeline'} aria-pressed={manual}
+    <button type="button" className="st-render-btn flex items-center gap-1 h-5 px-1 rounded-md shrink-0 hover:bg-[var(--s-hover)] tabular-nums text-[11px]" title={tip} aria-label={manual ? 'Stop rendering' : 'Render the timeline'} aria-pressed={manual}
       onClick={() => renderTimeline(getPlayer())} style={{ color: ram.building ? GREEN : red ? LEVEL.red.color : 'var(--s-dim)' }}>
       {ram.building ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
       {ram.building && <span>{Math.round(ram.progress * 100)}%</span>}

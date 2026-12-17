@@ -168,8 +168,8 @@ export function BrandPanel() {
             {data.texts.map((t, i) => (
               <div key={i} className="st-brand-text">
                 <button type="button" className="min-w-0 flex-1 text-left" onClick={() => addText(t.value)} title="Add as a text clip at the playhead">
-                  <span className="block text-[10.5px] uppercase tracking-wide" style={{ color: 'var(--s-faint)' }}>{t.label || 'Text'}</span>
-                  <span className="block truncate text-[12.5px]">{t.value}</span>
+                  <span className="block text-[11px] uppercase tracking-wide" style={{ color: 'var(--s-faint)' }}>{t.label || 'Text'}</span>
+                  <span className="block truncate text-[13px]">{t.value}</span>
                 </button>
                 {textClip ? (
                   <button type="button" className="st-btn ghost icon sm" title="Put this in the selected text" onClick={() => replaceText(t.value)}><Replace className="w-3.5 h-3.5" /></button>

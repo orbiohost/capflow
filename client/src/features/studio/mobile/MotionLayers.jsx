@@ -107,7 +107,7 @@ export function MotionLayers({ openInspector }) {
           return (
             <li key={clip.id} role="option" aria-selected={sel} className="m-layer" data-hidden={clip.hidden || undefined}
               onClick={() => tap(clip)} onContextMenu={(e) => (e.preventDefault(), layerMenu(e, clip))}>
-              <button type="button" className="m-icon-btn" aria-label={clip.hidden ? 'Show layer' : 'Hide layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'hidden'))}>
+              <button type="button" className="m-icon-btn" aria-label={clip.hidden ? 'Show layer' : 'Hide layer'} title={clip.hidden ? 'Show layer' : 'Hide layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'hidden'))}>
                 {clip.hidden ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
               </button>
               <span className="m-layer-num">{index}</span>
@@ -119,10 +119,10 @@ export function MotionLayers({ openInspector }) {
                   {parent && <> · <Link2 className="w-3 h-3 inline" /> {parent.clip.name || parent.clip.kind}</>}
                 </span>
               </span>
-              <button type="button" className="m-icon-btn" aria-label={clip.locked ? 'Unlock layer' : 'Lock layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'locked'))}>
+              <button type="button" className="m-icon-btn" aria-label={clip.locked ? 'Unlock layer' : 'Lock layer'} title={clip.locked ? 'Unlock layer' : 'Lock layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'locked'))}>
                 {clip.locked ? <Lock className="w-[18px] h-[18px]" /> : <Unlock className="w-[18px] h-[18px] opacity-40" />}
               </button>
-              <button type="button" className="m-icon-btn" aria-label="Layer options" onClick={(e) => (e.stopPropagation(), layerMenu(e, clip))}>
+              <button type="button" className="m-icon-btn" aria-label="Layer options" title="Layer options" onClick={(e) => (e.stopPropagation(), layerMenu(e, clip))}>
                 <MoreHorizontal className="w-[18px] h-[18px]" />
               </button>
             </li>

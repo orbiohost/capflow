@@ -103,7 +103,7 @@
 .studio .st-transport svg, .studio .st-track-head svg, .studio .st-htool svg { flex-shrink: 0; }
 
 /* track targeting (V1 / A1) */
-.studio .st-track-target { flex-shrink: 0; width: 22px; height: 16px; margin-right: 3px; border-radius: 2px; font: 600 9.5px/16px var(--font-mono); color: var(--text-dim); background: var(--bg-field); border: 1px solid var(--line-inner); }
+.studio .st-track-target { flex-shrink: 0; width: 22px; height: 16px; margin-right: 3px; border-radius: 2px; font: 600 11px/16px var(--font-mono); color: var(--text-dim); background: var(--bg-field); border: 1px solid var(--line-inner); }
 .studio .st-track-target[aria-pressed='true'] { color: #fff; background: var(--accent); border-color: var(--accent); }
 .studio[data-layout='mobile'] .st-track-target { display: none; }
 
@@ -194,3 +194,29 @@
 .studio .st-grad-handle { position: absolute; z-index: 11; width: 12px; height: 12px; border-radius: 2px; transform: rotate(45deg); background: #fff; border: 1.5px solid #111; box-shadow: 0 0 0 1px rgba(255,255,255,.4); cursor: grab; touch-action: none; }
 .studio .st-grad-handle[data-round] { border-radius: 50%; transform: none; }
 .studio .st-grad-handle:hover { background: var(--accent, #ff6b35); }
+
+/* ---- page bar (shell/PageBar.jsx): centred in the status bar's free space -------------------- */
+.studio .st-status .st-tasks { flex: 0 1 auto; }
+.studio .st-pagebar { display: flex; align-items: center; gap: 2px; margin-inline: auto; flex-shrink: 0; }
+.studio .st-page {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: var(--radius);
+  color: var(--text-dim); font-size: var(--fs-sm); font-weight: 500; white-space: nowrap;
+}
+.studio .st-page:hover { background: var(--bg-hover); color: var(--text); }
+.studio .st-page:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.studio .st-page[aria-current='page'] { background: var(--bg-selected); color: var(--text); }
+.studio .st-page[aria-current='page'] svg { color: var(--accent-text); }
+.studio .st-page-export svg { color: var(--brand); }
+.studio .st-page-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--line-strong); }
+/* tablet: icons only, finger-sized */
+.studio[data-layout='tablet'] .st-status { height: 44px; }
+.studio[data-layout='tablet'] .st-page { width: 44px; height: 40px; padding: 0; justify-content: center; }
+.studio[data-layout='tablet'] .st-page svg { width: 18px; height: 18px; }
+.studio[data-layout='tablet'] .st-page-label { display: none; }
+
+/* ---- tab strips: tabs shrink (labels ellipsise) so the close button and the panel menu stay in view */
+.studio .dk-tab { flex: 0 1 auto; min-width: 32px; overflow: hidden; }
+.studio .dk-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .dk-tab-x { flex-shrink: 0; }
+.studio .dk-tabs > .uk-icon-btn, .studio .dk-tabs > .uk-tip-anchor { flex-shrink: 0; }
+.studio .dk-tab[aria-selected='true'] { flex-shrink: 0; }

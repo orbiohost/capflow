@@ -26,11 +26,17 @@ export function trackHeight(track, size) {
   const base = track.height || (track.main ? TRACK_H.main : TRACK_H[track.type]) || 48;
   return Math.max(MIN_TRACK_H, Math.min(MAX_TRACK_H, Math.round(base * (TRACK_SIZES[size] || 1) * TRACK_SCALE)));
 }
-/** Clip-type colours for the name bar: muted, as in Resolve, so they label the clip without tinting the picture. */
+/**
+ * Clip-type colours for the name bar: the calm --label-* tokens (ui-kit/tokens.css), one per
+ * family, so the clips label the timeline without tinting the picture. CSS values: they go into
+ * --clip-c and inline styles, never onto a canvas.
+ */
+const VIDEO = 'var(--label-video)', AUDIO = 'var(--label-audio)', GFX = 'var(--label-graphics)', ADJ = 'var(--label-adjustment)', NESTED = 'var(--label-nested)';
 export const KIND_COLORS = {
-  video: '#46648c', image: '#6a5a9c', gif: '#7a5a9c', audio: '#2f7a58', text: '#9a5a32', sticker: '#9c4a72', shape: '#9a7432', motion: '#2f7f86',
-  overlay: '#4f5b6b', adjustment: '#5c6573', compound: '#5e4f94', placeholder: '#3f3f46', color: '#3d4756', lottie: '#2f7482', null: '#7a6f52',
-  camera: '#6b5a2e', light: '#8a7a2a', model: '#2e6b5f',
+  video: VIDEO, image: VIDEO, gif: VIDEO, audio: AUDIO,
+  text: GFX, sticker: GFX, shape: GFX, motion: GFX, overlay: GFX, lottie: GFX, color: GFX, placeholder: GFX, model: GFX,
+  adjustment: ADJ, null: ADJ, camera: ADJ, light: ADJ,
+  compound: NESTED,
 };
 export const CLIP_HEAD_H = 15;
 

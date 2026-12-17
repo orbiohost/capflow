@@ -714,9 +714,9 @@ export class Compositor {
         if (!opts.preview) return null;
         const c = this.layer(slot(depth, 5), Math.round(W / 2), Math.round(H / 2));
         const w = c.canvas.width, h = c.canvas.height;
-        c.ctx.fillStyle = 'rgba(255,107,53,0.12)';
+        c.ctx.fillStyle = 'rgba(45,140,235,0.12)';
         c.ctx.fillRect(0, 0, w, h);
-        c.ctx.strokeStyle = 'rgba(255,107,53,0.9)';
+        c.ctx.strokeStyle = 'rgba(45,140,235,0.9)';
         c.ctx.setLineDash([12, 8]);
         c.ctx.lineWidth = 4;
         c.ctx.strokeRect(4, 4, w - 8, h - 8);

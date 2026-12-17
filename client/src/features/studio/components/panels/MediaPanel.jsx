@@ -305,7 +305,7 @@ export function MediaPanel() {
           ) : (
             <button type="button" className="st-media-empty" onClick={pickImport}>
               <span className="st-media-empty-icon"><Upload className="w-5 h-5" /></span>
-              <span className="font-semibold text-[12.5px] inline-flex items-center gap-1" style={{ color: 'var(--s-text)' }}>{t('Import')} media<InfoTip>Video · audio · images · GIF · Lottie (.json)</InfoTip></span>
+              <span className="font-semibold text-[13px] inline-flex items-center gap-1" style={{ color: 'var(--s-text)' }}>{t('Import')} media<InfoTip>Video · audio · images · GIF · Lottie (.json)</InfoTip></span>
               <span className="text-[11px]">{t('Drop files here or click to import')}</span>
               <span className="text-[11px] underline underline-offset-2" role="link" onClick={(e) => { e.stopPropagation(); setFromStorage(true); }}>
                 or pick from Storage
@@ -334,7 +334,7 @@ export function MediaPanel() {
                   <div className="px-2 pt-1.5 pb-1.5 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
                       {m.label && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.label }} />}
-                      <span className="text-[11.5px] font-medium truncate">{m.name}</span>
+                      <span className="text-[12px] font-medium truncate">{m.name}</span>
                     </div>
                     <div className="st-media-meta truncate">
                       {[resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null].filter(Boolean).join(' · ') || formatBytes(m.size)}
@@ -360,7 +360,7 @@ export function MediaPanel() {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
                         {m.label && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: m.label }} />}
-                        <span className="text-[11.5px] font-medium truncate">{m.name}</span>
+                        <span className="text-[12px] font-medium truncate">{m.name}</span>
                         <ProxyBadge m={m} proxiesOn={proxiesOn} />
                       </div>
                       <div className="st-media-props">

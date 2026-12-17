@@ -76,7 +76,7 @@ export const playback = {
 };
 
 /** Expand a selection to whole groups. */
-const withGroups = (ids) => [...new Set(ids.flatMap((id) => ops.groupOf(S().doc, id)))];
+const withGroups = (ids) => [...new Set(ids.flatMap((id) => ops.linkedOf(S().doc, id)))];
 
 // clips whose media can be fitted to the frame (the rest always fill their box)
 const FITTABLE = ['video', 'image', 'gif', 'lottie'];

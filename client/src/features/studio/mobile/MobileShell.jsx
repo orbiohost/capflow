@@ -118,16 +118,16 @@ function TopBar({ onExport, onMore, onLeave }) {
   const canRedo = useStudio((s) => s.future.length > 0);
   return (
     <header className="m-top">
-      <button type="button" className="m-icon-btn" aria-label="Back to home" onClick={onLeave}><ArrowLeft className="w-5 h-5" /></button>
+      <button type="button" className="m-icon-btn" aria-label="Back to home" title="Back to home" onClick={onLeave}><ArrowLeft className="w-5 h-5" /></button>
       <div className="m-top-name">
         <input value={name} aria-label={t('Project name')} onChange={(e) => S().commit((d) => (d.name = e.target.value), 'name')} />
         <span className="m-top-save" data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'} aria-label={saving ? 'Saving' : dirty ? 'Unsaved changes' : 'Saved'}>
           {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : dirty ? '•' : <Check className="w-3 h-3" />}
         </span>
       </div>
-      <button type="button" className="m-icon-btn" aria-label={t('Undo')} disabled={!canUndo} onClick={edit.undo}><Undo2 className="w-5 h-5" /></button>
-      <button type="button" className="m-icon-btn" aria-label={t('Redo')} disabled={!canRedo} onClick={edit.redo}><Redo2 className="w-5 h-5" /></button>
-      <button type="button" className="m-icon-btn" aria-label="More: mode, project, settings" onClick={onMore}><MoreVertical className="w-5 h-5" /></button>
+      <button type="button" className="m-icon-btn" aria-label={t('Undo')} title={t('Undo')} disabled={!canUndo} onClick={edit.undo}><Undo2 className="w-5 h-5" /></button>
+      <button type="button" className="m-icon-btn" aria-label={t('Redo')} title={t('Redo')} disabled={!canRedo} onClick={edit.redo}><Redo2 className="w-5 h-5" /></button>
+      <button type="button" className="m-icon-btn" aria-label="More: mode, project, settings" title="More: mode, project, settings" onClick={onMore}><MoreVertical className="w-5 h-5" /></button>
       <button type="button" className="m-export" onClick={onExport}>{t('Export')}</button>
     </header>
   );

@@ -9,3 +9,6 @@ export function tickStep(pps, fps) {
 
 // the layer outline's fixed columns plus a minimum name column: 12 pad + 48 + 30 + 60 + 72 + 92 + 70 + 110 + 7 gaps x 4 + border
 export const OUTLINE_MIN = 530;
+// how much narrower the layer outline gets while Switches / Modes is off (the switch, Mode and TrkMat
+// columns are 246px; the rest of that goes to the layer names)
+export const SWITCH_COLS_W = 120;

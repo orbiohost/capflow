@@ -104,7 +104,7 @@ export function CommandPalette({ commands, onClose }) {
           <Search className="w-4 h-4" style={{ color: 'var(--s-dim)' }} />
           <input
             ref={input}
-            className="flex-1 bg-transparent outline-none text-[14px]"
+            className="flex-1 bg-transparent outline-none text-[13px]"
             placeholder="Search tools and actions…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -126,7 +126,7 @@ export function CommandPalette({ commands, onClose }) {
             const on = i === index;
             return (
               <div key={`${cmd.group}:${cmd.label}`}>
-                {header && <div className="px-2.5 pt-2.5 pb-1 text-[10.5px] font-semibold uppercase tracking-wider" style={{ color: 'var(--s-faint)' }}>{header}</div>}
+                {header && <div className="px-2.5 pt-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--s-faint)' }}>{header}</div>}
                 <button
                   type="button"
                   data-index={i}

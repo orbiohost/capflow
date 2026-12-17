@@ -185,7 +185,7 @@ export function Ruler({ timeAt, duration, scrollRef, mobile }) {
             onContextMenu={(e) => markerMenu(e, m)}
           >
             <svg width="10" height="14" viewBox="0 0 10 14"><path d="M0 0h10v9l-5 5-5-5z" fill={m.color} stroke={selectedMarkerId === m.id ? '#fff' : 'none'} /></svg>
-            {zoom > 30 && <span className="absolute left-3 top-0 text-[10px] whitespace-nowrap" style={{ color: m.color }}>{m.label}</span>}
+            {zoom > 30 && <span className="absolute left-3 top-0 text-[11px] whitespace-nowrap" style={{ color: m.color }}>{m.label}</span>}
           </div>
         ))}
       </div>
@@ -272,7 +272,7 @@ function TimeReadout() {
   const setUnit = (u) => useStudio.getState().setPref('timeUnit', u);
   return (
     <div className="flex items-center gap-2 w-full">
-      <span className="flex-1 font-mono text-[11px] tabular-nums truncate" style={{ color: 'var(--s-accent)' }} title={unit === 'frames' ? `Frame ${frameAt(time, fps)} · ${formatTime(time, fps)}` : `${formatTime(time, fps)} · frame ${frameAt(time, fps)}`}>
+      <span className="flex-1 font-mono text-[11px] tabular-nums truncate" style={{ color: 'var(--s-accent-text)' }} title={unit === 'frames' ? `Frame ${frameAt(time, fps)} · ${formatTime(time, fps)}` : `${formatTime(time, fps)} · frame ${frameAt(time, fps)}`}>
         {unit === 'frames' ? <>{frameAt(time, fps)}<span className="ml-1 opacity-60">fr</span></> : formatTime(time, fps)}
       </span>
       <div className="st-seg st-seg-icons" role="group" aria-label="Show time as">

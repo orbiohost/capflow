@@ -288,8 +288,8 @@ function MapsView() {
         <div className="st-mg-opts">
           <span className="st-label">View</span>
           <div className="st-seg !flex flex-1">
-            <button type="button" className="flex-1 !h-7 !text-[11.5px]" aria-pressed={projection === 'flat'} onClick={() => setProjection('flat')}><MapIcon className="w-3 h-3 inline mr-1" />Flat map</button>
-            <button type="button" className="flex-1 !h-7 !text-[11.5px]" aria-pressed={projection === 'globe'} onClick={() => setProjection('globe')}><Globe className="w-3 h-3 inline mr-1" />3D globe</button>
+            <button type="button" className="flex-1 !h-7 !text-[12px]" aria-pressed={projection === 'flat'} onClick={() => setProjection('flat')}><MapIcon className="w-3 h-3 inline mr-1" />Flat map</button>
+            <button type="button" className="flex-1 !h-7 !text-[12px]" aria-pressed={projection === 'globe'} onClick={() => setProjection('globe')}><Globe className="w-3 h-3 inline mr-1" />3D globe</button>
           </div>
         </div>
         <div className="st-mg-looks">
@@ -307,7 +307,7 @@ function MapsView() {
       </div>
 
       <section className="st-mg-section">
-        <h4><Flag className="w-3.5 h-3.5" style={{ color: 'var(--s-accent)' }} /><span className="flex-1">Highlight a place</span><span className="st-acc-count">{REGION_PRESETS.length}</span></h4>
+        <h4><Flag className="w-3.5 h-3.5" style={{ color: 'var(--s-accent-text)' }} /><span className="flex-1">Highlight a place</span><span className="st-acc-count">{REGION_PRESETS.length}</span></h4>
         <p className="st-mg-sub">Light up countries, a city area or a region you draw yourself. It pops up in 3D while the world dims.</p>
         <div className="st-mg-grid">
           {REGION_PRESETS.map((p) => (

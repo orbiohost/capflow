@@ -8,7 +8,7 @@ const HI = {
   'Project name': 'प्रोजेक्ट का नाम', 'Aspect ratio': 'आस्पेक्ट रेशियो', 'Resolution': 'रेज़ोल्यूशन', 'Frame rate': 'फ़्रेम रेट',
   'No projects yet': 'अभी कोई प्रोजेक्ट नहीं', 'Saved on this device': 'इस डिवाइस पर सेव', 'My templates': 'मेरे टेम्पलेट', 'Use template': 'टेम्पलेट इस्तेमाल करें',
   // header
-  'Undo': 'पूर्ववत', 'Redo': 'फिर से करें', 'Export': 'एक्सपोर्ट', 'Settings': 'सेटिंग्स', 'Shortcuts': 'शॉर्टकट', 'Saved': 'सेव हो गया', 'Saving…': 'सेव हो रहा है…', 'Unsaved changes': 'बिना सेव बदलाव',
+  'Undo': 'पूर्ववत', 'Redo': 'फिर से करें', 'Export': 'एक्सपोर्ट', 'Edit': 'एडिट', 'Pages': 'पेज', 'Settings': 'सेटिंग्स', 'Shortcuts': 'शॉर्टकट', 'Saved': 'सेव हो गया', 'Saving…': 'सेव हो रहा है…', 'Unsaved changes': 'बिना सेव बदलाव',
   'Language': 'भाषा', 'Theme': 'थीम', 'Dark': 'डार्क', 'Light': 'लाइट', 'Tour': 'टूर', 'Save as template': 'टेम्पलेट के रूप में सेव करें', 'Back to projects': 'प्रोजेक्ट पर वापस',
   // panels
   'Media': 'मीडिया', 'Audio': 'ऑडियो', 'Text': 'टेक्स्ट', 'Stickers': 'स्टिकर', 'Effects': 'इफ़ेक्ट', 'Transitions': 'ट्रांज़िशन', 'Filters': 'फ़िल्टर',

@@ -833,6 +833,14 @@ export function groupOf(doc, id) {
   return doc.clips.filter((c) => c.groupId === clip.groupId).map((c) => c.id);
 }
 
+/**
+ * What a click on `id` picks up: its group while Linked Selection is on (the default; a project
+ * without the setting has it on), or just the clip when it's off.
+ */
+export function linkedOf(doc, id) {
+  return doc.settings?.linkedSelection === false ? [id] : groupOf(doc, id);
+}
+
 export const MARKER_COLORS = ['#ff453a', '#ff9f0a', '#ffd60a', '#30d158', '#64d2ff', '#0a84ff', '#bf5af2'];
 
 /** The frame a time falls on. */
