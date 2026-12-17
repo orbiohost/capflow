@@ -89,8 +89,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Syntax-check the worker
-        run: python -m compileall -q server/worker
+      - name: Syntax-check the worker and importer
+        run: python -m compileall -q server/worker server/importer
 
   deploy:
     name: Deploy to VPS

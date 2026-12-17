@@ -20,8 +20,10 @@ Locally, from `server/` (Python 3.12, FFmpeg and Deno on the PATH):
 ```sh
 python -m venv importer/venv
 importer/venv/Scripts/pip install -r importer/requirements.txt   # bin/ on Linux and macOS
-PYTHONPATH=worker:importer importer/venv/Scripts/python importer/importer.py
+npm run importer        # same as: PYTHONPATH=worker:importer importer/venv/Scripts/python importer/importer.py
 ```
+
+Run it next to `npm run dev` and `npm run worker`: without it, pasted links stay on "Checking the link…".
 
 | Setting | Default | |
 | --- | --- | --- |
