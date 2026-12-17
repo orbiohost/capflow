@@ -188,7 +188,8 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: npm ci
       - name: Check the site address
-        run: if (-not $env:FRAMITY_APP_URL) { Write-Host "::error::Set the APP_URL repository variable: the app opens that address"; exit 1 }
+        run: |
+          if (-not $env:FRAMITY_APP_URL) { Write-Host "::error::Set the APP_URL repository variable: the app opens that address"; exit 1 }
       - name: Load the code signing certificate
         env:
           CERT: ${{ secrets.WINDOWS_CERTIFICATE }}
