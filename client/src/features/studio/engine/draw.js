@@ -1,6 +1,6 @@
 /* 2D drawing for text, shapes, stickers, generated overlays and transitions. */
 
-import { canvasPaint, isEmptyPaint } from './paint';
+import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
@@ -232,7 +232,7 @@ export function drawText(ctx, s, t, dur, px) {
   if (st.blur > 0.5) ctx.filter = `blur(${st.blur * px}px)`;
 
   if (s.background) {
-    ctx.fillStyle = s.bgColor;
+    ctx.fillStyle = canvasPaint(ctx, s.bgColor, -box.w / 2, -box.h / 2, box.w, box.h);
     roundRect(ctx, -box.w / 2, -box.h / 2, box.w, box.h, s.bgRadius * px);
     ctx.fill();
   }
@@ -249,13 +249,16 @@ export function drawText(ctx, s, t, dur, px) {
   const total = lines.join('').length;
   const visible = Math.floor(total * Math.min(st.reveal, st.erase) + 1e-6);
   // After Effects style text animators (Animation tab > Advanced): a transform per character
-  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, s.color) : null;
+  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;
   const perChar = st.perChar || visible < total || !!per;
   let charIndex = 0;
   // where the block of lines starts inside the box (free text: the block is the box)
   const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
   const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;
   const baseFilter = ctx.filter;
+  // a gradient fill / stroke spans the whole block of lines, not each glyph
+  const area = { x: -w / 2, y: top, w, h };
+  const gradText = isGradient(s.color) || isGradient(s.strokeColor);
 
   lines.forEach((line, li) => {
     const y = top + lineH * (li + 0.5);
@@ -263,7 +266,7 @@ export function drawText(ctx, s, t, dur, px) {
     const lineX = (extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
     if (!perChar) {
       ctx.textAlign = 'left';
-      paintGlyphs(ctx, s, line, lineX(0), y, px);
+      paintGlyphs(ctx, s, line, lineX(0), y, px, area);
       charIndex += line.length;
       return;
     }
@@ -309,8 +312,11 @@ export function drawText(ctx, s, t, dur, px) {
           if (a.skew) ctx.transform(1, 0, Math.tan((-a.skew * Math.PI) / 180), 1, 0, 0);
           if (a.scale !== 1) ctx.scale(a.scale, a.scale);
           if (a.blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${a.blur * px}px)`;
-          if (a.scale > 0.001) paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, -cw / 2, 0, px);
-        } else paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, x0 + x, y + dy, px);
+          // the gradient stays put in the block while the glyph moves through it
+          const ox = x0 + x + cw / 2 + a.dx * px, oy = y + dy + a.dy * px;
+          const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
+          if (a.scale > 0.001) paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, -cw / 2, 0, px, local);
+        } else paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, x0 + x, y + dy, px, area);
       }
       ctx.restore();
       charIndex++;
@@ -321,9 +327,10 @@ export function drawText(ctx, s, t, dur, px) {
   return box;
 }
 
-function paintGlyphs(ctx, s, text, x, y, px) {
+function paintGlyphs(ctx, s, text, x, y, px, area) {
+  const paint = (p) => (area && isGradient(p) ? canvasPaint(ctx, p, area.x, area.y, area.w, area.h) : paintColor(p, '#000000'));
   if (s.strokeWidth > 0) {
-    ctx.strokeStyle = s.strokeColor;
+    ctx.strokeStyle = paint(s.strokeColor);
     ctx.lineWidth = s.strokeWidth * 2 * px;
     ctx.strokeText(text, x, y);
   }
@@ -332,7 +339,7 @@ function paintGlyphs(ctx, s, text, x, y, px) {
     ctx.shadowBlur = s.shadowBlur * px;
     ctx.shadowOffsetY = 3 * px;
   }
-  ctx.fillStyle = s.color;
+  ctx.fillStyle = paint(s.color);
   ctx.fillText(text, x, y);
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;

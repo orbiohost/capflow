@@ -263,7 +263,7 @@ class GfxEngine {
               set(gl, uniforms, `u_${p.key}Y`, Number(item.values[`${p.key}Y`]) || 0);
               continue;
             }
-            if (p.type === 'curve') continue;
+            if (p.type === 'curve' || p.type === 'gradient') continue;
             const v = item.values[p.key];
             set(gl, uniforms, `u_${p.key}`, p.type === 'color' ? hexToRgb(v) : p.type === 'layer' ? (item.map ? 1 : 0) : Number(v) || 0);
           }

@@ -16,6 +16,22 @@ import { colorIsNeutral, effectiveColor } from './gl';
 import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
 import { exprText, restoreExprScope, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
+import { canvasPaint, isGradient, paintColor } from './paint';
+
+// colours / gradients that can be keyframed (keys `<obj>.<field>`), per kind
+const PAINT_KEYS = { text: ['color', 'strokeColor', 'bgColor'], shape: ['fill', 'stroke'] };
+/** `obj` with its keyframed paints at local time t (the same object when none are keyframed). */
+function animatedPaints(clip, prefix, obj, fields, t) {
+  if (!clip.keyframes || !obj) return obj;
+  let out = obj;
+  for (const f of fields) {
+    if (clip.keyframes[`${prefix}.${f}`]?.length) {
+      if (out === obj) out = { ...obj };
+      out[f] = valueAt(clip, `${prefix}.${f}`, t);
+    }
+  }
+  return out;
+}
 import { withEssentials } from '../advanced/essentials';
 import { gfxEngine } from './gfx/engine';
 import { GFX_BY_TYPE, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
@@ -88,7 +104,8 @@ export class Compositor {
     ctx.imageSmoothingQuality = this.smoothing;
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
-    ctx.fillStyle = opts.background || doc.settings?.background || '#000';
+    const bg = opts.background || doc.settings?.background || '#000';
+    ctx.fillStyle = isGradient(bg) ? canvasPaint(ctx, bg, 0, 0, W, H) : bg;
     if (opts.transparent) ctx.clearRect(0, 0, W, H);
     else ctx.fillRect(0, 0, W, H);
     if (!opts.captionsOnly) this.renderTracks(ctx, doc.tracks, doc.clips, t, W, H, layout, opts, 0, doc);
@@ -673,9 +690,11 @@ export class Compositor {
         return { src: l.canvas, w: W, h: H };
       }
       case 'color': {
-        const c = this.layer(slot(depth, 5), 16, 16);
-        c.ctx.fillStyle = clip.fill || '#222';
-        c.ctx.fillRect(0, 0, 16, 16);
+        // drawn at frame size: masks and effects on a solid then stay sharp
+        const c = this.layer(slot(depth, 5), W, H);
+        const fill = clip.keyframes?.fill?.length ? valueAt(clip, 'fill', local) : clip.fill;
+        c.ctx.fillStyle = isGradient(fill) ? canvasPaint(c.ctx, fill, 0, 0, W, H) : paintColor(fill, '#222');
+        c.ctx.fillRect(0, 0, W, H);
         return { src: c.canvas, w: W, h: H };
       }
       case 'placeholder': {
@@ -762,7 +781,8 @@ export class Compositor {
       else if (clip.kind === 'text') {
         // Source Text expression (data-driven titles, counters)
         const content = clip.expr?.text ? exprText(clip, lt) : null;
-        size = drawText(ctx, content == null ? clip.text : { ...clip.text, content }, lt, clip.duration, unit);
+        const tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
+        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit);
       }
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);
@@ -873,7 +893,7 @@ export class Compositor {
     if (clip.kind === 'shape') {
       // size can be keyframed or driven by an expression (charts)
       const w = Math.max(0, valueAt(clip, 'shape.w', t)) * unit, h = Math.max(0, valueAt(clip, 'shape.h', t)) * unit;
-      const shape = { ...clip.shape, strokeWidth: (clip.shape.strokeWidth || 0) * unit };
+      const shape = { ...animatedPaints(clip, 'shape', clip.shape, PAINT_KEYS.shape, t), strokeWidth: (clip.shape.strokeWidth || 0) * unit };
       // Trim Paths / Repeater values can be keyframed
       if (shape.trim || shape.repeat) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
       drawShapeLayer(ctx, shape, w, h, unit);

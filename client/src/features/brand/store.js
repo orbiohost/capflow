@@ -14,7 +14,7 @@ const CACHE_KEY = 'capflow:brand';
 const RECENT_KEY = 'capflow:recent-colors';
 const SAVE_DELAY = 600;
 
-const EMPTY_LIBRARY = { savedColors: [], favoriteFonts: [] };
+const EMPTY_LIBRARY = { savedColors: [], favoriteFonts: [], savedGradients: [] };
 export const emptyKitData = () => ({ colors: [], fonts: [], logos: [], texts: [] });
 
 function readCache() {
@@ -134,6 +134,14 @@ export const useBrand = create((set, get) => ({
     if (!c) return;
     get()._library((l) => ({ ...l, savedColors: l.savedColors.includes(c) ? l.savedColors.filter((x) => x !== c) : [c, ...l.savedColors].slice(0, 60) }));
   },
+  /** Gradients saved from the studio's gradient editor (newest first). */
+  saveGradient(g) {
+    const key = JSON.stringify(g);
+    get()._library((l) => ({ ...l, savedGradients: [g, ...(l.savedGradients || []).filter((x) => JSON.stringify(x) !== key)].slice(0, 32) }));
+  },
+  removeSavedGradient(index) {
+    get()._library((l) => ({ ...l, savedGradients: (l.savedGradients || []).filter((_, i) => i !== index) }));
+  },
   toggleFavoriteFont(family) {
     get()._library((l) => ({ ...l, favoriteFonts: l.favoriteFonts.includes(family) ? l.favoriteFonts.filter((x) => x !== family) : [family, ...l.favoriteFonts].slice(0, 60) }));
   },
@@ -152,6 +160,8 @@ export function brandColors(kits) {
   }
   return out;
 }
+/** Gradients in the brand kits: [{ ...paint, kit }] */
+export const brandGradients = (kits) => kits.flatMap((k) => (k.data.gradients || []).map((g) => ({ ...g, kit: k.name })));
 export const brandFonts = (kits) => kits.flatMap((k) => (k.data.fonts || []).map((f) => ({ ...f, kit: k.name })));
 export const brandTexts = (kits) => kits.flatMap((k) => (k.data.texts || []).map((t) => ({ ...t, kit: k.name, kitId: k.id })));
 

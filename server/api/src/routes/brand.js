@@ -42,6 +42,30 @@ const parse = (text, fallback) => {
   }
 };
 
+const COLOR = /^(#[0-9a-f]{3,8}|rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(,\s*[\d.]+\s*)?\))$/i;
+const GRADIENT_TYPES = ['linear', 'radial', 'angular', 'diamond'];
+const num = (v, min, max, def) => (Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : def);
+
+/** A gradient paint (client: studio/engine/paint.js), or null when it isn't one. */
+function cleanGradient(g) {
+  if (!g || typeof g !== 'object' || !GRADIENT_TYPES.includes(g.type)) return null;
+  const stops = list(g.stops, 16)
+    .map((st) => ({
+      pos: num(st?.pos, 0, 1, 0),
+      color: str(st?.color, 40),
+      ...(st?.mid != null ? { mid: num(st.mid, 0.01, 0.99, 0.5) } : {}),
+    }))
+    .filter((st) => COLOR.test(st.color));
+  if (stops.length < 2) return null;
+  const center = Array.isArray(g.center) ? [num(g.center[0], -1, 2, 0.5), num(g.center[1], -1, 2, 0.5)] : [0.5, 0.5];
+  return {
+    type: g.type, angle: num(g.angle, -360, 360, 90), center, stops,
+    ...(g.blend === 'oklab' ? { blend: 'oklab' } : {}),
+    ...(g.name ? { name: str(g.name, 40) } : {}),
+  };
+}
+const gradients = (v, max) => list(v, max).map(cleanGradient).filter(Boolean);
+
 /** Keep only well-formed kit data, and only asset ids this user owns. */
 function cleanKitData(raw, ownedIds) {
   const data = raw && typeof raw === 'object' ? raw : {};
@@ -61,6 +85,7 @@ function cleanKitData(raw, ownedIds) {
     texts: list(data.texts, 40)
       .map((t) => ({ label: str(t?.label, 40), value: String(t?.value ?? '').slice(0, 2000) }))
       .filter((t) => t.label || t.value.trim()),
+    gradients: gradients(data.gradients, 24),
   };
 }
 
@@ -69,6 +94,7 @@ function cleanLibrary(raw) {
   return {
     savedColors: [...new Set(list(data.savedColors, 60).map((c) => str(c, 9).toLowerCase()))].filter((c) => HEX.test(c)),
     favoriteFonts: [...new Set(list(data.favoriteFonts, 60).map((f) => str(f, 80)))].filter(Boolean),
+    savedGradients: gradients(data.savedGradients, 32),
   };
 }
 

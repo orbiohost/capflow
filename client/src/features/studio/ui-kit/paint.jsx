@@ -7,10 +7,11 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeftRight, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Plus, Trash2 } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { GRADIENT_TYPES, alphaOf, gradientFrom, isGradient, paintColor, sampleRamp, withAlpha } from '../engine/paint';
 import { paintToCss } from './swatches';
+import { brandGradients, useBrand } from '@/features/brand/store';
 import { ScrubbyNumber } from './fields';
 
 const CHECKER = 'repeating-conic-gradient(#808080 0 25%, #b0b0b0 0 50%) 0 0 / 8px 8px';
@@ -128,6 +129,68 @@ function OpacityRow({ color, onChange, label = 'Opacity' }) {
   );
 }
 
+/** Built-in gradients, then the ones the user saved (kept in this browser). */
+const BUILT_IN = [
+  ['#ff6b35', '#ffd60a'], ['#ff3b8b', '#5e5ce6'], ['#0a84ff', '#64d2ff'], ['#30d158', '#a3e635'],
+  ['#bf5af2', '#ff3b8b', '#ff9f0a'], ['#000000', '#ffffff'], ['#ffffff', '#ffffff00'], ['#000000cc', '#00000000'],
+].map((cs) => ({ type: 'linear', angle: 90, center: [0.5, 0.5], stops: cs.map((color, i) => ({ pos: i / (cs.length - 1), color })) }));
+const SAVED_KEY = 'capflow:studio:gradientPresets';
+const loadLocal = () => {
+  try { return JSON.parse(localStorage.getItem(SAVED_KEY) || '[]').filter(isGradient); } catch { return []; }
+};
+const storeLocal = (list) => {
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); } catch { /* storage full: keep it for this session */ }
+};
+// a preset without its kit label / name, as the layer stores it
+const bare = ({ kit, name, ...g }) => g;
+
+/**
+ * Brand kit gradients, the ones you saved, then the built-in ones. Saved gradients go to your
+ * account's brand library when you're signed in (so every device has them), else this browser.
+ */
+function GradientPresets({ value, onChange }) {
+  const kits = useBrand((st) => st.kits);
+  const signedIn = useBrand((st) => st.status === 'ready');
+  const library = useBrand((st) => st.library.savedGradients);
+  const [local, setLocal] = useState(loadLocal);
+  useEffect(() => {
+    useBrand.getState().load();
+  }, []);
+  const saved = signedIn ? library || [] : local;
+  const brand = brandGradients(kits);
+  const use = (g) => onChange({ ...bare(g), type: value.type || g.type, angle: value.angle ?? g.angle, center: value.center || g.center });
+  const save = () => {
+    const g = bare(value);
+    if (signedIn) return useBrand.getState().saveGradient(g);
+    const next = [g, ...local.filter((x) => JSON.stringify(x) !== JSON.stringify(g))].slice(0, 16);
+    setLocal(next);
+    storeLocal(next);
+  };
+  const forget = (i) => {
+    if (signedIn) return useBrand.getState().removeSavedGradient(i);
+    const next = local.filter((_, j) => j !== i);
+    setLocal(next);
+    storeLocal(next);
+  };
+  const chip = (g, i, kind) => (
+    <button key={`${kind}${i}`} type="button" className="uk-grad-preset" data-kind={kind}
+      title={kind === 'brand' ? `${g.name || 'Brand gradient'} · ${g.kit}` : kind === 'saved' ? 'Saved gradient · right-click to remove' : 'Gradient preset'}
+      aria-label={kind === 'brand' ? `Brand gradient ${i + 1}` : kind === 'saved' ? `Saved gradient ${i + 1}` : `Gradient preset ${i + 1}`}
+      style={{ background: `${paintToCss({ ...g, type: 'linear', angle: 90 })}, ${CHECKER}` }}
+      onClick={() => use(g)} onContextMenu={kind === 'saved' ? (e) => { e.preventDefault(); forget(i); } : undefined} />
+  );
+  return (
+    <div className="uk-grad-presets" role="group" aria-label="Gradient presets">
+      {brand.map((g, i) => chip(g, i, 'brand'))}
+      {saved.map((g, i) => chip(g, i, 'saved'))}
+      {BUILT_IN.map((g, i) => chip(g, i, 'built'))}
+      <button type="button" className="uk-grad-preset add" title={signedIn ? 'Save this gradient to your brand library' : 'Save this gradient (this browser)'} aria-label="Save this gradient" onClick={save}>
+        <Plus className="w-3 h-3" />
+      </button>
+    </div>
+  );
+}
+
 /** The stop bar and settings of a gradient. */
 export function GradientEditor({ value, onChange }) {
   const bar = useRef(null);
@@ -150,7 +213,7 @@ export function GradientEditor({ value, onChange }) {
   const addAt = (e) => {
     if (e.target !== bar.current) return;
     const pos = posAt(e.clientX);
-    set({ stops: [...stops, { pos, color: sampleRamp(sorted, pos) }] });
+    set({ stops: [...stops, { pos, color: sampleRamp(sorted, pos, value.blend) }] });
     setSel(stops.length);
   };
   // drag a stop along the bar; pull it well below the bar to remove it
@@ -183,6 +246,35 @@ export function GradientEditor({ value, onChange }) {
       <div className="uk-grad-track">
         <div ref={bar} className="uk-grad-bar" style={{ background: `${paintToCss({ ...value, type: 'linear', angle: 90 })}, ${CHECKER}` }} onPointerDown={addAt}
           title="Click to add a colour stop" />
+        {sorted.slice(0, -1).map((a, i) => {
+          const b = sorted[i + 1];
+          if (b.pos - a.pos < 0.02) return null;
+          const m = a.mid ?? 0.5;
+          const idx = stops.indexOf(a);
+          return (
+            <button key={`m${i}`} type="button" className="uk-grad-mid" style={{ left: `${(a.pos + (b.pos - a.pos) * m) * 100}%` }}
+              aria-label={`Midpoint ${i + 1} at ${Math.round(m * 100)}%`} title="Midpoint · drag to move · double-click to reset"
+              onDoubleClick={() => setStop(idx, { mid: undefined })}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') setStop(idx, { mid: Math.max(0.05, Math.min(0.95, m + (e.key === 'ArrowLeft' ? -0.05 : 0.05))) });
+              }}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const move = (ev) => {
+                  const u = posAt(ev.clientX);
+                  const k = Math.max(0.05, Math.min(0.95, (u - a.pos) / (b.pos - a.pos)));
+                  onChange({ ...value, stops: stops.map((st, j) => (j === idx ? { ...st, mid: Math.round(k * 100) / 100 } : st)) });
+                };
+                const up = () => {
+                  window.removeEventListener('pointermove', move);
+                  window.removeEventListener('pointerup', up);
+                };
+                window.addEventListener('pointermove', move);
+                window.addEventListener('pointerup', up);
+              }} />
+          );
+        })}
         {stops.map((st, i) => (
           <button key={i} type="button" className="uk-grad-stop" aria-pressed={i === cur} aria-label={`Colour stop ${i + 1} at ${Math.round(st.pos * 100)}%, opacity ${Math.round(alphaOf(st.color) * 100)}%`}
             title="Drag to move · drag down to remove" style={{ left: `${st.pos * 100}%`, '--c': st.color }}
@@ -223,10 +315,26 @@ export function GradientEditor({ value, onChange }) {
         )}
         <span className="flex-1" />
         <button type="button" className="uk-icon-btn uk-sm" aria-label="Reverse gradient" title="Reverse gradient"
-          onClick={() => set({ stops: stops.map((st) => ({ ...st, pos: Math.round((1 - st.pos) * 1000) / 1000 })) })}>
+          onClick={() => {
+            // flipped, each segment's midpoint moves to the stop that now starts it, mirrored
+            const flipped = sorted.map((st) => ({ ...st, pos: Math.round((1 - st.pos) * 1000) / 1000, mid: undefined })).reverse();
+            for (let i = 0; i < flipped.length - 1; i++) {
+              const m = sorted[sorted.length - 2 - i].mid;
+              if (m != null) flipped[i].mid = Math.round((1 - m) * 100) / 100;
+            }
+            set({ stops: flipped });
+          }}>
           <ArrowLeftRight className="uk-icon" strokeWidth={1.5} />
         </button>
       </div>
+      <div className="uk-paint-row">
+        <span className="uk-paint-lbl">Blend</span>
+        <div className="uk-paint-seg" role="group" aria-label="Blend colours in">
+          <button type="button" aria-pressed={value.blend !== 'oklab'} title="Mix colours in RGB" onClick={() => set({ blend: undefined })}>RGB</button>
+          <button type="button" aria-pressed={value.blend === 'oklab'} title="Mix colours perceptually (smoother, no grey middle)" onClick={() => set({ blend: 'oklab' })}>Smooth</button>
+        </div>
+      </div>
+      <GradientPresets value={value} onChange={onChange} />
     </div>
   );
 }

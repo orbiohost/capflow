@@ -9,20 +9,27 @@ import { valueAt } from '../../model';
 import { edit } from '../../actions';
 import { InfoTip, KeyframeNav, NumberBox } from '../ui';
 import { keyframeNav } from './common';
+import { PaintButton } from '../../ui-kit/paint';
+import { gradientFrom, isGradient, paintColor } from '../../engine/paint';
 
 const SWATCHES = ['#ffffff', '#000000', '#ffd60a', '#ff9f0a', '#ff453a', '#ff3b8b', '#bf5af2', '#5e5ce6', '#0a84ff', '#64d2ff', '#30d158', '#a3e635'];
 
 const isLight = (c) => /^#f|^#e|^#d|^#fff|^#a3|^#64|^#ff[d9]/i.test(c);
 
-export function Swatches({ value, onChange, compact }) {
+/**
+ * Colour swatches. With `gradient`, a last swatch opens the paint editor, so the value can also
+ * be a gradient (engine/paint.js).
+ */
+export function Swatches({ value, onChange, compact, gradient }) {
   const kits = useBrand((st) => st.kits);
   useEffect(() => {
     useBrand.getState().load();
   }, []);
-  const current = (value || '').toLowerCase();
+  const grad = isGradient(value);
+  const current = typeof value === 'string' ? value.toLowerCase() : '';
   // brand colours first (up to a row), then the built-in ones
   const brand = brandColors(kits).map((c) => c.hex).filter((c) => !SWATCHES.includes(c)).slice(0, 6);
-  const custom = !SWATCHES.includes(current) && !brand.includes(current);
+  const custom = !!current && !SWATCHES.includes(current) && !brand.includes(current);
   const size = compact ? 20 : 24;
   const dot = (c, label) => {
     const on = current === c;
@@ -46,7 +53,7 @@ export function Swatches({ value, onChange, compact }) {
       {brand.length > 0 && <span className="w-px self-stretch mx-0.5" style={{ background: 'var(--s-line)' }} />}
       {SWATCHES.map((c) => dot(c))}
       <ColorButton
-        value={value}
+        value={grad ? paintColor(value) : value}
         onChange={onChange}
         alpha
         title="Custom colour"
@@ -59,6 +66,15 @@ export function Swatches({ value, onChange, compact }) {
       >
         <Plus className="w-3 h-3" style={{ color: custom && isLight(value) ? '#000' : '#fff' }} />
       </ColorButton>
+      {gradient && (
+        <span className="rounded-full inline-flex" title="Gradient"
+          // the first click turns the colour into a gradient, then the editor opens on it
+          onClickCapture={() => { if (!grad) onChange(gradientFrom(value && value !== 'transparent' ? value : '#ff6b35')); }}
+          style={{ boxShadow: grad ? '0 0 0 2px var(--s-panel), 0 0 0 4px var(--s-accent)' : 'none', borderRadius: 999 }}>
+          <PaintButton value={grad ? value : gradientFrom(value && value !== 'transparent' ? value : '#ff6b35')}
+            onChange={onChange} label="Gradient" allowNone={false} width={size} height={size} className="uk-paint-round" />
+        </span>
+      )}
     </div>
   );
 }

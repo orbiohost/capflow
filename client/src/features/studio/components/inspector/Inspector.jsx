@@ -29,6 +29,9 @@ import { EssentialControls } from '../../advanced/EssentialControls';
 
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
 
+/** The inspector's tabs for a clip ([id, label]), first one shown first. */
+export const inspectorTabs = (clip, advanced) => tabsFor(clip, advanced);
+
 function tabsFor(clip, advanced) {
   const tabs = baseTabs(clip);
   // Advanced mode: the layer's effect stack (engine/gfx), as After Effects' Effect Controls
@@ -67,9 +70,28 @@ function CaptionInspector() {
         <span className="flex-1">Inspector · captions</span>
         <button type="button" className="st-btn ghost sm" onClick={() => useStudio.getState().select([])}>Close</button>
       </div>
+      <CaptionGradient />
       <div className="flex-1 min-h-0 studio-caption-style">
         <StylePanel className="h-full" />
       </div>
+    </div>
+  );
+}
+
+/** A gradient through the caption words (studio only: the captions app renders plain colours). */
+function CaptionGradient() {
+  const value = useStudio((s) => s.doc.captions?.textGradient);
+  const on = isGradient(value);
+  const set = (v) => useStudio.getState().commit((d) => {
+    if (!d.captions) return;
+    if (isGradient(v)) d.captions.textGradient = v;
+    else delete d.captions.textGradient;
+  }, 'captions.textGradient');
+  return (
+    <div className="st-row px-3 py-2" style={{ borderBottom: '1px solid var(--s-line)' }}>
+      <span className="st-label w-[96px] shrink-0" title="Words that aren't highlighted use this gradient instead of the text colour">Text gradient</span>
+      <PaintButton value={on ? value : 'transparent'} onChange={set} label="Text gradient" width={56} height={20} />
+      <span className="st-label truncate">{on ? `${GRADIENT_TYPES.find(([t]) => t === value.type)?.[1] || 'Linear'} gradient` : 'None (text colour)'}</span>
     </div>
   );
 }

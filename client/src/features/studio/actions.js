@@ -532,7 +532,7 @@ export { mediaResolver };
 
 // dev-only handle for the browser console and smoke tests
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
-  window.__studioActions = { edit, playback, importFiles, addMedia, addClip, addClips, saveFrame, runTask };
+  window.__studioActions = { edit, playback, importFiles, addMedia, addClip, addClips, saveFrame, runTask, store: useStudio };
   import('./ops').then((m) => (window.__studioOps = m));
   import('./engine/export').then((m) => (window.__studioExport = m));
   import('./engine/ai').then((m) => (window.__studioAi = m));

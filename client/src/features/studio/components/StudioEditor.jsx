@@ -58,6 +58,7 @@ import { TOOL_PANEL } from '../shell/panels';
 import { PerfStatus } from './PerfStatus';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
+import { MobileShell, MotionPane } from '../mobile/MobileShell';
 
 const TOOLS = [
   ['media', 'Media', Film],
@@ -503,42 +504,6 @@ function LeaveOverlay() {
 }
 
 /**
- * Phones: the bottom sheet's grip. Drag it up or down to size the sheet; drag it most of the way
- * down (or tap it) to close the sheet.
- */
-function SheetGrip({ height, onHeight, onClose, maxH }) {
-  const onPointerDown = (e) => {
-    const sheet = e.currentTarget.parentElement;
-    const startY = e.clientY;
-    const startH = sheet.offsetHeight;
-    let moved = false;
-    let h = startH;
-    const move = (ev) => {
-      const dy = ev.clientY - startY;
-      if (!moved && Math.abs(dy) < 6) return;
-      moved = true;
-      h = Math.max(120, Math.min(maxH - 60, startH - dy));
-      sheet.style.height = `${h}px`;
-    };
-    const up = () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', up);
-      if (!moved) return onClose();
-      if (h < Math.min(220, startH * 0.55)) {
-        sheet.style.height = height ? `${height}px` : '';
-        return onClose();
-      }
-      onHeight(Math.round(h));
-    };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-  };
-  return <div className="st-sheet-grip" role="button" aria-label="Drag to resize, tap to close" onPointerDown={onPointerDown} />;
-}
-
-/**
  * Whole-page browser fullscreen (F stays the preview-only fullscreen).
  * On phones it also turns the screen to landscape, where the editor switches to its
  * side-by-side layout (preview left, tools right, timeline along the bottom).
@@ -623,8 +588,6 @@ function Workspace() {
   const [modal, setModal] = useState(null);
   const [tour, setTour] = useState(!prefs.toured);
   const { mode, landscape, vw, vh } = useLayoutMode();
-  // phones: one bottom sheet at a time ('tool' | 'inspector'), instead of side panels
-  const [sheet, setSheet] = useState(null);
   // phones in landscape: the right column shows the timeline ('timeline'), a tool ('tool') or the inspector ('inspector')
   const [side, setSide] = useState('timeline');
   // phones: section sizes, dragged while the layout is unlocked (live while dragging, saved on release)
@@ -632,11 +595,8 @@ function Workspace() {
   const mszRef = useRef(msz);
   mszRef.current = msz;
   const mBase = useRef(0);
-  const mTlRef = useRef(null);
   const sideRef = useRef(null);
   const toolsRef = useRef(null);
-  // portrait: bottom-sheet height dragged by its grip (null = the built-in size)
-  const [sheetH, setSheetH] = useState(null);
   const unlocked = mode === 'mobile' && !!prefs.layoutUnlocked;
   useEffect(() => {
     // "Reset layout" in the settings menu puts the built-in sizes back
@@ -645,14 +605,13 @@ function Workspace() {
     return () => window.removeEventListener('studio:reset-mobile-layout', reset);
   }, []);
   // phones: the "header" is the empty half screen left of 0:00, which keeps the playhead centred
-  // landscape: the right column (tools over timeline) is a bit wider than the preview column
-  const clampSide = (w) => Math.round(Math.max(280, Math.min(vw - 200, w)));
-  // (minus the 44px tool rail beside it, so the preview keeps the width it always had)
-  const defSideW = Math.round(Math.max(300, Math.min(vw * 0.58, 660)) - 44);
+  // landscape: the preview gets the bigger share (about 55%); the right column holds the timeline, a
+  // tool or the inspector, with the 44px tool rail beside it
+  const clampSide = (w) => Math.round(Math.max(250, Math.min(vw - 200, w)));
+  const defSideW = Math.round(Math.max(294, Math.min(vw * 0.45, 600)) - 44);
   const sideW = clampSide(msz.w ?? defSideW);
   // the timeline's centring width follows the saved width only, so a drag doesn't rebuild the timeline every frame
   const halfW = typeof window === 'undefined' ? 180 : Math.round(((landscape ? clampSide(prefs.landSideW ?? defSideW) : window.innerWidth) - 8) / 2);
-  const mTimelineH = msz.t == null ? null : Math.round(Math.max(130, Math.min(vh * 0.72, msz.t)));
   const landSplit = Math.max(0.2, Math.min(0.8, msz.s ?? 0.56));
   const mResize = (key, pref, base, next) => ({
     onStart: () => (mBase.current = base()),
@@ -668,8 +627,10 @@ function Workspace() {
   const selection = useStudio((s) => s.selection);
   const clipSelected = selection.some((x) => x !== CAPTIONS_ID);
   const S = useStudio.getState;
-  // landscape: picking a clip opens its settings on the right; a sheet left open from portrait closes
-  useEffect(() => { if (landscape && clipSelected) setSide('inspector'); }, [landscape, clipSelected]);
+  // landscape: picking a clip opens its settings on the right
+  // (Motion mode keeps its layer list up: a second tap on the layer opens its properties)
+  const motionMode = prefs.editorMode === 'advanced';
+  useEffect(() => { if (landscape && clipSelected && !motionMode) setSide('inspector'); }, [landscape, clipSelected, motionMode]);
   // landscape: something was added from a full-height panel (media, a sticker…): show it landing on the
   // timeline, as CapCut does. Text and the like select their new clip, which opens its settings instead.
   const clipCount = useStudio((s) => s.doc.clips.length);
@@ -685,7 +646,22 @@ function Workspace() {
     if (landscape && hadClip.current && !clipSelected) setSide((v) => (v === 'inspector' ? 'timeline' : v));
     hadClip.current = clipSelected;
   }, [landscape, clipSelected]);
-  useEffect(() => { if (landscape) setSheet(null); }, [landscape]);
+  // tablets: the tool panel is a drawer over the preview (closed to start with), the inspector stays docked
+  const [tabLeft, setTabLeft] = useState(false);
+  const leftOpen = mode === 'tablet' ? tabLeft : !!prefs.showLeft;
+  // the header's panel toggle drives the drawer too (not on first render: the drawer starts closed)
+  const seenLeft = useRef(prefs.showLeft);
+  useEffect(() => {
+    if (seenLeft.current === prefs.showLeft) return;
+    seenLeft.current = prefs.showLeft;
+    if (mode === 'tablet') setTabLeft(!!prefs.showLeft);
+  }, [prefs.showLeft, mode]);
+  // tablets: something landed from the drawer (media, a sticker, text…): fold it away to show the result
+  const tabCount = useRef(clipCount);
+  useEffect(() => {
+    if (mode === 'tablet' && clipCount > tabCount.current) setTabLeft(false);
+    tabCount.current = clipCount;
+  }, [clipCount, mode]);
   useAutosave();
   // once per session, when idle: merge duplicate copies of files and clear files nothing uses
   // (anything this project or its undo history refers to is kept)
@@ -752,8 +728,10 @@ function Workspace() {
       setTool(id);
       return;
     }
-    if (mode === 'mobile') {
-      setSheet((cur) => (cur === 'tool' && id === tool ? null : 'tool'));
+    // portrait phones: MobileShell opens the tool in its own sheet
+    if (mode === 'mobile') return setTool(id);
+    if (mode === 'tablet') {
+      setTabLeft((open) => !(open && id === tool));
       setTool(id);
       return;
     }
@@ -776,8 +754,8 @@ function Workspace() {
   const PREF = { left: 'leftWidth', right: 'rightWidth', bottom: 'timelineHeight' };
   // on smaller screens the remembered sizes are capped so the preview never gets squeezed
   const sideMax = Math.max(240, Math.round(vw * 0.22));
-  const leftW = mode === 'tablet' ? Math.min(sizes.left, 340) : Math.min(sizes.left, sideMax);
-  const rightW = mode === 'tablet' ? Math.min(sizes.right, 340) : Math.min(sizes.right, sideMax);
+  const leftW = mode === 'tablet' ? Math.min(Math.max(sizes.left, 300), 360) : Math.min(sizes.left, sideMax);
+  const rightW = mode === 'tablet' ? Math.max(280, Math.min(sizes.right, Math.round(vw * 0.32))) : Math.min(sizes.right, sideMax);
   const bottomMax = Math.max(160, Math.min(Math.round(vh * 0.6), 640));
   const bottomH = Math.max(160, Math.min(sizes.bottom, mode === 'tablet' ? 300 : bottomMax));
   const resize = (key, sign, min, max) => ({
@@ -786,6 +764,24 @@ function Workspace() {
     onDrag: (d) => setSizes((s) => ({ ...s, [key]: Math.max(min, Math.min(max, baseRef.current[key] + d * sign)) })),
     onEnd: () => S().setPref(PREF[key], sizesRef.current[key]),
   });
+
+  // phones (portrait): the "more" menu of the phone top bar
+  const phone = mode === 'mobile' && !landscape;
+  const mobileMore = (e) => openMenu(e, [
+    { label: prefs.editorMode === 'advanced' ? '✓  Motion mode (layers & keyframes)' : '    Motion mode (layers & keyframes)', onClick: () => {
+      const adv = prefs.editorMode !== 'advanced';
+      S().setPref('editorMode', adv ? 'advanced' : 'basic');
+      if (!adv) S().setCompPath([]);
+    } },
+    { label: 'Search tools & actions…', onClick: () => setModal('palette') },
+    '-',
+    { label: `Save project to device (${PROJECT_EXT})…`, onClick: () => setModal('saveFile') },
+    { label: 'Open project file…', onClick: () => openProjectFile(router) },
+    { label: 'Save & sync now', onClick: () => syncCurrent() },
+    '-',
+    { label: prefs.theme === 'dark' ? 'Light theme' : 'Dark theme', onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
+    { label: 'Language', items: LANGUAGES.map(([v, l]) => ({ label: `${prefs.lang === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('lang', v) })) },
+  ]);
 
   const panel = {
     media: <MediaPanel />,
@@ -804,7 +800,7 @@ function Workspace() {
 
   return (
     <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || e.preventDefault()}>
-      {pro ? (
+      {phone ? null : pro ? (
         <MenuBar router={router} isAdmin={isAdmin}
           onHome={(e) => {
             if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
@@ -868,7 +864,7 @@ function Workspace() {
             )}
             {/* kept mounted while a panel covers it, so the timeline keeps its scroll and zoom */}
             <div className="st-panel min-h-[110px] flex-col" style={{ flex: landPanel ? `${1 - landSplit} 1 0` : '1 1 auto', display: landTimeline ? 'flex' : 'none' }}>
-              {prefs.editorMode === 'advanced' ? <CompTimeline mobile /> : <Timeline key={`l${halfW}`} mobile />}
+              {prefs.editorMode === 'advanced' ? <MotionPane className="m-lower m-land" openInspector={(tab) => { setSide('inspector'); if (tab) S().setInspectorTab(tab); }} /> : <Timeline key={`l${halfW}`} mobile />}
             </div>
           </div>
           {/* tool rail on the outer edge, always reachable: Timeline and the clip's settings first, then the tools */}
@@ -887,25 +883,15 @@ function Workspace() {
             ))}
           </nav>
         </div>
-      ) : mode === 'mobile' ? (
-        /* phones: preview on top, timeline under it, tools in a bottom bar, panels as bottom sheets */
-        <div className="flex-1 min-h-0 flex flex-col gap-1 p-1">
-          <div className="st-panel flex-1 min-h-[150px] flex flex-col">
-            <Preview />
-          </div>
-          {unlocked && prefs.showTimeline && (
-            <Resizer dir="h" {...mResize('t', 'mTimelineH', () => mTlRef.current?.offsetHeight || 240, (b, d) => Math.round(Math.max(130, Math.min(vh * 0.72, b - d))))} />
-          )}
-          <div ref={mTlRef} className="st-panel shrink-0 flex-col" style={{ height: mTimelineH ?? 'clamp(170px, 34vh, 300px)', display: prefs.showTimeline ? 'flex' : 'none' }}>
-            {prefs.editorMode === 'advanced' ? <CompTimeline mobile /> : <Timeline key={`m${halfW}`} mobile />}
-          </div>
-        </div>
+      ) : phone ? (
+        <MobileShell tools={TOOLS} tool={tool} setTool={setTool} panel={panel} timelineKey={`m${halfW}`}
+          onExport={() => setModal('export')} onMore={mobileMore} onLeave={() => leaveEditor(router)} />
       ) : (
         <div className="flex-1 min-h-0 flex flex-col p-0.5 gap-0" style={{ background: 'var(--bg-app)' }}>
           <div className="flex-1 min-h-0 flex">
             <nav className="st-panel st-rail w-[66px] shrink-0 mr-0.5" role="tablist" aria-label="Tools" data-tour="rail">
               {TOOLS.map(([id, label, Icon]) => (
-                <button key={id} type="button" role="tab" aria-selected={tool === id && prefs.showLeft} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
+                <button key={id} type="button" role="tab" aria-selected={tool === id && leftOpen} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
                   <span className="st-rail-icon"><Icon className="w-[18px] h-[18px]" strokeWidth={tool === id ? 2.2 : 1.8} /></span>
                   <span className="truncate max-w-full px-0.5">{t(label)}</span>
                 </button>
@@ -914,25 +900,22 @@ function Workspace() {
             {/* tablets: the panels slide over the preview instead of squeezing it */}
             <div className={`flex-1 min-w-0 flex ${mode === 'tablet' ? 'relative' : ''}`}>
               {/* kept mounted while hidden so panels keep their scroll and edits */}
-              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'st-drawer left' : ''}`} style={{ width: leftW, display: prefs.showLeft ? 'flex' : 'none' }} data-tour="left">
+              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'st-drawer left' : ''}`} style={{ width: leftW, display: leftOpen ? 'flex' : 'none' }} data-tour="left">
                 <div className="st-head">
                   <span className="flex-1">{t(TOOLS.find((x) => x[0] === tool)[1])}</span>
-                  <button type="button" className="st-btn ghost icon sm" title="Hide panel" onClick={() => S().setPref('showLeft', false)}><PanelLeft className="w-3.5 h-3.5" /></button>
+                  <button type="button" className="st-btn ghost icon sm" title="Hide panel" onClick={() => (mode === 'tablet' ? setTabLeft(false) : S().setPref('showLeft', false))}><PanelLeft className="w-3.5 h-3.5" /></button>
                 </div>
                 <div className="flex-1 min-h-0">{panel}</div>
               </div>
+              {/* tablets: tapping anywhere beside the open drawer closes it */}
+              {mode === 'tablet' && tabLeft && <div className="st-drawer-scrim" onPointerDown={() => setTabLeft(false)} />}
               {prefs.showLeft && mode === 'desktop' && <Resizer dir="v" {...resize('left', 1, 240, Math.min(560, sideMax))} />}
               <div className={`st-panel flex-1 min-w-[260px] flex flex-col `}>
                 <Preview />
               </div>
               {prefs.showRight && mode === 'desktop' && <Resizer dir="v" {...resize('right', -1, 260, Math.min(560, sideMax))} />}
-              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'st-drawer right' : ''}`} style={{ width: rightW, display: prefs.showRight ? 'flex' : 'none' }}>
-                {mode === 'tablet' && (
-                  <div className="st-head">
-                    <span className="flex-1">Inspector</span>
-                    <button type="button" className="st-btn ghost icon sm" title="Hide inspector" onClick={() => S().setPref('showRight', false)}><PanelRight className="w-3.5 h-3.5" /></button>
-                  </div>
-                )}
+              {/* tablets: Properties stays docked on the right (two columns: monitor + properties) */}
+              <div className={`st-panel shrink-0 flex-col min-h-0 ${mode === 'tablet' ? 'ml-0.5' : ''}`} style={{ width: rightW, display: prefs.showRight ? 'flex' : 'none' }}>
                 <Inspector />
               </div>
             </div>
@@ -955,51 +938,7 @@ function Workspace() {
           </div>
         </div>
       )}
-      {mode === 'mobile' && !landscape && (
-        <>
-          {/* bottom tool bar */}
-          {clipSelected ? (
-            /* a clip is selected: its actions, as in CapCut */
-            <nav className="st-mbar" aria-label="Clip actions">
-              <button type="button" className="st-mbar-btn st-mbar-done" onClick={() => S().select([])}>
-                <ChevronDown className="w-5 h-5" /><span>Done</span>
-              </button>
-              <span className="st-mbar-sep" />
-              <button type="button" className="st-mbar-btn" aria-selected={sheet === 'inspector'} onClick={() => setSheet((c) => (c === 'inspector' ? null : 'inspector'))}>
-                <SlidersHorizontal className="w-5 h-5" /><span>Edit</span>
-              </button>
-              <button type="button" className="st-mbar-btn" onClick={edit.split}><Scissors className="w-5 h-5" /><span>Split</span></button>
-              <button type="button" className="st-mbar-btn" onClick={edit.duplicate}><Copy className="w-5 h-5" /><span>Duplicate</span></button>
-              <button type="button" className="st-mbar-btn" onClick={edit.freezeFrame}><Snowflake className="w-5 h-5" /><span>Freeze</span></button>
-              <button type="button" className="st-mbar-btn" onClick={edit.detachAudio}><AudioLines className="w-5 h-5" /><span>Extract audio</span></button>
-              <button type="button" className="st-mbar-btn danger" onClick={() => edit.delete()}><Trash2 className="w-5 h-5" /><span>Delete</span></button>
-            </nav>
-          ) : (
-            <nav className="st-mbar" role="tablist" aria-label="Tools">
-              {TOOLS.map(([id, label, Icon]) => (
-                <button key={id} type="button" role="tab" className="st-mbar-btn" data-tool={id} aria-selected={sheet === 'tool' && tool === id} onClick={() => pickTool(id)}>
-                  <span className="st-mbar-icon"><Icon className="w-5 h-5" /></span><span>{t(label)}</span>
-                </button>
-              ))}
-            </nav>
-          )}
-          {sheet && (
-            <>
-              <div className="st-sheet-scrim" onClick={() => setSheet(null)} />
-              <div className="st-sheet" role="dialog" aria-label={sheet === 'inspector' ? 'Inspector' : t(TOOLS.find((x) => x[0] === tool)[1])} style={sheetH ? { height: sheetH } : undefined}>
-                <SheetProgress />
-                <SheetGrip height={sheetH} onHeight={setSheetH} onClose={() => setSheet(null)} maxH={vh} />
-                <div className="st-head">
-                  <span className="flex-1">{sheet === 'inspector' ? 'Edit' : t(TOOLS.find((x) => x[0] === tool)[1])}</span>
-                  <button type="button" className="st-btn ghost icon" title="Close" onClick={() => setSheet(null)}><X className="w-4 h-4" /></button>
-                </div>
-                <div className="flex-1 min-h-0 flex flex-col">{sheet === 'inspector' ? <Inspector /> : panel}</div>
-              </div>
-            </>
-          )}
-        </>
-      )}
-      <StatusBar />
+      {!phone && <StatusBar />}
       <Toast />
       <AnchorAligner />
       <LeaveOverlay />
@@ -1339,13 +1278,6 @@ function StatusBar() {
       </div>
     </div>
   );
-}
-
-/** The first running job as a thin line on top of a phone's bottom sheet (it hides the status bar). */
-function SheetProgress() {
-  const task = useStudio((s) => s.tasks[0]);
-  if (!task) return null;
-  return <span className="st-sheet-progress" title={task.label} style={{ width: `${Math.max(3, Math.round((task.progress || 0) * 100))}%` }} />;
 }
 
 function Toast() {

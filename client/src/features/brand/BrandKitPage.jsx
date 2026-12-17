@@ -1,7 +1,7 @@
 'use client';
 
 /*
- * Brand kit page: the logos, colours, fonts and reusable text a user puts on their videos.
+ * Brand kit page: the logos, colours, gradients, fonts and reusable text a user puts on their videos.
  * Everything saves as it is edited and shows up in the Studio (Brand tool, colour and font
  * pickers, saved text).
  */
@@ -15,6 +15,10 @@ import { inputClass } from '@/features/account/ui';
 import { cn } from '@/lib/cn';
 import { emptyKitData, useBrand } from './store';
 import { familyFromFile, googleFontCatalog, loadBrandFont } from './fonts';
+import { PaintButton } from '@/features/studio/ui-kit/paint';
+import { paintToCss } from '@/features/studio/ui-kit/swatches';
+import { gradientFrom, isGradient } from '@/features/studio/engine/paint';
+import '@/features/studio/ui-kit/ui-kit.css';
 
 const FONT_ROLES = [
   ['heading', 'Heading', 'Titles, hooks and big text'],
@@ -165,6 +169,9 @@ function KitEditor({ kit, onDeleted }) {
       <Section title="Colours" description="Your brand palette. It appears first in every colour picker in the editor.">
         <Colors data={data} update={update} />
       </Section>
+      <Section title="Gradients" description="Brand gradients show first in the Studio's gradient editor, for shapes, text, solids and backgrounds.">
+        <Gradients data={data} update={update} />
+      </Section>
       <Section title="Fonts" description="Any Google font by name, or upload your own font files.">
         <Fonts data={data} assets={assets} update={update} />
       </Section>
@@ -292,6 +299,43 @@ function Colors({ data, update }) {
         {!draft && <Plus className="w-4 h-4" />}
         <span className="text-[12px] font-medium" style={draft ? { color: '#fff', textShadow: '0 1px 2px rgba(0,0,0,.6)' } : undefined}>{draft ? 'Close the picker to add' : 'Add colour'}</span>
       </ColorButton>
+    </div>
+  );
+}
+
+// ---- gradients ---------------------------------------------------------------------------------
+
+function Gradients({ data, update }) {
+  const list = data.gradients || [];
+  const set = (i, g) => update((d) => ({ ...d, gradients: (d.gradients || []).map((x, j) => (j === i ? g : x)) }));
+  const add = () => {
+    const [a, b] = data.colors || [];
+    const g = gradientFrom(a?.hex || '#ff6b35');
+    if (b?.hex) g.stops[1].color = b.hex;
+    update((d) => ({ ...d, gradients: [...(d.gradients || []), g] }));
+  };
+  const removeAt = (i) => update((d) => ({ ...d, gradients: (d.gradients || []).filter((_, j) => j !== i) }));
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+      {list.map((g, i) => (
+        <div key={i} className="group rounded-[12px] border border-white/[0.08] bg-white/[0.03] overflow-hidden">
+          <div className="h-16" style={{ background: paintToCss(g) }} />
+          <div className="flex items-center gap-1.5 p-2">
+            <input value={g.name || ''} placeholder="Name" maxLength={40} onChange={(e) => set(i, { ...g, name: e.target.value })} className="min-w-0 flex-1 bg-transparent text-[12.5px] font-medium text-white placeholder-white/30 focus:outline-none" aria-label="Gradient name" />
+            <PaintButton value={g} label="Edit gradient" allowNone={false} width={28} height={18}
+              onChange={(v) => set(i, isGradient(v) ? { ...v, name: g.name } : { ...gradientFrom(v), name: g.name })} />
+            <button type="button" onClick={() => removeAt(i)} title="Remove gradient" aria-label="Remove gradient" className="w-7 h-7 rounded-lg flex items-center justify-center text-white/35 hover:text-white hover:bg-white/[0.07] opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      ))}
+      {list.length < 24 && (
+        <button type="button" onClick={add} className="min-h-[106px] rounded-[12px] border border-dashed border-white/[0.14] text-white/45 hover:text-white hover:border-white/30 hover:bg-white/[0.03] flex flex-col items-center justify-center gap-1.5 transition-colors">
+          <Plus className="w-4 h-4" />
+          <span className="text-[12px] font-medium">Add gradient</span>
+        </button>
+      )}
     </div>
   );
 }

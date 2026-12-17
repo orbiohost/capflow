@@ -21,7 +21,7 @@ import { contentAwareFill } from '../advanced/fillLayer';
 import { updText } from '../components/inspector/common';
 import { FontPicker } from '../components/inspector/FontPicker';
 import { useViewerProbe, watchViewerProbe } from '../components/Preview';
-import { ColorSwatch, Dropdown, IconButton, ScrubbyNumber, SegmentedControl } from '../ui-kit';
+import { PaintButton, Dropdown, IconButton, ScrubbyNumber, SegmentedControl } from '../ui-kit';
 
 const S = useStudio.getState;
 
@@ -150,9 +150,9 @@ export function CharacterPanel() {
       </div>
       <div className="ae-prow">
         <span className="ae-plbl">Fill</span>
-        <ColorSwatch value={s.color} label="Fill colour" onChange={(v) => set('color', v)} />
+        <PaintButton value={s.color} label="Fill" allowNone={false} width={28} height={18} onChange={(v) => set('color', v)} />
         <span className="ae-plbl">Stroke</span>
-        <ColorSwatch value={s.strokeColor} label="Stroke colour" onChange={(v) => updText(clip, (c) => { c.text.strokeColor = v; if (!c.text.strokeWidth) c.text.strokeWidth = 4; }, 'text.strokeColor')} />
+        <PaintButton value={s.strokeColor} label="Stroke" allowNone={false} width={28} height={18} onChange={(v) => updText(clip, (c) => { c.text.strokeColor = v; if (!c.text.strokeWidth) c.text.strokeWidth = 4; }, 'text.strokeColor')} />
       </div>
       <div className="ae-btnrow" role="group" aria-label="Style">
         <IconButton icon={Bold} label="Bold" active={s.weight >= 700} onClick={() => set('weight', s.weight >= 700 ? 400 : 800)} />

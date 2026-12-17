@@ -1,0 +1,70 @@
+'use client';
+
+/*
+ * Phones: the bottom bar while a clip is selected (CapCut / Premiere on iPhone): Done, then the
+ * clip's actions. Actions that are settings open the inspector sheet on their tab (Speed, Volume,
+ * Animation, Adjust, Mask…); the rest act straight away (Split, Duplicate, Delete…). Only what
+ * the clip kind has is shown.
+ */
+import {
+  AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Rewind, Scissors, Shapes, SlidersHorizontal,
+  Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
+} from 'lucide-react';
+import { useStudio } from '../store';
+import { edit } from '../actions';
+import { inspectorTabs } from '../components/inspector/Inspector';
+import { haptic } from './back';
+
+const S = () => useStudio.getState();
+
+export function ContextBar({ clip, openInspector }) {
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
+  const cropMode = useStudio((s) => s.cropMode);
+  const tabs = inspectorTabs(clip, advanced).map(([id]) => id);
+  const has = (tab) => tabs.includes(tab);
+  const tab = (id) => () => openInspector(id);
+  const k = clip.kind;
+  const visual = k !== 'audio';
+  const media = ['video', 'image', 'gif', 'compound', 'lottie'].includes(k);
+
+  const items = [
+    ['edit', 'Edit', SlidersHorizontal, tab(tabs[0])],
+    ['split', 'Split', Scissors, () => (edit.split(), haptic(12))],
+    has('text') && ['text', 'Text', Type, tab('text')],
+    has('element') && ['style', k === 'shape' ? 'Fill' : 'Style', k === 'shape' ? Shapes : Palette, tab('element')],
+    has('speed') && ['speed', 'Speed', Gauge, tab('speed')],
+    (has('audio') || k === 'audio') && ['volume', 'Volume', Volume2, tab('audio')],
+    has('textanim') && ['anim', 'Animate', Sparkles, tab('textanim')],
+    !has('textanim') && has('anim') && ['anim', 'Animate', Sparkles, tab('anim')],
+    has('gfx') && ['gfx', 'Effects', Wand2, tab('gfx')],
+    !has('gfx') && has('effects') && ['effects', 'Effects', Wand2, tab('effects')],
+    has('color') && ['adjust', 'Adjust', Blend, tab('color')],
+    has('mask') && ['mask', 'Mask', BoxSelect, tab('mask')],
+    visual && has('video') && ['transform', media ? 'Opacity' : 'Transform', Move, tab('video')],
+    media && ['crop', 'Crop', Crop, () => S().setCropMode(!S().cropMode)],
+    k === 'video' && ['reverse', clip.reverse ? 'Forward' : 'Reverse', Rewind, () => S().commit((d) => {
+      const c = d.clips.find((x) => x.id === clip.id);
+      if (c) c.reverse = !c.reverse;
+    })],
+    k === 'video' && ['freeze', 'Freeze', Snowflake, edit.freezeFrame],
+    k === 'video' && ['extract', 'Extract audio', AudioLines, edit.detachAudio],
+    ['duplicate', 'Duplicate', Copy, edit.duplicate],
+    k === 'compound' && ['open', 'Open', Layers, () => edit.openCompound(clip.id)],
+    ['delete', 'Delete', Trash2, () => (edit.delete(), haptic(12))],
+  ].filter(Boolean);
+
+  return (
+    <nav className="m-bar m-ctxbar" aria-label="Clip actions">
+      <button type="button" className="m-bar-btn m-done" onClick={() => S().select([])}>
+        <ChevronDown className="w-5 h-5" /><span>Done</span>
+      </button>
+      <span className="m-bar-sep" />
+      {items.map(([id, label, Icon, run]) => (
+        <button key={id} type="button" className={`m-bar-btn ${id === 'delete' ? 'danger' : ''}`} data-action={id}
+          aria-pressed={id === 'crop' ? cropMode : undefined} onClick={run}>
+          <Icon className="w-5 h-5" /><span>{label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}

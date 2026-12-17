@@ -9,6 +9,7 @@
  */
 import { EASE_FUNCS, EASINGS, clipEnd, frameSize, valueAt } from '../model';
 import { drawShape } from './draw';
+import { alphaOf, isGradient, paintColor, renderStops } from './paint';
 import { exprText } from './expressions';
 
 const BLEND = { normal: 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'color-dodge': 6, 'color-burn': 7, 'hard-light': 8, 'soft-light': 9, difference: 10, exclusion: 11, hue: 12, saturation: 13, color: 14, luminosity: 15, add: 16 };
@@ -28,6 +29,32 @@ function rgb(hex, alpha = 1) {
     return [a / 255, b / 255, c / 255, d * alpha];
   }
   return [1, 1, 1, alpha];
+}
+
+/**
+ * A Lottie gradient fill ('gf') or stroke ('gs') for a paint over a w × h box centred on 0, 0.
+ * Lottie has linear and radial only: angular and diamond come out radial.
+ */
+function gradientItem(p, w, h, stroke) {
+  const stops = renderStops(p);
+  const [cx, cy] = (p.center || [0.5, 0.5]).map((v, i) => (v - 0.5) * (i ? h : w));
+  let t = 2, sp, ep;
+  if (p.type === 'linear' || !p.type) {
+    const a = (((p.angle ?? 90) - 90) * Math.PI) / 180;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
+    t = 1; sp = [-dx * half, -dy * half]; ep = [dx * half, dy * half];
+  } else {
+    const r = Math.hypot(w / 2 + Math.abs(cx), h / 2 + Math.abs(cy));
+    sp = [cx, cy]; ep = [cx + r, cy];
+  }
+  const cols = stops.flatMap((st) => [st.pos, ...rgb(paintColor(st.color)).slice(0, 3)]);
+  const alphas = stops.some((st) => alphaOf(st.color) < 0.999) ? stops.flatMap((st) => [st.pos, alphaOf(st.color)]) : [];
+  return {
+    ty: stroke ? 'gs' : 'gf', o: { a: 0, k: 100 }, r: 1, t,
+    s: { a: 0, k: r3(sp) }, e: { a: 0, k: r3(ep) },
+    g: { p: stops.length, k: { a: 0, k: r3([...cols, ...alphas]) } },
+  };
 }
 
 const r3 = (v) => (Array.isArray(v) ? v.map(r3) : typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);
@@ -153,7 +180,7 @@ class Exporter {
     else if (c.kind === 'color') {
       const box = c.box || { x: 0, y: 0, w: 1, h: 1 };
       const sw = Math.round(box.w * W), sh = Math.round(box.h * H);
-      L = { ...base, ty: 1, sc: c.fill || '#222222', sw, sh, ks: this.transform(c, [sw / 2, sh / 2], t0) };
+      L = { ...base, ty: 1, sc: paintColor(c.fill, '#222222'), sw, sh, ks: this.transform(c, [sw / 2, sh / 2], t0) };
     } else if (c.kind === 'shape') L = { ...base, ty: 4, ks: this.transform(c, [0, 0], t0), shapes: this.shapes(c, t0) };
     else if (c.kind === 'text') L = this.text(c, base, t0);
     else if (c.kind === 'compound' && c.nested) {
@@ -177,6 +204,7 @@ class Exporter {
   text(c, base, t0) {
     const { unit } = this;
     const tx = c.text || {};
+    if (isGradient(tx.color) || isGradient(tx.strokeColor)) this.skip('Gradient text (exported as its first colour)', c.name || 'Text');
     const font = tx.font || 'Montserrat';
     const style = tx.weight >= 700 ? 'Bold' : 'Regular';
     const fName = `${font.replace(/\s+/g, '')}-${style}`;
@@ -185,7 +213,7 @@ class Exporter {
       s: r3((tx.size || 80) * unit), f: fName, t: tx.uppercase ? String(content).toUpperCase() : String(content),
       j: tx.align === 'left' ? 0 : tx.align === 'right' ? 1 : 2,
       tr: r3((tx.letterSpacing || 0) * 10), lh: r3((tx.size || 80) * (tx.lineHeight || 1.15) * unit), ls: 0,
-      fc: rgb(tx.color).slice(0, 3), ...(tx.strokeWidth > 0 ? { sc: rgb(tx.strokeColor).slice(0, 3), sw: r3(tx.strokeWidth * unit), of: true } : {}),
+      fc: rgb(paintColor(tx.color)).slice(0, 3), ...(tx.strokeWidth > 0 ? { sc: rgb(paintColor(tx.strokeColor, '#000000')).slice(0, 3), sw: r3(tx.strokeWidth * unit), of: true } : {}),
     });
     let k = [{ s: doc(tx.content ?? ''), t: 0 }];
     // Source Text expressions (counters, data): one text keyframe per change
@@ -224,8 +252,12 @@ class Exporter {
       for (const path of tracePaths(sh, w, h)) items.push({ ty: 'sh', d: 1, ks: { a: 0, k: path } });
     }
     const filled = sh.fill && sh.fill !== 'transparent' && !(sh.type === 'path' && sh.closed === false);
-    if (filled) items.push({ ty: 'fl', c: { a: 0, k: rgb(sh.fill) }, o: { a: 0, k: 100 }, r: 1 });
-    if (sh.strokeWidth > 0) items.push({ ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, w: { a: 0, k: r3(sh.strokeWidth * unit) }, lc: sh.trim ? 2 : 1, lj: 2 });
+    if (filled) items.push(isGradient(sh.fill) ? gradientItem(sh.fill, w, h, false) : { ty: 'fl', c: { a: 0, k: rgb(sh.fill) }, o: { a: 0, k: 100 }, r: 1 });
+    if (sh.strokeWidth > 0) {
+      const line = { w: { a: 0, k: r3(sh.strokeWidth * unit) }, lc: sh.trim ? 2 : 1, lj: 2 };
+      items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, ...line });
+    }
+    if ([sh.fill, sh.stroke].some((p) => isGradient(p) && (p.type === 'angular' || p.type === 'diamond'))) this.skip('Angular / diamond gradients (exported as radial)', c.name || 'Shape');
     if (sh.trim) {
       items.push({
         ty: 'tm', m: 1,

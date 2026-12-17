@@ -48,6 +48,7 @@ import {
   addEffect, duplicateEffect, effectFits, moveEffect, removeEffect, resetEffect, setEffect, LIGHT_TYPES,
 } from './comp';
 import { CurveEditor } from './CurveEditor';
+import { PaintButton } from '../ui-kit/paint';
 import { toggleAnchorTool } from './AnchorAligner';
 import { EffectBrowser } from './EffectBrowser';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
@@ -133,6 +134,13 @@ const materialProps = (clip) => [
   field('material', 'shininess', 'Specular Shininess (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
 ];
 const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
+// colours and gradients: keyframed like any property, edited with the paint picker
+const paintProp = (key, label) => ({ id: key, label, keys: [key], paint: true });
+const PAINTS = {
+  shape: (c) => [paintProp('shape.fill', 'Fill'), ...(c.shape?.strokeWidth > 0 ? [paintProp('shape.stroke', 'Stroke')] : [])],
+  text: (c) => [paintProp('text.color', 'Fill Color'), ...(c.text?.strokeWidth > 0 ? [paintProp('text.strokeColor', 'Stroke Color')] : []), ...(c.text?.background ? [paintProp('text.bgColor', 'Background')] : [])],
+  color: () => [paintProp('fill', 'Color')],
+};
 const SHAPE_SIZE = { id: 'shape.size', label: 'Size', keys: ['shape.w', 'shape.h'] };
 // the text itself: not keyframed here, but it can take an expression (data, counters)
 const SOURCE_TEXT = { id: 'text', label: 'Source Text', keys: [], sourceText: true };
@@ -205,6 +213,7 @@ export function propsFor(clip, media) {
   list.push(...(three ? TRANSFORM3 : TRANSFORM));
   if (three) list.push(...materialProps(clip));
   if (clip.kind === 'shape') list.push(SHAPE_SIZE);
+  if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
   if (clip.kind === 'shape' && clip.shape?.trim) list.push(...TRIM);
   if (clip.kind === 'shape' && clip.shape?.repeat) list.push(...REPEATER);
   for (const c of clip.controls || []) {
@@ -850,7 +859,7 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: 'Easy Ease In', shortcut: 'Shift+F9', onClick: () => assistKeys(sel, 'easeIn') },
       { label: 'Easy Ease Out', shortcut: 'Ctrl+Shift+F9', onClick: () => assistKeys(sel, 'easeOut') },
       { label: 'Toggle Hold Keyframe', onClick: () => assistKeys(sel, 'hold') },
-      { label: 'Keyframe Velocity…', disabled: sel.length > 1, onClick: () => setKvOpen({ clipId: clip.id, propId: prop.id, t }) },
+      { label: 'Keyframe Velocity…', disabled: sel.length > 1 || !!prop.paint, onClick: () => setKvOpen({ clipId: clip.id, propId: prop.id, t }) },
       '-',
       { label: 'Go to keyframe time', onClick: () => seekComp(clip.start + t) },
       sel.length > 1 && { label: 'Time-Reverse Keyframes', onClick: () => commitComp(path, (cd) => {
@@ -1871,6 +1880,7 @@ function StaticParam({ clip, prop, ctx }) {
     );
   }
   if (p.type === 'value') control = <Scrub value={Number(v) || 0} units={{ to: (x) => x, from: (d) => Math.max(p.min ?? -Infinity, Math.min(p.max ?? Infinity, d)), step: p.step || 0.5 }} onChange={(x) => set(x)} />;
+  else if (p.type === 'gradient') control = <PaintButton value={v} onChange={set} label={p.label} allowNone={false} width={110} height={14} />;
   else if (p.type === 'color') control = <input type="color" className="ae-color" value={v || '#000000'} onChange={(ev) => set(ev.target.value)} aria-label={p.label} />;
   else if (p.type === 'checkbox') control = <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked ? 1 : 0)} />{v ? 'On' : 'Off'}</label>;
   else if (p.type === 'select') {
@@ -1932,16 +1942,19 @@ function ValueRow({ clip, prop, ctx }) {
           className="ae-stopwatch"
           aria-pressed={animated}
           disabled={clip.locked}
-          onClick={(e) => commitComp(path, (cd) => (e.altKey && !prop.path && prop.param?.type !== 'point' ? setExpression(cd, clip.id, prop.id, expr ? null : {}) : toggleStopwatch(cd, clip.id, prop.keys, lt)))}
+          onClick={(e) => commitComp(path, (cd) => (e.altKey && !prop.path && !prop.paint && prop.param?.type !== 'point' ? setExpression(cd, clip.id, prop.id, expr ? null : {}) : toggleStopwatch(cd, clip.id, prop.keys, lt)))}
           title={animated ? 'Stop animating (removes the keyframes). Alt+click: expression' : 'Animate: add a keyframe here. Alt+click: expression'}
         >
           <Timer className="w-3 h-3" />
         </button>
-        <span className="ae-prop-label" data-graph={inGraph || undefined} onClick={() => (prop.path ? (S().select([clip.id]), S().setActiveMask({ clipId: clip.id, maskId: prop.mask.id })) : ctx.setGraphSel({ id: clip.id, prop: prop.id }))} onContextMenu={(e) => ctx.propMenu(e, clip, prop)} title="Click: show in the Graph Editor. Right-click: expression and more">
+        <span className="ae-prop-label" data-graph={inGraph || undefined} onClick={() => (prop.path ? (S().select([clip.id]), S().setActiveMask({ clipId: clip.id, maskId: prop.mask.id })) : prop.paint ? undefined : ctx.setGraphSel({ id: clip.id, prop: prop.id }))} onContextMenu={(e) => ctx.propMenu(e, clip, prop)} title="Click: show in the Graph Editor. Right-click: expression and more">
           {expr && <Equal className="w-3 h-3 inline -mt-px mr-0.5" style={{ color: exprOn ? '#ff6b6b' : 'var(--s-faint)' }} />}{prop.label}
         </span>
         <span className="ae-prop-values">
-          {prop.sourceText ? <span className="ae-src-text" title="Alt+click the stopwatch to drive the text with an expression">{(exprOn ? exprText(clip, lt) : null) ?? clip.text?.content ?? ''}</span> : prop.path ? <MaskControls clip={clip} mask={prop.mask} ctx={ctx} /> : prop.keys.map((key) => (
+          {prop.sourceText ? <span className="ae-src-text" title="Alt+click the stopwatch to drive the text with an expression">{(exprOn ? exprText(clip, lt) : null) ?? clip.text?.content ?? ''}</span> : prop.path ? <MaskControls clip={clip} mask={prop.mask} ctx={ctx} /> : prop.paint ? (
+            <PaintButton value={valueAt(clip, prop.keys[0], lt)} label={prop.label} allowNone={prop.keys[0] === 'shape.fill'} width={44} height={14}
+              onChange={(v) => !clip.locked && commitComp(path, (cd) => ops.setAnimated(cd, clip.id, prop.keys[0], v, lt), `${clip.id}:${prop.keys[0]}`)} />
+          ) : prop.keys.map((key) => (
             <Scrub key={key} value={valueAt(clip, key, lt)} units={units(key, frame, prop)} disabled={clip.locked || exprOn} expr={exprOn} onChange={(v, mode) => setValue(key, v, mode)} />
           ))}
         </span>

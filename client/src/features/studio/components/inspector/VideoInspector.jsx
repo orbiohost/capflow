@@ -90,7 +90,7 @@ export function VideoBasicTab({ clip, local }) {
       )}
       {clip.kind === 'color' && (
         <Card title="Colour" defaultOpen>
-          <Swatches value={clip.fill || '#222222'} onChange={(v) => upd(clip, (c) => (c.fill = v), 'fill')} />
+          <Swatches gradient value={clip.fill || '#222222'} onChange={(v) => upd(clip, (c) => (c.fill = v), 'fill')} />
         </Card>
       )}
 

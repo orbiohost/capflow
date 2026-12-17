@@ -457,6 +457,8 @@ const THREE_GROUPS = {
 /** Base (un-keyframed) value of an animatable property, including effect intensities `fx.<id>`. */
 export function baseValue(clip, key) {
   if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
+  if (key.startsWith('text.')) return clip.text?.[key.slice(5)] ?? DEFAULT_TEXT[key.slice(5)] ?? 0;
+  if (key === 'fill') return clip.fill ?? '#222222';
   if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
   if (key.startsWith('ctrl.')) {
     const [, id, axis] = key.split('.');
@@ -495,6 +497,14 @@ export function setBaseValue(clip, key, value) {
   }
   if (key.startsWith('shape.')) {
     if (clip.shape) clip.shape[key.slice(6)] = value;
+    return;
+  }
+  if (key.startsWith('text.')) {
+    if (clip.text) clip.text[key.slice(5)] = value;
+    return;
+  }
+  if (key === 'fill') {
+    clip.fill = value;
     return;
   }
   if (key.startsWith('ctrl.')) {
@@ -620,11 +630,82 @@ export function rawValueAt(clip, key, t) {
     if (t <= b.t) {
       const a = frames[i - 1];
       const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
-      if (typeof a.v !== 'number') return lerpPath(a.v, b.v, ease(a.ease, k));
+      if (typeof a.v !== 'number') return isPaint(a.v) && isPaint(b.v) ? lerpPaint(a.v, b.v, ease(a.ease, k)) : lerpPath(a.v, b.v, ease(a.ease, k));
       return a.v + (b.v - a.v) * ease(a.ease, k);
     }
   }
   return last.v;
+}
+
+// ---- paints (colours and gradients, see client engine/paint.js) as keyframe values ----------
+const isGrad = (p) => !!p && typeof p === 'object' && Array.isArray(p.stops);
+const isPaint = (p) => typeof p === 'string' || isGrad(p);
+function rgbaOf(c) {
+  if (typeof c !== 'string') return [0, 0, 0, 0];
+  if (c === 'transparent') return [0, 0, 0, 0];
+  if (c[0] === '#') {
+    let h = c.slice(1);
+    if (h.length <= 4) h = [...h].map((x) => x + x).join('');
+    const n = (i) => parseInt(h.slice(i, i + 2), 16) || 0;
+    return [n(0), n(2), n(4), h.length >= 8 ? n(6) / 255 : 1];
+  }
+  const m = c.match(/[\d.]+/g);
+  return m ? [Number(m[0]), Number(m[1]), Number(m[2]), m[3] != null ? Number(m[3]) : 1] : [0, 0, 0, 1];
+}
+function lerpColor(a, b, k) {
+  const x = rgbaOf(a), y = rgbaOf(b);
+  // fading from / to clear keeps the other colour's hue instead of going through black
+  if (x[3] === 0) x.splice(0, 3, ...y.slice(0, 3));
+  if (y[3] === 0) y.splice(0, 3, ...x.slice(0, 3));
+  const v = x.map((n, i) => n + (y[i] - n) * k);
+  return `rgba(${Math.round(v[0])},${Math.round(v[1])},${Math.round(v[2])},${Math.round(v[3] * 1000) / 1000})`;
+}
+const sortStops = (g) => [...g.stops].sort((p, q) => p.pos - q.pos);
+/** A gradient's colour at u (stops sorted), for matching stop counts. */
+function colorAtStops(stops, u) {
+  if (u <= stops[0].pos) return stops[0].color;
+  for (let i = 1; i < stops.length; i++) {
+    if (u <= stops[i].pos) {
+      const p = stops[i - 1], q = stops[i];
+      return lerpColor(p.color, q.color, (u - p.pos) / (q.pos - p.pos || 1));
+    }
+  }
+  return stops[stops.length - 1].color;
+}
+/** Stops resampled to n (the extra ones land where they don't change the look). */
+function stopsTo(g, n) {
+  const st = sortStops(g);
+  if (st.length === n) return st;
+  return Array.from({ length: n }, (_, i) => {
+    const u = i / (n - 1);
+    const pos = st[0].pos + (st[st.length - 1].pos - st[0].pos) * u;
+    return { pos, color: colorAtStops(st, pos) };
+  });
+}
+/**
+ * Colour -> colour, gradient -> gradient (stops matched up, angle / centre / midpoints blended),
+ * and colour <-> gradient (the colour as a flat gradient). The type switches half way.
+ */
+export function lerpPaint(a, b, k) {
+  if (!isGrad(a) && !isGrad(b)) return lerpColor(a, b, k);
+  const flat = (c, like) => ({ ...like, stops: like.stops.map((st) => ({ pos: st.pos, color: c })) });
+  const A = isGrad(a) ? a : flat(a, b), B = isGrad(b) ? b : flat(b, a);
+  const n = Math.max(2, A.stops.length, B.stops.length);
+  const sa = stopsTo(A, n), sb = stopsTo(B, n);
+  const mix = (x, y) => x + (y - x) * k;
+  const [ca, cb] = [A.center || [0.5, 0.5], B.center || [0.5, 0.5]];
+  // turn the short way round
+  let da = (B.angle ?? 90) - (A.angle ?? 90);
+  da = ((((da + 180) % 360) + 360) % 360) - 180;
+  const near = k < 0.5 ? A : B;
+  return {
+    type: near.type, blend: near.blend, angle: (A.angle ?? 90) + da * k, center: [mix(ca[0], cb[0]), mix(ca[1], cb[1])],
+    stops: sa.map((p, i) => {
+      const q = sb[i];
+      const mid = p.mid != null || q.mid != null ? mix(p.mid ?? 0.5, q.mid ?? 0.5) : undefined;
+      return { pos: mix(p.pos, q.pos), color: lerpColor(p.color, q.color, k), ...(mid != null ? { mid } : {}) };
+    }),
+  };
 }
 
 /** Mask paths morph point by point (same number of points), otherwise they hold. */

@@ -95,7 +95,7 @@ export function ProjectSettings() {
         <Segmented value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))} options={FRAME_RATES.map((f) => [f, `${f} fps`])} />
 
         <SubLabel>Background</SubLabel>
-        <Swatches compact value={st.background} onChange={(v) => set((d) => (d.settings.background = v), 'bg')} />
+        <Swatches compact gradient value={st.background} onChange={(v) => set((d) => (d.settings.background = v), 'bg')} />
       </Card>
 
       <Card title="Editing">

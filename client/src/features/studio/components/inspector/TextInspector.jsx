@@ -23,6 +23,8 @@ import { Card, IconToggle, Row, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
 import { bgPads, measureTextClip } from '../../engine/draw';
+import { paintColor } from '../../engine/paint';
+import { paintToCss } from '../../ui-kit/swatches';
 
 const S = () => useStudio.getState();
 
@@ -42,11 +44,11 @@ const PRESETS = [
 
 /** CSS that approximates how a preset looks, for its tile. */
 function previewCss(p, font) {
-  const css = { fontFamily: font, fontWeight: p.weight || 700, color: p.color, textTransform: p.uppercase ? 'uppercase' : 'none' };
-  if (p.strokeWidth) css.WebkitTextStroke = `${Math.min(2.5, p.strokeWidth / 3)}px ${p.strokeColor}`;
+  const css = { fontFamily: font, fontWeight: p.weight || 700, color: paintColor(p.color), textTransform: p.uppercase ? 'uppercase' : 'none' };
+  if (p.strokeWidth) css.WebkitTextStroke = `${Math.min(2.5, p.strokeWidth / 3)}px ${paintColor(p.strokeColor, '#000')}`;
   if (p.strokeWidth) css.paintOrder = 'stroke fill';
   if (p.shadow) css.textShadow = p.shadowBlur ? `0 0 ${Math.min(10, p.shadowBlur / 3)}px ${p.shadowColor}` : `2px 2px 0 ${p.shadowColor}`;
-  if (p.background) Object.assign(css, { background: p.bgColor, padding: '1px 6px', borderRadius: 4 });
+  if (p.background) Object.assign(css, { background: paintToCss(p.bgColor), padding: '1px 6px', borderRadius: 4 });
   return css;
 }
 
@@ -297,13 +299,13 @@ export function TextStyleTab({ clip }) {
       {/* colour */}
       <div>
         <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--s-dim)' }}>Colour</div>
-        <Swatches value={s.color} onChange={(v) => set('color', v)} />
+        <Swatches gradient value={s.color} onChange={(v) => set('color', v)} />
       </div>
 
       {/* effects */}
       <div>
         <Card title="Stroke" enabled={s.strokeWidth > 0} onToggle={(on) => setMany({ strokeWidth: on ? 4 : 0 })}>
-          <Swatches compact value={s.strokeColor} onChange={(v) => set('strokeColor', v)} />
+          <Swatches compact gradient value={s.strokeColor} onChange={(v) => set('strokeColor', v)} />
           <Row label="Thickness" value={s.strokeWidth} min={0.5} max={20} step={0.5} onChange={(v) => set('strokeWidth', v)} />
         </Card>
         <Card title="Shadow" enabled={s.shadow} onToggle={(on) => set('shadow', on)}>
@@ -311,7 +313,7 @@ export function TextStyleTab({ clip }) {
           <Row label="Blur" value={s.shadowBlur} min={0} max={60} onChange={(v) => set('shadowBlur', v)} />
         </Card>
         <Card title="Background" enabled={s.background} onToggle={(on) => set('background', on)}>
-          <Swatches compact value={s.bgColor} onChange={(v) => set('bgColor', v)} />
+          <Swatches compact gradient value={s.bgColor} onChange={(v) => set('bgColor', v)} />
           <BgPadding s={s} set={set} />
           <Row label="Roundness" value={s.bgRadius} min={0} max={80} onChange={(v) => set('bgRadius', v)} />
         </Card>

@@ -577,6 +577,13 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio[data-layout='tablet'] .st-rail { width: 58px; }
 .studio[data-layout='tablet'] .st-hsearch { width: 200px; }
 .studio[data-layout='tablet'] .st-tx-row { gap: 8px; }
+/* tablet: the dimmed area beside the open tool drawer; a tap there closes it */
+.st-drawer-scrim { position: absolute; inset: 0; z-index: 24; background: rgba(0, 0, 0, 0.28); animation: st-fade-in .15s ease-out; }
+@keyframes st-fade-in { from { opacity: 0; } to { opacity: 1; } }
+/* tablet: fingers, not a mouse: controls get a 36px touch target */
+.studio[data-layout='tablet'] :is(.st-htool, .st-ttool, .st-btn.icon) { min-width: 36px; min-height: 36px; }
+.studio[data-layout='tablet'] .st-btn { min-height: 36px; }
+.studio[data-layout='tablet'] .st-rail-btn { min-height: 52px; }
 
 /* hide helpers: st-hide-md below 1200px (tablet + phone), st-hide-sm on phones */
 .studio[data-layout='tablet'] .st-hide-md, .studio[data-layout='mobile'] .st-hide-md { display: none !important; }

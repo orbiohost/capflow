@@ -12,6 +12,7 @@ import { keyframeNav, upd } from '../common';
 import { KeyframeIcon, useWidth } from './KeyframeIcon';
 import { EaseCurve, EasePresets } from './EaseCurve';
 import { ValueGraph } from './ValueGraph';
+import { PaintButton } from '../../../ui-kit/paint';
 import { DEFAULT_INFLUENCE, applyAssist, assistOf, influenceOf, linkedKeys, setInfluence, shown, sideKind, unitOf } from './ease';
 
 const S = useStudio.getState;
@@ -27,7 +28,8 @@ const ASSISTS = [
   ['hold', 'Hold', 'Keep the value until the next keyframe, then jump', `${MOD}⌥H`, ['linear', 'hold']],
 ];
 
-const labelOf = (clip, k) => (k.startsWith('fx.') ? `Effect: ${clip.effects.find((e) => e.id === k.slice(3))?.type || '?'}` : ANIMATABLE.find((a) => a.key === k)?.label || k);
+const PAINT_LABELS = { 'shape.fill': 'Fill', 'shape.stroke': 'Outline', 'text.color': 'Text colour', 'text.strokeColor': 'Stroke colour', 'text.bgColor': 'Background', fill: 'Colour' };
+const labelOf = (clip, k) => (k.startsWith('fx.') ? `Effect: ${clip.effects.find((e) => e.id === k.slice(3))?.type || '?'}` : ANIMATABLE.find((a) => a.key === k)?.label || PAINT_LABELS[k] || k);
 const same = (a, b) => Math.abs(a - b) < 1e-4;
 
 export function KeyframesTab({ clip, local }) {
@@ -49,7 +51,9 @@ export function KeyframesTab({ clip, local }) {
   const idx = frames ? frames.findIndex((f) => same(f.t, sel.t)) : -1;
   const kf = idx >= 0 ? frames[idx] : null;
   const hasNext = kf && idx < frames.length - 1;
-  const shownKey = keys.includes(graphKey) ? graphKey : sel?.key && keys.includes(sel.key) ? sel.key : keys[0];
+  // the value graph draws numbers: colour / gradient keys aren't on it
+  const graphable = keys.filter((k) => typeof clip.keyframes[k][0]?.v === 'number');
+  const shownKey = graphable.includes(graphKey) ? graphKey : sel?.key && graphable.includes(sel.key) ? sel.key : graphable[0];
 
   // opened with the playhead on a keyframe: start with it selected
   useEffect(() => {
@@ -333,7 +337,12 @@ export function KeyframesTab({ clip, local }) {
             }} />
             <span className="st-label w-[44px] shrink-0 text-right pr-1">Value</span>
             {/* in the same units as the property's slider (Position 25, Opacity 80%…) */}
-            <NumberBox value={Math.round(kf.v * unitOf(sel.key).scale * 100) / 100} suffix={unitOf(sel.key).suffix} onChange={(v) => upd(clip, (c) => { c.keyframes[sel.key][idx].v = v / unitOf(sel.key).scale; })} />
+            {typeof kf.v === 'number' ? (
+              <NumberBox value={Math.round(kf.v * unitOf(sel.key).scale * 100) / 100} suffix={unitOf(sel.key).suffix} onChange={(v) => upd(clip, (c) => { c.keyframes[sel.key][idx].v = v / unitOf(sel.key).scale; })} />
+            ) : (
+              // a colour / gradient keyframe
+              <PaintButton value={kf.v} label="Keyframe colour" allowNone={false} width={56} height={22} onChange={(v) => upd(clip, (c) => { c.keyframes[sel.key][idx].v = v; }, `kf:${sel.key}`)} />
+            )}
           </div>
 
           {allLinked.length > 1 && (
@@ -356,14 +365,14 @@ export function KeyframesTab({ clip, local }) {
           <div className="mt-2">
             {graphMode === 'value' ? (
               <>
-                {keys.length > 1 && (
+                {graphable.length > 1 && (
                   <div className="st-kf-props">
-                    {keys.map((k) => (
+                    {graphable.map((k) => (
                       <button key={k} type="button" className="st-chip !h-6 !px-2" aria-pressed={k === shownKey} onClick={() => setGraphKey(k)}>{labelOf(clip, k)}</button>
                     ))}
                   </div>
                 )}
-                <ValueGraph clip={clip} k={shownKey} local={local} view={tv.range} selT={sel?.key === shownKey ? sel.t : null} onSelect={(time) => setSel({ key: shownKey, t: time })} />
+                {shownKey ? <ValueGraph clip={clip} k={shownKey} local={local} view={tv.range} selT={sel?.key === shownKey ? sel.t : null} onSelect={(time) => setSel({ key: shownKey, t: time })} /> : <p className="st-label">Colours and gradients have no value graph.</p>}
               </>
             ) : hasNext ? (
               <CurvePanel clip={clip} sel={sel} idx={idx} frames={frames} onSelected={onSelected} />

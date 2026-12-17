@@ -13,6 +13,7 @@ import { openMenu } from '../components/ui';
 import { addEffect, commitComp, compAt, duplicateEffect, layersOf, moveEffect, removeEffect, resetEffect, setEffect, toggleKeyAt, toggleStopwatch } from './comp';
 import { Scrub, units } from './CompTimeline';
 import { CurveEditor } from './CurveEditor';
+import { PaintButton } from '../ui-kit/paint';
 import { EffectBrowser } from './EffectBrowser';
 
 const S = useStudio.getState;
@@ -101,6 +102,7 @@ export function EffectControls({ clip }) {
               const set = (value) => run((cd) => setEffect(cd, clip.id, e.id, { params: { [p.key]: value } }), `gfx.${e.id}.${p.key}`);
               let control = null;
               if (p.type === 'curve') control = <CurveEditor value={v} onChange={set} />;
+              else if (p.type === 'gradient') control = <PaintButton value={v} onChange={set} label={p.label} allowNone={false} width={120} height={16} />;
               else if (p.type === 'color') control = <input type="color" className="ae-color" value={v || '#000000'} onChange={(ev) => set(ev.target.value)} aria-label={p.label} />;
               else if (p.type === 'checkbox') control = <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked ? 1 : 0)} />{v ? 'On' : 'Off'}</label>;
               else if (p.type === 'value') control = <Scrub value={Number(v) || 0} units={{ to: (x) => x, from: (d) => Math.max(p.min ?? -Infinity, Math.min(p.max ?? Infinity, d)), step: p.step || 0.5 }} onChange={(x) => set(x)} />;

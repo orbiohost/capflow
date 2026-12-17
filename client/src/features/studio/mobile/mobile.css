@@ -1,0 +1,105 @@
+/* Phone editor (mobile/). Tap targets are at least 44px; body text 14-16px; safe-area aware. */
+
+.studio .m-shell { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--s-bg, #0c0c0e); }
+
+/* ---- top bar ---- */
+.studio .m-top { height: 48px; flex-shrink: 0; display: flex; align-items: center; gap: 2px; padding: 0 6px; padding-top: env(safe-area-inset-top); box-sizing: content-box;
+  background: var(--s-panel); border-bottom: 1px solid var(--s-line); }
+.studio .m-top-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; padding: 0 4px; }
+.studio .m-top-name input { min-width: 0; flex: 1; height: 36px; padding: 0 6px; border-radius: 8px; background: transparent; border: 1px solid transparent;
+  font-size: 15px; font-weight: 600; color: var(--s-text, #eee); text-overflow: ellipsis; }
+.studio .m-top-name input:focus { outline: none; border-color: var(--s-line-strong); background: var(--s-raised); }
+.studio .m-top-save { flex-shrink: 0; display: inline-flex; color: var(--s-faint); font-size: 18px; line-height: 1; }
+.studio .m-top-save[data-state='saved'] { color: var(--s-ok, #34c759); }
+.studio .m-top-save[data-state='dirty'] { color: var(--s-accent); }
+.studio .m-export { height: 36px; padding: 0 14px; margin-left: 4px; border-radius: 999px; background: var(--s-accent); color: #fff; font-size: 14px; font-weight: 700; flex-shrink: 0; }
+.studio .m-export:active { filter: brightness(.9); }
+/* the pill is 36px tall; its tap area is 44 */
+.studio .m-export { position: relative; }
+.studio .m-export::after { content: ''; position: absolute; inset: -4px -2px; }
+
+.studio .m-icon-btn { width: 44px; height: 44px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; color: var(--s-dim); }
+.studio .m-icon-btn:active:not(:disabled) { background: var(--s-raised); color: var(--s-text, #fff); }
+.studio .m-icon-btn:disabled { opacity: .35; }
+
+.studio .m-taskline { height: 2px; flex-shrink: 0; background: var(--s-line); }
+.studio .m-taskline > span { display: block; height: 100%; background: var(--s-accent); transition: width .3s; }
+
+/* ---- preview and the lower area ---- */
+.studio .m-preview { flex: 1 1 auto; min-height: 180px; display: flex; flex-direction: column; background: var(--s-panel); border-bottom: 1px solid var(--s-line); }
+.studio .m-lower { flex: 0 0 auto; height: clamp(176px, 36vh, 330px); min-height: 0; display: flex; flex-direction: column; background: var(--s-panel); }
+.studio .m-shell[data-motion] .m-lower { height: clamp(150px, 30vh, 300px); }
+
+/* ---- bottom bar (tools, or the selected clip's actions) ---- */
+.studio .m-bar { flex-shrink: 0; display: flex; align-items: stretch; gap: 2px; height: 64px; padding: 4px 6px; padding-bottom: calc(4px + env(safe-area-inset-bottom)); box-sizing: content-box;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; background: var(--s-panel); border-top: 1px solid var(--s-line); }
+.studio .m-bar::-webkit-scrollbar { display: none; }
+.studio .m-bar-btn { min-width: 64px; flex-shrink: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0 6px;
+  border-radius: 12px; font-size: 11.5px; font-weight: 500; color: var(--s-dim); white-space: nowrap; }
+.studio .m-bar-btn[aria-selected='true'], .studio .m-bar-btn[aria-pressed='true'] { color: var(--s-accent); background: color-mix(in srgb, var(--s-accent) 12%, transparent); }
+.studio .m-bar-btn:active { background: var(--s-raised); }
+.studio .m-bar-btn.danger { color: var(--s-danger, #ff453a); }
+.studio .m-bar-btn.m-done { color: var(--s-text, #fff); font-weight: 600; }
+.studio .m-bar-sep { width: 1px; margin: 10px 2px; background: var(--s-line); flex-shrink: 0; }
+
+/* ---- sheets ---- */
+.studio .m-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); animation: st-fade .18s ease-out; }
+.studio .m-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom);
+  background: var(--s-panel); border-top: 1px solid var(--s-line); border-radius: 16px 16px 0 0; box-shadow: 0 -14px 40px rgba(0, 0, 0, .45);
+  transition: height .24s cubic-bezier(.2, .8, .2, 1); animation: m-sheet-in .24s cubic-bezier(.2, .8, .2, 1); outline: none; }
+.studio .m-sheet[data-dragging] { transition: none; }
+@keyframes m-sheet-in { from { transform: translateY(60px); opacity: 0; } to { transform: none; opacity: 1; } }
+.studio .m-sheet-top { flex-shrink: 0; touch-action: none; cursor: ns-resize; }
+.studio .m-sheet-grip { position: relative; width: 44px; height: 5px; margin: 8px auto 0; border-radius: 99px; background: var(--s-line-strong); }
+.studio .m-sheet-grip::before { content: ''; position: absolute; inset: -14px -40px; }
+.studio .m-sheet-head { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 4px 0 16px; }
+.studio .m-sheet-title { flex: 1; min-width: 0; font-size: 16px; font-weight: 700; color: var(--s-text, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .m-sheet-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.studio .m-sheet-progress { position: absolute; top: 0; left: 0; height: 2px; background: var(--s-accent); border-radius: 2px; transition: width .3s; }
+/* controls inside sheets get phone-sized */
+.studio .m-sheet .st-btn { min-height: 36px; }
+.studio .m-sheet input[type='range'] { height: 28px; }
+.studio .m-sheet .st-tabs button, .studio .m-sheet [role='tab'] { min-height: 40px; }
+
+/* ---- Motion: layer list ---- */
+.studio .m-layers { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.studio .m-layers-head { display: flex; align-items: center; gap: 6px; height: 44px; padding: 0 8px; flex-shrink: 0; border-bottom: 1px solid var(--s-line); }
+.studio .m-layers-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--s-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .m-chip { height: 34px; padding: 0 10px; display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; font-size: 13px; font-weight: 600; flex-shrink: 0;
+  background: var(--s-raised); color: var(--s-text, #fff); border: 1px solid var(--s-line); }
+.studio .m-chip.accent { background: var(--s-accent); border-color: transparent; color: #fff; }
+.studio .m-layer-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0; padding: 0; list-style: none; }
+.studio .m-layer { display: flex; align-items: center; gap: 2px; min-height: 52px; padding: 0 2px; border-bottom: 1px solid var(--s-line); }
+.studio .m-layer[aria-selected='true'] { background: color-mix(in srgb, var(--s-accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--s-accent); }
+.studio .m-layer[data-hidden] .m-layer-main { opacity: .45; }
+.studio .m-layer-num { width: 18px; text-align: center; font-size: 11px; color: var(--s-faint); flex-shrink: 0; }
+.studio .m-layer-kind { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; background: var(--s-raised); color: var(--s-dim); flex-shrink: 0; margin-right: 6px; }
+.studio .m-layer-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.studio .m-layer-name { font-size: 14px; font-weight: 600; color: var(--s-text, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .m-layer-kf { margin-left: 6px; font-size: 10px; color: #f5c542; }
+.studio .m-layer-sub { font-size: 11.5px; color: var(--s-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .m-empty { padding: 20px 16px; font-size: 13px; color: var(--s-faint); text-align: center; }
+
+/* ---- Motion: keyframe strip ---- */
+.studio .m-kfstrip { flex-shrink: 0; display: flex; max-height: 132px; overflow-y: auto; background: var(--s-panel); border-bottom: 1px solid var(--s-line); }
+.studio .m-kf-labels { width: 96px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--s-line); }
+.studio .m-kf-label { height: 32px; line-height: 32px; padding: 0 8px; font-size: 11.5px; color: var(--s-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .m-kf-track { position: relative; flex: 1; min-width: 0; margin: 0 14px; touch-action: none; }
+.studio .m-kf-row { position: relative; height: 32px; border-bottom: 1px solid color-mix(in srgb, var(--s-line) 60%, transparent); }
+.studio .m-kf-key { position: absolute; top: 50%; width: 32px; height: 32px; margin: -16px 0 0 -16px; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.studio .m-kf-playhead { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--s-accent); pointer-events: none; }
+
+/* landscape phones, Motion mode: the layer list takes the timeline's place and fills the column */
+.studio .m-lower.m-land { flex: 1 1 auto; height: auto; }
+
+/* phones: 44px touch targets. Portrait has the room, so the playback buttons simply grow; */
+.studio .m-shell .st-transport .st-htool { min-width: 44px; min-height: 44px; }
+.studio .m-shell .st-transport .st-play { width: 44px; height: 44px; }
+/* where a bigger button would cost screen (the + Layer pill, landscape's 360px tall bars) an invisible
+   hit area reaches past the drawn button instead */
+.studio .m-chip, .studio .m-shell .st-tc-now, .studio[data-landscape] .st-tc-now,
+.studio[data-landscape] :is(.st-htool, .st-hbtn, .st-sync, .st-play, .st-btn, .st-lrail-btn, .st-modeswitch button) { position: relative; }
+.studio .m-chip::after, .studio .m-shell .st-tc-now::after, .studio[data-landscape] .st-tc-now::after,
+.studio[data-landscape] :is(.st-htool, .st-hbtn, .st-sync, .st-play, .st-btn, .st-lrail-btn, .st-modeswitch button)::after {
+  content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 44px); height: max(100%, 44px); transform: translate(-50%, -50%);
+}

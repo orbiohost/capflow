@@ -27,10 +27,10 @@ export function essentialDefault(nested, e) {
 }
 
 function colorOf(c) {
-  if (c.kind === 'text') return c.text?.color || '#ffffff';
+  if (c.kind === 'text') return paintColor(c.text?.color, '#ffffff');
   // a gradient fill shows (and is replaced by) its first colour: the control takes one colour
   if (c.kind === 'shape') return c.shape?.fill && c.shape.fill !== 'transparent' ? paintColor(c.shape.fill) : paintColor(c.shape?.stroke);
-  return c.fill || '#222222';
+  return paintColor(c.fill, '#222222');
 }
 
 function setColor(c, v) {

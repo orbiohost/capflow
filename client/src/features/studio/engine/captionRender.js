@@ -7,6 +7,7 @@
  * in features/captions/captions.css, sampled at the exact time with a paused hidden element, so
  * there is one definition of every animation.
  */
+import { canvasPaint, isGradient } from './paint';
 import {
   captionFontStack, captionFontWeight, containsDevanagari, effectiveCaptionFont, fontLineHeight, getActiveWordIndex,
   getContrastTextColor, splitWordsIntoLines,
@@ -189,7 +190,8 @@ export function drawCaptions(ctx, doc, t, W, H) {
   const index = findIndexAt(captions, t);
   if (index < 0) return null;
   const caption = captions[index];
-  const style = captionStyle(cap.style);
+  // the studio's own gradient fill for the words (the captions app's styles have no gradients)
+  const style = isGradient(cap.textGradient) ? { ...captionStyle(cap.style), textGradient: cap.textGradient } : captionStyle(cap.style);
   const activeWordIndex = getActiveWordIndex(caption, t);
   const lines = splitWordsIntoLines(caption.words, style.maxWordsPerLine, style.maxCharsPerLine);
   return drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H);
@@ -236,6 +238,8 @@ export function drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H
   const cy = (style.positionY / 100) * H;
   const left = cx - blockW / 2;
   const top = cy - blockH / 2;
+  // one gradient across the whole block, so it runs through the words instead of restarting in each
+  const textPaint = isGradient(style.textGradient) ? canvasPaint(ctx, style.textGradient, left, top, blockW, blockH) : style.textColor;
 
   measured.forEach(({ line, widths, width }, li) => {
     const lineTop = top + li * lineH;
@@ -253,7 +257,7 @@ export function drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H
       const isHidden = (style.wordReveal || style.animation === 'typewriter') && activeWordIndex >= 0 && wordIndex > activeWordIndex;
       const isBox = isActive && style.highlightMode === 'box';
       if (!isHidden) {
-        let color = style.textColor;
+        let color = textPaint;
         if (isBox) color = getContrastTextColor(style.highlightColor);
         else if ((isActive || isSung) && style.highlightMode !== 'none') color = style.highlightColor;
 

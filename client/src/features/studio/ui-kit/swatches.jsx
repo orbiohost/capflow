@@ -8,6 +8,7 @@
  * with the gradient work (paint/ in the plan).
  */
 import { ColorButton } from '@/components/color/ColorPicker';
+import { renderStops } from '../engine/paint';
 
 export const isGradient = (p) => !!p && typeof p === 'object' && Array.isArray(p.stops);
 
@@ -16,7 +17,7 @@ export function paintToCss(paint, fallback = 'transparent') {
   if (!paint) return fallback;
   if (typeof paint === 'string') return paint;
   if (!isGradient(paint) || !paint.stops.length) return fallback;
-  const stops = [...paint.stops].sort((a, b) => a.pos - b.pos).map((s) => `${s.color} ${(s.pos * 100).toFixed(1)}%`).join(', ');
+  const stops = renderStops(paint).map((s) => `${s.color} ${(s.pos * 100).toFixed(1)}%`).join(', ');
   const [cx, cy] = paint.center || [0.5, 0.5];
   const at = `${(cx * 100).toFixed(1)}% ${(cy * 100).toFixed(1)}%`;
   switch (paint.type) {

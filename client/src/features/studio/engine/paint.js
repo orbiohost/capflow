@@ -2,7 +2,10 @@
  * Paint: what fills a shape (later also text, solids and backgrounds).
  *   '#rrggbb' / 'rgba(...)' / 'transparent'                 a solid colour (every old value)
  *   { type: 'linear' | 'radial' | 'angular' | 'diamond',
- *     stops: [{ pos: 0..1, color }], angle?: deg (linear / angular), center?: [x, y] (0..1 of the box) }
+ *     stops: [{ pos: 0..1, color, mid?: 0..1 }], angle?: deg (linear / angular), center?: [x, y] (0..1 of the box),
+ *     blend?: 'rgb' | 'oklab' }
+ *   A stop's `mid` is where, between it and the next stop, the blend is half way (0.5 = even).
+ *   blend 'oklab' mixes in a perceptual space (no grey dip between complementary colours).
  *
  * canvasPaint() turns a paint into a canvas fillStyle for a box, so the preview and the export
  * (both draw shapes with canvas 2D) look the same.
@@ -42,7 +45,7 @@ const clamp01 = (v) => Math.max(0, Math.min(1, v));
  */
 export function canvasPaint(ctx, p, x, y, w, h) {
   if (!isGradient(p)) return p;
-  const stops = sortedStops(p);
+  const stops = renderStops(p);
   if (!stops.length) return 'transparent';
   if (stops.length === 1) return stops[0].color;
   const [cxu, cyu] = p.center || [0.5, 0.5];
@@ -108,20 +111,79 @@ function diamond(ctx, stops, cx, cy, x, y, w, h) {
   return pat || stops[stops.length - 1].color;
 }
 
-/** The colour at u (0..1) along the stops (sorted by pos), as rgba(). */
-export function sampleRamp(stops, u) {
+/** Where the blend is at k (0..1) of a segment whose half-way point is at `mid`. */
+function midCurve(k, mid) {
+  if (mid == null || Math.abs(mid - 0.5) < 1e-3) return k;
+  const m = Math.max(0.01, Math.min(0.99, mid));
+  return Math.pow(k, Math.log(0.5) / Math.log(m));
+}
+
+/** The colour at u (0..1) along the stops (sorted by pos), as rgba(). Honours midpoints and blend. */
+export function sampleRamp(stops, u, blend = 'rgb') {
   if (u <= stops[0].pos) return stops[0].color;
   const last = stops[stops.length - 1];
   if (u >= last.pos) return last.color;
   for (let i = 1; i < stops.length; i++) {
     if (u <= stops[i].pos) {
       const a = stops[i - 1], b = stops[i];
-      const k = (u - a.pos) / (b.pos - a.pos || 1);
-      const ca = rgba(a.color), cb = rgba(b.color);
-      return `rgba(${ca.map((v, j) => (j < 3 ? Math.round(v + (cb[j] - v) * k) : (v + (cb[j] - v) * k).toFixed(3))).join(',')})`;
+      const k = midCurve((u - a.pos) / (b.pos - a.pos || 1), a.mid);
+      return mix(a.color, b.color, k, blend);
     }
   }
   return last.color;
+}
+
+/** a -> b at k, in sRGB or OkLab (alpha always linear), as rgba(). */
+export function mix(a, b, k, blend = 'rgb') {
+  const ca = rgba(a), cb = rgba(b);
+  const al = (ca[3] + (cb[3] - ca[3]) * k).toFixed(3);
+  if (blend === 'oklab') {
+    const la = toOklab(ca), lb = toOklab(cb);
+    const [r, g, bl] = fromOklab(la.map((v, j) => v + (lb[j] - v) * k));
+    return `rgba(${r},${g},${bl},${al})`;
+  }
+  return `rgba(${[0, 1, 2].map((j) => Math.round(ca[j] + (cb[j] - ca[j]) * k)).join(',')},${al})`;
+}
+
+/**
+ * The stops a renderer should hand to a gradient: sorted, and where a segment has a midpoint
+ * or blends in OkLab, filled in with extra stops (canvas and CSS only blend evenly in sRGB).
+ */
+export function renderStops(p) {
+  const stops = sortedStops(p);
+  const oklab = p.blend === 'oklab';
+  if (stops.length < 2 || (!oklab && !stops.some((s) => s.mid != null && Math.abs(s.mid - 0.5) >= 1e-3))) return stops;
+  const out = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i], b = stops[i + 1];
+    out.push({ pos: a.pos, color: a.color });
+    const curved = a.mid != null && Math.abs(a.mid - 0.5) >= 1e-3;
+    if (!curved && !oklab) continue;
+    const n = 12;
+    for (let j = 1; j < n; j++) {
+      const k = j / n;
+      out.push({ pos: a.pos + (b.pos - a.pos) * k, color: mix(a.color, b.color, midCurve(k, a.mid), oklab ? 'oklab' : 'rgb') });
+    }
+  }
+  out.push({ pos: stops[stops.length - 1].pos, color: stops[stops.length - 1].color });
+  return out;
+}
+
+// ---- OkLab (Björn Ottosson) -------------------------------------------------------------------
+const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const gam = (v) => Math.round(255 * Math.max(0, Math.min(1, v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055)));
+function toOklab([r, g, b]) {
+  const R = lin(r), G = lin(g), B = lin(b);
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+  return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+}
+function fromOklab([L, A, Bv]) {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * Bv) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * Bv) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * Bv) ** 3;
+  return [gam(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s), gam(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s), gam(-0.0041960761 * l - 0.7034186168 * m + 1.707614701 * s)];
 }
 
 /** The opacity (0..1) of a colour. */

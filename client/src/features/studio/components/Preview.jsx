@@ -10,6 +10,7 @@ import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { fontString } from '../engine/draw';
+import { isGradient } from '../engine/paint';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
@@ -1407,6 +1408,9 @@ function Interaction({ cssW, cssH }) {
           </>
         );
       })()}
+      {primary && clip && !tool && !cropMode && !primary.three && !textEdit && selection.length === 1 && (
+        <GradientHandles entry={primary} clip={clip} css={css} toCanvas={toCanvas} drag={drag} />
+      )}
       {textEdit && (() => {
         const entry = layout.entries.find((x) => x.id === textEdit);
         const tclip = doc.clips.find((c) => c.id === textEdit);
@@ -1414,6 +1418,116 @@ function Interaction({ cssW, cssH }) {
         return <TextEditBox key={textEdit} entry={entry} clip={tclip} k={k} unit={layout.h / 1080} onDone={() => setTextEdit(null)} />;
       })()}
     </div>
+  );
+}
+
+/** Which gradient of a clip the viewer edits on canvas: [path, paint], or null. */
+function gradientOf(clip) {
+  const pick = (obj, keys) => {
+    for (const key of keys) if (isGradient(obj?.[key])) return [key, obj[key]];
+    return null;
+  };
+  if (clip.kind === 'shape') {
+    const r = pick(clip.shape, ['fill', 'stroke']);
+    return r && [`shape.${r[0]}`, r[1]];
+  }
+  if (clip.kind === 'text') {
+    const keys = ['color', ...(clip.text?.background ? ['bgColor'] : []), ...(clip.text?.strokeWidth > 0 ? ['strokeColor'] : [])];
+    const r = pick(clip.text, keys);
+    return r && [`text.${r[0]}`, r[1]];
+  }
+  if (clip.kind === 'color' && isGradient(clip.fill)) return ['fill', clip.fill];
+  return null;
+}
+
+/**
+ * The gradient annotator: drag the ends of a linear gradient to turn it, the centre of a
+ * radial / angular / diamond one to move it, and the angular one's spoke to turn it.
+ * Shift snaps angles to 15°. Positions are in the layer's box, so they follow move / scale / rotate.
+ */
+function GradientHandles({ entry: e, clip, css, toCanvas, drag }) {
+  const g = gradientOf(clip);
+  if (!g) return null;
+  const [path, paint] = g;
+  const w = e.x1 - e.x0 || 1, h = e.y1 - e.y0 || 1, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+  const co = Math.cos(e.rot), si = Math.sin(e.rot);
+  // box units (0..1) <-> canvas pixels
+  const toC = (u, v) => {
+    const X = (mx + (u - 0.5) * w) * e.sx, Y = (my + (v - 0.5) * h) * e.sy;
+    return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
+  };
+  const fromC = (px, py) => {
+    const [lx, ly] = toLocal(e, px, py);
+    return [(lx - mx) / w + 0.5, (ly - my) / h + 0.5];
+  };
+  const write = (fn) => S().mutate((d) => {
+    const c = d.clips.find((x) => x.id === clip.id);
+    if (!c) return;
+    const [obj, key] = path.includes('.') ? [c[path.split('.')[0]], path.split('.')[1]] : [c, path];
+    if (obj && isGradient(obj[key])) obj[key] = fn({ ...obj[key] });
+  });
+  // the angle (CSS convention: 90° = left to right) of the line from the centre to a pointer
+  const angleTo = (ev, [cu, cv]) => {
+    const [u, v] = fromC(...toCanvas(ev));
+    let a = (Math.atan2((v - cv) * h, (u - cu) * w) * 180) / Math.PI + 90;
+    if (ev.shiftKey) a = Math.round(a / 15) * 15;
+    return Math.round(((a % 360) + 360) % 360);
+  };
+  const center = paint.center || [0.5, 0.5];
+  const type = paint.type || 'linear';
+  const stops = [...paint.stops].sort((a, b) => a.pos - b.pos);
+  let line, ends;
+  if (type === 'linear') {
+    const a = (((paint.angle ?? 90) - 90) * Math.PI) / 180;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const half = (Math.abs(w * dx) + Math.abs(h * dy)) / 2;
+    const A = [0.5 - (dx * half) / w, 0.5 - (dy * half) / h], B = [0.5 + (dx * half) / w, 0.5 + (dy * half) / h];
+    line = [A, B];
+    // the grips sit a little inside the ends, clear of the box's own handles
+    const along = (t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t];
+    ends = [
+      { at: along(0.12), title: 'Gradient start · drag to turn (Shift: 15°)', onDown: (ev) => drag(ev, (m) => write((p) => ({ ...p, angle: (angleTo(m, [0.5, 0.5]) + 180) % 360 }))) },
+      { at: along(0.88), title: 'Gradient end · drag to turn (Shift: 15°)', onDown: (ev) => drag(ev, (m) => write((p) => ({ ...p, angle: angleTo(m, [0.5, 0.5]) }))) },
+    ];
+  } else {
+    const r = 0.35;
+    const a = (((paint.angle || 0) - 90) * Math.PI) / 180;
+    const spoke = [center[0] + (Math.cos(a) * r * Math.min(w, h)) / w, center[1] + (Math.sin(a) * r * Math.min(w, h)) / h];
+    line = type === 'angular' ? [center, spoke] : null;
+    ends = [
+      { at: center, round: true, title: 'Gradient centre · drag to move', onDown: (ev) => drag(ev, (m) => {
+        const [u, v] = fromC(...toCanvas(m));
+        write((p) => ({ ...p, center: [Math.round(u * 1000) / 1000, Math.round(v * 1000) / 1000] }));
+      }) },
+      ...(type === 'angular' ? [{ at: spoke, title: 'Gradient start angle · drag to turn (Shift: 15°)', onDown: (ev) => drag(ev, (m) => write((p) => ({ ...p, angle: angleTo(m, center) }))) }] : []),
+    ];
+  }
+  const P = (uv) => css(toC(uv[0], uv[1]));
+  return (
+    <>
+      <svg className="absolute inset-0 w-full h-full overflow-visible" style={{ pointerEvents: 'none' }} aria-hidden>
+        {line && (() => {
+          const [a, b] = [P(line[0]), P(line[1])];
+          return (
+            <>
+              <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#000" strokeOpacity="0.6" strokeWidth="3" />
+              <line x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#fff" strokeWidth="1.2" strokeDasharray="5 4" />
+              {type === 'linear' && stops.map((st, i) => {
+                const q = [a[0] + (b[0] - a[0]) * st.pos, a[1] + (b[1] - a[1]) * st.pos];
+                return <circle key={i} cx={q[0]} cy={q[1]} r="4" fill={st.color} stroke="#fff" strokeWidth="1.5" />;
+              })}
+            </>
+          );
+        })()}
+      </svg>
+      {ends.map((x, i) => {
+        const p = P(x.at);
+        return (
+          <div key={i} className="st-grad-handle" data-round={x.round || undefined} title={x.title} onPointerDown={x.onDown}
+            style={{ left: p[0] - 6, top: p[1] - 6 }} />
+        );
+      })}
+    </>
   );
 }
 

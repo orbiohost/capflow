@@ -7,7 +7,7 @@
 import { useStudio } from '../store';
 import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, projectDuration } from '../model';
 import { Btn, Modal } from '../components/ui';
-import { ColorSwatch, Dropdown, ScrubbyNumber, SegmentedControl } from '../ui-kit';
+import { PaintButton, Dropdown, ScrubbyNumber, SegmentedControl } from '../ui-kit';
 
 const S = useStudio.getState;
 const ASPECT_NAMES = { '16:9': 'Landscape 16:9', '9:16': 'Vertical 9:16', '1:1': 'Square 1:1', '4:5': 'Portrait 4:5', '4:3': 'Classic 4:3', '21:9': 'Cinema 21:9' };
@@ -52,7 +52,7 @@ export function CompSettingsDialog({ onClose }) {
         </div>
         <div className="cs-row">
           <span>Background</span>
-          <ColorSwatch value={st.background || '#000000'} alpha={false} size={22} label="Background colour" onChange={(v) => set((d) => (d.settings.background = v), 'bg')} />
+          <PaintButton value={st.background || '#000000'} allowNone={false} width={40} height={22} label="Background" onChange={(v) => set((d) => (d.settings.background = v), 'bg')} />
         </div>
         <div className="cs-row">
           <span>Shutter angle</span>

@@ -7,6 +7,8 @@
  */
 
 import { bgPads } from '../engine/draw';
+import { isGradient, paintColor } from '../engine/paint';
+import { paintToCss } from '../ui-kit/swatches';
 
 // animations that move each letter on its own
 const PER_LETTER_IN = ['letters', 'typewriter'];
@@ -21,15 +23,17 @@ export function textCss(t, u) {
     fontFamily: `'${t.font || 'Montserrat'}', sans-serif`,
     fontWeight: t.weight || 800,
     fontStyle: t.italic ? 'italic' : 'normal',
-    color: t.color || '#fff',
+    color: paintColor(t.color, '#fff'),
+    // a gradient fill: the gradient painted through the letters (no background box to share it with)
+    ...(isGradient(t.color) && !t.background ? { backgroundImage: paintToCss(t.color), WebkitBackgroundClip: 'text', backgroundClip: 'text', WebkitTextFillColor: 'transparent' } : {}),
     letterSpacing: t.letterSpacing ? u(t.letterSpacing) : undefined,
     lineHeight: t.lineHeight || 1.15,
     textAlign: t.align || 'center',
     textTransform: t.uppercase ? 'uppercase' : undefined,
     textShadow: shadows.join(', ') || undefined,
-    WebkitTextStroke: t.strokeWidth ? `${u(t.strokeWidth)} ${t.strokeColor || '#000'}` : undefined,
+    WebkitTextStroke: t.strokeWidth ? `${u(t.strokeWidth)} ${paintColor(t.strokeColor, '#000')}` : undefined,
     paintOrder: 'stroke fill',
-    background: t.background ? t.bgColor : undefined,
+    background: t.background ? paintToCss(t.bgColor) : undefined,
     padding: t.background ? (({ top, right, bottom, left }) => `${u(top)} ${u(right)} ${u(bottom)} ${u(left)}`)(bgPads(t)) : undefined,
     borderRadius: t.background ? u(t.bgRadius ?? 12) : undefined,
   };

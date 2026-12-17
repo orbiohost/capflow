@@ -3,13 +3,15 @@
  *   { type, name, group, params: [{ key, label, type, def, min, max, step, options }], passes | draw }
  * Parameter types: number (keyframeable), angle (degrees, keyframeable), percent (0..100,
  * keyframeable), point (two keyframeable numbers keyX / keyY in project pixels), color, checkbox,
- * select (options: [[value, label]] with numeric values), layer (another layer of the comp).
+ * select (options: [[value, label]] with numeric values), layer (another layer of the comp),
+ * gradient (a paint from engine/paint.js, handed to the shader as the u_lut ramp texture).
  * GPU effects have `passes` (fragment shaders, see engine.js); a few draw with the 2D canvas
  * instead (`draw(ctx, values, info)`), for things shaders do badly (particles).
  */
 import { COMMON } from './engine';
 import { fitHomography } from '../track/klt';
 import { pinIndexes, puppetMesh } from './puppet';
+import { isGradient, renderStops, rgba, sampleRamp } from '../paint';
 
 const shader = (body) => `${COMMON}\n${body}`;
 
@@ -60,6 +62,7 @@ const ang = (key, label, def = 0) => ({ key, label, type: 'angle', def, step: 0.
 const col = (key, label, def) => ({ key, label, type: 'color', def });
 const chk = (key, label, def = 0) => ({ key, label, type: 'checkbox', def });
 const sel = (key, label, options, def = 0) => ({ key, label, type: 'select', options, def });
+const grad = (key, label, colors = ['#000000', '#ffffff']) => ({ key, label, type: 'gradient', def: { type: 'linear', angle: 90, center: [0.5, 0.5], stops: colors.map((color, i) => ({ pos: i / (colors.length - 1), color })) } });
 const pt = (key, label, x = 960, y = 540) => ({ key, label, type: 'point', def: [x, y] });
 // a plain value that isn't keyframed (audio settings)
 const aval = (key, label, def, min, max, step = 0.5) => ({ key, label, type: 'value', def, min, max, step });
@@ -177,6 +180,16 @@ void main() {
     ...colorFx('uniform vec3 u_highlights, u_midtones, u_shadows; uniform float u_blend;', `float l = luma(c.rgb);
   vec3 t = l < 0.5 ? mix(u_shadows, u_midtones, l * 2.0) : mix(u_midtones, u_highlights, l * 2.0 - 1.0);
   c.rgb = mix(t, c.rgb, u_blend / 100.0);`),
+  },
+  {
+    type: 'gradientMap', name: 'Gradient Map', group: 'Color Correction',
+    params: [grad('ramp', 'Gradient', ['#1e1b4b', '#ff3b8b', '#ffd60a']), chk('reverse', 'Reverse'), pct('blend', 'Blend With Original', 0)],
+    // each pixel's brightness picks a colour along the gradient
+    textures: (v) => ({ u_lut: rampLut(v.ramp) }),
+    ...colorFx('uniform float u_reverse, u_blend;', `float l = clamp(luma(c.rgb), 0.0, 1.0);
+  if (u_reverse > 0.5) l = 1.0 - l;
+  vec4 g = texture(u_lut, vec2(l * 0.99609 + 0.00195, 0.5));
+  c.rgb = mix(mix(c.rgb, g.rgb, g.a), c.rgb, u_blend / 100.0);`),
   },
   {
     type: 'blackWhite', name: 'Black & White', group: 'Color Correction',
@@ -321,16 +334,62 @@ void main() {
   },
   {
     type: 'gradientRamp', name: 'Gradient Ramp', group: 'Generate',
-    params: [pt('start', 'Start of Ramp', 960, 0), col('startColor', 'Start Color', '#000000'), pt('end', 'End of Ramp', 960, 1080), col('endColor', 'End Color', '#ffffff'), sel('shape', 'Ramp Shape', [[0, 'Linear Ramp'], [1, 'Radial Ramp']]), pct('blend', 'Blend With Original', 0)],
-    passes: [{ fs: shader(`uniform float u_startX, u_startY, u_endX, u_endY, u_shape, u_blend;
+    params: [
+      pt('start', 'Start of Ramp', 960, 0), col('startColor', 'Start Color', '#000000'), pt('end', 'End of Ramp', 960, 1080), col('endColor', 'End Color', '#ffffff'),
+      sel('shape', 'Ramp Shape', [[0, 'Linear Ramp'], [1, 'Radial Ramp'], [2, 'Angular Ramp'], [3, 'Diamond Ramp']]),
+      chk('useStops', 'Use Gradient Stops'), grad('stops', 'Gradient Stops'), pct('blend', 'Blend With Original', 0),
+    ],
+    // with "Use Gradient Stops" the colours come from the stops (any number, with opacity)
+    textures: (v) => ({ u_lut: rampLut(v.stops) }),
+    passes: [{ fs: shader(`uniform float u_startX, u_startY, u_endX, u_endY, u_shape, u_blend, u_useStops;
 uniform vec3 u_startColor, u_endColor;
 void main() {
   vec2 p = pxOf();
   vec2 a = vec2(u_startX, u_startY) * u_unit, b = vec2(u_endX, u_endY) * u_unit;
-  float k = u_shape < 0.5 ? dot(p - a, b - a) / max(1.0, dot(b - a, b - a)) : length(p - a) / max(1.0, length(b - a));
-  vec3 g = mix(u_startColor, u_endColor, clamp(k, 0.0, 1.0));
+  vec2 d = b - a;
+  float k;
+  if (u_shape < 0.5) k = dot(p - a, d) / max(1.0, dot(d, d));
+  else if (u_shape < 1.5) k = length(p - a) / max(1.0, length(d));
+  else if (u_shape < 2.5) k = fract((atan(p.y - a.y, p.x - a.x) - atan(d.y, d.x)) / (2.0 * PI) + 1.0);
+  else {
+    // diamond: |x| + |y| in the frame of the start -> end line
+    vec2 u = normalize(d + vec2(1e-5)), q = p - a;
+    k = (abs(dot(q, u)) + abs(dot(q, vec2(-u.y, u.x)))) / max(1.0, length(d));
+  }
+  k = clamp(k, 0.0, 1.0);
   vec4 c = unp(texture(u_tex, v_uv));
-  o = pre(vec4(mix(g, c.rgb, u_blend / 100.0), c.a));
+  vec4 g = u_useStops > 0.5 ? texture(u_lut, vec2(k * 0.99609 + 0.00195, 0.5)) : vec4(mix(u_startColor, u_endColor, k), 1.0);
+  // a see-through stop shows the layer under the ramp
+  vec3 rgb = mix(c.rgb, g.rgb, g.a);
+  o = pre(vec4(mix(rgb, c.rgb, u_blend / 100.0), c.a));
+}`) }],
+  },
+  {
+    type: 'fourColorGradient', name: '4-Color Gradient', group: 'Generate',
+    params: [
+      pt('p1', 'Point 1', 192, 108), col('c1', 'Color 1', '#ffd60a'), pt('p2', 'Point 2', 1728, 108), col('c2', 'Color 2', '#30d158'),
+      pt('p3', 'Point 3', 192, 972), col('c3', 'Color 3', '#ff3b8b'), pt('p4', 'Point 4', 1728, 972), col('c4', 'Color 4', '#0a84ff'),
+      num('blend', 'Blend', 100, 1, 1000, 0.5), pct('opacity', 'Opacity', 100),
+      sel('mode', 'Blending Mode', [[0, 'Normal'], [1, 'Multiply'], [2, 'Screen'], [3, 'Overlay'], [4, 'Soft Light']]),
+    ],
+    passes: [{ fs: shader(`uniform float u_p1X, u_p1Y, u_p2X, u_p2Y, u_p3X, u_p3Y, u_p4X, u_p4Y, u_blend, u_opacity, u_mode;
+uniform vec3 u_c1, u_c2, u_c3, u_c4;
+void main() {
+  vec2 p = pxOf();
+  // inverse distance weighting: a higher Blend spreads each colour further
+  float e = 2.0 * 100.0 / max(1.0, u_blend);
+  float w1 = 1.0 / pow(max(1.0, distance(p, vec2(u_p1X, u_p1Y) * u_unit)), e);
+  float w2 = 1.0 / pow(max(1.0, distance(p, vec2(u_p2X, u_p2Y) * u_unit)), e);
+  float w3 = 1.0 / pow(max(1.0, distance(p, vec2(u_p3X, u_p3Y) * u_unit)), e);
+  float w4 = 1.0 / pow(max(1.0, distance(p, vec2(u_p4X, u_p4Y) * u_unit)), e);
+  vec3 g = (u_c1 * w1 + u_c2 * w2 + u_c3 * w3 + u_c4 * w4) / (w1 + w2 + w3 + w4);
+  vec4 c = unp(texture(u_tex, v_uv));
+  vec3 b = c.rgb, r = g;
+  if (u_mode > 0.5 && u_mode < 1.5) r = b * g;
+  else if (u_mode < 2.5 && u_mode > 1.5) r = 1.0 - (1.0 - b) * (1.0 - g);
+  else if (u_mode < 3.5 && u_mode > 2.5) r = mix(2.0 * b * g, 1.0 - 2.0 * (1.0 - b) * (1.0 - g), step(0.5, b));
+  else if (u_mode > 3.5) r = mix(b - (1.0 - 2.0 * g) * b * (1.0 - b), b + (2.0 * g - 1.0) * (sqrt(b) - b), step(0.5, g));
+  o = pre(vec4(mix(b, r, u_opacity / 100.0), c.a));
 }`) }],
   },
   {
@@ -794,6 +853,23 @@ export function curveLut(curve) {
     data[i * 4 + 1] = clamp(curveAt(curve?.g, m));
     data[i * 4 + 2] = clamp(curveAt(curve?.b, m));
     data[i * 4 + 3] = 255;
+  }
+  lut = { width: 256, height: 1, data };
+  if (lutCache.size > 50) lutCache.clear();
+  lutCache.set(key, lut);
+  return lut;
+}
+
+/** 256 x 1 RGBA bytes (not premultiplied): a paint's colours from 0 to 1, for gradient parameters. */
+export function rampLut(paint) {
+  const key = `ramp:${JSON.stringify(paint)}`;
+  let lut = lutCache.get(key);
+  if (lut) return lut;
+  const stops = isGradient(paint) && paint.stops.length ? renderStops(paint) : [{ pos: 0, color: typeof paint === 'string' ? paint : '#000000' }, { pos: 1, color: typeof paint === 'string' ? paint : '#ffffff' }];
+  const data = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    const [r, g, b, a] = rgba(sampleRamp(stops, i / 255));
+    data.set([r, g, b, Math.round(a * 255)], i * 4);
   }
   lut = { width: 256, height: 1, data };
   if (lutCache.size > 50) lutCache.clear();

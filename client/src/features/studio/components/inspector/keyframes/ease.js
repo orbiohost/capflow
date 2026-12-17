@@ -271,6 +271,9 @@ export function unitOf(key) {
 }
 /** A stored value as the user sees it ("42%", "-12.5", "90°"). */
 export function shown(key, v) {
+  // colours and gradients
+  if (typeof v === 'string') return v;
+  if (v && typeof v === 'object') return Array.isArray(v.stops) ? `${v.type || 'linear'} gradient` : '…';
   const { scale, suffix } = unitOf(key);
   const n = v * scale;
   return `${Math.abs(n) >= 100 ? Math.round(n * 10) / 10 : Math.round(n * 100) / 100}${suffix}`;
