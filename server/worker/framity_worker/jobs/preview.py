@@ -8,7 +8,10 @@ editor simply plays the original, so a preview job never marks the project as fa
 import time
 
 from .. import db, storage
-from ..media import make_preview, mp4_layout, preview_plan, probe
+from ..media import RemoteSource, make_preview, mp4_layout, preview_plan, probe
+
+# a same-quality copy (remux) of a file read from storage needs about its size on the disk
+REMUX_ROOM_FACTOR = 1.05
 
 
 def preview_key(project):
@@ -24,6 +27,8 @@ def build_preview(project, video_path, info, out_path, suffix):
     mode = preview_plan(info, suffix, mp4_layout(video_path)) if info.has_video else None
     if mode is None:
         return {"previewStatus": "skipped"}
+    if mode == "remux" and isinstance(video_path, RemoteSource) and video_path.size * REMUX_ROOM_FACTOR > storage.room_left(out_path.parent):
+        mode = "encode"  # a copy of a huge file won't fit on this disk: the light 720p version does
 
     started = time.time()
     make_preview(video_path, out_path, info, mode)
@@ -44,7 +49,7 @@ def _run(job, project, work):
     db.update_job(job_id, status="processing", progress=10, log="Optimising the video for smooth editing...")
     video_key = storage.to_key(project["videoPath"])
     suffix = storage.suffix(video_key)
-    video_path = storage.download(video_key, work / f"source{suffix}")
+    video_path = storage.fetch_source(video_key, work / f"source{suffix}", makes=0.2)
     info = probe(video_path)
     db.update_job(job_id, progress=40)
 

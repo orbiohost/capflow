@@ -56,7 +56,8 @@ def _hindi_segments(project):
             storage.download(audio_key, audio_path)
         else:
             video_key = storage.to_key(project["videoPath"])
-            video_path = storage.download(video_key, work / f"source{storage.suffix(video_key)}")
+            # only the sound is taken: a very large file is read from storage, not downloaded
+            video_path = storage.fetch_source(video_key, work / f"source{storage.suffix(video_key)}", makes=0.05)
             extract_audio(video_path, audio_path)
         segments, _ = transcribe(audio_path, "hi", engine=engine_id(project["modelQuality"]))
     return segments

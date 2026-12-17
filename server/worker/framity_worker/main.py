@@ -67,7 +67,7 @@ def explain(error):
     if isinstance(error, DiskSpaceError):
         return (
             f"This video is too large for our servers to process right now "
-            f"(about {error.size_bytes / 2.2 / 1e9:.1f} GB). Please try a smaller or shorter file, or contact support.",
+            f"(about {(error.source_bytes or error.size_bytes / 2.2) / 1e9:.1f} GB). Please try a smaller or shorter file, or contact support.",
             False,
         )
     if isinstance(error, MissingVideoError):

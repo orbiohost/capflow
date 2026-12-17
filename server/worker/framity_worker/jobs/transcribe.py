@@ -5,7 +5,7 @@ import time
 
 from .. import db, storage
 from ..config import CUEITO_CHUNK_SECONDS, ENGINE_NAMES, ENGINE_NOVA, engine_id
-from ..media import extract_audio, extract_thumbnail, extract_waveform, probe
+from ..media import RemoteSource, extract_audio, extract_thumbnail, extract_waveform, probe
 from .preview import build_preview
 from ..transcription import PROVIDER_NAMES, PROVIDER_WAPI, generate_title, load_settings, transcribe
 
@@ -43,7 +43,10 @@ def _run(job, project, work):
     db.update_job(job_id, status="processing", progress=PROGRESS_FETCH_START, log="Fetching your file...")
     db.update_project(project_id, status="extracting")
     fetch = _FetchProgress(job_id)
-    video_path = storage.download(video_key, work / f"source{storage.suffix(video_key)}", on_progress=fetch)
+    # a very large file is read from storage as it goes instead of downloaded first
+    video_path = storage.fetch_source(video_key, work / f"source{storage.suffix(video_key)}", makes=0.2, on_progress=fetch)
+    if isinstance(video_path, RemoteSource):
+        db.update_job(job_id, progress=PROGRESS_FETCH_END, log="Reading your file...")
 
     info = probe(video_path)
     kind = "video" if info.has_video else "audio"

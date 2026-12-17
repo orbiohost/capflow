@@ -34,7 +34,8 @@ def _run(job, project, work):
     db.update_job(job_id, status="processing", progress=2, log="Fetching your video...")
     db.update_project(project_id, status="rendering")
     video_key = storage.to_key(project["videoPath"])
-    video_path = storage.download(video_key, work / f"source{storage.suffix(video_key)}")
+    # the render is about as big as the source; a very large source is read from storage as it goes
+    video_path = storage.fetch_source(video_key, work / f"source{storage.suffix(video_key)}", makes=1.2)
     source = probe(video_path)
     db.update_job(job_id, progress=5)
 

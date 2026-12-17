@@ -28,6 +28,33 @@ class MediaInfo:
     has_video: bool = True
 
 
+class RemoteSource(str):
+    """
+    A source video FFmpeg reads straight from S3 (str() is the signed link) instead of a local
+    copy: used for files too big to download (storage.fetch_source). read_range(start, length)
+    reads bytes of it, for the few places that look inside the file themselves.
+    """
+
+    def __new__(cls, url, *, key, size, suffix, read_range):
+        obj = super().__new__(cls, url)
+        obj.key, obj.size, obj.suffix, obj.read_range = key, size, suffix, read_range
+        return obj
+
+    def __repr__(self):  # never print the signed link (it opens the file for hours)
+        return f"RemoteSource({self.key})"
+
+
+# a long read from S3 can drop: FFmpeg picks up where it was instead of failing the job
+_RECONNECT = ["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "30"]
+
+
+def input_args(source):
+    """FFmpeg's input options for a source video: a local path, or a RemoteSource."""
+    if isinstance(source, RemoteSource):
+        return [*_RECONNECT, "-i", str(source)]
+    return ["-i", str(source)]
+
+
 def probe(video_path):
     """Read duration, resolution and frame rate. Falls back to 1080x1920@30 on failure."""
     cmd = ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", str(video_path)]
@@ -101,33 +128,48 @@ def mp4_layout(path):
     Only box headers are read, so this is instant even for huge files.
     """
     layout = {"faststart": False, "fragmented": False}
-    seen_moov = False
+    if isinstance(path, RemoteSource):
+        try:
+            return _walk_boxes(path.read_range, path.size, layout)
+        except Exception as e:  # noqa: BLE001 - unknown layout: the preview plan assumes the worst
+            print(f"[Worker] Could not read the file's layout from storage: {e}")
+            return layout
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
             file_size = f.tell()
-            offset = 0
-            while offset + 8 <= file_size:
+
+            def read(offset, length):
                 f.seek(offset)
-                header = f.read(16)
-                size = int.from_bytes(header[0:4], "big")
-                kind = header[4:8]
-                if size == 1:  # 64-bit size follows
-                    size = int.from_bytes(header[8:16], "big")
-                elif size == 0:  # box runs to the end of the file
-                    size = file_size - offset
-                if size < 8:
-                    break
-                if kind == b"moov":
-                    seen_moov = True
-                elif kind == b"mdat" and not seen_moov:
-                    return layout  # index after the data: not fast-start
-                elif kind == b"moof":
-                    layout["fragmented"] = True
-                    break
-                offset += size
+                return f.read(length)
+
+            return _walk_boxes(read, file_size, layout)
     except OSError:
         return layout
+
+
+def _walk_boxes(read, file_size, layout):
+    """Top-level boxes through read(offset, length), header by header."""
+    seen_moov = False
+    offset = 0
+    while offset + 8 <= file_size:
+        header = read(offset, min(16, file_size - offset))
+        size = int.from_bytes(header[0:4], "big")
+        kind = header[4:8]
+        if size == 1:  # 64-bit size follows
+            size = int.from_bytes(header[8:16], "big")
+        elif size == 0:  # box runs to the end of the file
+            size = file_size - offset
+        if size < 8:
+            break
+        if kind == b"moov":
+            seen_moov = True
+        elif kind == b"mdat" and not seen_moov:
+            return layout  # index after the data: not fast-start
+        elif kind == b"moof":
+            layout["fragmented"] = True
+            break
+        offset += size
     layout["faststart"] = seen_moov
     return layout
 
@@ -164,7 +206,7 @@ def make_preview(video_path, out_path, info, mode="encode"):
         # the picture is copied as is; sound an MP4 can't carry for browsers (PCM from cameras) is made AAC
         audio = ["-c:a", "copy"] if info.audio_codec in _MP4_BROWSER_AUDIO else ["-c:a", "aac", "-b:a", "160k", "-ac", "2"]
         cmd = [
-            "ffmpeg", "-y", "-i", str(video_path),
+            "ffmpeg", "-y", *input_args(video_path),
             "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy", *audio,
             "-movflags", "+faststart", str(out_path),
         ]
@@ -179,7 +221,7 @@ def make_preview(video_path, out_path, info, mode="encode"):
         filters.append(f"fps={PREVIEW_MAX_FPS}")
 
     cmd = [
-        "ffmpeg", "-y", "-i", str(video_path),
+        "ffmpeg", "-y", *input_args(video_path),
         "-map", "0:v:0", "-map", "0:a:0?",
         "-vf", ",".join(filters),
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-profile:v", "main", "-pix_fmt", "yuv420p",
@@ -212,9 +254,10 @@ class MissingVideoError(RuntimeError):
 class DiskSpaceError(RuntimeError):
     """Not enough free disk on this worker to process a video this big (checked before downloading)."""
 
-    def __init__(self, size_bytes, free_bytes):
+    def __init__(self, size_bytes, free_bytes, source_bytes=None):
         self.size_bytes = size_bytes
         self.free_bytes = free_bytes
+        self.source_bytes = source_bytes
         super().__init__(f"needs ~{size_bytes / 1e9:.1f} GB of scratch space, {free_bytes / 1e9:.1f} GB free")
 
 
@@ -231,7 +274,7 @@ def _run_ffmpeg(cmd, step):
 
 
 def extract_thumbnail(video_path, thumb_path, timestamp=0.5):
-    cmd = ["ffmpeg", "-y", "-ss", str(timestamp), "-i", str(video_path), "-frames:v", "1", "-q:v", "2", str(thumb_path)]
+    cmd = ["ffmpeg", "-y", "-ss", str(timestamp), *input_args(video_path), "-frames:v", "1", "-q:v", "2", str(thumb_path)]
     _run_ffmpeg(cmd, "read the video (thumbnail)")
 
 
@@ -249,7 +292,7 @@ def extract_waveform(audio_path, image_path, width=720, height=1280):
 
 def extract_audio(video_path, audio_path):
     """16 kHz mono PCM WAV, the format both speech engines expect."""
-    cmd = ["ffmpeg", "-y", "-i", str(video_path), "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(audio_path)]
+    cmd = ["ffmpeg", "-y", *input_args(video_path), "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", str(audio_path)]
     _run_ffmpeg(cmd, "extract the audio track (does the video have sound?)")
 
 
@@ -301,11 +344,11 @@ def build_render_command(*, video_path, ass_path, out_path, source, target_size,
     if not source.has_video:
         # an audio upload: the captions on a dark canvas, with the recording as the sound track
         captions_only = f"ass=filename='{_filter_path(ass_path)}':fontsdir='{_filter_path(FONTS_DIR)}'"
-        return ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x111111:{canvas}:r=30", "-i", str(video_path),
+        return ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c=0x111111:{canvas}:r=30", *input_args(video_path),
                 "-map", "0:v:0", "-map", "1:a:0", "-vf", captions_only, "-shortest",
                 *x264, "-c:a", "aac", "-b:a", "192k", *common, str(out_path)]
 
-    return ["ffmpeg", "-y", "-i", str(video_path), "-vf", video_filter,
+    return ["ffmpeg", "-y", *input_args(video_path), "-vf", video_filter,
             *x264, "-c:a", "aac", "-b:a", "192k", *common, str(out_path)]
 
 

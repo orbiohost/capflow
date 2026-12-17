@@ -4,9 +4,11 @@ Each user has a folder: users/<userId>/uploads/ (what they sent) and users/<user
 (everything we make for them). Keys from before that layout (uploads/x, outputs/y) still work.
 Keep in step with api/src/lib/s3.js.
 
-FFmpeg needs real files, so each job downloads what it needs into its own scratch folder,
-uploads the results, and the folder is deleted when the job ends (see `workspace`).
+Each job works in its own scratch folder, deleted when the job ends (see `workspace`). A source
+video is downloaded there, unless it is very large: then FFmpeg reads it straight from S3 through
+a signed link and only what the job makes goes on the disk (see `fetch_source`).
 """
+import os
 import mimetypes
 import re
 import shutil
@@ -14,13 +16,15 @@ import uuid
 from contextlib import contextmanager
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from .config import S3_BUCKET, S3_ENDPOINT, S3_REGION, WORK_DIR
-from .media import DiskSpaceError, MissingVideoError
+from .media import DiskSpaceError, MissingVideoError, RemoteSource
 
 # boto3 picks up AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY, or the instance role on AWS
-_client = boto3.client("s3", region_name=S3_REGION, endpoint_url=S3_ENDPOINT or None)
+# SigV4: signed links (fetch_source) in the old format are refused by newer buckets
+_client = boto3.client("s3", region_name=S3_REGION, endpoint_url=S3_ENDPOINT or None, config=Config(signature_version="s3v4"))
 
 _KEY_PATTERN = re.compile(r"^(?:users/[A-Za-z0-9_-]{1,64}/)?(uploads|outputs)/[\w.-]+$")
 _USER_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -93,15 +97,65 @@ def _check_disk_space(key, dest):
         return None  # a missing object is reported by the download itself
     free = shutil.disk_usage(dest.parent).free
     if size * DISK_NEEDED_FACTOR + DISK_HEADROOM_BYTES > free:
-        raise DiskSpaceError(int(size * DISK_NEEDED_FACTOR), free)
+        raise DiskSpaceError(int(size * DISK_NEEDED_FACTOR), free, source_bytes=size)
     return size
+
+
+# Videos from this size up are read from S3 instead of downloaded (WORKER_STREAM_FROM_GB). Below
+# it a local copy is quicker: an encode reads the file more than once.
+STREAM_FROM_BYTES = float(os.environ.get("WORKER_STREAM_FROM_GB", "4")) * 1024**3
+# How long FFmpeg's signed link works. It must outlast the longest job on the biggest file; with
+# temporary credentials (an instance role) the link also ends when they do.
+STREAM_LINK_SECONDS = 12 * 3600
+
+
+def _size_of(key):
+    try:
+        return int(_client.head_object(Bucket=S3_BUCKET, Key=key)["ContentLength"])
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            raise MissingVideoError(key) from e
+        raise
+
+
+def fetch_source(key, dest, *, makes=0.2, on_progress=None):
+    """
+    The source video for FFmpeg: a local copy at `dest` (a Path), or, for a very large file or
+    one the disk can't hold, a RemoteSource that FFmpeg reads from S3 (str() is its signed link).
+    `makes` is how much the job writes, as a share of the source's size (audio and preview
+    copy ~0.2, a render ~1.2); that must fit either way, or DiskSpaceError is raised.
+    """
+    size = _size_of(key)
+    free = shutil.disk_usage(dest.parent).free
+    local_needs = size * (1 + makes) + DISK_HEADROOM_BYTES
+    if size < STREAM_FROM_BYTES and local_needs <= free:
+        return _fetch(key, dest, size, on_progress)
+    stream_needs = size * makes + DISK_HEADROOM_BYTES
+    if stream_needs > free:
+        raise DiskSpaceError(int(size * makes), free, source_bytes=size)
+    print(f"[Worker] Reading {key} from storage ({size / 1e9:.1f} GB) instead of downloading it")
+    url = _client.generate_presigned_url("get_object", Params={"Bucket": S3_BUCKET, "Key": key}, ExpiresIn=STREAM_LINK_SECONDS)
+    return RemoteSource(url, key=key, size=size, suffix=suffix(key), read_range=lambda start, length: _read_range(key, start, length))
+
+
+def _read_range(key, start, length):
+    end = start + length - 1
+    return _client.get_object(Bucket=S3_BUCKET, Key=key, Range=f"bytes={start}-{end}")["Body"].read()
+
+
+def room_left(dest_dir):
+    """Free bytes in the scratch folder, less the headroom kept for the rest of the machine."""
+    return shutil.disk_usage(dest_dir).free - DISK_HEADROOM_BYTES
 
 
 def download(key, dest, on_progress=None):
     """Download `key` to the local path `dest`. A missing object raises MissingVideoError;
     a video too big for this machine's free disk raises DiskSpaceError before anything is fetched.
     on_progress(chunk_bytes, total_bytes) is called as bytes arrive (from boto3's threads)."""
-    size = _check_disk_space(key, dest)
+    return _fetch(key, dest, _check_disk_space(key, dest), on_progress)
+
+
+def _fetch(key, dest, size, on_progress):
     callback = (lambda n: on_progress(n, size or 0)) if on_progress else None
     try:
         _client.download_file(S3_BUCKET, key, str(dest), Callback=callback)
