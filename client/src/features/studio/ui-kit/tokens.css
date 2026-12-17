@@ -1,6 +1,6 @@
 /*
  * Studio design tokens (v3, "pro"): the look of a professional editor (Premiere / After Effects /
- * Resolve). Loaded LAST, after studio.css, advanced/advanced.css and refresh.css, and overriding them.
+ * Resolve). Loaded LAST, after studio.css and advanced/advanced.css, and overriding them.
  *
  *  - content (the video) is the colour; the UI is quiet neutral grey, dense and flat
  *  - panels are separated by 2px gutters of the app background, not rounded cards
@@ -193,7 +193,7 @@
 .studio .st-btn.sm { height: 24px; padding: 0 8px; }
 .studio .st-btn.icon { padding: 0; }
 .studio .st-track-head .st-btn.icon.sm { height: 22px; }
-/* viewer menu buttons (zoom, quality, proxy, guides) carry a label: refresh.css's fixed 30px clipped them */
+/* viewer menu buttons (zoom, quality, proxy, guides) carry a label: the old fixed 30px clipped them */
 .studio .st-htool.st-menu-btn { width: auto; min-width: 30px; padding: 0 6px; gap: 3px; }
 .studio .st-btn:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-strong); }
 .studio .st-btn.primary,

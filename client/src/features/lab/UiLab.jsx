@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import '@/features/studio/studio.css';
 import '@/features/studio/advanced/advanced.css';
-import '@/features/studio/refresh.css';
 import {
   BottomSheet, Button, Checkbox, ColorSwatch, ContextMenuHost, Dropdown, Fab, GradientSwatch, IconButton, Modal, Panel,
   PropertyRow, ScrubbyNumber, SegmentedControl, Slider, Splitter, TimecodeField, ToolButton, Tooltip, Twirl, openContextMenu,

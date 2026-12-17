@@ -47,7 +47,6 @@ import { PROJECT_ACCEPT, PROJECT_EXT, importProjectFile } from '../projectFile';
 import '../studio.css';
 import '../advanced/advanced.css';
 import { AnchorAligner } from '../advanced/AnchorAligner';
-import '../refresh.css';
 import '../ui-kit/tokens.css';
 import '../ui-kit/ui-kit.css';
 import '../shell/shell.css';

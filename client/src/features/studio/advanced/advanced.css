@@ -266,3 +266,47 @@
 .ae-anchor-keep { display: flex; align-items: center; gap: 6px; color: var(--s-dim); margin-bottom: 8px; cursor: pointer; }
 .ae-anchor-reset { display: inline-flex; align-items: center; gap: 5px; height: 24px; width: 100%; justify-content: center; border-radius: 6px; background: var(--s-raised); color: var(--s-dim); }
 .ae-anchor-reset:hover { background: var(--s-hover); color: var(--s-text); }
+
+
+/* ==== the v2 look for the Advanced timeline and the mode switch (was refresh.css) ============== */
+/* mode switch: a plain segmented control */
+.studio .st-modeswitch { background: var(--s-raised); border: 0; border-radius: var(--s-r); padding: 2px; height: 30px; box-shadow: none; }
+.studio .st-modeswitch button { height: 26px; border-radius: var(--s-r-sm); box-shadow: none; background: transparent; color: var(--s-dim); font-weight: 500; }
+.studio .st-modeswitch button:hover { color: var(--s-text); }
+.studio .st-modeswitch button[aria-pressed='true'] { background: var(--s-hover); color: var(--s-text); font-weight: 600; }
+.studio .st-modeswitch button[aria-pressed='true'] svg { color: var(--s-accent-text); }
+.studio .st-modeswitch[data-compact] button { width: 32px; padding: 0; justify-content: center; }
+/* ---- Advanced timeline ---------------------------------------------------------------------- */
+.studio .ae-toolbar { height: 38px; gap: 6px; }
+.studio .ae-tbtn, .studio .ae-ticon { height: 26px; border-radius: var(--s-r); }
+.studio .ae-ticon { width: 28px; }
+.studio .ae-tgroup .ae-ticon { width: 26px; height: 22px; }
+.studio .ae-search { width: 150px; }
+.studio .ae-search:focus-within { width: 200px; border-color: var(--s-accent); }
+.studio .ae-ticon[aria-pressed='true'] { background: var(--s-accent-soft); }
+.studio .ae-search { height: 26px; border-radius: var(--s-r); background: var(--s-bg); }
+.studio .ae-timecode { color: var(--s-text); }
+.studio .ae-head { background: var(--s-ruler); }
+.studio .ae-row { border-bottom-color: rgba(255, 255, 255, 0.03); }
+.studio .ae-row.layer.sel { background: var(--s-accent-soft); box-shadow: inset 2px 0 0 var(--s-accent); }
+.studio .ae-row.fxhead { background: var(--s-raised); }
+.studio .ae-crumb[aria-current] { background: transparent; }
+/* Advanced timeline, narrow: slim layer column, the extra columns folded away, a scrolling toolbar */
+.ae-tl[data-compact] .ae-col-mode, .ae-tl[data-compact] .ae-col-mat, .ae-tl[data-compact] .ae-col-parent, .ae-tl[data-compact] .ae-col-sw2 { display: none !important; }
+.ae-tl[data-compact] .ae-toolbar { overflow-x: auto; scrollbar-width: none; }
+.ae-tl[data-compact] .ae-toolbar::-webkit-scrollbar { display: none; }
+.ae-tl[data-compact] .ae-toolbar > * { flex-shrink: 0; }
+.ae-tl[data-compact] .ae-crumbs { max-width: 40vw; }
+.ae-tl[data-compact] .ae-search { width: 120px; }
+.ae-tl[data-compact] .ae-col-resize { display: none; }
+/* touch: rows and keyframes big enough for a finger */
+.ae-tl[data-touch] .ae-row { height: 30px; }
+.ae-tl[data-touch] .ae-key { top: 9px; padding: 4px; margin-left: -9.5px; }
+.ae-tl[data-touch] .ae-tbtn, .ae-tl[data-touch] .ae-ticon { height: 32px; min-width: 32px; }
+.ae-tl[data-touch] .ae-tgroup { height: 36px; }
+.ae-tl[data-touch] .ae-tgroup .ae-ticon { height: 30px; min-width: 30px; }
+.ae-tl[data-touch] .ae-sw { width: 24px; height: 26px; }
+.ae-tl[data-touch] .ae-twirl { width: 22px; height: 26px; }
+.ae-tl[data-touch] .ae-body { overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+.studio[data-layout='mobile'] .st-modeswitch { height: 34px; }
+.studio[data-layout='mobile'] .st-modeswitch button { height: 30px; }
