@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-start"
+description = "Enables the dl_start command without any pre-configured scope."
+commands.allow = ["dl_start"]
+
+[[permission]]
+identifier = "deny-dl-start"
+description = "Denies the dl_start command without any pre-configured scope."
+commands.deny = ["dl_start"]

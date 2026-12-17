@@ -25,18 +25,11 @@ import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';
 import { isStorageFull } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { createStudioProject, importsApi, MOVING, studioProjects } from './api';
+import { LocalDownloader, useLocalDownloader } from './LocalDownloader';
+import { bytes, length, linksIn, Thumb } from './parts';
 
 const POLL_MS = 2000;
 
-const bytes = (n) => (n ? formatMb(n / 1024 / 1024) : null);
-const length = (s) => {
-  if (!s) return null;
-  const t = Math.round(s);
-  const h = Math.floor(t / 3600);
-  const m = Math.floor((t % 3600) / 60);
-  const sec = String(t % 60).padStart(2, '0');
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
-};
 
 const STEP_LABEL = {
   checking: 'Checking the link…',
@@ -46,16 +39,13 @@ const STEP_LABEL = {
   saving: 'Saving…',
 };
 
-/** Links in pasted text: one per line, or separated by spaces */
-const linksIn = (text) =>
-  [...new Set(String(text).split(/\s+/).map((s) => s.trim()).filter((s) => /\.[a-z]{2,}\//i.test(s) || /^https?:\/\//i.test(s)))];
-
 export function Downloader() {
   const [access, setAccess] = useState(undefined); // undefined = loading, null = failed
   const [jobs, setJobs] = useState(null);
   const [text, setText] = useState('');
   const [checking, setChecking] = useState(false);
   const timer = useRef(null);
+  const local = useLocalDownloader(); // the Windows app can also download on this PC
 
   const load = useCallback(async () => {
     try {
@@ -131,44 +121,71 @@ export function Downloader() {
         </p>
       </div>
 
-      <form onSubmit={check} className="rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
-        <label htmlFor="links" className="sr-only">
-          Video links
-        </label>
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Link2 className="w-4 h-4 text-white/35 absolute left-3.5 top-3.5 pointer-events-none" />
-            <textarea
-              id="links"
-              rows={1}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && check(e)}
-              placeholder="https://… (paste one or more links)"
-              className="w-full min-h-[44px] max-h-40 resize-y pl-10 pr-3 py-[11px] rounded-[12px] bg-black/30 border border-white/[0.1] text-[14px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
-            />
-          </div>
-          <Button type="submit" variant="primary" size="lg" disabled={checking || !text.trim()} className="shrink-0">
-            {checking ? <Loader2 className="animate-spin" /> : <Download />}
-            Check
-          </Button>
+      {local.canRunHere && (
+        <div role="tablist" aria-label="Where the download runs" className="mb-4 inline-flex p-1 rounded-[12px] bg-white/[0.04] border border-white/[0.08]">
+          {[
+            ['server', 'On our servers', 'Into Storage, a project or your device'],
+            ['pc', 'On this PC', 'Over your own internet, saved where you choose'],
+          ].map(([id, label, hint]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={local.where === id}
+              title={hint}
+              onClick={() => local.setWhere(id)}
+              className={cn('px-3.5 h-8 rounded-[9px] text-[13px] font-semibold transition-colors', local.where === id ? 'bg-white text-black' : 'text-white/60 hover:text-white')}
+            >
+              {label}
+            </button>
+          ))}
         </div>
-        <p className="mt-2.5 px-1 text-[12px] text-white/40">
-          Public videos only. Your plan downloads up to {access.maxQuality >= 2160 ? '4K' : `${access.maxQuality}p`}, {access.concurrent} at a time.
-        </p>
-      </form>
+      )}
 
-      <div className="mt-7 space-y-3">
-        {jobs === null ? (
-          <div className="py-10 flex justify-center">
-            <Loader2 className="w-5 h-5 text-white/40 animate-spin" />
+      {local.where === 'pc' ? (
+        <LocalDownloader access={access} />
+      ) : (
+        <>
+          <form onSubmit={check} className="rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
+            <label htmlFor="links" className="sr-only">
+              Video links
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Link2 className="w-4 h-4 text-white/35 absolute left-3.5 top-3.5 pointer-events-none" />
+                <textarea
+                  id="links"
+                  rows={1}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && check(e)}
+                  placeholder="https://… (paste one or more links)"
+                  className="w-full min-h-[44px] max-h-40 resize-y pl-10 pr-3 py-[11px] rounded-[12px] bg-black/30 border border-white/[0.1] text-[14px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
+                />
+              </div>
+              <Button type="submit" variant="primary" size="lg" disabled={checking || !text.trim()} className="shrink-0">
+                {checking ? <Loader2 className="animate-spin" /> : <Download />}
+                Check
+              </Button>
+            </div>
+            <p className="mt-2.5 px-1 text-[12px] text-white/40">
+              Public videos only. Your plan downloads up to {access.maxQuality >= 2160 ? '4K' : `${access.maxQuality}p`}, {access.concurrent} at a time.
+            </p>
+          </form>
+
+          <div className="mt-7 space-y-3">
+            {jobs === null ? (
+              <div className="py-10 flex justify-center">
+                <Loader2 className="w-5 h-5 text-white/40 animate-spin" />
+              </div>
+            ) : jobs.length ? (
+              jobs.map((job) => <JobCard key={job.id} job={job} onChange={replace} onRemoved={(id) => setJobs((l) => l.filter((j) => j.id !== id))} />)
+            ) : (
+              <p className="py-10 text-center text-[13.5px] text-white/40">Videos you download show up here.</p>
+            )}
           </div>
-        ) : jobs.length ? (
-          jobs.map((job) => <JobCard key={job.id} job={job} onChange={replace} onRemoved={(id) => setJobs((l) => l.filter((j) => j.id !== id))} />)
-        ) : (
-          <p className="py-10 text-center text-[13.5px] text-white/40">Videos you download show up here.</p>
-        )}
-      </div>
+        </>
+      )}
 
       <p className="mt-10 px-1 text-[11.5px] leading-relaxed text-white/35">
         Download only videos you own or have permission to use. Files are removed when a rights holder shows they were copied without permission, and
@@ -263,22 +280,6 @@ function JobCard({ job, onChange, onRemoved }) {
       </div>
       {job.status === 'ready' && <Choose job={job} onStarted={onChange} />}
     </article>
-  );
-}
-
-function Thumb({ job }) {
-  const [broken, setBroken] = useState(false);
-  return (
-    <div className="w-[104px] sm:w-[136px] aspect-video shrink-0 rounded-[10px] overflow-hidden bg-white/[0.05] flex items-center justify-center">
-      {job.thumbnail && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img src={job.thumbnail} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="w-full h-full object-cover" />
-      ) : job.status === 'checking' ? (
-        <Loader2 className="w-4 h-4 text-white/35 animate-spin" />
-      ) : (
-        <Download className="w-5 h-5 text-white/25" />
-      )}
-    </div>
   );
 }
 

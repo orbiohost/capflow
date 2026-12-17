@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-setup"
+description = "Enables the dl_setup command without any pre-configured scope."
+commands.allow = ["dl_setup"]
+
+[[permission]]
+identifier = "deny-dl-setup"
+description = "Denies the dl_setup command without any pre-configured scope."
+commands.deny = ["dl_setup"]

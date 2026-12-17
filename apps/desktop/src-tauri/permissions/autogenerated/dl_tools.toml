@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dl-tools"
+description = "Enables the dl_tools command without any pre-configured scope."
+commands.allow = ["dl_tools"]
+
+[[permission]]
+identifier = "deny-dl-tools"
+description = "Denies the dl_tools command without any pre-configured scope."
+commands.deny = ["dl_tools"]

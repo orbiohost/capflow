@@ -41,7 +41,8 @@ pub fn allow(app: &AppHandle, paths: &[String]) {
     }
 }
 
-fn check(files: &Files, path: &str) -> Result<PathBuf, String> {
+/// The path, if the user chose it in a dialog (or opened it from Explorer).
+pub fn check(files: &Files, path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path);
     if files.allowed.lock().unwrap().contains(&key(&p)) {
         Ok(p)

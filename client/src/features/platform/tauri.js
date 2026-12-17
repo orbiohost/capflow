@@ -142,6 +142,32 @@ export function listen(event, fn) {
   };
 }
 
+/**
+ * The Video downloader run on this PC (apps/desktop/src-tauri/src/downloader.rs): yt-dlp and FFmpeg
+ * on the user's own connection, saving where they choose. An app older than 1.4 has none of this:
+ * available() is then false.
+ */
+export const localDownloader = {
+  async available() {
+    try {
+      await invoke('dl_tools');
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  /** { ready }: yt-dlp and FFmpeg are on this PC */
+  tools: () => invoke('dl_tools'),
+  /** fetch them (first use); progress as onSetup({ step, done, total }) */
+  setup: () => invoke('dl_setup'),
+  probe: (url) => invoke('dl_probe', { url }),
+  start: (id, url, format, path) => invoke('dl_start', { id, url, format, path }),
+  cancel: (id) => invoke('dl_cancel', { id }),
+  /** ({ id, fraction } | { id, done } | { id, error } | { id, cancelled }) => void; returns the unlisten */
+  onProgress: (fn) => listen('dl-progress', fn),
+  onSetup: (fn) => listen('dl-setup', fn),
+};
+
 /** Files the app was started with (double-clicked .framity files), once. */
 export function takeOpenedFiles() {
   return invoke('take_opened_files').catch(() => []);

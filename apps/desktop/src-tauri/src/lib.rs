@@ -1,5 +1,5 @@
 //! Framity Studio for Windows: a WebView2 window around the hosted editor, with native file
-//! dialogs and file access (files.rs), a menu bar (menu.rs), .framity file association, system
+//! dialogs and file access (files.rs), the Video downloader run on this PC (downloader.rs), a menu bar (menu.rs), .framity file association, system
 //! notifications and self-update.
 //!
 //! Build-time settings (environment variables):
@@ -7,6 +7,7 @@
 //!   FRAMITY_UPDATER_PUBKEY   the updater's public key (tauri signer generate); no key, no updates
 //!   FRAMITY_UPDATE_URL       where latest.json is (default <app url>/downloads/desktop/latest.json)
 
+mod downloader;
 mod files;
 mod menu;
 
@@ -47,6 +48,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(files::Files::default())
+        .manage(downloader::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             files::pick_files,
             files::choose_save_path,
@@ -54,6 +56,11 @@ pub fn run() {
             files::write_chunk,
             files::reveal_file,
             files::take_opened_files,
+            downloader::dl_tools,
+            downloader::dl_setup,
+            downloader::dl_probe,
+            downloader::dl_start,
+            downloader::dl_cancel,
         ])
         .setup(|app| {
             // the hosted editor may use the app's commands and these plugins; no other site may
@@ -63,7 +70,7 @@ pub fn run() {
                 .permission("core:default")
                 .permission("notification:default")
                 .permission("opener:default");
-            for cmd in ["pick-files", "choose-save-path", "read-file", "write-chunk", "reveal-file", "take-opened-files"] {
+            for cmd in ["pick-files", "choose-save-path", "read-file", "write-chunk", "reveal-file", "take-opened-files", "dl-tools", "dl-setup", "dl-probe", "dl-start", "dl-cancel"] {
                 editor = editor.permission(format!("allow-{cmd}"));
             }
             app.add_capability(editor)?;
