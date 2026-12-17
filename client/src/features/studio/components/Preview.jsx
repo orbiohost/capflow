@@ -5,6 +5,7 @@ import {
   Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
   PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
 } from 'lucide-react';
+import { PhoneKeys } from './ClipKeys';
 import { create } from 'zustand';
 import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
@@ -1795,6 +1796,7 @@ function Transport({ fitScale }) {
           <button type="button" className="st-play" data-playing={playing || undefined} title={`${playing ? t('Pause') : t('Play')} (Space)`} aria-label={playing ? t('Pause') : t('Play')} onClick={playback.toggle}>
             {playing ? <Pause className="w-4 h-4" fill="currentColor" /> : <Play className="w-4 h-4 ml-0.5" fill="currentColor" />}
           </button>
+          {basicMode && <PhoneKeys />}
           <div className="st-htools" role="group" aria-label="Transport">
             <button type="button" className="st-htool" title="Next frame (→)" aria-label="Next frame" onClick={() => playback.step(1)}><StepForward className="w-4 h-4" /></button>
             <button type="button" className="st-htool st-hide-sm st-tx-edit" title="Next edit point (↓)" aria-label="Next edit point" onClick={playback.nextEdit}><ChevronsRight className="w-4 h-4" /></button>

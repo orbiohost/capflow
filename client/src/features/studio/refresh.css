@@ -224,5 +224,5 @@
 /* leftover glows on add buttons and loading screens */
 .studio .st-text-add { box-shadow: none; border-radius: var(--s-r); height: 36px; }
 .studio .st-text-add:hover { transform: none; }
-.studio .st-fx-add, .studio .st-tpv-add { box-shadow: none; border-radius: var(--s-r-sm); }
+.studio .st-tpv-add { box-shadow: none; border-radius: var(--s-r-sm); }
 .studio .st-open-glow { opacity: .14; }

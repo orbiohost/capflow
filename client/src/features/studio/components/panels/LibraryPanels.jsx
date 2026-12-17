@@ -1,20 +1,20 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, RefreshCw, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
+import { ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
 import { useStudio } from '../../store';
-import { clipEnd, makeClip, projectDuration, uid } from '../../model';
+import { clipEnd, makeClip, projectDuration } from '../../model';
 import * as ops from '../../ops';
 import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask, selectedClip } from '../../actions';
-import { EFFECTS, EFFECT_CATEGORIES, EMOJIS, FILTERS, MUSIC, effectDefaults, effectsByCategory, OVERLAYS, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
+import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
-import { FxThumb, captureBase } from '../FxPreview';
+import { EffectsLibrary } from '../effects/EffectsLibrary';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
 import { synthMusic, synthSfx } from '../../engine/audio';
 import { TITLE_TEMPLATES } from '../../templates';
 import { useT } from '../../i18n';
-import { EFFECT_MIME, FILTER_MIME, TRANSITION_MIME } from '../Timeline';
-import { Btn, InfoTip, Section, Slider, Toggle, pickFiles } from '../ui';
+import { TRANSITION_MIME } from '../Timeline';
+import { Btn, InfoTip, Section, Toggle, pickFiles } from '../ui';
 
 const S = () => useStudio.getState();
 
@@ -623,248 +623,10 @@ export function StickersPanel() {
   );
 }
 
-// ---- effects / filters / overlays ----------------------------------------------------------
-
-function applyToSelectionOrAdjustment(apply, label) {
-  const ids = S().selection.filter((id) => {
-    const c = S().doc.clips.find((x) => x.id === id);
-    return c && c.kind !== 'audio';
-  });
-  if (ids.length) {
-    S().commit((d) => d.clips.forEach((c) => ids.includes(c.id) && apply(c)));
-    S().notify(`${label} applied to ${ids.length} clip${ids.length > 1 ? 's' : ''}`);
-  } else {
-    const clip = makeClip('adjustment', { duration: 5, name: label });
-    apply(clip);
-    const id = S().commit((d) => ops.placeClip(d, clip, { start: S().time }).id);
-    S().select([id]);
-    S().notify(`${label} added as an adjustment layer (affects everything below it)`);
-  }
-}
-
-const FX_TABS = [
-  ['effects', 'Effects', EFFECTS.length],
-  ['filters', 'Filters', FILTERS.length],
-  ['overlays', 'Overlays', OVERLAYS.length],
-];
-// chips over the effects grid: All (sectioned by category), Trending, then each category
-const FX_GROUPS = [['All', 'All'], ['Trending', 'Trending'], ...EFFECT_CATEGORIES];
-const FX_OPEN_KEY = 'studio.fxOpen';
-const newEffect = (type) => ({ id: uid('fx_'), ...effectDefaults(type) });
-
-function addOverlay(o) {
-  const clip = makeClip('overlay', { overlay: o.id, blend: o.blend, duration: 5, name: o.name });
-  const id = S().commit((d) => {
-    clip.trackId = ops.trackWithRoom(d, 'video', S().time, S().time + 5).id;
-    clip.start = S().time;
-    d.clips.push(clip);
-    return clip.id;
-  });
-  S().select([id]);
-  S().notify(`${o.name} added on an overlay track`);
-}
-
-function FxTile({ kind, id, name, tag, hot, applied, hovered, setHovered, onApply, dragMime, actionLabel = 'Apply' }) {
-  return (
-    <button
-      type="button"
-      className="st-fx"
-      aria-pressed={!!applied}
-      title={`${name}: click to ${actionLabel.toLowerCase()}${dragMime ? ', or drag onto a clip' : ''}`}
-      draggable={!!dragMime}
-      onDragStart={dragMime ? (ev) => ev.dataTransfer.setData(dragMime, id) : undefined}
-      onClick={onApply}
-      onMouseEnter={() => setHovered(id)}
-      onMouseLeave={() => setHovered((h) => (h === id ? null : h))}
-      onFocus={() => setHovered(id)}
-      onBlur={() => setHovered((h) => (h === id ? null : h))}
-    >
-      <span className="st-fx-frame">
-        <FxThumb kind={kind} id={id} playing={hovered === id} />
-        {hot && !applied && <span className="st-tr-hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>}
-        {applied &&<span className="st-fx-check" aria-label="Applied"><Check className="w-3 h-3" strokeWidth={3} /></span>}
-        <span className="st-fx-add"><Plus className="w-2.5 h-2.5" />{actionLabel}</span>
-      </span>
-      <span className="st-fx-name">
-        <span className="truncate">{name}</span>
-        {tag && <span className="st-fx-tag">{tag}</span>}
-      </span>
-    </button>
-  );
-}
+// ---- effects / filters / overlays: the effects library (components/effects) ---------------
 
 export function EffectsPanel() {
-  const t = useT();
-  const [tab, setTab] = useState('effects');
-  const [group, setGroup] = useState('All');
-  const [query, setQuery] = useState('');
-  const [hovered, setHovered] = useState(null);
-  const [sample, setSample] = useState(true);
-  // collapsed categories in the All view (remembered); everything starts open
-  const [closed, setClosed] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(FX_OPEN_KEY)) || {}; } catch { return {}; }
-  });
-  const toggleCat = (id) => setClosed((c) => {
-    const next = { ...c, [id]: !c[id] };
-    try { localStorage.setItem(FX_OPEN_KEY, JSON.stringify(next)); } catch {}
-    return next;
-  });
-  // what a click applies to, and what the last selected clip already has (primitives for stable selectors)
-  const targets = useStudio((s) => s.selection.filter((id) => s.doc?.clips.some((c) => c.id === id && c.kind !== 'audio')).length);
-  const appliedKey = useStudio((s) => {
-    const c = s.doc?.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
-    return c && c.kind !== 'audio' ? `${(c.effects || []).map((e) => e.type).join(',')}|${c.color?.filter || ''}|${c.kind === 'overlay' ? c.overlay : ''}` : '';
-  });
-  const [fxApplied, filterApplied, overlayApplied] = appliedKey.split('|');
-  const has = new Set((fxApplied || '').split(',').filter(Boolean));
-
-  // previews use the frame under the playhead: grab it now and again after seeking
-  useEffect(() => {
-    setSample(captureBase());
-    let timer;
-    const off = useStudio.subscribe((s, p) => {
-      if (s.time === p.time || s.playing) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => setSample(captureBase()), 350);
-    });
-    return () => {
-      clearTimeout(timer);
-      off();
-    };
-  }, []);
-
-  const q = query.trim().toLowerCase();
-  const match = (name) => !q || name.toLowerCase().includes(q);
-  const effects = EFFECTS.filter((e) => (group === 'All' || (group === 'Trending' ? e.hot : e.group === group)) && match(e.name));
-  // All: one section per category (searching flattens nothing, it just hides empty sections)
-  const sections = group === 'All' ? effectsByCategory(effects) : null;
-  const fxTile = (e) => (
-    <FxTile
-      key={e.type}
-      {...tile}
-      kind="effect"
-      id={e.type}
-      name={e.name}
-      hot={e.hot && group !== 'Trending'}
-      tag={group === 'Trending' ? EFFECT_CATEGORIES.find(([id]) => id === e.group)?.[1].split(' ')[0] : null}
-      applied={has.has(e.type)}
-      dragMime={EFFECT_MIME}
-      onApply={() => applyToSelectionOrAdjustment((c) => c.effects.push(newEffect(e.type)), e.name)}
-    />
-  );
-  const filters = FILTERS.filter((f) => match(f.name));
-  const overlays = OVERLAYS.filter((o) => match(o.name));
-  const tile = { hovered, setHovered };
-  const empty = <p className="st-label py-8 text-center">Nothing matches “{query.trim()}”.</p>;
-
-  return (
-    <div className="st-scroll h-full">
-      <div className="st-fx-bar">
-        <div className="st-seg w-full !flex" role="tablist">
-          {FX_TABS.map(([id, label, n]) => (
-            <button key={id} type="button" role="tab" aria-pressed={tab === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setTab(id)}>
-              {t(label)} <span className="st-fx-count">{n}</span>
-            </button>
-          ))}
-        </div>
-        <div className="st-sticker-search mt-2">
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`Search ${tab}`} aria-label={`Search ${tab}`} />
-          {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-        </div>
-        <div className="st-fx-target">
-          <span className={`st-fx-dot ${targets ? 'on' : ''}`} />
-          <span className="flex-1 min-w-0 truncate">
-            {tab === 'overlays' ? 'Adds a new clip on an overlay track' : targets ? `Applies to ${targets} selected clip${targets > 1 ? 's' : ''}` : 'Nothing selected: adds an adjustment layer'}
-          </span>
-          <button type="button" className="st-btn ghost icon sm" title={sample ? 'Previews use a sample scene (the timeline is empty here). Click to use the current frame' : 'Refresh previews from the current frame'} onClick={() => setSample(captureBase())}>
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {tab === 'effects' && (
-        <Section>
-          <div className="flex flex-wrap gap-1 mb-2.5">
-            {FX_GROUPS.map(([id, label]) => (
-              <button key={id} type="button" className="st-chip" aria-pressed={group === id} onClick={() => setGroup(id)} title={label}>
-                {id === 'Trending' && <Flame className="w-3 h-3 inline -mt-0.5 mr-0.5" style={{ color: '#ff9f0a' }} />}
-                {id === 'All' || id === 'Trending' ? label : label.split(' ')[0]}
-              </button>
-            ))}
-          </div>
-          {!effects.length ? empty : sections ? (
-            sections.map((g) => {
-              const isOpen = q ? true : !closed[g.id];
-              return (
-                <div key={g.id} className="st-acc" data-open={isOpen || undefined}>
-                  <button type="button" className="st-acc-head" aria-expanded={isOpen} onClick={() => !q && toggleCat(g.id)}>
-                    <ChevronRight className="st-acc-chev w-3.5 h-3.5" />
-                    <span className="flex-1 text-left">{g.label}</span>
-                    <span className="st-acc-count">{g.items.length}</span>
-                  </button>
-                  {isOpen && (
-                    <div className="st-acc-body">
-                      <div className="st-fx-grid">{g.items.map(fxTile)}</div>
-                    </div>
-                  )}
-                </div>
-              );
-            })
-          ) : (
-            <div className="st-fx-grid">{effects.map(fxTile)}</div>
-          )}
-          <button type="button" className="st-fx-adjust" onClick={() => addClip('adjustment', { duration: 5, name: 'Adjustment layer' })}>
-            <Layers className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-left">
-              <span className="block text-[12px] font-medium" style={{ color: 'var(--s-text)' }}>{t('Adjustment layer')}</span>
-              <span className="block text-[10.5px]">Effects and grades on it apply to every track below</span>
-            </span>
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        </Section>
-      )}
-
-      {tab === 'filters' && (
-        <Section>
-          {filters.length ? (
-            <div className="st-fx-grid">
-              {filters.map((f) => (
-                <FxTile
-                  key={f.id}
-                  {...tile}
-                  kind="filter"
-                  id={f.id}
-                  name={f.name}
-                  applied={filterApplied === f.id}
-                  dragMime={FILTER_MIME}
-                  onApply={() => applyToSelectionOrAdjustment((c) => ((c.color.filter = f.id), (c.color.filterIntensity = 1)), f.name)}
-                />
-              ))}
-            </div>
-          ) : empty}
-          <div className="flex items-center mt-2 min-h-[24px]">
-            {filterApplied && (
-              <Btn size="sm" variant="ghost" onClick={() => applyToSelectionOrAdjustment((c) => (c.color.filter = null), 'No filter')}><X className="w-3.5 h-3.5" />Remove filter</Btn>
-            )}
-            <InfoTip className="ml-auto">Fine-tune the strength in the inspector’s Color tab.</InfoTip>
-          </div>
-        </Section>
-      )}
-
-      {tab === 'overlays' && (
-        <Section>
-          {overlays.length ? (
-            <div className="st-fx-grid">
-              {overlays.map((o) => (
-                <FxTile key={o.id} {...tile} kind="overlay" id={o.id} name={o.name} applied={overlayApplied === o.id} actionLabel="Add" onApply={() => addOverlay(o)} />
-              ))}
-            </div>
-          ) : empty}
-        </Section>
-      )}
-    </div>
-  );
+  return <EffectsLibrary />;
 }
 
 // ---- transitions ---------------------------------------------------------------------------
@@ -872,7 +634,8 @@ export function EffectsPanel() {
 const OPEN_KEY = 'capflow.studio.transitionGroups';
 const DURATIONS = [0.3, 0.5, 1, 1.5];
 
-export function TransitionsPanel() {
+/** embedded: inside the effects library (its Transitions chip), which has the search box. */
+export function TransitionsPanel({ embedded = false }) {
   const t = useT();
   const def = useStudio((s) => s.prefs.defaultTransition);
   const duration = def.duration;
@@ -933,13 +696,15 @@ export function TransitionsPanel() {
   };
 
   return (
-    <div className="st-scroll h-full">
-      <div className="st-fx-bar">
-        <div className="st-sticker-search">
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
-          {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-        </div>
+    <div className={embedded ? '' : 'st-scroll h-full'}>
+      <div className={embedded ? 'st-tr-embedded' : 'st-fx-bar'}>
+        {!embedded && (
+          <div className="st-sticker-search">
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
+            {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
+          </div>
+        )}
         <div className="st-tr-defaults">
           <span className="st-label shrink-0">{t('Duration')}</span>
           <div className="flex gap-1 flex-1 min-w-0">

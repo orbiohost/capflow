@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { edit, importFiles, playback } from './actions';
+import { cycleKeyframeView, edit, importFiles, playback } from './actions';
 import { pickFiles } from './components/ui';
 import { MEDIA_ACCEPT } from './formats';
 import { useStudio } from './store';
@@ -113,6 +113,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
           KeyI: () => edit.clearInOut('in'),
           KeyO: () => edit.clearInOut('out'),
           KeyX: () => edit.clearInOut('both'),
+          KeyK: basic ? cycleKeyframeView : null,
           KeyC: e.shiftKey
             ? () => {
                 const fold = !s.doc.tracks.every((x) => x.collapsed);

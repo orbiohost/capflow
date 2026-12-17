@@ -110,6 +110,15 @@ export function sectionsFor(clip, media) {
   return out;
 }
 
+/** The section and row that show a keyframe key ('x', 'fx.<id>', 'gfx.<id>.<param>'...), or null. */
+export function rowOfKey(clip, media, key) {
+  for (const sec of sectionsFor(clip, media)) {
+    const row = sec.rows.find((r) => r.keys?.includes(key));
+    if (row) return { section: sec.id, row: row.id };
+  }
+  return null;
+}
+
 const near = (a, b) => Math.abs(a - b) < 1e-6;
 
 /** Keyframe times of a row (all its keys together), sorted. */

@@ -7,7 +7,7 @@
  */
 import { useEffect } from 'react';
 import { useStudio } from '../store';
-import { edit, playback } from '../actions';
+import { cycleKeyframeView, edit, playback } from '../actions';
 import { renderTimeline } from '../engine/autoCache';
 import { getPlayer } from '../engine/player';
 import { syncCurrent } from '../sync';
@@ -62,6 +62,7 @@ export const COMMANDS = [
   ['fit', 'Fit timeline to window', 'Timeline', ['Shift+Z'], send('studio:fit-timeline')],
   ['snapping', 'Snapping on / off', 'Timeline', ['N'], () => S().setPref('snapping', !S().prefs.snapping), 'basic'],
   ['rippleMode', 'Ripple editing on / off', 'Timeline', ['R'], () => S().setPref('ripple', !S().prefs.ripple), 'basic'],
+  ['kfShow', 'Keyframes: off / selected clip / all clips', 'Timeline', ['Alt+K'], () => cycleKeyframeView(), 'basic'],
 
   ['toolSelect', 'Selection tool', 'Tools', ['V'], () => S().setTlTool('select'), 'basic'],
   ['toolTrack', 'Track Select Forward tool', 'Tools', ['A'], () => S().setTlTool('track'), 'basic'],

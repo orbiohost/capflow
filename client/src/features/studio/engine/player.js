@@ -417,12 +417,25 @@ export class Player {
     this.draw();
   }
 
+  /**
+   * Try something on the preview without changing the project (the effects library's hover):
+   * `fn(doc)` returns the document to draw instead. null ends it.
+   */
+  setTrial(fn) {
+    if (this.trial === fn) return;
+    this.trial = fn || null;
+    this.invalidate();
+  }
+
   draw() {
     const state = useStudio.getState();
     const { playing, prefs } = state;
     // Advanced mode inside a pre-comp: the viewer shows that composition, at its own time
     let { doc, time } = state;
     let nested = false;
+    // a trial (hovering an effect): drawn live, never from the cache
+    const trial = !!this.trial;
+    if (trial) doc = this.trial(doc);
     if (prefs.editorMode === 'advanced' && state.compPath.length) {
       const comp = compAt(doc, state.compPath);
       if (!comp.root) {
@@ -448,7 +461,7 @@ export class Player {
     // preview cache: a frame rendered ahead of time (the project view only); no decoding needed.
     // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
     // playhead settles the frame is drawn live again (full quality, and the handles' layout)
-    let cached = nested ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
+    let cached = nested || trial ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
     if (cached && !playing) {
       if (performance.now() - (this.lastScrub || 0) > 200 || cached.width < width * 0.7) cached = null;
       else {
@@ -475,7 +488,7 @@ export class Player {
       if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
       if (nested) for (const e of this.layout) e.nested = true;
       // how long a full preview frame takes on this device: decides if the timeline is "heavy"
-      if (!playing && !nested) reportRenderCost(performance.now() - t0);
+      if (!playing && !nested && !trial) reportRenderCost(performance.now() - t0);
     } catch (e) {
       console.error('[studio] render failed', e);
     }

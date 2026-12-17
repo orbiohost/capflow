@@ -84,16 +84,17 @@ export const useStudio = create((set, get) => ({
     set({ compPath, selection: back?.selection || [], activeMask: null, compReturn: compPath.length ? st.compReturn : null });
     if (back && st.prefs.editorMode !== back.mode) st.setPref('editorMode', back.mode);
   },
-  // Basic mode: the clip whose keyframe lane is open under its track, and the keyframes picked there ([{ key, t }])
-  kfLane: null,
-  kfLaneSel: [],
-  setKfLane: (kfLane) => set({ kfLane, kfLaneSel: [] }),
-  setKfLaneSel: (kfLaneSel) => set({ kfLaneSel }),
+  // the timeline's keyframe diamonds: the picked ones { clipId, times: [clip-local seconds] } or null
+  kfPick: null,
+  setKfPick: (kfPick) => set({ kfPick }),
+  // the value line drawn over one clip ("Show on clip"): { clipId, prop } or null
+  clipLine: null,
+  setClipLine: (clipLine) => set({ clipLine }),
   // ask the Inspector to show a tab: { tab, n } (n changes on every request)
   inspectorTabReq: null,
-  // a request to show a section (and property) in Effect Controls: { clipId, section, key, n }
+  // a request to show a section (and property) in Effect Controls: { clipId, section, key: row id, t: a keyframe to pick, n }
   ecFocus: null,
-  focusEffectControls: (clipId, section, key) => set((s) => ({ ecFocus: { clipId, section, key, n: (s.ecFocus?.n || 0) + 1 } })),
+  focusEffectControls: (clipId, section, key, t = null) => set((s) => ({ ecFocus: { clipId, section, key, t, n: (s.ecFocus?.n || 0) + 1 } })),
   setInspectorTab: (tab) => set((s) => ({ inspectorTabReq: { tab, n: (s.inspectorTabReq?.n || 0) + 1 } })),
   // the Anchor Point aligner window (Ctrl+Alt+A): { x, y } on screen, or null
   anchorTool: null,
@@ -194,6 +195,10 @@ export const useStudio = create((set, get) => ({
     // mini timeline ('auto' = shown when the panel is wide enough, 'on', 'off')
     ecOpen: readPref('ecOpen', {}),
     ecLanes: readPref('ecLanes', 'auto'),
+    // the effects library: starred items and the last ones used (keys such as 'effect:glow')
+    fxFavs: readPref('fxFavs', []),
+    fxRecent: readPref('fxRecent', []),
+    kfShow: readPref('kfShow', 'selected'), // timeline keyframe diamonds: 'off' | 'selected' (the selected clip) | 'all'
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
     view3d: { kind: 'active' },
   },
@@ -201,7 +206,7 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'newUi', 'dock', 'ecOpen', 'ecLanes'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'newUi', 'dock', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow'].includes(key)) writePref(key, value);
   },
 
   load: (doc) => (held = [], set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null })),

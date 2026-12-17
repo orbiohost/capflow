@@ -1,20 +1,23 @@
 'use client';
 
 /*
- * Live thumbnails for the Effects panel: each effect, filter and overlay is rendered by the real
+ * Thumbnails for the effects library: each effect, filter and overlay is rendered by the real
  * engine (the same shader and 2D passes the preview and export use) on a small copy of the
- * current preview frame, or on a sample scene when the timeline is empty. Hovering a tile
- * animates it.
+ * current preview frame, or on a sample scene when the timeline is empty.
+ *
+ * Tiles ask with requestThumb(): one thumbnail is drawn per idle moment, cached by item and base
+ * frame. A hovered tile animates by calling renderThumb() itself.
  */
-import { useEffect, useRef } from 'react';
 import { createFx, effectiveColor } from '../engine/gl';
+import { createGfxEngine } from '../engine/gfx/engine';
+import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
 import { drawLensFlare, drawOverlay } from '../engine/draw';
 import { getPlayer } from '../engine/player';
 import { DEFAULT_COLOR } from '../model';
 import { GL_EFFECTS, effectDefaults } from '../engine/catalog';
 
-export const THUMB_W = 192;
-export const THUMB_H = 108;
+export const THUMB_W = 160;
+export const THUMB_H = 90;
 
 // a WebGL context of its own, so thumbnails never disturb the preview's
 let thumbFx;
@@ -83,6 +86,9 @@ export function captureBase() {
   }
   base = ok ? c : sampleScene();
   baseIsSample = !ok;
+  // every cached thumbnail showed the old frame
+  cache.clear();
+  queue.length = 0;
   listeners.forEach((fn) => fn());
   return baseIsSample;
 }
@@ -103,6 +109,8 @@ export function renderThumb(ctx, kind, id, t) {
   if (kind === 'filter') {
     if (p) ctx.drawImage(p.process(base, W, H, { color: effectiveColor({ ...DEFAULT_COLOR, filter: id, filterIntensity: 1 }), effects: {}, time: t }), 0, 0);
     else ctx.drawImage(base, 0, 0);
+  } else if (kind === 'gfx') {
+    drawGfx(ctx, id, t);
   } else if (kind === 'overlay') {
     ctx.drawImage(base, 0, 0);
     drawOverlay(ctx, id, t, W, H);
@@ -132,31 +140,65 @@ export function renderThumb(ctx, kind, id, t) {
   ctx.restore();
 }
 
-/**
- * A canvas tile. Static (a mid-animation frame) until `playing`, then animated with
- * requestAnimationFrame; redraws when the base frame changes.
- */
-export function FxThumb({ kind, id, playing }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const ctx = ref.current?.getContext('2d');
-    if (!ctx) return;
-    const still = () => renderThumb(ctx, kind, id, 0.6);
-    still();
-    const off = onBaseChange(still);
-    if (!playing) return off;
-    let raf;
-    const t0 = performance.now();
-    const tick = (now) => {
-      renderThumb(ctx, kind, id, 0.6 + (now - t0) / 1000);
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      off();
-      still();
-    };
-  }, [kind, id, playing]);
-  return <canvas ref={ref} width={THUMB_W} height={THUMB_H} className="st-fx-canvas" />;
+// Advanced effects run on an engine of their own (the preview's keeps its frame size)
+let thumbGfx;
+function drawGfx(ctx, type, t) {
+  const def = GFX_BY_TYPE[type];
+  thumbGfx ||= createGfxEngine();
+  const engine = def && !def.audio && thumbGfx();
+  if (!engine) return ctx.drawImage(base, 0, 0);
+  try {
+    if (def.draw) {
+      ctx.drawImage(base, 0, 0);
+      def.draw(ctx, { ...makeEffect(type).params }, { time: t, unit: THUMB_H / 1080, depth: 8 });
+      return;
+    }
+    const out = engine.run(base, [{ def, values: { ...makeEffect(type).params } }], { time: t, unit: THUMB_H / 1080, depth: 8 });
+    ctx.drawImage(out, 0, 0, THUMB_W, THUMB_H);
+  } catch {
+    ctx.drawImage(base, 0, 0);
+  }
+}
+
+/* ---- one thumbnail per idle moment -------------------------------------------------------- */
+
+const cache = new Map(); // `${kind}:${id}` -> canvas, for the current base frame
+const queue = [];
+let scheduled = false;
+const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 30));
+
+function pump() {
+  scheduled = false;
+  let job;
+  while ((job = queue.shift()) && job.cancelled);
+  if (!job) return;
+  const key = `${job.kind}:${job.id}`;
+  let img = cache.get(key);
+  if (!img) {
+    img = document.createElement('canvas');
+    img.width = THUMB_W;
+    img.height = THUMB_H;
+    renderThumb(img.getContext('2d'), job.kind, job.id, 0.6);
+    cache.set(key, img);
+  }
+  job.done(img);
+  if (queue.length) schedule();
+}
+function schedule() {
+  if (scheduled) return;
+  scheduled = true;
+  idle(pump);
+}
+
+/** The still thumbnail of an item: `done(canvas)` now if cached, else when drawn. Returns cancel(). */
+export function requestThumb(kind, id, done) {
+  const hit = cache.get(`${kind}:${id}`);
+  if (hit) {
+    done(hit);
+    return () => {};
+  }
+  const job = { kind, id, done, cancelled: false };
+  queue.push(job);
+  schedule();
+  return () => (job.cancelled = true);
 }

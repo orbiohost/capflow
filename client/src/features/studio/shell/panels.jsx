@@ -20,7 +20,7 @@ import { MarkersPanel } from '../components/MarkersPanel';
 import { Inspector, ClipInspector } from '../components/inspector/Inspector';
 import { EffectControls } from '../components/inspector/EffectControls';
 import { MediaPanel } from '../components/panels/MediaPanel';
-import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
+import { AudioPanel, EffectsPanel, StickersPanel, TextPanel } from '../components/panels/LibraryPanels';
 import { CaptionsPanel } from '../components/panels/CaptionsPanel';
 import { MotionPanel } from '../components/panels/MotionPanels';
 import { RecordPanel } from '../components/panels/RecordPanel';
@@ -87,7 +87,8 @@ export const PANELS = {
   effects: {
     title: 'Effects',
     near: ['project'],
-    render: () => <Sections sections={[['video', 'Video effects', () => <EffectsPanel />], ['transitions', 'Transitions', () => <TransitionsPanel />]]} />,
+    // one library: effects, filters, overlays and transitions are its chips
+    render: () => <EffectsPanel />,
   },
   libraries: {
     title: 'Libraries',

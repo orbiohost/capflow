@@ -13,12 +13,12 @@ import { ArrowLeft, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, Rot
 import { useStudio } from '../../../store';
 import { baseValue, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
-import { EFFECTS, effectDefaults, effectsByCategory } from '../../../engine/catalog';
+import { effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE } from '../../../engine/gfx/effects';
 import { askConfirm, openMenu } from '../../ui';
 import { SegmentedControl } from '../../../ui-kit';
-import { addEffect, compAt, duplicateEffect, moveEffect, removeEffect, resetEffect } from '../../../advanced/comp';
-import { EffectBrowser } from '../../../advanced/EffectBrowser';
+import { duplicateEffect, moveEffect, removeEffect, resetEffect } from '../../../advanced/comp';
+import { EffectsLibrary } from '../../effects/EffectsLibrary';
 import { upd, useLocal } from '../common';
 import { useWidth } from '../keyframes/KeyframeIcon';
 import { DEFAULT_INFLUENCE, applyAssist } from '../keyframes/ease';
@@ -80,7 +80,14 @@ export function EffectControls({ clip, onBack }) {
     if (!sec) return;
     setFilter('all');
     setForced((f) => ({ ...f, [sec.id]: true }));
-    requestAnimationFrame(() => listRef.current?.querySelector(`[data-sec="${CSS.escape(sec.id)}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    // a property and a keyframe time (a double-clicked diamond on the timeline): pick that keyframe
+    const row = focus.key && sec.rows.find((r) => r.id === focus.key);
+    if (row && focus.t != null) setPicked([{ row: row.id, t: focus.t }]);
+    requestAnimationFrame(() => {
+      const list = listRef.current;
+      const el = (row && list?.querySelector(`.ec-kf[data-row="${CSS.escape(row.id)}"]`)) || list?.querySelector(`[data-sec="${CSS.escape(sec.id)}"]`);
+      el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    });
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // picked keyframes that are gone (deleted, undone) are let go
@@ -281,7 +288,7 @@ export function EffectControls({ clip, onBack }) {
 
         {filter === 'all' && (clip.kind !== 'audio' || advanced) && (
           <div className="ec-add">
-            <button type="button" className="st-btn sm" onClick={(e) => addMenu(e, clip, advanced, t)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
+            <button type="button" className="st-btn sm" onClick={(e) => addMenu(e, clip)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
           </div>
         )}
       </div>
@@ -487,25 +494,7 @@ function sectionMenu(e, clip, sec, t) {
   openMenu(e, items);
 }
 
-/** "+ Add effect": the Basic effects by category; in Advanced also the full effect browser. */
-function addMenu(e, clip, advanced, t) {
-  const addBasic = (type) => {
-    upd(clip, (c) => c.effects.push({ id: uid('fx_'), ...effectDefaults(type) }));
-  };
-  const items = clip.kind === 'audio' ? [] : effectsByCategory(EFFECTS).map((g) => ({
-    label: t(g.label),
-    items: g.items.map((fx) => ({ label: fx.name, onClick: () => addBasic(fx.type) })),
-  }));
-  if (advanced) {
-    const browse = (ev) => openMenu(ev, [{ render: (close) => (
-      <EffectBrowser ids={[clip.id]} path={[]} comp={compAt(S().doc, [])} onClose={close} onApply={(type) => {
-        close();
-        const added = commitClip(clip, (d) => addEffect(d, [clip.id], type));
-        if (!added?.length) S().notify('That effect does not fit this layer');
-      }} />
-    ) }]);
-    if (items.length) items.push('-');
-    items.push({ label: `${t('More effects')}…`, onClick: () => setTimeout(() => browse({ preventDefault() {}, stopPropagation() {}, clientX: e.clientX, clientY: e.clientY }), 0) });
-  }
-  openMenu(e, items);
+/** "+ Add effect": the effects library in a popover, for this clip. */
+function addMenu(e, clip) {
+  openMenu(e, [{ render: (close) => <EffectsLibrary popover ids={[clip.id]} onClose={close} /> }]);
 }

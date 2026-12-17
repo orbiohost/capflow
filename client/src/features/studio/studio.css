@@ -1172,8 +1172,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 
 /* ---- effects panel ------------------------------------------------------------------------- */
 .st-fx-bar { position: sticky; top: 0; z-index: 3; padding: 10px 12px 8px; background: var(--s-panel); border-bottom: 1px solid var(--s-line); }
-.st-fx-count { margin-left: 4px; font-size: 10px; font-weight: 500; color: var(--s-faint); }
-.st-fx-target { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 11px; color: var(--s-dim); }
 .st-fx-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--s-faint); flex-shrink: 0; }
 .st-fx-dot.on { background: var(--s-accent); box-shadow: 0 0 0 3px var(--s-accent-soft); }
 .st-fx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px 8px; }
@@ -1182,8 +1180,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .st-fx:hover .st-fx-frame, .st-fx:focus-visible .st-fx-frame { transform: translateY(-1px); box-shadow: 0 0 0 1px var(--s-line-strong), 0 8px 20px -10px rgba(0,0,0,.7); }
 .st-fx[aria-pressed='true'] .st-fx-frame { box-shadow: 0 0 0 2px var(--s-accent); }
-.st-fx-add { position: absolute; right: 5px; bottom: 5px; height: 20px; padding: 0 7px; border-radius: 999px; display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 600; color: #fff; background: linear-gradient(135deg, var(--s-accent), var(--s-accent-2)); box-shadow: 0 2px 8px rgba(0,0,0,.35); opacity: 0; transform: translateY(3px); transition: opacity .15s, transform .15s; pointer-events: none; }
-.st-fx:hover .st-fx-add, .st-fx:focus-visible .st-fx-add { opacity: 1; transform: none; }
 .st-fx-check { position: absolute; left: 5px; top: 5px; width: 18px; height: 18px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #fff; background: var(--s-accent); box-shadow: 0 2px 6px rgba(0,0,0,.4); }
 .st-fx-name { display: flex; align-items: center; gap: 6px; padding: 0 2px; font-size: 11.5px; font-weight: 500; min-width: 0; }
 .st-fx:hover .st-fx-name, .st-fx[aria-pressed='true'] .st-fx-name { color: var(--s-text); }
@@ -1456,19 +1452,26 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-inout-line { position: absolute; top: 0; bottom: 0; width: 1px; z-index: 25; pointer-events: none; background: color-mix(in srgb, var(--s-accent) 70%, transparent); }
 .st-inout-btn { font: 700 13px/1 ui-monospace, monospace; }
 
-/* ---- keyframe lane (Basic timeline) ------------------------------------------------------------ */
-.st-kfl { border-bottom: 1px solid var(--s-line); background: color-mix(in srgb, var(--s-track) 82%, #000); }
-.st-kfl-head { background: var(--s-panel); border-right: 1px solid var(--s-line); }
-.st-kfl-label { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 22px; font-size: 10.5px; color: var(--s-dim); border-top: 1px solid color-mix(in srgb, var(--s-line) 60%, transparent); }
-.st-kfl-label[data-all] { color: #ffd60a; font-weight: 600; padding-left: 10px; }
-.st-kfl-label button { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 4px; color: var(--s-dim); }
-.st-kfl-label button:hover { background: var(--s-hover); color: var(--s-text); }
-.st-kfl-span { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, #ffd60a 6%, transparent); border-left: 1px solid color-mix(in srgb, #ffd60a 35%, transparent); border-right: 1px solid color-mix(in srgb, #ffd60a 35%, transparent); pointer-events: none; }
-.st-kfl-row { position: absolute; left: 0; right: 0; border-top: 1px solid color-mix(in srgb, var(--s-line) 60%, transparent); }
-.st-kfl-key { position: absolute; top: 50%; transform: translateY(-50%); display: inline-flex; cursor: ew-resize; padding: 1px; z-index: 2; }
-.st-kfl-key:hover { filter: brightness(1.2); }
-.st-kfl-toggle { pointer-events: auto; cursor: pointer; flex-shrink: 0; margin-right: 3px; font-size: 9px; line-height: 1; padding: 1px 3px; border-radius: 3px; color: #ffd60a; background: rgba(0,0,0,.35); }
-.st-kfl-toggle[aria-pressed='true'] { background: #ffd60a; color: #000; }
+/* ---- keyframes on timeline clips (ClipKeys.jsx) -------------------------------------------------- */
+.st-keyrow { position: absolute; bottom: 2px; z-index: 7; background: color-mix(in srgb, var(--s-panel) 72%, transparent); cursor: ew-resize; touch-action: none; }
+.st-kfmark { flex-shrink: 0; margin-right: 3px; font-size: 7px; line-height: 1; color: var(--kf); pointer-events: none; }
+.st-vline { position: absolute; left: 0; z-index: 7; pointer-events: none; overflow: visible; }
+.st-vline-path { fill: none; stroke: var(--kf-selected); stroke-width: 1.5; }
+.st-vline-hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: stroke; }
+.st-vline-pt { fill: var(--kf); stroke: rgba(0, 0, 0, .8); stroke-width: 1; pointer-events: all; cursor: ns-resize; touch-action: none; }
+.st-vline-pt:hover { fill: var(--kf-selected); }
+.st-vline-label { font: 600 9px system-ui, sans-serif; fill: var(--kf-selected); pointer-events: none; }
+.st-kfbtn[aria-pressed='true'] { color: var(--kf-selected); }
+/* st-only-sm: phones only (the opposite of st-hide-sm) */
+.studio:not([data-layout='mobile']) .st-only-sm { display: none !important; }
+/* a clip an effect is being dragged over (Timeline.jsx) */
+.st-clip.drop-over { box-shadow: 0 0 0 2px var(--accent, var(--s-accent)) inset; }
+/* the fx badge on timeline clips with effects (Timeline.jsx): purple = on, grey = all off */
+.st-fxbadge { pointer-events: auto; flex-shrink: 0; margin-right: 3px; padding: 0 3px; border-radius: 3px; font: italic 700 9px/12px var(--font-ui, inherit);
+  color: #fff; background: #8b5cf6; cursor: pointer; }
+.st-fxbadge:not([data-on]) { background: rgba(0, 0, 0, .45); color: var(--text-dim, #aaa); }
+.st-fxbadge:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+@media (pointer: coarse) { .st-fxbadge { padding: 2px 6px; } }
 
 /* viewer corner badges: proxy indicator + render size on hover */
 .st-viewer-badges { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; pointer-events: none; z-index: 4; }

@@ -50,7 +50,7 @@ import {
 import { CurveEditor } from './CurveEditor';
 import { PaintButton } from '../ui-kit/paint';
 import { toggleAnchorTool } from './AnchorAligner';
-import { EffectBrowser } from './EffectBrowser';
+import { EffectsLibrary } from '../components/effects/EffectsLibrary';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
 import { MASK_MODES } from '../model';
@@ -800,8 +800,11 @@ export function CompTimeline({ mobile = false } = {}) {
       return list.length && { label: g, items: list.map((d) => ({ label: d.name, onClick: () => applyEffect(ids, d.type) })) };
     }).filter(Boolean);
   };
-  // the searchable Effects & Presets browser
-  const effectBrowser = (e, ids) => openMenu(e, [{ render: (close) => <EffectBrowser ids={ids} path={path} comp={comp} onApply={(type) => (close(), applyEffect(ids, type))} onClose={close} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} /> }]);
+  // the effects library (Effects & Presets), for the selected layers
+  const effectBrowser = (e, ids) => {
+    if (!ids.length) return S().notify('Select the layers to add an effect to');
+    openMenu(e, [{ render: (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} /> }]);
+  };
 
   /** RAM preview (Numpad 0): render the work area ahead, then play it in real time. */
   const ramPreview = async () => {

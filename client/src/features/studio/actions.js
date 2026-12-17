@@ -339,10 +339,22 @@ export const edit = {
  * Desktop: the Effect Controls panel of the workspace. Elsewhere (tablet, phone): the inspector
  * shows it in place of its tabs.
  */
-export function openEffectControls(clipId, section, key) {
+/** Where the timeline shows keyframe diamonds (prefs.kfShow). */
+export const KEYFRAME_VIEWS = [['off', 'Off'], ['selected', 'Selected clip'], ['all', 'All clips']];
+
+/** Alt+K: Off → Selected clip → All clips → Off. */
+export function cycleKeyframeView() {
+  const st = S();
+  const i = KEYFRAME_VIEWS.findIndex(([v]) => v === (st.prefs.kfShow || 'selected'));
+  const [v, label] = KEYFRAME_VIEWS[(i + 1) % KEYFRAME_VIEWS.length];
+  st.setPref('kfShow', v);
+  st.notify(`Keyframes on the timeline: ${label}`);
+}
+
+export function openEffectControls(clipId, section, key, t = null) {
   const st = S();
   if (clipId && !st.selection.includes(clipId)) st.select([clipId]);
-  st.focusEffectControls(clipId || st.selection[st.selection.length - 1], section || null, key || null);
+  st.focusEffectControls(clipId || st.selection[st.selection.length - 1], section || null, key || null, t);
   if (typeof document !== 'undefined' && document.querySelector('.dk-group')) st.showPanel('effectControls');
   else st.setInspectorTab('controls');
 }

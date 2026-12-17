@@ -3,21 +3,23 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Anchor, ArrowLeftRight, ArrowRightLeft, ChevronDown, ChevronRight, ChevronsDownUp, Clock, Info, PenTool, Shapes, AudioLines, Captions, Eye, Film, Layers, EyeOff, Flag, Headphones, Lock, LockOpen, Magnet, Maximize2, Minus, MoreHorizontal, Plus, Redo2,
-  Check, Scissors, Snowflake, Trash2, Undo2, Volume2, VolumeX, Brackets,
+  Check, Scissors, Snowflake, Trash2, Undo2, Volume2, VolumeX, Brackets, Diamond,
 } from 'lucide-react';
 import { useStudio, mediaResolver, ZOOM_MAX, ZOOM_MIN } from '../store';
-import { clipEnd, clipsOnTrack, fitsTrack, sourceLength, timelineEnd, formatTime, formatUnit, frameAt, makeTrack, projectDuration, sourceTimeAt, uid } from '../model';
+import { clipEnd, clipsOnTrack, fitsTrack, sourceLength, timelineEnd, formatTime, formatUnit, frameAt, makeTrack, projectDuration, sourceTimeAt } from '../model';
 import * as ops from '../ops';
-import { addClip, addMedia, dropOnClip, edit, editTextOnCanvas, importFiles, playback } from '../actions';
+import { addClip, addMedia, dropOnClip, edit, editTextOnCanvas, importFiles, openEffectControls, KEYFRAME_VIEWS } from '../actions';
 import { PEAKS_PER_SECOND } from '../media';
-import { EFFECTS, FILTERS, SHAPES, TRANSITIONS, effectDefaults, transitionWindow } from '../engine/catalog';
+import { EFFECTS, FILTERS, SHAPES, TRANSITIONS, transitionWindow } from '../engine/catalog';
 import { useT } from '../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../captions';
 import { Btn, askText, openMenu } from './ui';
-import { thumbAt, usePeaks, useThumbs } from './timeline-media';
+import { thumbAt, useDrawWindow, usePeaks, useThumbs } from './timeline-media';
 import { drawShape } from '../engine/draw';
 import { RenderBar, RenderButton } from './CacheSettings';
-import { KeyframeLane, animatedKeys } from './KeyframeLane';
+import { KeyMark, KeyRow, KEY_ROW_H, ValueLine, animatedKeys, lineChoices } from './ClipKeys';
+import { GFX_BY_TYPE } from '../engine/gfx/effects';
+import { applyItem, copyEffects, hasEffectsClipboard, itemByKey, pasteEffects, removeAllEffects, setEffectOn } from './effects/library';
 import { haptic } from '../../platform';
 
 // track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
@@ -55,19 +57,6 @@ export const KIND_COLORS = {
 };
 const CLIP_HEAD_H = 15;
 
-/**
- * The span of a canvas worth drawing, in its own pixels: what is on screen plus a screen either side,
- * snapped to 1024px steps so scrolling only redraws now and then. Keeps every canvas small at any zoom.
- */
-const CHUNK = 1024;
-function useDrawWindow(left, width) {
-  const lo = useStudio((s) => Math.floor(Math.max(0, s.view.left - s.view.width) / CHUNK));
-  const hi = useStudio((s) => Math.ceil((s.view.left + s.view.width * 2) / CHUNK));
-  const x0 = Math.max(0, lo * CHUNK - left);
-  const x1 = Math.min(width, hi * CHUNK - left);
-  return x1 > x0 ? [Math.floor(x0), Math.ceil(x1)] : null;
-}
-
 /** Label colours, as in Premiere / Resolve (null = the default colour for the clip type). */
 export const LABEL_COLORS = [
   [null, 'Default'], ['#e11d48', 'Rose'], ['#f97316', 'Mango'], ['#eab308', 'Yellow'], ['#16a34a', 'Forest'], ['#14b8a6', 'Teal'],
@@ -101,15 +90,8 @@ export function Timeline({ mobile = false } = {}) {
   const [snapLine, setSnapLine] = useState(null);
   const [marquee, setMarquee] = useState(null);
   const [dropHint, setDropHint] = useState(null);
+  const dropClip = useRef(null); // the clip highlighted under a dragged effect
   const [fadeTip, setFadeTip] = useState(null);
-  // a clip that gets its first keyframe opens its keyframe lane
-  useEffect(() => useStudio.subscribe((st, prev) => {
-    if (st.doc === prev.doc || !st.doc || !prev.doc || st.prefs.editorMode === 'advanced') return;
-    const id = st.selection[st.selection.length - 1];
-    if (!id || st.kfLane === id) return;
-    const now = st.doc.clips.find((c) => c.id === id), before = prev.doc.clips.find((c) => c.id === id);
-    if (now && before && !animatedKeys(before).length && animatedKeys(now).length) st.setKfLane(id);
-  }), []);
   const [newTrackOver, setNewTrackOver] = useState(false);
   const newTrackHint = useRef(false);
   const S = useStudio.getState;
@@ -385,6 +367,7 @@ export function Timeline({ mobile = false } = {}) {
   // ---- clip dragging / trimming ----
   const onClipPointerDown = (e, clip, mode) => {
     if (e.button !== 0) return;
+    if (S().kfPick) S().setKfPick(null);
     const tlTool = mobile ? 'select' : S().tlTool;
     // the Hand / Zoom tools work anywhere on the lanes (handled by the scroller)
     if (tlTool === 'hand' || tlTool === 'zoom') return;
@@ -556,6 +539,7 @@ export function Timeline({ mobile = false } = {}) {
   // ---- empty-lane click / marquee ----
   const onLanePointerDown = (e) => {
     if (e.button !== 0 || e.target.closest('.st-clip')) return;
+    if (S().kfPick) S().setKfPick(null);
     if (e.pointerType === 'touch') {
       // no marquee on touch: a swipe scrolls, a tap deselects
       const x0 = e.clientX, y0 = e.clientY;
@@ -628,11 +612,22 @@ export function Timeline({ mobile = false } = {}) {
     const row = e.target.closest?.('[data-track-id]');
     const trackId = row?.dataset.trackId;
     const placing = types.includes(MEDIA_MIME) || types.includes('Files');
+    // an effect or filter: the clip it would land on lights up
+    if (types.includes(EFFECT_MIME) || types.includes(FILTER_MIME)) {
+      const el = e.target.closest?.('.st-clip') || null;
+      if (dropClip.current !== el) {
+        dropClip.current?.classList.remove('drop-over');
+        el?.classList.add('drop-over');
+        dropClip.current = el;
+      }
+    }
     setDropHint({ time: placing ? dropLanding(e.clientX, trackId) : timeAt(e.clientX), trackId, newTrack: !!e.target.closest?.('[data-new-track]') });
   };
   const onDrop = async (e) => {
     e.preventDefault();
     setDropHint(null);
+    dropClip.current?.classList.remove('drop-over');
+    dropClip.current = null;
     const s = S();
     const time = timeAt(e.clientX);
     const row = e.target.closest?.('[data-track-id]');
@@ -663,8 +658,14 @@ export function Timeline({ mobile = false } = {}) {
         s.select([s.commit((d) => ops.setTransition(d, target.id, side, transition, dur))]);
       } else applyTransitionAt(time, trackId, transition);
     } else if (effect && clipId) {
-      s.commit((d) => d.clips.find((c) => c.id === clipId)?.effects.push({ id: uid('fx_'), ...effectDefaults(effect) }));
-      s.select([clipId]);
+      // an item from the effects library: as if clicked with this clip selected
+      const item = itemByKey(effect);
+      if (item) {
+        s.select([clipId]);
+        const r = applyItem(item, { ids: [clipId] });
+        const focus = r.added?.find(([, sec]) => sec) || r.existing;
+        if (focus) openEffectControls(focus[0], focus[1]);
+      }
     } else if (filter && clipId) {
       s.commit((d) => {
         const c = d.clips.find((x) => x.id === clipId);
@@ -705,7 +706,12 @@ export function Timeline({ mobile = false } = {}) {
         onPointerDownCapture={onToolPointerDown}
         onContextMenuCapture={touchMenuGuard}
         onDragOver={onDragOver}
-        onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setDropHint(null)}
+        onDragLeave={(e) => {
+          if (e.currentTarget.contains(e.relatedTarget)) return;
+          setDropHint(null);
+          dropClip.current?.classList.remove('drop-over');
+          dropClip.current = null;
+        }}
         onDrop={onDrop}
       >
         <div ref={innerRef} className="relative" style={{ width, minHeight: '100%' }}>
@@ -798,6 +804,7 @@ function TimelineToolbar({ fit }) {
         <button type="button" className="st-tmode" aria-label="Frame snap" aria-pressed={!!prefs.ctiSnap} title="CTI snap to frames: the playhead lands exactly on a frame when you click, scrub, seek or pause" onClick={() => S().setPref('ctiSnap', !prefs.ctiSnap)}>
           <Film className="w-3.5 h-3.5" />
         </button>
+        <KeyframeViewButton />
       </div>
 
       {/* add things */}
@@ -824,6 +831,20 @@ function TimelineToolbar({ fit }) {
         <button type="button" className="st-ttool" title={`${t('Fit')} (Shift+Z)`} aria-label={t('Fit')} onClick={fit}><Maximize2 className="w-3.5 h-3.5" /></button>
       </div>
     </div>
+  );
+}
+
+/** ◆: where the timeline shows keyframe diamonds — Off, the selected clip, or every clip (Alt+K). */
+function KeyframeViewButton() {
+  const t = useT();
+  const mode = useStudio((s) => s.prefs.kfShow || 'selected');
+  const S = useStudio.getState;
+  const label = t(KEYFRAME_VIEWS.find(([v]) => v === mode)?.[1] || 'Selected clip');
+  const menu = (e) => openMenu(e, KEYFRAME_VIEWS.map(([v, l]) => ({ label: `${mode === v ? '✓  ' : '    '}${t(l)}`, onClick: () => S().setPref('kfShow', v) })));
+  return (
+    <button type="button" className="st-tmode" aria-label={t('Keyframes')} aria-pressed={mode !== 'off'} aria-haspopup="menu" title={`${t('Keyframes')}: ${label} (Alt+K)`} onClick={menu}>
+      <Diamond className="w-3.5 h-3.5" />
+    </button>
   );
 }
 
@@ -1421,10 +1442,7 @@ function useTrackClips(clips) {
 
 const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, zoom, selection, onClipPointerDown, onLanePointerDown, highlighted }) {
   const h = trackHeight(track, size);
-  const kfLaneId = useStudio((s) => s.kfLane);
-  const laneClip = kfLaneId && clips.find((c) => c.id === kfLaneId && animatedKeys(c).length);
   return (
-    <>
     <div className="flex" data-track-id={track.id} style={{ height: h, borderBottom: '1px solid var(--s-line)' }}>
       <TrackHeader track={track} height={h} size={size} />
       <div className="relative flex-1" style={{ background: highlighted ? 'var(--s-accent-soft)' : track.main ? 'rgba(255,255,255,0.025)' : undefined, opacity: track.hidden ? 0.45 : 1 }} onPointerDown={onLanePointerDown}>
@@ -1434,8 +1452,6 @@ const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, zoom, s
         {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} />}
       </div>
     </div>
-    {laneClip && <KeyframeLane clip={laneClip} zoom={zoom} headerW={HEADER_W} />}
-    </>
   );
 });
 
@@ -1595,6 +1611,18 @@ function transformItems(clip) {
   ];
 }
 
+/** "Show on clip": one property's value as a line over the clip (tracks 48px and taller). */
+function showOnClipItems(clip) {
+  const S = useStudio.getState;
+  const cur = S().clipLine?.clipId === clip.id ? S().clipLine.prop : null;
+  const media = S().doc.media.find((m) => m.id === clip.mediaId);
+  const mark = (on) => (on ? '✓  ' : '    ');
+  return [
+    { label: `${mark(!cur)}None`, onClick: () => S().setClipLine(null) },
+    ...lineChoices(clip, media).map((p) => ({ label: `${mark(cur === p.id)}${p.label}`, onClick: () => S().setClipLine({ clipId: clip.id, prop: p.id }) })),
+  ];
+}
+
 function clipMenu(e, clip) {
   const S = useStudio.getState;
   if (!S().selection.includes(clip.id)) S().select(ops.groupOf(S().doc, clip.id));
@@ -1628,6 +1656,7 @@ function clipMenu(e, clip) {
     '-',
     { label: 'Copy keyframes', onClick: edit.copyKeyframes, disabled: !Object.keys(clip.keyframes || {}).length },
     { label: 'Paste keyframes', onClick: edit.pasteKeyframes, disabled: !S().keyframeClipboard },
+    { label: 'Show on clip', items: showOnClipItems(clip) },
     { label: 'Copy colour', onClick: edit.copyColor },
     { label: 'Paste colour', onClick: edit.pasteColor, disabled: !S().colorClipboard },
   ]);
@@ -1655,7 +1684,6 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
   else if (!clip.freeze && clip.interp === 'blend') badges.push('blend');
   if (clip.reverse) badges.push('◀');
   if (clip.freeze) badges.push('❄');
-  if (clip.effects?.length) badges.push(`fx ${clip.effects.length}`);
   if (clip.color?.filter || clip.color?.lutId) badges.push('🎨');
   if (clip.groupId) badges.push('⛓');
   // the preview plays a light copy of this clip
@@ -1669,6 +1697,11 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
   const thin = bodyH < 26;
   const waveH = clip.kind === 'audio' ? bodyH : hasWave && !thin ? Math.max(12, Math.round(bodyH * 0.36)) : 0;
   const picH = clip.kind === 'audio' ? 0 : bodyH - waveH;
+  // keyframes: a diamond row along the bottom (the selected clip, or every clip), else a tiny ◆ in the header
+  const kfShow = useStudio((s) => s.prefs.kfShow || 'selected');
+  const keyed = animatedKeys(clip).length > 0;
+  const keyRow = keyed && bodyH >= KEY_ROW_H && (kfShow === 'all' || (kfShow === 'selected' && selected));
+  const lineProp = useStudio((s) => (s.clipLine?.clipId === clip.id ? s.clipLine.prop : null));
   return (
     <div
       className={`st-clip kind-${clip.kind} ${selected ? 'selected' : ''} ${collapsed || bodyH < 6 ? 'collapsed' : ''}`}
@@ -1687,7 +1720,8 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
       title={`${label} · ${formatTime(clip.duration)}`}
     >
       <div className="clip-head">
-        {animatedKeys(clip).length > 0 && <KfLaneToggle id={clip.id} />}
+        {keyed && !keyRow && <KeyMark />}
+        {(clip.effects?.length > 0 || clip.gfx?.length > 0) && <FxBadge clip={clip} />}
         <span className="label">
           {label}
           {badges.length > 0 && <span className="ml-1.5 opacity-75 font-normal">{badges.join(' · ')}</span>}
@@ -1717,7 +1751,10 @@ const ClipView = memo(function ClipView({ clip, media, zoom, selected, locked, o
           <div className="fade-h" title="Drag to fade out" style={{ left: Math.max(2, Math.min(w - 10, w - fout - 4)) }} onPointerDown={(e) => onPointerDown(e, clip, 'fade-out')} />
         </>
       )}
-      {selected && <KeyframeDots clip={clip} zoom={zoom} />}
+      {lineProp && height >= 48 && !collapsed && (
+        <ValueLine clip={clip} prop={lineProp} zoom={zoom} width={w} top={CLIP_HEAD_H} height={bodyH - (keyRow ? KEY_ROW_H : 0)} locked={locked} />
+      )}
+      {keyRow && <KeyRow clip={clip} zoom={zoom} width={w} left={left} locked={locked} onEdge={locked ? null : (e, mode) => onPointerDown(e, clip, mode)} />}
       {!locked && (
         <>
           <div className="trim l" style={{ left: 0 }} onPointerDown={(e) => onPointerDown(e, clip, 'trim-start')} />
@@ -1886,38 +1923,35 @@ function TransitionBlocks({ clips, zoom, selection, locked }) {
   });
 }
 
-/** ◆ on a keyframed clip: open / close its keyframe lane. */
-function KfLaneToggle({ id }) {
-  const open = useStudio((s) => s.kfLane === id);
+/**
+ * The fx badge on a clip with effects: purple while any is on, grey when all are off. Click: Effect
+ * Controls on its effects; right-click: switch them on / off, copy, paste, remove all.
+ */
+function FxBadge({ clip }) {
+  const list = [...(clip.effects || []).map((e) => ['fx', e]), ...(clip.gfx || []).map((e) => ['gfx', e])];
+  const on = !clip.fxOff && list.some(([, e]) => e.enabled !== false);
+  const nameOf = (kind, e) => (kind === 'gfx' ? GFX_BY_TYPE[e.type]?.name : EFFECTS.find((x) => x.type === e.type)?.name) || e.type;
+  const first = list[0];
+  const menu = (e) => openMenu(e, [
+    ...list.map(([kind, fx]) => ({ label: `${fx.enabled !== false ? '✓  ' : '    '}${nameOf(kind, fx)}`, onClick: () => setEffectOn(clip.id, kind, fx.id, fx.enabled === false) })),
+    '-',
+    { label: 'Open in Effect Controls', onClick: () => openEffectControls(clip.id, first && `${first[0]}:${first[1].id}`) },
+    { label: 'Copy effects', onClick: () => copyEffects(clip) },
+    { label: 'Paste effects', disabled: !hasEffectsClipboard(), onClick: () => pasteEffects(clip.id) },
+    { label: 'Remove all effects', danger: true, onClick: () => removeAllEffects(clip.id) },
+  ]);
   return (
-    <button type="button" className="st-kfl-toggle" aria-pressed={open} title={open ? 'Close the keyframe lane' : 'Open the keyframe lane: retime, select and ease keyframes'}
+    <button type="button" className="st-fxbadge" data-on={on || undefined} title={`${list.length} effect${list.length > 1 ? 's' : ''}${on ? '' : ' (off)'}: click to edit, right-click for more`}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
         e.stopPropagation();
-        useStudio.getState().setKfLane(open ? null : id);
-      }}>◆</button>
+        openEffectControls(clip.id, first && `${first[0]}:${first[1].id}`);
+      }}
+      onContextMenu={(e) => {
+        e.stopPropagation();
+        menu(e);
+      }}>fx</button>
   );
-}
-
-function KeyframeDots({ clip, zoom }) {
-  const times = [...new Set(Object.values(clip.keyframes || {}).flat().map((k) => Math.round(k.t * 100) / 100))];
-  if (!times.length) return null;
-  return times.map((t) => (
-    <div
-      key={t}
-      className="absolute bottom-0.5 z-[4] w-2 h-2 rotate-45 cursor-pointer"
-      style={{ left: t * zoom - 4, background: '#ffd60a', border: '1px solid #000' }}
-      title={`Keyframe at ${t.toFixed(2)}s — double-click to open the keyframe lane`}
-      onPointerDown={(e) => {
-        e.stopPropagation();
-        playback.seek(clip.start + t);
-      }}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        useStudio.getState().setKfLane(clip.id);
-      }}
-    />
-  ));
 }
 
 function Filmstrip({ clip, media, zoom, left, width, height, top = 0 }) {

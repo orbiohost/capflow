@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getPeaks, onMediaArrived } from '../media';
+import { useStudio } from '../store';
 
 const THUMB_H = 48;
 const cache = new Map(); // mediaId -> { times, frames, done }
@@ -104,4 +105,17 @@ export function usePeaks(mediaId, enabled = true) {
     };
   }, [mediaId, enabled, arrived]);
   return peaks;
+}
+
+/**
+ * The span of a canvas worth drawing, in its own pixels: what is on screen plus a screen either side,
+ * snapped to 1024px steps so scrolling only redraws now and then. Keeps every canvas small at any zoom.
+ */
+const CHUNK = 1024;
+export function useDrawWindow(left, width) {
+  const lo = useStudio((s) => Math.floor(Math.max(0, s.view.left - s.view.width) / CHUNK));
+  const hi = useStudio((s) => Math.ceil((s.view.left + s.view.width * 2) / CHUNK));
+  const x0 = Math.max(0, lo * CHUNK - left);
+  const x1 = Math.min(width, hi * CHUNK - left);
+  return x1 > x0 ? [Math.floor(x0), Math.ceil(x1)] : null;
 }
