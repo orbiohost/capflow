@@ -59,8 +59,19 @@ const siteList = () => {
 export const DEFAULT_DOWNLOADER = {
   enabled: false, // everyone
   emails: [], // these accounts may use it while it is off for everyone
+  blocked: [], // never these accounts (repeat copyright complaints)
   sites: Object.fromEntries(Object.keys(SITES).map((k) => [k, true])),
+  // best quality per plan code (short side: 720, 1080, 1440, 2160); unset follows the plan's export
+  qualities: {},
+  // one public video per site, checked by the importer once a day (Admin -> Video downloader)
+  testLinks: {},
+  // where copyright complaints go; empty = the business email (Admin -> Business settings)
+  reportEmail: '',
 };
+
+export const QUALITY_STEPS = [720, 1080, 1440, 2160];
+const EMAIL = /^[^@\s]+@[^@\s]+$/;
+const cleanEmails = (list) => [...new Set(list.map((e) => String(e).trim().toLowerCase()).filter((e) => EMAIL.test(e)))].slice(0, 500);
 
 export async function getDownloaderSettings() {
   const row = await prisma.setting.findUnique({ where: { id: 'downloader' } });
@@ -68,10 +79,15 @@ export async function getDownloaderSettings() {
   try {
     saved = row ? JSON.parse(row.value) : {};
   } catch {}
+  const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
   return {
     enabled: saved.enabled === true,
     emails: Array.isArray(saved.emails) ? saved.emails.filter((e) => typeof e === 'string') : [],
-    sites: { ...DEFAULT_DOWNLOADER.sites, ...(saved.sites && typeof saved.sites === 'object' ? saved.sites : {}) },
+    blocked: Array.isArray(saved.blocked) ? saved.blocked.filter((e) => typeof e === 'string') : [],
+    sites: { ...DEFAULT_DOWNLOADER.sites, ...obj(saved.sites) },
+    qualities: obj(saved.qualities),
+    testLinks: obj(saved.testLinks),
+    reportEmail: typeof saved.reportEmail === 'string' ? saved.reportEmail : '',
   };
 }
 
@@ -79,26 +95,61 @@ export async function saveDownloaderSettings(values) {
   const current = await getDownloaderSettings();
   const next = {
     enabled: values.enabled === undefined ? current.enabled : values.enabled === true,
-    emails: Array.isArray(values.emails)
-      ? [...new Set(values.emails.map((e) => String(e).trim().toLowerCase()).filter((e) => /^[^@\s]+@[^@\s]+$/.test(e)))].slice(0, 500)
-      : current.emails,
+    emails: Array.isArray(values.emails) ? cleanEmails(values.emails) : current.emails,
+    blocked: Array.isArray(values.blocked) ? cleanEmails(values.blocked) : current.blocked,
     sites: Object.fromEntries(Object.keys(SITES).map((k) => [k, values.sites?.[k] === undefined ? current.sites[k] : values.sites[k] === true])),
+    qualities:
+      values.qualities && typeof values.qualities === 'object'
+        ? Object.fromEntries(
+            Object.entries(values.qualities)
+              .filter(([code, q]) => /^[\w-]{1,40}$/.test(code) && QUALITY_STEPS.includes(Number(q)))
+              .map(([code, q]) => [code, Number(q)]),
+          )
+        : current.qualities,
+    // a test link must be a link the downloader itself accepts, for its own site
+    testLinks:
+      values.testLinks && typeof values.testLinks === 'object'
+        ? Object.fromEntries(
+            Object.keys(SITES)
+              .map((k) => [k, String(values.testLinks[k] ?? '').trim()])
+              .filter(([k, url]) => {
+                if (!url) return false;
+                try {
+                  return parseLink(url).site === k;
+                } catch {
+                  return false;
+                }
+              })
+              .map(([k, url]) => [k, parseLink(url).url]),
+          )
+        : current.testLinks,
+    reportEmail: values.reportEmail === undefined ? current.reportEmail : EMAIL.test(String(values.reportEmail).trim()) ? String(values.reportEmail).trim() : '',
   };
   const json = JSON.stringify(next);
   await prisma.setting.upsert({ where: { id: 'downloader' }, update: { value: json }, create: { id: 'downloader', value: json } });
   return next;
 }
 
-/** May this user use the downloader? */
-export async function downloaderAllowed(user, settings) {
-  if (!user) return false;
+/**
+ * The request comes from the Android app (lib/api.js on the client sends this header there).
+ * Google Play does not allow apps that download from sites like YouTube, so the tool is off in
+ * the app, whatever the account may do on the web.
+ */
+export const fromAndroidApp = (req) => String(req?.get?.('x-framity-app') || req?.headers?.['x-framity-app'] || '').toLowerCase() === 'android';
+
+/** May this user use the downloader (from this request: never in the Android app)? */
+export async function downloaderAllowed(user, settings, req = null) {
+  if (!user || fromAndroidApp(req)) return false;
   const s = settings || (await getDownloaderSettings());
-  return s.enabled || s.emails.includes(String(user.email).toLowerCase());
+  const email = String(user.email).toLowerCase();
+  if (s.blocked.includes(email)) return false;
+  return s.enabled || s.emails.includes(email);
 }
 
-export async function assertDownloader(user) {
+export async function assertDownloader(user, req) {
   const settings = await getDownloaderSettings();
-  if (!(await downloaderAllowed(user, settings))) throw new HttpError(403, 'The video downloader is not available on your account yet.');
+  if (fromAndroidApp(req)) throw new HttpError(403, 'The video downloader is not available in the Android app.');
+  if (!(await downloaderAllowed(user, settings, req))) throw new HttpError(403, 'The video downloader is not available on your account.');
   return settings;
 }
 
@@ -106,8 +157,10 @@ export async function assertDownloader(user) {
 
 // The best quality a plan may download, as the short side of the picture, following the plan's
 // export resolution: Free 720p, Basic 1080p, Plus and above 4K.
+// Admin -> Video downloader can set another quality for a plan.
 const QUALITY_BY_RESOLUTION = { '720p': 720, '1080p': 1080, original: 2160 };
-export const maxQualityFor = (plan) => QUALITY_BY_RESOLUTION[plan?.maxResolution] || 720;
+export const maxQualityFor = (plan, settings = null) =>
+  Number(settings?.qualities?.[plan?.code]) || QUALITY_BY_RESOLUTION[plan?.maxResolution] || 720;
 
 // How many downloads one person may run at once: these limit load, not file size
 export const concurrentFor = (plan) => (plan?.code === 'free' || !plan?.priceMonthly ? 1 : 3);
@@ -221,4 +274,48 @@ export function scheduleImports() {
   const clean = () => cleanupImports().catch((err) => console.error('imports: cleanup failed', err));
   setTimeout(clean, 60_000).unref();
   setInterval(clean, 60 * 60 * 1000).unref();
+}
+
+// --- launch: test links and copyright removals ----------------------------------------------------
+
+/** The importer's daily test of each site's test link: { requestedAt, ranAt, results: { site: { ok, at, message, title } } } */
+export async function getDownloaderHealth() {
+  const row = await prisma.setting.findUnique({ where: { id: 'downloader-health' } });
+  try {
+    return row ? JSON.parse(row.value) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Ask the importer to test every site's link now (it looks once a minute). */
+export async function requestDownloaderTest() {
+  const health = { ...(await getDownloaderHealth()), requestedAt: new Date().toISOString() };
+  const value = JSON.stringify(health);
+  await prisma.setting.upsert({ where: { id: 'downloader-health' }, update: { value }, create: { id: 'downloader-health', value } });
+  return health;
+}
+
+/**
+ * Remove a downloaded file after a copyright complaint: from S3, from Storage, and from any
+ * Studio project that took it (the editor drops it on its next look at the folder). The history
+ * keeps the row, marked "removed", so repeat complaints about one account can be seen.
+ */
+export async function takeDownImport(job) {
+  if (job.fileKey) {
+    const rows = await prisma.storageFile.findMany({ where: { userId: job.userId, key: job.fileKey } });
+    for (const row of rows) {
+      if (!row.mediaId) continue;
+      const folder = await prisma.folder.findUnique({ where: { id: row.folderId } });
+      if (folder?.studioId) await prisma.folder.update({ where: { id: folder.id }, data: { removedMediaIds: { push: row.mediaId } } });
+      await prisma.studioMedia.deleteMany({ where: { userId: job.userId, mediaId: row.mediaId } });
+    }
+    await prisma.storageFile.deleteMany({ where: { userId: job.userId, key: job.fileKey } });
+    await prisma.studioMedia.deleteMany({ where: { userId: job.userId, key: job.fileKey } });
+    await deleteKeys([job.fileKey]);
+  }
+  return prisma.importJob.update({
+    where: { id: job.id },
+    data: { status: 'removed', fileKey: null, storageFileId: null, errorMessage: 'This file was removed after a copyright complaint.' },
+  });
 }

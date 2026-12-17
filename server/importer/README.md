@@ -36,6 +36,9 @@ Sites change often. Rebuild weekly with the newest yt-dlp:
 docker compose build --pull --no-cache importer && docker compose up -d importer
 ```
 
+Give each site a test link in Admin -> Video downloader: the importer checks them once a day
+(and when you press "Test now") and the page shows which sites stopped working.
+
 YouTube needs Deno as well as yt-dlp ([notice](https://github.com/yt-dlp/yt-dlp/issues/15012));
 the image includes it.
 

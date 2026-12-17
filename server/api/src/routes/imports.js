@@ -29,6 +29,7 @@ import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { cleanFolderName, ensureStudioFolder } from '../lib/storage.js';
 import { deleteKeys, signedUrl } from '../lib/s3.js';
+import { getBilling } from '../lib/settings.js';
 
 const router = Router();
 
@@ -45,8 +46,8 @@ function parseOptions(job) {
   }
 }
 
-function out(job, plan) {
-  const max = maxQualityFor(plan);
+function out(job, plan, settings) {
+  const max = maxQualityFor(plan, settings);
   return {
     id: job.id,
     url: job.url,
@@ -74,19 +75,21 @@ function out(job, plan) {
 }
 
 async function ownJob(req) {
-  const job = await prisma.importJob.findFirst({ where: { id: String(req.params.id), userId: req.user.id } });
+  const job = await prisma.importJob.findFirst({ where: { id: String(req.params.id), userId: req.user.id, hidden: { not: true } } });
   if (!job) throw notFound('This download is not in your list any more.');
   return job;
 }
 
 router.get('/access', async (req, res) => {
   const settings = await getDownloaderSettings();
-  const allowed = await downloaderAllowed(req.user, settings);
+  const allowed = await downloaderAllowed(req.user, settings, req);
   const { plan } = await currentUsage(req.user.id);
   res.json({
     allowed,
     sites: Object.entries(SITES).map(([id, s]) => ({ id, name: s.name, on: settings.sites[id] !== false })),
-    maxQuality: maxQualityFor(plan),
+    maxQuality: maxQualityFor(plan, settings),
+    // copyright complaints: the address set for them, or the business email
+    reportEmail: settings.reportEmail || (await getBilling()).email || null,
     concurrent: concurrentFor(plan),
   });
 });
@@ -94,7 +97,7 @@ router.get('/access', async (req, res) => {
 // everything below needs the downloader switched on for this account
 router.use(async (req, _res, next) => {
   try {
-    req.downloader = await assertDownloader(req.user);
+    req.downloader = await assertDownloader(req.user, req);
     next();
   } catch (err) {
     next(err);
@@ -119,7 +122,7 @@ router.post(
     for (const { site, url } of parsed) {
       jobs.push(await prisma.importJob.create({ data: { userId: req.user.id, url, site, status: 'checking' } }));
     }
-    res.status(201).json({ jobs: jobs.map((j) => out(j, plan)) });
+    res.status(201).json({ jobs: jobs.map((j) => out(j, plan, req.downloader)) });
   },
 );
 
@@ -127,9 +130,9 @@ router.get('/', async (req, res) => {
   await fileStoredJobs(req.user.id);
   const [{ plan }, jobs] = await Promise.all([
     currentUsage(req.user.id),
-    prisma.importJob.findMany({ where: { userId: req.user.id, ...(STUDIO_ID.test(String(req.query.studioId ?? '')) ? { studioId: req.query.studioId } : {}) }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
+    prisma.importJob.findMany({ where: { userId: req.user.id, hidden: { not: true }, ...(STUDIO_ID.test(String(req.query.studioId ?? '')) ? { studioId: req.query.studioId } : {}) }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
   ]);
-  res.json({ jobs: jobs.map((j) => out(j, plan)) });
+  res.json({ jobs: jobs.map((j) => out(j, plan, req.downloader)) });
 });
 
 router.get('/:id', async (req, res) => {
@@ -139,7 +142,7 @@ router.get('/:id', async (req, res) => {
     job = await ownJob(req);
   }
   const { plan } = await currentUsage(req.user.id);
-  res.json({ job: out(job, plan) });
+  res.json({ job: out(job, plan, req.downloader) });
 });
 
 router.post('/:id/start', async (req, res) => {
@@ -160,7 +163,7 @@ router.post('/:id/start', async (req, res) => {
   const option = parseOptions(job).find((o) => o.id === String(req.body?.quality ?? ''));
   if (!option) throw badRequest('Choose one of the qualities this video has.');
   const { plan } = await currentUsage(req.user.id);
-  const max = maxQualityFor(plan);
+  const max = maxQualityFor(plan, req.downloader);
   if (option.kind === 'video' && option.height > max) {
     throw new HttpError(402, `${option.label} needs a bigger plan. Your ${plan.name} plan downloads up to ${max >= 2160 ? '4K' : `${max}p`}.`, {
       code: 'PLAN_QUALITY',
@@ -188,7 +191,7 @@ router.post('/:id/start', async (req, res) => {
     where: { id: job.id },
     data: { status: 'queued', quality: option.id, destination, studioId, projectName, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
   });
-  res.json({ job: out(updated, plan) });
+  res.json({ job: out(updated, plan, req.downloader) });
 });
 
 router.post('/:id/cancel', async (req, res) => {
@@ -200,7 +203,7 @@ router.post('/:id/cancel', async (req, res) => {
   });
   if (!done.count) throw badRequest('This download can no longer be cancelled.');
   const { plan } = await currentUsage(req.user.id);
-  res.json({ job: out(await ownJob(req), plan) });
+  res.json({ job: out(await ownJob(req), plan, req.downloader) });
 });
 
 router.post('/:id/retry', async (req, res) => {
@@ -213,7 +216,7 @@ router.post('/:id/retry', async (req, res) => {
     data: { status, progress: 0, errorMessage: null, claimedAt: null, attempts: 0, fileKey: null, bytes: null },
   });
   const { plan } = await currentUsage(req.user.id);
-  res.json({ job: out(updated, plan) });
+  res.json({ job: out(updated, plan, req.downloader) });
 });
 
 router.delete('/:id', async (req, res) => {
@@ -221,9 +224,10 @@ router.delete('/:id', async (req, res) => {
   if (['downloading', 'joining', 'saving', 'stored', 'filing'].includes(job.status)) {
     throw badRequest('Cancel the download first, or wait until it finishes.');
   }
-  // a device copy goes with it; a Storage download stays in Storage
+  // a device copy goes with it; a Storage download stays in Storage. The row is only hidden: it
+  // stays in the history admins search when a rights holder complains (gone after 30 days).
   if (job.destination === 'device' && job.fileKey) await deleteKeys([job.fileKey]);
-  await prisma.importJob.delete({ where: { id: job.id } });
+  await prisma.importJob.update({ where: { id: job.id }, data: { hidden: true, ...(job.destination === 'device' ? { fileKey: null } : {}) } });
   res.json({ ok: true });
 });
 

@@ -35,8 +35,10 @@ export const adminApi = {
   saveCosts: (body) => api('/api/admin/settings/costs', { method: 'PUT', body }),
 
   transcription: () => api('/api/admin/transcription'),
-  downloader: () => api('/api/admin/downloader'),
+  downloader: (q = '') => api(`/api/admin/downloader${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   saveDownloader: (settings) => api('/api/admin/downloader', { method: 'PUT', body: settings }),
+  testDownloader: () => api('/api/admin/downloader/test', { method: 'POST' }),
+  removeDownload: (id, q = '') => api(`/api/admin/downloader/jobs/${id}/remove${q ? `?q=${encodeURIComponent(q)}` : ''}`, { method: 'POST' }),
   saveTranscription: (settings) => api('/api/admin/transcription', { method: 'PUT', body: settings }),
 
   customization: () => api('/api/admin/customization').then((d) => d.site),

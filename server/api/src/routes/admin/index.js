@@ -2,11 +2,22 @@ import { Router } from 'express';
 import { fixedMonthlyCost, minuteCost, planEconomics } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
-import { DEFAULT_DOWNLOADER, getDownloaderSettings, saveDownloaderSettings, SITES } from '../../lib/imports.js';
+import {
+  DEFAULT_DOWNLOADER,
+  getDownloaderHealth,
+  getDownloaderSettings,
+  maxQualityFor,
+  QUALITY_STEPS,
+  requestDownloaderTest,
+  saveDownloaderSettings,
+  SITES,
+  takeDownImport,
+} from '../../lib/imports.js';
 import { listPlans } from '../../lib/plans.js';
 import { bucketSize } from '../../lib/s3.js';
 import {
   DEFAULT_TRANSCRIPTION,
+  getBilling,
   getCosts,
   getSite,
   getTranscription,
@@ -30,9 +41,9 @@ router.use(billingRoutes); // /settings, /invoices, /gst
 
 // Video downloader: on for everyone, or only for chosen accounts while it is tried out; and a
 // switch per site. Also the downloads that failed lately and how much was downloaded today.
-const downloaderInfo = async () => {
+const downloaderInfo = async (query = '') => {
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [settings, failed, today] = await Promise.all([
+  const [settings, failed, today, health, plans, recent, billing] = await Promise.all([
     getDownloaderSettings(),
     prisma.importJob.findMany({
       where: { status: 'failed', updatedAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
@@ -41,16 +52,47 @@ const downloaderInfo = async () => {
       select: { id: true, userId: true, url: true, site: true, errorMessage: true, updatedAt: true },
     }),
     prisma.importJob.aggregate({ where: { status: 'done', updatedAt: { gt: since } }, _sum: { bytes: true }, _count: true }),
+    getDownloaderHealth(),
+    listPlans(),
+    prisma.importJob.findMany({
+      where: { status: { in: ['done', 'removed'] }, ...(query ? { OR: [{ url: { contains: query } }, { title: { contains: query, mode: 'insensitive' } }] } : {}) },
+      orderBy: { updatedAt: 'desc' },
+      take: 50,
+      select: { id: true, userId: true, url: true, site: true, title: true, destination: true, bytes: true, status: true, updatedAt: true },
+    }),
+    getBilling(),
   ]);
+  const users = await prisma.user.findMany({
+    where: { id: { in: [...new Set([...failed, ...recent].map((j) => j.userId))] } },
+    select: { id: true, email: true },
+  });
+  const emailOf = new Map(users.map((u) => [u.id, u.email]));
+  const withEmail = (j) => ({ ...j, email: emailOf.get(j.userId) || null });
   return {
     settings,
     defaults: DEFAULT_DOWNLOADER,
     sites: Object.entries(SITES).map(([id, s]) => ({ id, name: s.name })),
-    failed,
+    failed: failed.map(withEmail),
+    recent: recent.map(withEmail),
     today: { count: today._count, bytes: today._sum.bytes || 0 },
+    health,
+    qualitySteps: QUALITY_STEPS,
+    billingEmail: billing.email || '',
+    // each plan's best quality without an override (follows its export resolution)
+    plans: plans.map((p) => ({ code: p.code, name: p.name, defaultQuality: maxQualityFor(p) })),
   };
 };
-router.get('/downloader', async (_req, res) => res.json(await downloaderInfo()));
+const cleanQuery = (q) => String(q ?? '').trim().slice(0, 200);
+router.get('/downloader', async (req, res) => res.json(await downloaderInfo(cleanQuery(req.query.q))));
+// test every site's link now, instead of waiting for the daily run
+router.post('/downloader/test', async (_req, res) => res.json({ health: await requestDownloaderTest() }));
+// a copyright complaint: the file goes from S3, Storage and any project that took it
+router.post('/downloader/jobs/:id/remove', async (req, res) => {
+  const job = await prisma.importJob.findUnique({ where: { id: String(req.params.id) } });
+  if (!job) throw badRequest('This download is not in the list any more.');
+  await takeDownImport(job);
+  res.json(await downloaderInfo(cleanQuery(req.query.q)));
+});
 router.put('/downloader', async (req, res) => {
   await saveDownloaderSettings(req.body ?? {});
   res.json(await downloaderInfo());

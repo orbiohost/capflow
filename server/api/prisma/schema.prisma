@@ -512,6 +512,8 @@ model ImportJob {
   attempts      Int?      @default(0)
   claimedAt     DateTime? // when an importer took the current step
   expiresAt     DateTime?
+  // the user took it off their list; the row stays (30 days) so a copyright complaint can be traced
+  hidden        Boolean   @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 

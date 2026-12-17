@@ -187,6 +187,7 @@ function Row({ job, doc, onChange }) {
             </span>
           )}
           {job.status === 'cancelled' && <span className="st-label block mt-1">Cancelled.</span>}
+          {job.status === 'removed' && <span className="st-label block mt-1">Removed after a copyright complaint.</span>}
         </span>
         {['checking', 'queued', 'downloading', 'joining'].includes(job.status) && (
           <Btn variant="ghost" icon size="sm" title="Cancel" disabled={busy} onClick={() => act(() => importsApi.cancel(job.id))}>

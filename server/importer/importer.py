@@ -3,6 +3,7 @@
 Two kinds of work, on separate threads so a quick link check never waits behind a 4K download:
   checks     a pasted link -> title, thumbnail, length and the qualities it really has
   downloads  the chosen quality -> joined with FFmpeg -> S3 -> "stored" (the API files it)
+and, once a day or when the admin asks, each site's test link (framity_importer/health.py).
 
   python importer/importer.py            (PYTHONPATH must include server/worker and server/importer)
 
@@ -22,7 +23,7 @@ from framity_worker import storage
 from framity_worker.config import WORK_DIR
 from framity_worker.db import database_host, ping
 
-from framity_importer import jobs
+from framity_importer import health, jobs
 from framity_importer.errors import Cancelled, Stopping, UserError, plain_reason
 from framity_importer.fetch import download, probe, safe_name
 from framity_importer.sites import SITES, BlockedLink
@@ -180,6 +181,11 @@ def main():
             jobs.fail_exhausted()
         except Exception as e:  # noqa: BLE001
             print(f"[importer] sweep failed: {e}")
+        try:
+            if health.due():
+                health.run()
+        except Exception as e:  # noqa: BLE001
+            print(f"[importer] test links failed: {e}")
         stopping.wait(60)
     for t in threads:
         t.join(timeout=25)

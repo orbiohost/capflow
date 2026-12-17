@@ -169,6 +169,19 @@ export function Downloader() {
           <p className="py-10 text-center text-[13.5px] text-white/40">Videos you download show up here.</p>
         )}
       </div>
+
+      <p className="mt-10 px-1 text-[11.5px] leading-relaxed text-white/35">
+        Download only videos you own or have permission to use. Files are removed when a rights holder shows they were copied without permission, and
+        accounts that do it again lose the downloader.
+        {access.reportEmail && (
+          <>
+            {' '}Report a copyright problem:{' '}
+            <a href={`mailto:${access.reportEmail}?subject=${encodeURIComponent('Copyright report: Video downloader')}`} className="text-white/55 underline underline-offset-2 hover:text-white">
+              {access.reportEmail}
+            </a>
+          </>
+        )}
+      </p>
     </div>
   );
 }
@@ -198,7 +211,7 @@ function JobCard({ job, onChange, onRemoved }) {
   };
 
   const moving = MOVING.has(job.status);
-  const canRemove = ['ready', 'done', 'failed', 'cancelled'].includes(job.status);
+  const canRemove = ['ready', 'done', 'failed', 'cancelled', 'removed'].includes(job.status);
   const chosen = job.options.find((o) => o.id === job.quality);
 
   return (
@@ -229,6 +242,12 @@ function JobCard({ job, onChange, onRemoved }) {
 
           {moving && <Progress job={job} onCancel={() => act(() => importsApi.cancel(job.id))} busy={busy} />}
           {job.status === 'done' && <Done job={job} />}
+          {job.status === 'removed' && (
+            <p className="mt-3 text-[12.5px] text-white/50 flex items-start gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 mt-[2px] shrink-0" />
+              {job.error || 'This file was removed after a copyright complaint.'}
+            </p>
+          )}
           {(job.status === 'failed' || job.status === 'cancelled') && (
             <div className="mt-3 flex flex-wrap items-center gap-2.5">
               <p className={cn('text-[12.5px] flex items-start gap-1.5 flex-1 min-w-[200px]', job.status === 'failed' ? 'text-rose-300' : 'text-white/50')}>
