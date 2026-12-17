@@ -4,15 +4,16 @@
  *   frames.frame(clip, sourceTime) -> drawable | null      (video clips)
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
-import { SHAPE_OPS, animatedState, clipEnd, ease, frameSize, sourceTimeAt, valueAt } from '../model';
+import { SHAPE_OPS, animatedState, clipEnd, ease, frameSize, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
 import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
 import { drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash, stickerAnim, tracePath } from './draw';
 import { drawCaptions, drawWatermark } from './captionRender';
 import { drawMotion } from './motion';
+import { perfProfile } from './perf';
 import { CAPTIONS_ID } from '../captions';
-import { colorIsNeutral, effectiveColor } from './gl';
+import { colorIsNeutral, createFx, effectiveColor } from './gl';
 import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
 import { exprText, restoreExprScope, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
@@ -51,8 +52,10 @@ function makeCanvas(w, h) {
 }
 
 export class Compositor {
-  constructor({ fx, frames, segment, luts, gfx }) {
-    this.fx = fx;
+  constructor({ fx, fxFactory, frames, segment, luts, gfx }) {
+    this.ownFx = fx;
+    // where a new processor comes from when the GPU context of this one is lost
+    this.fxFactory = fxFactory || (fx ? createFx : null);
     // the effect engine: the preview shares one; export and RAM preview bring their own
     this.gfx = gfx || gfxEngine;
     this.frames = frames;
@@ -61,6 +64,16 @@ export class Compositor {
     this.layers = [];
     this.scratch = null;
     this.smoothing = 'high';
+  }
+
+  /** The GL processor; replaced by a fresh one after its GPU context was lost. */
+  get fx() {
+    if (this.ownFx?.lost && this.fxFactory) this.ownFx = this.fxFactory();
+    return this.ownFx;
+  }
+
+  set fx(v) {
+    this.ownFx = v;
   }
 
   /** Free the offscreen canvases (export / RAM preview are done with them). */
@@ -164,7 +177,7 @@ export class Compositor {
           if (!skip(A)) this.drawLayer(la.ctx, A, t, W, H, null, opts, depth, doc, true);
           if (!skip(B)) this.drawLayer(lb.ctx, B, t, W, H, layout, opts, depth, doc, true);
           ctx.save();
-          ctx.globalCompositeOperation = compositeOp(B.blend);
+          ctx.globalCompositeOperation = compositeOp(blendOf(B));
           // live: playing in the preview, where weaker GPUs morph at a smaller size (paused + export: full)
           drawTransition(ctx, tr.type, la.canvas, lb.canvas, p, W, H, opts.preview && opts.playing ? { ...tr, live: true } : tr);
           ctx.restore();
@@ -186,7 +199,7 @@ export class Compositor {
           const l = this.layer(slot(depth, 1), W, H);
           this.drawLayer(l.ctx, clip, t, W, H, layout, opts, depth, doc, true);
           ctx.save();
-          ctx.globalCompositeOperation = compositeOp(clip.blend);
+          ctx.globalCompositeOperation = compositeOp(blendOf(clip));
           if (solo.side === 'in') drawTransition(ctx, solo.type, null, l.canvas, solo.p, W, H, solo.tr);
           else drawTransition(ctx, solo.type, l.canvas, null, solo.p, W, H, solo.tr);
           ctx.restore();
@@ -782,7 +795,8 @@ export class Compositor {
         // Source Text expression (data-driven titles, counters)
         const content = clip.expr?.text ? exprText(clip, lt) : null;
         const tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
-        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit);
+        // preview on a slow device skips the per-letter blur (export always draws it)
+        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low' });
       }
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);
@@ -952,7 +966,9 @@ export function soloTransition(clip, prev, next, t) {
 const MASK_OPS = { add: 'source-over', lighten: 'source-over', subtract: 'destination-out', intersect: 'destination-in', darken: 'destination-in', difference: 'xor' };
 
 /** How a layer composites onto what is below it. */
-export const layerOp = (clip) => (clip.preserve ? 'source-atop' : compositeOp(clip.blend));
+export const layerOp = (clip) => (clip.preserve ? 'source-atop' : compositeOp(blendOf(clip)));
+/** The blend mode a clip draws with: Normal while its Opacity & blend section is switched off. */
+export const blendOf = (clip) => (sectionOff(clip, 'opacity') ? 'normal' : clip.blend);
 
 export function effectMap(clip, local) {
   const out = {};

@@ -8,6 +8,7 @@ import { loadEmojiImage } from '../emoji';
 import { loadGoogleFont } from '@/features/brand/fonts';
 import { motionFonts } from './motion';
 import { loadMapData, mapData } from './mapData';
+import { bumpFontEpoch, hasDevanagari } from './textLayout';
 
 const images = new Map();
 const gifs = new Map();
@@ -66,11 +67,14 @@ function load(map, key, loader, onChange) {
 /** Start loading everything the document uses; resolves when all of it is ready. */
 export function ensureAssets(doc, onChange) {
   const jobs = [];
-  const fonts = new Set();
+  // font spec -> the text it must draw ('' = any): a font served in parts (Hindi, Latin...)
+  // only loads the part for the letters it is asked about
+  const fonts = new Map();
+  const addFont = (spec, text = '') => fonts.set(spec, (fonts.get(spec) || '') + text);
   walk(doc.clips, (c) => {
     if (c.kind === 'sticker' && c.sticker?.type === 'emoji' && c.sticker.value) jobs.push(load(images, emojiKey(c.sticker.value), () => loadEmojiImage(c.sticker.value).catch(() => null), onChange));
     if (c.kind === 'motion') {
-      for (const f of motionFonts(c.motion)) fonts.add(f);
+      for (const f of motionFonts(c.motion)) addFont(f);
       if ((c.motion?.type === 'map' || c.motion?.type === 'region') && !mapData()) jobs.push(loadMapData().then(() => onChange?.(), () => {}));
       return;
     }
@@ -79,11 +83,17 @@ export function ensureAssets(doc, onChange) {
     if (c.kind === 'gif') jobs.push(load(gifs, c.mediaId, getGif, onChange));
     if (c.kind === 'lottie') jobs.push(load(lotties, c.mediaId, loadLottie, onChange));
     if (c.bgFill?.type === 'image' && c.bgFill.mediaId) jobs.push(load(images, c.bgFill.mediaId, getImage, onChange));
-    if (c.kind === 'text') fonts.add(`${c.text.italic ? 'italic ' : ''}${c.text.weight || 700} 40px "${c.text.font}"`);
+    if (c.kind === 'text') {
+      const style = `${c.text.italic ? 'italic ' : ''}${c.text.weight || 700} 40px`;
+      const content = c.text.content || '';
+      addFont(`${style} "${c.text.font}"`, content);
+      // Hindi falls back to Noto Sans Devanagari where the chosen font has no Devanagari letters
+      if (hasDevanagari(content)) addFont(`${style} "Noto Sans Devanagari"`, content);
+    }
   });
   if (doc.captions?.segments?.length || doc.captions?.others?.length) {
     const sample = [...(doc.captions.segments || []), ...(doc.captions.others || []).flatMap((t) => t.segments || [])].slice(0, 3).map((x) => x.text).join(' ');
-    for (const spec of captionFontSpecs(doc.captions.style, sample)) fonts.add(spec);
+    for (const spec of captionFontSpecs(doc.captions.style, sample)) addFont(spec, sample);
     // a Design Studio style needs its design before preview or export can draw it
     const designId = doc.captions.style?.designId;
     if (designId && !getDesign(designId)) {
@@ -94,13 +104,16 @@ export function ensureAssets(doc, onChange) {
       }));
     }
   }
-  for (const f of fonts) {
-    if (loadedFonts.has(f) || typeof document === 'undefined') continue;
+  for (const [f, text] of fonts) {
+    // the script is part of the key: the Latin part of a font being ready says nothing about its Hindi part
+    const key = `${f}|${hasDevanagari(text) ? 'deva' : 'latn'}`;
+    if (loadedFonts.has(key) || typeof document === 'undefined') continue;
     jobs.push(
       document.fonts
-        .load(f)
+        .load(f, text || undefined)
         .then(() => {
-          loadedFonts.add(f);
+          loadedFonts.add(key);
+          bumpFontEpoch(); // text measured with a fallback font is measured again
           onChange?.();
         })
         .catch(() => {}),
@@ -142,8 +155,10 @@ export async function registerFonts(fonts = []) {
         await face.load();
         document.fonts.add(face);
         loadedFonts.add(key);
+        bumpFontEpoch();
       } else if (f.kind === 'google') {
         await loadGoogleFont(f.family);
+        bumpFontEpoch();
       }
     } catch (e) {
       console.warn('[studio] font failed', f.family, e);

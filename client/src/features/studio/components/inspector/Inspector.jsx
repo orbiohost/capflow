@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AudioLines, FlipHorizontal2, FlipVertical2, Upload } from 'lucide-react';
+import { AudioLines, FlipHorizontal2, FlipVertical2, SlidersHorizontal, Upload } from 'lucide-react';
 import { useStudio } from '../../store';
 import { ASPECTS, FRAME_RATES, RESOLUTIONS, SPEED_RAMPS, clipEnd, uid } from '../../model';
 import * as ops from '../../ops';
-import { edit, mediaResolver, runTask } from '../../actions';
+import { edit, mediaResolver, openEffectControls, runTask } from '../../actions';
 import { BLEND_MODES, OVERLAYS, SHAPES, SOCIAL, STICKER_ANIMS, TRANSITIONS, VOICE_EFFECTS } from '../../engine/catalog';
 import { detectBeats } from '../../engine/audio';
 import { getAudioBuffer } from '../../media';
@@ -17,42 +17,40 @@ import { PaintButton } from '../../ui-kit/paint';
 import { GRADIENT_TYPES, isGradient } from '../../engine/paint';
 import { Btn, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
 import { ColorTab } from './ColorTab';
-import { EffectsTab, MaskTab } from './FxTab';
 import { Prop, upd, useLocal } from './common';
-import { KeyframesTab } from './keyframes/KeyframesTab';
 import { TextAnimTab, TextStyleTab } from './TextInspector';
 import { VideoBasicTab, VideoSpeedTab } from './VideoInspector';
 import { ProjectSettings } from './ProjectInspector';
 import { MotionTab } from './MotionInspector';
-import { EffectControls } from '../../advanced/EffectControls';
+import { EffectControls } from './EffectControls';
 import { EssentialControls } from '../../advanced/EssentialControls';
 
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
 
-/** The inspector's tabs for a clip ([id, label]), first one shown first. */
-export const inspectorTabs = (clip, advanced) => tabsFor(clip, advanced);
+/**
+ * The inspector's tabs for a clip ([id, label]), first one shown first: at most 4. Effects,
+ * keyframes and masks are in Effect Controls ('controls': shown here only when asked for).
+ */
+export const inspectorTabs = (clip) => tabsFor(clip);
 
-function tabsFor(clip, advanced) {
+function tabsFor(clip) {
   const tabs = baseTabs(clip);
-  // Advanced mode: the layer's effect stack (engine/gfx), as After Effects' Effect Controls
-  if (advanced) tabs.splice(1, 0, ['gfx', 'Effect Controls']);
-  // a Motion Graphics template: its exposed controls come first, in both modes
+  // a Motion Graphics template: its exposed controls come first
   if (clip.kind === 'compound' && clip.nested?.essentials?.length) tabs.unshift(['ess', 'Essential Graphics']);
-  return tabs;
+  return tabs.slice(0, 4);
 }
 
 function baseTabs(clip) {
   const k = clip.kind;
-  if (k === 'audio') return [['audio', 'Audio'], ['speed', 'Speed'], ['anim', 'Animation']];
-  if (k === 'null' || k === 'camera' || k === 'light' || k === 'model') return [['video', 'Transform'], ['anim', 'Keyframes']];
-  if (k === 'adjustment') return [['color', 'Color'], ['effects', 'Effects'], ['adjust', 'Layer']];
-  if (k === 'text') return [['text', 'Text'], ['textanim', 'Animation'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
-  if (k === 'motion') return [['motion', 'Motion'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Keyframes']];
-  if (k === 'sticker' || k === 'shape') return [['element', 'Element'], ['video', 'Transform'], ['effects', 'Effects'], ['anim', 'Animation']];
-  const tabs = [['video', 'Basic'], ['color', 'Color'], ['effects', 'Effects'], ['mask', 'Mask']];
+  if (k === 'audio') return [['audio', 'Audio'], ['speed', 'Speed']];
+  if (k === 'null' || k === 'camera' || k === 'light' || k === 'model') return [['video', 'Transform']];
+  if (k === 'adjustment') return [['color', 'Color'], ['adjust', 'Layer']];
+  if (k === 'text') return [['text', 'Text'], ['textanim', 'Animate'], ['video', 'Motion']];
+  if (k === 'motion') return [['motion', 'Motion'], ['video', 'Transform']];
+  if (k === 'sticker' || k === 'shape') return [['element', 'Element'], ['video', 'Transform']];
+  const tabs = [['video', 'Video'], ['color', 'Color']];
   if (['video', 'gif', 'compound', 'lottie'].includes(k)) tabs.splice(1, 0, ['speed', 'Speed']);
-  if (k === 'video') tabs.push(['audio', 'Audio']);
-  tabs.push(['anim', 'Keyframes']);
+  if (k === 'video') tabs.splice(1, 0, ['audio', 'Audio']);
   return tabs;
 }
 
@@ -101,24 +99,32 @@ function ClipOrProjectInspector() {
   const clip = useStudio((s) => s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]) || null);
   const count = useStudio((s) => s.selection.length);
   const [tab, setTab] = useState('video');
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   // a reel template's empty sound slot: nothing to transform, only a sound to choose
   const slot = useStudio((s) => isAudioSlot(s.doc, clip));
-  const tabs = !clip ? [] : slot ? [['slot', 'Sound']] : tabsFor(clip, advanced);
+  const tabs = !clip ? [] : slot ? [['slot', 'Sound']] : tabsFor(clip);
   // a different kind of clip opens on its main tab (text -> Text, audio -> Audio...)
   const kind = clip?.kind;
   useEffect(() => {
     if (kind) setTab(tabsFor({ kind })[0][0]);
   }, [kind]);
-  // another panel asked for a tab (the keyframe lane's "Edit in the Inspector")
+  // another panel asked for a tab (Speed from the menu, Effect Controls on phones...)
   const tabReq = useStudio((s) => s.inspectorTabReq);
+  const [prevTab, setPrevTab] = useState(null);
   useEffect(() => {
-    if (tabReq) setTab(tabReq.tab);
+    if (!tabReq) return;
+    setTab((cur) => {
+      if (tabReq.tab === 'controls' && cur !== 'controls') setPrevTab(cur);
+      return tabReq.tab;
+    });
   }, [tabReq]);
-  const kfCount = useStudio((s) => {
-    const c = s.doc.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
-    return c ? Object.entries(c.keyframes || {}).reduce((n, [k, v]) => n + (k.endsWith('.path') ? 0 : v?.length || 0), 0) : 0;
-  });
+  // Effect Controls inside the Inspector (no Effect Controls panel on screen): it has a back button
+  if (clip && !slot && tab === 'controls') {
+    return (
+      <div className="flex flex-col h-full min-h-0" data-tour="inspector">
+        <EffectControls key={clip.id} clip={clip} onBack={() => setTab(prevTab && prevTab !== 'controls' ? prevTab : tabs[0][0])} />
+      </div>
+    );
+  }
   const active = tabs.some(([id]) => id === tab) ? tab : tabs[0]?.[0];
 
   return (
@@ -126,8 +132,13 @@ function ClipOrProjectInspector() {
       {/* phones hide this title: the sheet / side panel above already says "Edit" */}
       <div className="st-head st-insp-head">
         <span className="flex-1 truncate">{clip ? `${t('Inspector')} · ${clip.kind}${count > 1 ? ` (+${count - 1})` : ''}` : t('Project settings')}</span>
+        {clip && !slot && (
+          <button type="button" className="st-btn ghost sm" onClick={() => openEffectControls(clip.id)} title={t('Effects, keyframes and masks')}>
+            <SlidersHorizontal className="w-3.5 h-3.5" />{t('Effect Controls')}
+          </button>
+        )}
       </div>
-      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, id === 'anim' && kfCount ? `${t(l)} · ${kfCount}` : t(l)])} value={active} onChange={setTab} />}
+      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, t(l)])} value={active} onChange={setTab} />}
       <div className="flex-1 min-h-0 st-scroll">{clip ? <ClipInspector key={clip.id} clip={clip} tab={active} /> : <ProjectSettings />}</div>
     </div>
   );
@@ -140,15 +151,12 @@ export function ClipInspector({ clip, tab }) {
     case 'video': return <VideoBasicTab clip={clip} local={local} />;
     case 'speed': return <VideoSpeedTab clip={clip} />;
     case 'color': return <ColorTab clip={clip} local={local} />;
-    case 'effects': return <EffectsTab clip={clip} local={local} />;
-    case 'mask': return <MaskTab clip={clip} />;
     case 'audio': return <AudioTab clip={clip} local={local} />;
     case 'text': return <TextStyleTab clip={clip} />;
     case 'textanim': return <TextAnimTab clip={clip} />;
     case 'element': return <ElementTab clip={clip} />;
     case 'motion': return <MotionTab clip={clip} />;
-    case 'anim': return <KeyframesTab clip={clip} local={local} />;
-    case 'gfx': return <EffectControls clip={clip} />;
+    case 'controls': return <EffectControls clip={clip} />;
     case 'ess': return <EssentialControls clip={clip} />;
     case 'adjust': return <Section title="Adjustment layer" info="Grades and effects on this layer apply to every track below it."><Prop clip={clip} k="opacity" label="Strength" min={0} max={1} local={local} /></Section>;
     default: return null;

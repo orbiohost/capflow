@@ -1327,40 +1327,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio[data-landscape] .st-lrail-sep { margin: 2px 0; }
 .studio[data-landscape] .st-lside > .st-head { gap: 2px; }
 
-/* --- keyframes: dope sheet, Keyframe Assistant, ease curve, value graph (inspector/keyframes) --- */
-.st-kf-empty { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border-radius: 10px; background: var(--s-bg); border: 1px dashed var(--s-line-strong); color: var(--s-dim); font-size: 11.5px; line-height: 1.45; }
-.st-kf-empty > svg { flex-shrink: 0; margin-top: 1px; color: #ffd60a; }
-.st-kf-nav { width: 22px; height: 22px; display: inline-flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--s-faint); flex-shrink: 0; }
-.st-kf-nav:hover:not(:disabled) { color: var(--s-text); background: var(--s-hover); }
-.st-kf-nav:disabled { opacity: .35; }
-
-.st-dope { display: flex; flex-direction: column; gap: 2px; }
-.st-lane { display: grid; grid-template-columns: minmax(118px, 44%) 1fr; align-items: center; gap: 6px; padding: 2px 0; border-radius: 7px; }
-/* "remove all keyframes of this property": on row hover / keyboard focus (always on touch screens) */
-.st-lane-del { display: none; }
-.st-lane:hover .st-lane-del, .st-lane:focus-within .st-lane-del { display: inline-flex; }
-@media (hover: none) { .st-lane-del { display: inline-flex; } }
-.st-lane.shown .st-lane-name { color: var(--s-text); }
-.st-lane-head { display: flex; align-items: center; gap: 1px; min-width: 0; }
-.st-lane-name { flex: 1; min-width: 0; text-align: left; font-size: 11.5px; color: var(--s-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 2px 0; }
-.st-lane-name:hover { color: var(--s-text); }
-.st-lane-track { position: relative; height: 24px; border-radius: 6px; background: var(--s-bg); border: 1px solid var(--s-line); cursor: text; touch-action: none; }
-.st-lane-track::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: var(--s-line); }
-.st-lane-play { position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--s-accent); pointer-events: none; }
-.st-lane-kf { position: absolute; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: flex; align-items: center; justify-content: center; cursor: ew-resize; touch-action: none; }
-.st-lane-kf:hover svg { transform: scale(1.15); }
-.st-lane-kf svg { transition: transform .12s; }
-
-.st-assist { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; padding: 3px; border-radius: 10px; background: var(--s-bg); border: 1px solid var(--s-line); }
-.st-assist-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px 5px; border-radius: 7px; color: var(--s-dim); font-size: 10px; font-weight: 500; line-height: 1; transition: background .15s, color .15s; }
-.st-assist-btn > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.st-assist-btn:hover:not(:disabled) { background: var(--s-hover); color: var(--s-text); }
-.st-assist-btn[aria-pressed='true'] { background: var(--s-raised); color: var(--s-text); box-shadow: inset 0 0 0 1px var(--s-line-strong), 0 1px 2px rgba(0,0,0,.3); }
-.st-assist-btn:disabled { opacity: .35; }
-.st-influence { margin-top: 6px; }
-.st-influence-val { width: 34px; text-align: right; font-size: 11px; color: var(--s-dim); }
-.st-kf-props { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
-
+/* --- keyframes: ease curve and value graph (inspector/keyframes; Effect Controls' curve drawer) --- */
 .st-ease, .st-vgraph { width: 100%; }
 .st-ease-track { position: relative; height: 18px; margin: 6px 14px 0; border-radius: 999px; background: var(--s-bg); border: 1px solid var(--s-line); }
 .st-ease-dot, .st-ease-ghost { position: absolute; top: 50%; border-radius: 999px; transform: translateY(-50%); }
@@ -1387,19 +1354,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-ease-add { border-style: dashed; }
 .st-ease-add:disabled { opacity: .4; }
 @media (hover: none) { .st-ease-x { display: flex; } }
-
-/* keyframe timeline zoom: ruler, zoom buttons, scrollbar (inspector/keyframes/KeyframesTab.jsx) */
-.st-lane-track { overflow: hidden; }
-.st-lane-rulerrow { padding-bottom: 0; }
-.st-zoom { display: flex; align-items: center; gap: 1px; }
-.st-ruler { position: relative; height: 20px; border-bottom: 1px solid var(--s-line); cursor: text; touch-action: none; overflow: hidden; }
-.st-ruler-tick { position: absolute; top: 0; bottom: 0; display: flex; align-items: flex-end; padding: 0 0 3px 3px; font-size: 9.5px; line-height: 1; color: var(--s-faint); white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
-  background: linear-gradient(var(--s-line-strong), var(--s-line-strong)) left bottom / 1px 5px no-repeat; }
-.st-ruler-play { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--s-accent); pointer-events: none; }
-.st-ruler-play::before { content: ''; position: absolute; top: 0; left: -4px; border: 4px solid transparent; border-top: 5px solid var(--s-accent); }
-.st-kfscroll { position: relative; height: 8px; margin-top: 2px; border-radius: 999px; background: var(--s-bg); border: 1px solid var(--s-line); cursor: pointer; }
-.st-kfscroll-thumb { position: absolute; top: 1px; bottom: 1px; min-width: 14px; border-radius: 999px; background: var(--s-line-strong); cursor: grab; }
-.st-kfscroll-thumb:hover, .st-kfscroll-thumb:active { background: var(--s-faint); }
 
 /* ---- Motion tool: graphics & maps ---- */
 .st-chip { display: inline-flex; align-items: center; gap: 4px; }
@@ -1491,8 +1445,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-import-list li[data-state='downloading'], .st-import-list li[data-state='processing'] { color: var(--s-text); }
 .st-import-note { margin-top: 4px; color: var(--s-faint); font-size: 11px; }
 
-/* Keyframes tab: box selection */
-.st-kf-box { position: absolute; z-index: 5; pointer-events: none; border: 1px solid var(--s-accent); background: color-mix(in srgb, var(--s-accent) 14%, transparent); border-radius: 2px; }
 
 /* ---- In / Out points (Basic timeline) --------------------------------------------------------- */
 .st-inout { position: absolute; bottom: 0; height: 7px; z-index: 5; background: color-mix(in srgb, var(--s-accent) 55%, transparent); border-radius: 2px; cursor: grab; }

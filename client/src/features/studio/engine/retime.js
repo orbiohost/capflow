@@ -161,6 +161,16 @@ export class Retimer {
     const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, alpha: false, powerPreference: glPowerPreference() });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
+    // the browser can take the GPU context away (driver reset, too many contexts, a phone
+    // backgrounding the tab): this one is then dead and the getter builds a new one
+    this.lost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = true; // its programs and textures are gone; a fresh instance replaces it
+    });
     // float targets for the motion field; without them only frame blending is offered
     this.flowOk = !!gl.getExtension('EXT_color_buffer_float');
     const sh = (type, src) => {
@@ -387,6 +397,7 @@ let shared;
 /** The preview's interpolator (null without WebGL2). */
 export function getRetimer() {
   if (shared === null) return null;
+  if (shared?.lost) shared = undefined;
   if (!shared) {
     try {
       shared = new Retimer();

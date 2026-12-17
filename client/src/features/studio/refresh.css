@@ -220,10 +220,6 @@
 .studio[data-layout='mobile'] .st-modeswitch { height: 34px; }
 .studio[data-layout='mobile'] .st-modeswitch button { height: 30px; }
 .studio[data-layout='mobile'] .st-import { font-size: 12.5px; }
-@media (pointer: coarse) {
-  .studio .st-lane-kf { padding: 4px; }
-  .studio .st-kf-nav { min-width: 28px; min-height: 28px; }
-}
 
 /* leftover glows on add buttons and loading screens */
 .studio .st-text-add { box-shadow: none; border-radius: var(--s-r); height: 36px; }

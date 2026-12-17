@@ -29,7 +29,7 @@ import { VISUAL_KINDS, upgradeTracks } from '../model';
 import { align, distribute } from '../align';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
-import { CompTimeline } from '../advanced/CompTimeline';
+import { CompTimeline } from '../advanced/LazyCompTimeline';
 import { AudioMeters } from './AudioMeters';
 import { Inspector } from './inspector/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
@@ -37,7 +37,7 @@ import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } 
 import { CaptionsPanel } from './panels/CaptionsPanel';
 import { MotionPanel } from './panels/MotionPanels';
 import { RecordPanel } from './panels/RecordPanel';
-import { AiPanel } from './panels/AiPanel';
+import { AiPanel } from './panels/LazyAiPanel';
 import { TemplatesPanel } from './panels/TemplatesPanel';
 import { BrandPanel } from './panels/BrandPanel';
 import { ExportDialog, SaveProjectDialog, ShortcutsDialog, Tour } from './dialogs';

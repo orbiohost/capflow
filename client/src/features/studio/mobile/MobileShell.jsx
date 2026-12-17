@@ -22,6 +22,7 @@ import { compAt } from '../advanced/comp';
 import { Preview } from '../components/Preview';
 import { Timeline } from '../components/Timeline';
 import { Inspector } from '../components/inspector/Inspector';
+import { PanelBoundary } from '../shell/PanelBoundary';
 import { Sheet } from './Sheet';
 import { ContextBar } from './ContextBar';
 import { KeyframeStrip, MotionLayers } from './MotionLayers';
@@ -101,7 +102,7 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
       {sheet && (
         <Sheet key={sheet === 'tool' ? `tool:${tool}` : 'inspector'} title={sheet === 'inspector' ? (lastId === CAPTIONS_ID ? 'Captions' : clip?.name || 'Edit') : toolLabel}
           initial={sheet === 'inspector' ? 'half' : 'half'} onClose={closeSheet} progress={<SheetTask />}>
-          {sheet === 'inspector' ? <Inspector /> : panel}
+          <PanelBoundary name={sheet === 'inspector' ? 'Edit' : toolLabel}>{sheet === 'inspector' ? <Inspector /> : panel}</PanelBoundary>
         </Sheet>
       )}
     </div>
@@ -162,7 +163,7 @@ export function MotionPane({ clip, openInspector, className = 'm-lower' }) {
   const c = clip === undefined ? open : clip;
   return (
     <>
-      {c && <KeyframeStrip clip={c} openKeyframes={() => openInspector('anim')} />}
+      {c && <KeyframeStrip clip={c} openKeyframes={() => openInspector('controls')} />}
       <div className={className}>
         <MotionLayers openInspector={() => openInspector()} />
       </div>

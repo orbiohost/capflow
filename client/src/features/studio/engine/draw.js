@@ -4,6 +4,7 @@ import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
+import { clusters, fontEpoch, hasDevanagari } from './textLayout';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
 import { drawShakeTransition, isShakeTransition } from './transitionsShake';
 
@@ -99,9 +100,18 @@ export function bgPads(s) {
 
 const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 
+// Devanagari: letter spacing breaks the top line (shirorekha), and a background box needs room
+// for the marks above and below (ि ी ै ू), so it gets a line height of at least 1.3
+const spacingOf = (s, dev) => (dev ? 0 : s.letterSpacing || 0);
+const lineHeightOf = (s, dev) => {
+  const lh = s.lineHeight || 1.15;
+  return dev && s.background ? Math.max(lh, 1.3) : lh;
+};
+
 /**
  * Word-wrap `content` to `maxW` pixels with the font already set on ctx. Hard line breaks are
- * kept. With `breakWords` a single word wider than the box is split across lines.
+ * kept. With `breakWords` a single word wider than the box is split across lines, between
+ * whole letters (grapheme clusters), never inside one.
  */
 function wrapText(ctx, content, maxW, breakWords) {
   const out = [];
@@ -118,7 +128,7 @@ function wrapText(ctx, content, maxW, breakWords) {
       line = word;
       if (breakWords && !fits(word)) {
         let piece = '';
-        for (const ch of Array.from(word)) {
+        for (const ch of clusters(word)) {
           if (piece && !fits(piece + ch)) {
             out.push(piece);
             piece = ch;
@@ -136,11 +146,11 @@ function wrapText(ctx, content, maxW, breakWords) {
 const fitCache = new Map();
 
 /** Largest font size (px, at most maxSize) whose wrapped words fit inside innerW x innerH. */
-function fitSize(ctx, s, content, maxSize, innerW, innerH, px) {
-  const key = [content, s.font, s.weight, s.italic, s.letterSpacing, s.lineHeight, maxSize, innerW, innerH, px].join('|');
+function fitSize(ctx, s, content, maxSize, innerW, innerH, px, dev) {
+  const key = [content, s.font, s.weight, s.italic, spacingOf(s, dev), s.lineHeight, s.background ? 1 : 0, maxSize, innerW, innerH, px, fontEpoch()].join('|');
   const hit = fitCache.get(key);
   if (hit) return hit;
-  const lh = s.lineHeight || 1.15;
+  const lh = lineHeightOf(s, dev);
   const fits = (size) => {
     ctx.font = fontString(s, size);
     const lines = wrapText(ctx, content, innerW, false);
@@ -163,12 +173,12 @@ function fitSize(ctx, s, content, maxSize, innerW, innerH, px) {
 }
 
 /** Free text: as wide as its longest line, one line per hard break. */
-function freeLayout(ctx, s, content, px) {
+function freeLayout(ctx, s, content, px, dev) {
   const size = s.size * px;
   ctx.font = fontString(s, size);
   const lines = content.split('\n');
   const widths = lines.map((l) => ctx.measureText(l).width);
-  const lineH = size * (s.lineHeight || 1.15);
+  const lineH = size * lineHeightOf(s, dev);
   const w = Math.max(1, ...widths);
   const h = lineH * lines.length;
   const pad = s.background ? bgPads(s) : NO_PAD;
@@ -180,17 +190,17 @@ function freeLayout(ctx, s, content, px) {
  * boxFit 'shrink' lowers the font size until everything fits, 'height' lets the box grow
  * to the text, 'none' keeps the size and cuts off what spills out.
  */
-function boxLayout(ctx, s, content, px) {
+function boxLayout(ctx, s, content, px, dev) {
   const pad = s.background ? bgPads(s) : NO_PAD;
   const bw = Math.max(20, s.boxW || 800), bh = Math.max(20, s.boxH || 300);
   const innerW = Math.max(1, (bw - pad.left - pad.right) * px);
   let innerH = Math.max(1, (bh - pad.top - pad.bottom) * px);
   const fit = s.boxFit || 'shrink';
-  const size = fit === 'shrink' ? fitSize(ctx, s, content, s.size * px, innerW, innerH, px) : s.size * px;
+  const size = fit === 'shrink' ? fitSize(ctx, s, content, s.size * px, innerW, innerH, px, dev) : s.size * px;
   ctx.font = fontString(s, size);
   const lines = wrapText(ctx, content, innerW, true);
   const widths = lines.map((l) => ctx.measureText(l).width);
-  const lineH = size * (s.lineHeight || 1.15);
+  const lineH = size * lineHeightOf(s, dev);
   const blockH = lineH * lines.length;
   let boxH = bh * px;
   if (fit === 'height') {
@@ -200,29 +210,84 @@ function boxLayout(ctx, s, content, px) {
   return { size, lines, widths, lineH, areaW: innerW, areaH: innerH, blockH, pad, box: { w: bw * px, h: boxH }, clip: fit === 'none' };
 }
 
+/*
+ * Layouts are cached: measuring text is the slow part of drawing it, and the answer only changes
+ * with the text, its font and size, or when a font finishes loading (fontEpoch).
+ */
+const layoutCache = new Map();
+function layoutText(ctx, s, content, px, dev) {
+  const key = [
+    content, s.font, s.weight, s.italic, s.size, spacingOf(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
+    s.bgPad ? `${s.bgPad.top},${s.bgPad.right},${s.bgPad.bottom},${s.bgPad.left}` : '', s.box ? 1 : 0, s.boxW, s.boxH, s.boxFit, px, fontEpoch(),
+  ].join('|');
+  let L = layoutCache.get(key);
+  if (!L) {
+    L = s.box ? boxLayout(ctx, s, content, px, dev) : freeLayout(ctx, s, content, px, dev);
+    if (layoutCache.size > 200) layoutCache.clear();
+    layoutCache.set(key, L);
+  }
+  return L;
+}
+
+/**
+ * The letters of every line, measured once per layout: each grapheme cluster with its x and
+ * width inside the whole line (keeps kerning, shaping and letter spacing right), and the
+ * number of the word it belongs to (spaces count with the word before them).
+ * ctx.font and ctx.letterSpacing must already be the layout's.
+ */
+function lineUnits(ctx, L) {
+  if (L.units) return L.units;
+  let word = -1;
+  L.units = L.lines.map((line) => {
+    const cl = clusters(line);
+    const xs = [], wd = [];
+    let prefix = '', before = 0, inWord = false;
+    for (const c of cl) {
+      prefix += c;
+      const after = ctx.measureText(prefix).width;
+      xs.push({ x: before, w: after - before });
+      before = after;
+      const space = !c.trim();
+      if (!space && !inWord) word++;
+      inWord = !space;
+      wd.push(Math.max(0, word));
+    }
+    return { cl, xs, wd };
+  });
+  L.clusterTotal = L.units.reduce((n, u) => n + u.cl.length, 0);
+  L.wordTotal = word + 1;
+  return L.units;
+}
+
 /** Size of a text clip in design units, as it is drawn now (used to start a text box around it). */
 export function measureTextClip(s) {
   if (typeof document === 'undefined') return { w: 600, h: 200 };
   const ctx = document.createElement('canvas').getContext('2d');
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${s.letterSpacing || 0}px`;
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
-  return freeLayout(ctx, { ...s, box: false }, content, 1).box;
+  const dev = hasDevanagari(content);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev)}px`;
+  return freeLayout(ctx, { ...s, box: false }, content, 1, dev).box;
 }
 
 /**
  * Draw a text clip centred at (0, 0) of the current transform. `px` = pixels per design unit
  * (frame height / 1080). Returns its { w, h } in those pixels.
+ * opts.fast: a cheaper look for slow devices in preview (no per-letter blur).
  */
-export function drawText(ctx, s, t, dur, px) {
+export function drawText(ctx, s, t, dur, px, opts = {}) {
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
+  const dev = hasDevanagari(content);
   const st = textAnimState(s.anim, t, dur, s.size * px);
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(s.letterSpacing || 0) * px}px`;
-  const L = s.box ? boxLayout(ctx, s, content, px) : freeLayout(ctx, s, content, px);
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev) * px}px`;
+  const L = layoutText(ctx, s, content, px, dev);
   const { size, lines, widths, lineH, pad, box } = L;
   ctx.font = fontString(s, size); // the fit search may have left another size set
   const w = L.areaW;
   const h = L.blockH;
-  if (st.alpha <= 0.001) return box;
+  if (st.alpha <= 0.001) {
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    return box;
+  }
 
   ctx.save();
   ctx.translate(st.dx, st.dy);
@@ -246,94 +311,151 @@ export function drawText(ctx, s, t, dur, px) {
 
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  const total = lines.join('').length;
-  const visible = Math.floor(total * Math.min(st.reveal, st.erase) + 1e-6);
-  // After Effects style text animators (Animation tab > Advanced): a transform per character
-  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;
-  const perChar = st.perChar || visible < total || !!per;
-  let charIndex = 0;
   // where the block of lines starts inside the box (free text: the block is the box)
   const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
   const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;
-  const baseFilter = ctx.filter;
   // a gradient fill / stroke spans the whole block of lines, not each glyph
   const area = { x: -w / 2, y: top, w, h };
-  const gradText = isGradient(s.color) || isGradient(s.strokeColor);
+  const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
 
-  lines.forEach((line, li) => {
-    const y = top + lineH * (li + 0.5);
-    const lw = widths[li];
-    const lineX = (extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
-    if (!perChar) {
-      ctx.textAlign = 'left';
-      paintGlyphs(ctx, s, line, lineX(0), y, px, area);
-      charIndex += line.length;
-      return;
-    }
-    // each glyph sits where it would in the whole line (keeps kerning and letter spacing right)
-    const glyphs = Array.from(line);
-    const xs = [];
-    let prefix = '';
-    let tracked = 0;
-    for (let g = 0; g < glyphs.length; g++) {
-      const before = prefix ? ctx.measureText(prefix).width : 0;
-      prefix += glyphs[g];
-      const after = ctx.measureText(prefix).width;
-      xs.push({ x: before + tracked, w: after - before });
-      if (per) tracked += (per[charIndex + g]?.tracking || 0) * px;
-    }
-    const x0 = lineX(tracked);
-    for (let g = 0; g < glyphs.length; g++) {
-      const ch = glyphs[g];
-      if (charIndex >= visible) break;
-      const { x, w: cw } = xs[g];
-      const a = per?.[charIndex];
-      ctx.save();
-      let dy = 0;
-      let alpha = 1;
-      if (st.perChar?.wave) dy = Math.sin(t * 6 - charIndex * 0.55) * size * 0.12;
-      if (st.perChar?.kind === 'letters') {
-        const k = clamp01(st.perChar.k * (total + 4) / 4 - charIndex / 4);
-        alpha = k;
-        dy += (1 - easeOut(k)) * size * 0.5;
-      }
-      let fill = st.perChar?.rainbow ? `hsl(${(charIndex * 28 + t * 160) % 360} 95% 60%)` : null;
-      ctx.textAlign = 'left';
-      if (a) {
-        alpha *= a.alpha;
-        if (a.color) fill = a.color;
-      }
-      ctx.globalAlpha *= alpha;
-      if (alpha > 0.001) {
-        if (a) {
-          // transform around the glyph's own centre, like AE's per-character anchor
-          ctx.translate(x0 + x + cw / 2 + a.dx * px, y + dy + a.dy * px);
-          if (a.rotation) ctx.rotate((a.rotation * Math.PI) / 180);
-          if (a.skew) ctx.transform(1, 0, Math.tan((-a.skew * Math.PI) / 180), 1, 0, 0);
-          if (a.scale !== 1) ctx.scale(a.scale, a.scale);
-          if (a.blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${a.blur * px}px)`;
-          // the gradient stays put in the block while the glyph moves through it
-          const ox = x0 + x + cw / 2 + a.dx * px, oy = y + dy + a.dy * px;
-          const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
-          if (a.scale > 0.001) paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, -cw / 2, 0, px, local);
-        } else paintGlyphs(ctx, fill ? { ...s, color: fill } : s, ch, x0 + x, y + dy, px, area);
-      }
-      ctx.restore();
-      charIndex++;
-    }
-  });
+  // After Effects style text animators (Animation tab > Advanced): a transform per letter
+  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;
+  const revealing = st.reveal < 1 || st.erase < 1;
+  if (!st.perChar && !per && !revealing) {
+    ctx.textAlign = 'left';
+    lines.forEach((line, li) => paintGlyphs(ctx, s, line, lineXOf(widths[li], 0), top + lineH * (li + 0.5), px, area));
+  } else {
+    drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast: !!opts.fast });
+  }
   ctx.restore();
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   return box;
 }
 
-function paintGlyphs(ctx, s, text, x, y, px, area) {
-  const paint = (p) => (area && isGradient(p) ? canvasPaint(ctx, p, area.x, area.y, area.w, area.h) : paintColor(p, '#000000'));
+/**
+ * Text that moves or appears letter by letter (or word by word). Every index here counts
+ * grapheme clusters, the same units the animators use, so per[i] is always the letter drawn.
+ */
+function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast }) {
+  const units = lineUnits(ctx, L);
+  const { lines, lineH, size } = L;
+  const anim = s.anim || {};
+  const byWordIn = anim.inUnit === 'word';
+  const revealByWord = (st.reveal < 1 ? anim.inUnit : anim.outUnit) === 'word';
+  const revealTotal = revealByWord ? L.wordTotal : L.clusterTotal;
+  const visible = Math.floor(revealTotal * Math.min(st.reveal, st.erase) + 1e-6);
+  const shown = (ci, wi) => (revealByWord ? wi : ci) < visible;
+  ctx.textAlign = 'left';
+
+  // typewriter alone: the visible part of each line is ONE string, so the font shapes it
+  if (!st.perChar && !per) {
+    let ci = 0;
+    lines.forEach((line, li) => {
+      const u = units[li];
+      let n = 0;
+      while (n < u.cl.length && shown(ci + n, u.wd[n])) n++;
+      if (n > 0) paintGlyphs(ctx, s, n === u.cl.length ? line : u.cl.slice(0, n).join(''), lineXOf(L.widths[li], 0), top + lineH * (li + 0.5), px, area);
+      ci += u.cl.length;
+    });
+    return;
+  }
+
+  const pc = st.perChar || {};
+  // whole words move together when the animation goes by word: fewer draws, better shaping
+  const groupWords = !per && !pc.wave && !pc.rainbow && pc.kind === 'letters' && byWordIn && (revealByWord || st.reveal >= 1 && st.erase >= 1);
+  const lettersTotal = byWordIn ? L.wordTotal : L.clusterTotal;
+  const spread = byWordIn ? 2 : 4;
+  const gradText = isGradient(s.color) || isGradient(s.strokeColor);
+  const baseFilter = ctx.filter;
+  const pieces = [];
+  let ci = 0;
+  lines.forEach((line, li) => {
+    const u = units[li];
+    const y = top + lineH * (li + 0.5);
+    const linePieces = [];
+    let tracked = 0;
+    for (let g = 0; g < u.cl.length; g++) {
+      const c = ci + g;
+      const wi = u.wd[g];
+      if (groupWords && g > 0 && u.wd[g - 1] === wi) {
+        const last = linePieces[linePieces.length - 1];
+        last.text += u.cl[g];
+        last.w = u.xs[g].x + u.xs[g].w - last.x0;
+        continue;
+      }
+      linePieces.push({ text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ci: c, wi, y });
+      if (per) tracked += (per[c]?.tracking || 0) * px;
+    }
+    const x0 = lineXOf(L.widths[li], tracked);
+    for (const p of linePieces) {
+      p.x += x0;
+      if (!shown(p.ci, p.wi)) break;
+      pieces.push(p);
+    }
+    ci += u.cl.length;
+  });
+
+  // what each piece looks like this frame
+  const looks = pieces.map((p) => {
+    let dy = 0, alpha = 1, scale = 1, blur = 0;
+    if (pc.wave) dy = Math.sin(t * 6 - p.ci * 0.55) * size * 0.12;
+    if (pc.kind === 'letters') {
+      const k = clamp01((pc.k * (lettersTotal + spread)) / spread - (byWordIn ? p.wi : p.ci) / spread);
+      alpha = k;
+      dy += (1 - easeOut(k)) * size * 0.5;
+    }
+    let fill = pc.rainbow ? `hsl(${(p.ci * 28 + t * 160) % 360} 95% 60%)` : null;
+    const a = per?.[p.ci];
+    if (a) {
+      alpha *= a.alpha;
+      if (a.color) fill = a.color;
+      scale = a.scale;
+      blur = a.blur;
+      // slow devices: a blur filter per letter is too costly; fade and grow a little instead
+      if (fast && blur > 0.3) {
+        alpha *= 1 / (1 + blur * 0.06);
+        scale *= 1 + Math.min(blur, 40) * 0.004;
+        blur = 0;
+      }
+    }
+    return { p, a, dy, alpha, scale, blur, ss: fill ? { ...s, color: fill } : s };
+  });
+
+  const paintPiece = (L2, mode) => {
+    const { p, a, dy, alpha, scale, blur, ss } = L2;
+    if (alpha <= 0.001 || (a && scale <= 0.001)) return;
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    if (a) {
+      // transform around the letter's own centre, like AE's per-character anchor
+      const ox = p.x + p.w / 2 + a.dx * px, oy = p.y + dy + a.dy * px;
+      ctx.translate(ox, oy);
+      if (a.rotation) ctx.rotate((a.rotation * Math.PI) / 180);
+      if (a.skew) ctx.transform(1, 0, Math.tan((-a.skew * Math.PI) / 180), 1, 0, 0);
+      if (scale !== 1) ctx.scale(scale, scale);
+      if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur * px}px)`;
+      // the gradient stays put in the block while the letter moves through it
+      const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
+      paintGlyphs(ctx, ss, p.text, -p.w / 2, 0, px, local, mode);
+    } else paintGlyphs(ctx, ss, p.text, p.x, p.y + dy, px, area, mode);
+    ctx.restore();
+  };
+  // with an outline: every outline first, then every fill, so no outline covers its neighbour
   if (s.strokeWidth > 0) {
+    for (const l of looks) paintPiece(l, 'stroke');
+    for (const l of looks) paintPiece(l, 'fill');
+  } else for (const l of looks) paintPiece(l, 'all');
+}
+
+/** Paint text with the clip's stroke, shadow and fill. mode: 'all', 'stroke' or 'fill'. */
+function paintGlyphs(ctx, s, text, x, y, px, area, mode = 'all') {
+  const paint = (p) => (area && isGradient(p) ? canvasPaint(ctx, p, area.x, area.y, area.w, area.h) : paintColor(p, '#000000'));
+  if (s.strokeWidth > 0 && mode !== 'fill') {
     ctx.strokeStyle = paint(s.strokeColor);
     ctx.lineWidth = s.strokeWidth * 2 * px;
     ctx.strokeText(text, x, y);
   }
+  if (mode === 'stroke') return;
   if (s.shadow) {
     ctx.shadowColor = s.shadowColor;
     ctx.shadowBlur = s.shadowBlur * px;

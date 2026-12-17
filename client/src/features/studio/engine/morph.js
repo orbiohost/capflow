@@ -27,7 +27,7 @@ let seq = 0;
 
 function retimerFor(w, h) {
   const key = `${w}x${h}`;
-  if (pool.has(key)) return pool.get(key);
+  if (pool.has(key) && !pool.get(key)?.lost) return pool.get(key);
   if (pool.size >= 2) {
     // drop the least recently made one (e.g. the transition-thumbnail size)
     const [oldKey, old] = pool.entries().next().value;

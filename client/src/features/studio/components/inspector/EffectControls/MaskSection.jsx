@@ -1,75 +1,23 @@
 'use client';
 
 import { useState } from 'react';
-import { BoxSelect, Brush, Eraser, PenTool, Pipette, Plus, ScanFace, Trash2 } from 'lucide-react';
-import { useStudio } from '../../store';
-import { DEFAULT_MASK, uid, valueAt } from '../../model';
-import { edit, runTask } from '../../actions';
-import { EFFECTS, effectDefaults, effectsByCategory } from '../../engine/catalog';
-import { loadSegmenter, segmenterReady, trackFaces } from '../../engine/ai';
-import { getPlayer } from '../../engine/player';
-import { getImage } from '../../media';
-import { useT } from '../../i18n';
-import { Btn, ColorInput, InfoTip, Section, Select, Slider, Toggle } from '../ui';
-import { keyframeNav, upd } from './common';
+/*
+ * Effect Controls' "Mask & cutout" section: mask shape, chroma key, AI background removal and
+ * mosaic areas (these were the Inspector's Mask tab).
+ */
+import { BoxSelect, Brush, Eraser, PenTool, Pipette, ScanFace, Trash2 } from 'lucide-react';
+import { useStudio } from '../../../store';
+import { DEFAULT_MASK, uid } from '../../../model';
+import { runTask } from '../../../actions';
+import { loadSegmenter, segmenterReady, trackFaces } from '../../../engine/ai';
+import { getPlayer } from '../../../engine/player';
+import { getImage } from '../../../media';
+import { useT } from '../../../i18n';
+import { Btn, ColorInput, InfoTip, Select, Slider, Toggle } from '../../ui';
+import { upd } from '../common';
 
-export function EffectsTab({ clip, local }) {
-  const t = useT();
-  const add = (type) => upd(clip, (c) => c.effects.push({ id: uid('fx_'), ...effectDefaults(type) }));
-  return (
-    <div>
-      <Section title={`${t('Effects')} (${clip.effects.length})`} info="Add one below, or drag one from the Effects panel onto a clip.">
-        {clip.effects.length === 0 && <p className="st-label">No effects yet.</p>}
-        {clip.effects.map((fx) => {
-          const def = EFFECTS.find((e) => e.type === fx.type);
-          const key = `fx.${fx.id}`;
-          return (
-            <div key={fx.id} className="mb-2 p-2 rounded-md" style={{ background: 'var(--s-raised)', opacity: fx.enabled === false ? 0.5 : 1 }}>
-              <div className="st-row">
-                <input type="checkbox" checked={fx.enabled !== false} onChange={(e) => upd(clip, (c) => (c.effects.find((x) => x.id === fx.id).enabled = e.target.checked))} className="accent-[#ff6b35]" title="Enable" />
-                <span className="flex-1 font-medium">{def?.name || fx.type}</span>
-                <Btn icon size="sm" variant="ghost" title="Remove effect" onClick={() => upd(clip, (c) => {
-                  c.effects = c.effects.filter((x) => x.id !== fx.id);
-                  delete c.keyframes[key];
-                })}><Trash2 className="w-3.5 h-3.5" /></Btn>
-              </div>
-              <Slider
-                label="Intensity"
-                value={valueAt(clip, key, local)}
-                min={0}
-                max={1}
-                onChange={(v) => edit.setProp(clip, key, v)}
-                keyframe={keyframeNav(clip, key, local)}
-              />
-              {def?.params?.mode && (
-                <Select
-                  label={fx.type === 'duotone' ? 'Palette' : fx.type === 'colorPop' ? 'Keep colour' : fx.type === 'kaleidoscope' ? 'Segments' : fx.type === 'motionBlur' ? 'Direction' : 'Mode'}
-                  value={fx.params?.mode || def.params.mode[0]}
-                  options={def.params.mode.map((m) => [m, m[0].toUpperCase() + m.slice(1)])}
-                  onChange={(v) => upd(clip, (c) => (c.effects.find((x) => x.id === fx.id).params = { ...c.effects.find((x) => x.id === fx.id).params, mode: v }))}
-                />
-              )}
-            </div>
-          );
-        })}
-      </Section>
-      <Section title="Add effect">
-        {effectsByCategory(EFFECTS).map((g) => (
-          <div key={g.id} className="mb-2">
-            <p className="st-label mb-1">{t(g.label)}</p>
-            <div className="st-grid grid-cols-3">
-              {g.items.map((e) => (
-                <div key={e.type} className="st-tile !p-1.5 text-[11px]" onClick={() => add(e.type)} title={`Add ${e.name}`}>
-                  <Plus className="w-3 h-3 inline -mt-0.5" /> {e.name}
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </Section>
-    </div>
-  );
-}
+/** A small heading inside the section (in place of the old tab's cards). */
+const Sub = ({ children }) => <p className="ec-sub">{children}</p>;
 
 /** Read the colour of the clip's source at uv (for the chroma key eyedropper). */
 async function sampleSource(clip, u, v) {
@@ -85,7 +33,7 @@ async function sampleSource(clip, u, v) {
   return `#${[r, g, b].map((x) => x.toString(16).padStart(2, '0')).join('')}`;
 }
 
-export function MaskTab({ clip }) {
+export function MaskSection({ clip }) {
   const t = useT();
   const S = useStudio.getState;
   const tool = useStudio((s) => s.canvasTool);
@@ -134,8 +82,9 @@ export function MaskTab({ clip }) {
     });
 
   return (
-    <div>
-      <Section title={t('Mask')}>
+    <div className="ec-custom">
+      <Sub>{t('Mask')}</Sub>
+      <div>
         <Select label="Shape" value={m.type} onChange={(v) => {
           setMask(v === 'circle' ? { type: 'ellipse', w: 0.5, h: 0.5 * (16 / 9) } : { type: v });
           // a new pen mask: start drawing straight away
@@ -187,9 +136,10 @@ export function MaskTab({ clip }) {
             <Toggle label="Invert mask" checked={m.invert} onChange={(v) => setMask({ invert: v })} />
           </>
         )}
-      </Section>
+      </div>
       {isVisualMedia && (
-        <Section title="Chroma key (green screen)">
+        <div>
+          <Sub>{t('Chroma key')}</Sub>
           <Toggle label="Remove a colour" checked={ch.enabled} onChange={(v) => setChroma({ enabled: v })} />
           {ch.enabled && (
             <>
@@ -205,16 +155,18 @@ export function MaskTab({ clip }) {
               <Slider label="Spill removal" value={ch.spill ?? 0.5} min={0} max={1} onChange={(v) => setChroma({ spill: v }, 'spill')} />
             </>
           )}
-        </Section>
+        </div>
       )}
       {isVisualMedia && (
-        <Section title={t('Remove background')} info="Removes the background behind people. Works best when the person is clearly visible.">
+        <div>
+          <Sub>{t('Remove background')}</Sub>
           <Toggle label="AI background removal (no green screen)" checked={clip.cutout} onChange={toggleCutout} />
           {clip.cutout && (segState === 'loading' || segState === 'failed') && <p className="st-label">{segState === 'loading' ? 'Downloading the model…' : segState === 'failed' ? 'Model failed to load (needs internet the first time).' : null}</p>}
-        </Section>
+        </div>
       )}
       {isVisualMedia && (
-        <Section title="Mosaic / blur area">
+        <div>
+          <Sub>{t('Blur area')}</Sub>
           {(clip.mosaic || []).map((r, i) => (
             <div key={r.id} className="mb-1">
               <div className="st-row">
@@ -228,7 +180,7 @@ export function MaskTab({ clip }) {
             <Btn size="sm" disabled={(clip.mosaic || []).length >= 4} pressed={tool?.type === 'box'} onClick={() => S().setCanvasTool({ type: 'box', clipId: clip.id, onDone: (b) => upd(clip, (c) => (c.mosaic = [...(c.mosaic || []), { id: uid('mo_'), ...b, size: 0.03 }])) })}><BoxSelect className="w-3.5 h-3.5" />Draw area</Btn>
             {clip.kind === 'video' && <Btn size="sm" onClick={blurFaces}><ScanFace className="w-3.5 h-3.5" />{t('Blur faces')} (AI)</Btn>}
           </div>
-        </Section>
+        </div>
       )}
     </div>
   );

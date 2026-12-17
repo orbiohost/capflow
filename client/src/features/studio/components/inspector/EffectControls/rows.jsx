@@ -1,0 +1,168 @@
+'use client';
+/*
+ * Effect Controls rows: one property (stopwatch, name, blue values, an inline slider on hover /
+ * focus, ‹ ◆ › once animated, reset) and the static controls (blend mode, effect options).
+ */
+import { ChevronLeft, ChevronRight, Diamond, RotateCcw } from 'lucide-react';
+import { useStudio } from '../../../store';
+import * as ops from '../../../ops';
+import { valueAt } from '../../../model';
+import { edit } from '../../../actions';
+import { useT } from '../../../i18n';
+import { BLEND_MODES } from '../../../engine/catalog';
+import { askConfirm, Dropdown, openMenu } from '../../ui';
+import { ScrubbyNumber, Stopwatch } from '../../../ui-kit/fields';
+import { PaintButton } from '../../../ui-kit/paint';
+import { compAt, layersOf, setEffect, toggleStopwatch } from '../../../advanced/comp';
+import { CurveEditor } from '../../../advanced/CurveEditor';
+import { upd } from '../common';
+import { rowAnimated, rowEdited, rowTimes } from './sections';
+
+const S = useStudio.getState;
+const near = (a, b) => Math.abs(a - b) < 1 / 120;
+const commitClip = (clip, fn) => S().commit((d) => fn(d), undefined, { clips: [clip.id] });
+
+/** Stopwatch on: a keyframe at the playhead on every key of the row. Off: asks, then removes them. */
+async function toggleRow(clip, row, local, t) {
+  if (rowAnimated(clip, row)) {
+    const n = row.keys.reduce((s, k) => s + (clip.keyframes?.[k]?.length || 0), 0);
+    const ok = await askConfirm({ title: t('Stop animating?'), message: `${t('This deletes')} ${n} ${t(n === 1 ? 'keyframe' : 'keyframes')} ${t('on')} ${t(row.label)}. ${t('The value at the playhead stays.')}`, confirmLabel: t('Delete keyframes'), danger: true });
+    if (ok) commitClip(clip, (d) => toggleStopwatch(d, clip.id, row.keys, local));
+    return;
+  }
+  upd(clip, (c) => {
+    c.keyframes ||= {};
+    for (const k of row.keys) {
+      const v = valueAt(c, k, local);
+      c.keyframes[k] = [{ t: Math.max(0, Math.min(c.duration, local)), v: typeof v === 'number' ? v : structuredClone(v), ease: 'easeInOut' }];
+    }
+  });
+}
+
+/** ◆ at the playhead: add on every key of the row, or remove them all if one is there. */
+function toggleKey(clip, row, local) {
+  commitClip(clip, (d) => {
+    const c = d.clips.find((x) => x.id === clip.id);
+    const has = row.keys.some((k) => c.keyframes?.[k]?.some((f) => near(f.t, local)));
+    for (const k of row.keys) {
+      const on = c.keyframes?.[k]?.some((f) => near(f.t, local));
+      if (has === !!on) ops.toggleKeyframe(d, clip.id, k, local);
+    }
+  });
+}
+
+/** Back to the default (at the playhead, as a keyframe, when animated). */
+const resetRow = (clip, row, local) => commitClip(clip, (d) => row.keys.forEach((k, i) => ops.setAnimated(d, clip.id, k, row.def[i], local)));
+
+/** A keyframable property row. */
+export function PropRow({ clip, row, local, lane }) {
+  const t = useT();
+  const animated = rowAnimated(clip, row);
+  const edited = rowEdited(clip, row);
+  const u = row.unit || { scale: 1, suffix: '' };
+  const times = animated ? rowTimes(clip, row) : null;
+  const prev = times && [...times].reverse().find((x) => x < local - 1e-4);
+  const next = times?.find((x) => x > local + 1e-4);
+  const onKey = times?.some((x) => near(x, local));
+  const seek = (x) => S().scrubTo(clip.start + x);
+  const slider = !row.paint && row.keys.length === 1 && Number.isFinite(u.min) && Number.isFinite(u.max);
+  const value = (k) => valueAt(clip, k, local);
+  const set = (k, shownValue) => edit.setProp(clip, k, shownValue / u.scale);
+  const name = t(row.label);
+
+  return (
+    <div className="ec-row" data-animated={animated || undefined}>
+      <div className="ec-left">
+        <span className="ec-sw"><Stopwatch on={animated} onToggle={() => toggleRow(clip, row, local, t)} label={name} /></span>
+        <span className="ec-name" title={name}>{name}</span>
+        <span className="ec-vals">
+          {row.paint ? (
+            <PaintButton value={value(row.keys[0])} onChange={(v) => edit.setProp(clip, row.keys[0], v)} label={name} allowNone={row.keys[0] !== 'text.color'} width={44} height={18} />
+          ) : row.keys.map((k, n) => (
+            <span key={k} className="ec-val">
+              {row.axes && <span className="ec-axis">{row.axes[n]}</span>}
+              <ScrubbyNumber value={value(k) * u.scale} onChange={(v) => set(k, v)} min={u.min} max={u.max} step={u.step} precision={u.step < 1 ? 1 : 0} suffix={u.suffix} ariaLabel={row.axes ? `${name} ${row.axes[n]}` : name} />
+            </span>
+          ))}
+          {slider && (
+            <input type="range" className="ec-slider st-range" min={u.min} max={u.max} step={u.step} value={Math.max(u.min, Math.min(u.max, value(row.keys[0]) * u.scale))} onChange={(e) => set(row.keys[0], Number(e.target.value))} aria-label={name} tabIndex={-1} />
+          )}
+        </span>
+        <span className="ec-nav">
+          {animated && (
+            <>
+              <button type="button" className="ec-icon" disabled={prev == null} onClick={() => seek(prev)} title={t('Previous keyframe')} aria-label={t('Previous keyframe')}><ChevronLeft className="w-3 h-3" strokeWidth={2.6} /></button>
+              <button type="button" className={`ec-icon ec-diamond ${onKey ? 'on' : ''}`} onClick={() => toggleKey(clip, row, local)} title={onKey ? t('Remove keyframe') : t('Add keyframe')} aria-label={onKey ? t('Remove keyframe') : t('Add keyframe')} aria-pressed={!!onKey}>
+                <Diamond className="w-3 h-3" fill={onKey ? 'currentColor' : 'none'} />
+              </button>
+              <button type="button" className="ec-icon" disabled={next == null} onClick={() => seek(next)} title={t('Next keyframe')} aria-label={t('Next keyframe')}><ChevronRight className="w-3 h-3" strokeWidth={2.6} /></button>
+            </>
+          )}
+        </span>
+        <span className="ec-reset">
+          {edited && !row.paint && <button type="button" className="ec-icon" onClick={() => resetRow(clip, row, local)} title={t('Reset')} aria-label={`${t('Reset')} ${name}`}><RotateCcw className="w-3 h-3" /></button>}
+        </span>
+      </div>
+      {lane}
+    </div>
+  );
+}
+
+/** A row whose value can't be keyframed: blend mode, an effect's option. */
+export function StaticRow({ clip, row, section, lane }) {
+  const t = useT();
+  const name = t(row.label);
+  let control = null;
+  if (row.blend) {
+    control = <Dropdown className="ec-drop" value={clip.blend || 'normal'} onChange={(v) => upd(clip, (c) => { c.blend = v; })} options={BLEND_MODES} ariaLabel={name} searchable={false} />;
+  } else if (row.mode) {
+    const e = section.effect;
+    control = (
+      <Dropdown className="ec-drop" value={e.params?.mode || row.mode[0]} ariaLabel={name} searchable={false}
+        options={row.mode.map((m) => [m, m[0].toUpperCase() + m.slice(1)])}
+        onChange={(v) => upd(clip, (c) => {
+          const x = c.effects.find((f) => f.id === e.id);
+          if (x) x.params = { ...x.params, mode: v };
+        })} />
+    );
+  } else if (row.param) control = <GfxParam clip={clip} effect={section.effect} p={row.param} />;
+  return (
+    <div className={`ec-row ${row.param?.type === 'curve' ? 'tall' : ''}`}>
+      <div className="ec-left">
+        <span className="ec-sw" />
+        <span className="ec-name" title={name}>{name}</span>
+        <span className="ec-vals">{control}</span>
+        <span className="ec-nav" />
+        <span className="ec-reset" />
+      </div>
+      {lane}
+    </div>
+  );
+}
+
+/** An Advanced effect's non-animatable parameter (as the old Effect Controls drew them). */
+function GfxParam({ clip, effect, p }) {
+  const v = effect.params[p.key];
+  const set = (value) => commitClip(clip, (d) => setEffect(d, clip.id, effect.id, { params: { [p.key]: value } }));
+  if (p.type === 'curve') return <CurveEditor value={v} onChange={set} />;
+  if (p.type === 'gradient') return <PaintButton value={v} onChange={set} label={p.label} allowNone={false} width={110} height={16} />;
+  if (p.type === 'color') return <PaintButton value={v || '#000000'} onChange={set} label={p.label} allowNone={false} width={44} height={18} />;
+  if (p.type === 'checkbox') return <label className="ec-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked ? 1 : 0)} />{v ? 'On' : 'Off'}</label>;
+  if (p.type === 'value') return <ScrubbyNumber value={Number(v) || 0} onChange={set} min={p.min} max={p.max} step={p.step || 0.5} ariaLabel={p.label} />;
+  if (p.type === 'select') {
+    return <button type="button" className="ec-pick" onClick={(ev) => openMenu(ev, p.options.map(([ov, ol]) => ({ label: `${ov === v ? '✓  ' : '    '}${ol}`, onClick: () => set(ov) })))}>{p.options.find(([ov]) => ov === v)?.[1] || p.options[0][1]}</button>;
+  }
+  if (p.type === 'layer') return <LayerPick clip={clip} value={v} onPick={set} />;
+  return null;
+}
+
+function LayerPick({ clip, value, onPick }) {
+  const doc = useStudio((s) => s.doc);
+  const layers = layersOf(compAt(doc, [])).filter((l) => l.clip.id !== clip.id && l.clip.kind !== 'audio');
+  const cur = layers.find((l) => l.clip.id === value);
+  return (
+    <button type="button" className="ec-pick" onClick={(ev) => openMenu(ev, [{ label: 'None', onClick: () => onPick(null) }, '-', ...layers.map((l) => ({ label: `${l.index}. ${l.clip.name || l.clip.kind}`, onClick: () => onPick(l.clip.id) }))])}>
+      {cur ? `${cur.index}. ${cur.clip.name || cur.clip.kind}` : 'None'}
+    </button>
+  );
+}

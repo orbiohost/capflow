@@ -10,6 +10,7 @@ import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { fontString } from '../engine/draw';
+import { hasDevanagari } from '../engine/textLayout';
 import { isGradient } from '../engine/paint';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
@@ -596,6 +597,7 @@ function Interaction({ cssW, cssH }) {
     };
     const up = (ev) => {
       stop();
+      S().flushEdits(); // the last move may still wait for its frame
       if (ref.current) onUp?.(ev, started);
     };
     window.addEventListener('pointermove', move);
@@ -667,7 +669,7 @@ function Interaction({ cssW, cssH }) {
       S().mutate((d) => {
         ops.setAnimated(d, id, 'x', nx, lt);
         ops.setAnimated(d, id, 'y', ny, lt);
-      });
+      }, { clips: [id], frame: `move:${id}` });
     });
   };
 
@@ -755,7 +757,7 @@ function Interaction({ cssW, cssH }) {
           ops.setAnimated(dd, cam.id, 'rx', rot[0], lt);
           ops.setAnimated(dd, cam.id, 'ry', rot[1], lt);
         }
-      });
+      }, { clips: [cam.id], frame: `cam:${cam.id}` });
     });
   };
 
@@ -890,7 +892,7 @@ function Interaction({ cssW, cssH }) {
         if (axis === 'x') ops.setAnimated(d, c0.id, 'x', start.x + amount / PW, lt);
         else if (axis === 'y') ops.setAnimated(d, c0.id, 'y', start.y + amount / PH, lt);
         else ops.setAnimated(d, c0.id, 'z', start.z + amount, lt);
-      });
+      }, { clips: [c0.id], frame: `axis:${c0.id}` });
     });
   };
 
@@ -915,7 +917,7 @@ function Interaction({ cssW, cssH }) {
     drag(e, (ev) => {
       const [px, py] = toCanvas(ev);
       const s = Math.max(0.02, (s0 * Math.hypot(px - primary.cx, py - primary.cy)) / d0);
-      S().mutate((d) => ops.setAnimated(d, clip.id, 'scale', Math.round(s * 1000) / 1000, lt));
+      S().mutate((d) => ops.setAnimated(d, clip.id, 'scale', Math.round(s * 1000) / 1000, lt), { clips: [clip.id], frame: `scale:${clip.id}` });
     });
   };
 
@@ -928,7 +930,7 @@ function Interaction({ cssW, cssH }) {
       const [px, py] = toCanvas(ev);
       let r = r0 + ((Math.atan2(py - primary.cy, px - primary.cx) - a0) * 180) / Math.PI;
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
-      S().mutate((d) => ops.setAnimated(d, clip.id, 'rotation', Math.round(r * 10) / 10, lt));
+      S().mutate((d) => ops.setAnimated(d, clip.id, 'rotation', Math.round(r * 10) / 10, lt), { clips: [clip.id], frame: `rot:${clip.id}` });
     });
   };
 
@@ -944,7 +946,7 @@ function Interaction({ cssW, cssH }) {
       const u = (lx - fullL) / dw, v = (ly - fullT) / dh;
       const val = { l: u, r: 1 - u, t: v, b: 1 - v }[edge];
       const other = { l: crop.r, r: crop.l, t: crop.b, b: crop.t }[edge];
-      S().mutate((d) => ops.setAnimated(d, clip.id, `crop.${edge}`, Math.max(0, Math.min(0.95 - other, Math.round(val * 1000) / 1000)), lt));
+      S().mutate((d) => ops.setAnimated(d, clip.id, `crop.${edge}`, Math.max(0, Math.min(0.95 - other, Math.round(val * 1000) / 1000)), lt), { clips: [clip.id], frame: `crop:${clip.id}:${edge}` });
     });
   };
 
@@ -959,7 +961,7 @@ function Interaction({ cssW, cssH }) {
       S().mutate((d) => {
         const c = d.clips.find((x) => x.id === clip.id);
         if (c?.text) c.text[horiz ? 'boxW' : 'boxH'] = v;
-      });
+      }, { clips: [clip.id], frame: `box:${clip.id}` });
     });
   };
 
@@ -1608,7 +1610,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
       style={{
         left: entry.cx * k, top: entry.cy * k, width: w + px * 0.6, height: h + px * 0.3,
         transform: `translate(-50%, -50%) rotate(${entry.rot || 0}rad)`,
-        font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${(s.letterSpacing || 0) * unit * scale * k}px`,
+        font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${hasDevanagari(s.content) ? 0 : (s.letterSpacing || 0) * unit * scale * k}px`,
         textAlign: s.align || 'center', textTransform: s.uppercase ? 'uppercase' : 'none', color: s.color,
       }}
     />

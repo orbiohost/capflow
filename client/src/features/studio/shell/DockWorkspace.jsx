@@ -5,6 +5,7 @@
  *  - drag a gutter to resize; ` (backquote) or double-clicking a tab strip maximizes a panel
  *  - every change is saved per editor mode (prefs.dock); Window > Workspaces resets / switches
  */
+import { PanelBoundary } from './PanelBoundary';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useStudio } from '../store';
@@ -220,7 +221,7 @@ function GroupView({ node, ctx }) {
       onPointerEnter={() => (ctx.hovered.current = node.id)}
       onDragOver={onDragOver} onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget) && setZone(null)} onDrop={onDrop}>
       {tabs}
-      <div className="dk-body">{PANELS[active]?.render(mode)}</div>
+      <div className="dk-body"><PanelBoundary key={active} name={panelTitle(active, mode)}>{PANELS[active]?.render(mode)}</PanelBoundary></div>
       {ctx.dragging && zone && <div className={`dk-zone dk-zone-${zone}`} />}
     </section>
   );

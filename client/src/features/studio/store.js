@@ -1,9 +1,24 @@
 import { create } from 'zustand';
 import { db } from './db';
 import { compactTrack, timelineEnd } from './model';
+import { perfProfile } from './engine/perf';
+import { partialDraft, shareRefs, timingOf } from './docRefs';
 
-const MAX_HISTORY = 200;
 const COALESCE_MS = 700;
+// undo steps kept in memory: fewer on slow devices (each step can hold a whole document)
+let maxHistoryCache = 0;
+const maxHistory = () => (maxHistoryCache ||= perfProfile().tier === 'low' ? 60 : 200);
+
+/*
+ * Drags can fire many edits per frame. Edits sent with a `frame` key are held until the next
+ * animation frame and only the latest one per key is applied; anything that reads or records
+ * the document (commit, checkpoint, undo, a plain mutate) applies the held edits first.
+ */
+let held = [];
+let heldRaf = 0;
+const raf = (fn) => (typeof requestAnimationFrame !== 'undefined' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
+// a slider / handle being dragged: its commits share one undo step however slow the drag is
+let gesture = 0;
 
 const readPref = (key, fallback) => {
   if (typeof window === 'undefined') return fallback;
@@ -76,6 +91,9 @@ export const useStudio = create((set, get) => ({
   setKfLaneSel: (kfLaneSel) => set({ kfLaneSel }),
   // ask the Inspector to show a tab: { tab, n } (n changes on every request)
   inspectorTabReq: null,
+  // a request to show a section (and property) in Effect Controls: { clipId, section, key, n }
+  ecFocus: null,
+  focusEffectControls: (clipId, section, key) => set((s) => ({ ecFocus: { clipId, section, key, n: (s.ecFocus?.n || 0) + 1 } })),
   setInspectorTab: (tab) => set((s) => ({ inspectorTabReq: { tab, n: (s.inspectorTabReq?.n || 0) + 1 } })),
   // the Anchor Point aligner window (Ctrl+Alt+A): { x, y } on screen, or null
   anchorTool: null,
@@ -172,6 +190,10 @@ export const useStudio = create((set, get) => ({
     newUi: readPref('newUi', true),
     // the docked panel layout per editor mode: { basic: { name, tree }, advanced: { name, tree } }
     dock: readPref('dock', {}),
+    // Effect Controls: open / closed sections per clip kind ({ video: { motion: true } }), and the
+    // mini timeline ('auto' = shown when the panel is wide enough, 'on', 'off')
+    ecOpen: readPref('ecOpen', {}),
+    ecLanes: readPref('ecLanes', 'auto'),
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
     view3d: { kind: 'active' },
   },
@@ -179,18 +201,18 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'newUi', 'dock'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'newUi', 'dock', 'ecOpen', 'ecLanes'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null }),
-  unload: () => set({ doc: null, past: [], future: [], selection: [] }),
+  load: (doc) => (held = [], set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null })),
+  unload: () => (held = [], set({ doc: null, past: [], future: [], selection: [] })),
   /**
    * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening
    * the editor: it becomes one undo step, and it is already saved, so nothing is marked unsaved.
    */
   applyRemote: (doc) => set((s) => ({
     doc,
-    past: s.doc ? [...s.past.slice(-MAX_HISTORY + 1), s.doc] : s.past,
+    past: s.doc ? [...s.past.slice(-maxHistory() + 1), s.doc] : s.past,
     future: [],
     dirty: false,
     lastCommit: null,
@@ -198,37 +220,75 @@ export const useStudio = create((set, get) => ({
     selection: s.selection.filter((id) => doc.clips.some((c) => c.id === id)),
   })),
 
-  /** Record the current document for undo (call once at the start of a drag). */
+  /**
+   * Record the current document for undo (call once at the start of a drag). No copy is needed:
+   * edits never change a document in place, they always make a new one.
+   */
   checkpoint: () => {
+    get().flushEdits();
     const { doc, past } = get();
     if (!doc) return;
-    set({ past: [...past.slice(-MAX_HISTORY + 1), structuredClone(doc)], future: [], lastCommit: null });
+    set({ past: [...past.slice(-maxHistory() + 1), doc], future: [], lastCommit: null });
   },
 
-  /** Change the document without a new undo step (during drags, after checkpoint()). */
-  mutate: (fn) => {
-    const draft = structuredClone(get().doc);
+  /** Apply edits held for the next frame (see `frame` in mutate / commit) right now. */
+  flushEdits: () => {
+    if (!held.length) return;
+    const list = held;
+    held = [];
+    for (const h of list) h.run();
+  },
+
+  /**
+   * Change the document without a new undo step (during drags, after checkpoint()).
+   * opts.clips: ids of the only top-level clips `fn` changes; just those are copied (much faster
+   * on big projects). opts.frame: a key; edits with it wait for the next animation frame and
+   * only the latest per key is applied (the return value is then undefined).
+   */
+  mutate: (fn, opts) => {
+    if (opts?.frame) return hold(opts.frame, () => get().mutate(fn, { ...opts, frame: null }));
+    get().flushEdits();
+    const doc = get().doc;
+    if (!doc) return undefined;
+    const ids = opts?.clips;
+    let draft = ids?.length ? partialDraft(doc, ids) : structuredClone(doc);
     const result = fn(draft);
+    if (!ids?.length) shareRefs(doc, draft);
     set({ doc: draft, dirty: true });
     return result;
   },
 
   /**
    * Change the document as one undo step. Calls with the same `coalesce` key within a moment
-   * of each other (a slider being dragged) share one step.
+   * of each other, or during one gesture (beginGesture / endGesture: a slider being dragged),
+   * share one step. opts: as in mutate().
    */
-  commit: (fn, coalesce) => {
+  commit: (fn, coalesce, opts) => {
+    if (opts?.frame) return hold(opts.frame, () => get().commit(fn, coalesce, { ...opts, frame: null }));
+    get().flushEdits();
     const { doc, past, lastCommit } = get();
     if (!doc) return undefined;
     const now = performance.now();
-    const merge = coalesce && lastCommit?.key === coalesce && now - lastCommit.at < COALESCE_MS;
-    const draft = structuredClone(doc);
-    const result = fn(draft);
-    // the magnetic main track never has gaps or overlaps, whatever the edit did
-    if (draft.settings?.magnetic) for (const t of draft.tracks) if (t.main) compactTrack(draft, t.id);
+    const merge = coalesce && lastCommit?.key === coalesce && (gesture > 0 || now - lastCommit.at < COALESCE_MS);
+    const ids = opts?.clips;
+    let draft, result;
+    if (ids?.length) {
+      draft = partialDraft(doc, ids);
+      const before = draft.settings?.magnetic ? timingOf(draft, ids) : '';
+      result = fn(draft);
+      // the edit moved or resized a clip on a magnetic timeline: other clips follow, so copy everything
+      if (draft.settings?.magnetic && timingOf(draft, ids) !== before) draft = null;
+    }
+    if (!draft) {
+      draft = structuredClone(doc);
+      result = fn(draft);
+      // the magnetic main track never has gaps or overlaps, whatever the edit did
+      if (draft.settings?.magnetic) for (const t of draft.tracks) if (t.main) compactTrack(draft, t.id);
+      shareRefs(doc, draft);
+    }
     set({
       doc: draft,
-      past: merge ? past : [...past.slice(-MAX_HISTORY + 1), doc],
+      past: merge ? past : [...past.slice(-maxHistory() + 1), doc],
       future: [],
       dirty: true,
       lastCommit: coalesce ? { key: coalesce, at: now } : null,
@@ -236,13 +296,24 @@ export const useStudio = create((set, get) => ({
     return result;
   },
 
+  /** A drag of a slider or handle starts / ends: its coalesced commits make one undo step. */
+  beginGesture: () => {
+    gesture++;
+  },
+  endGesture: () => {
+    gesture = Math.max(0, gesture - 1);
+    get().flushEdits();
+  },
+
   undo: () => {
+    get().flushEdits();
     const { past, doc, future } = get();
     if (!past.length) return;
     set({ doc: past[past.length - 1], past: past.slice(0, -1), future: [doc, ...future], dirty: true, lastCommit: null });
     get().pruneSelection();
   },
   redo: () => {
+    get().flushEdits();
     const { past, doc, future } = get();
     if (!future.length) return;
     set({ doc: future[0], future: future.slice(1), past: [...past, doc], dirty: true, lastCommit: null });
@@ -311,12 +382,43 @@ export const useStudio = create((set, get) => ({
   },
 }));
 
+/** Hold an edit until the next frame; a newer edit with the same key replaces it. */
+function hold(key, run) {
+  const i = held.findIndex((h) => h.key === key);
+  if (i >= 0) held[i] = { key, run };
+  else held.push({ key, run });
+  if (!heldRaf) heldRaf = raf(() => {
+    heldRaf = 0;
+    useStudio.getState().flushEdits();
+  });
+  return undefined;
+}
+
 // the timeline got shorter (clips deleted or trimmed): keep the playhead on it
 useStudio.subscribe((st, prev) => {
   if (st.doc === prev.doc || !st.doc) return;
   const end = timelineEnd(st.doc);
   if (st.time > end) useStudio.setState({ time: end });
 });
+
+// pressing a slider or a scrubbable number starts a gesture: everything it changes until the
+// pointer is released is one undo step, however long the drag pauses
+if (typeof window !== 'undefined') {
+  let inGesture = false;
+  const end = () => {
+    if (!inGesture) return;
+    inGesture = false;
+    useStudio.getState().endGesture();
+  };
+  window.addEventListener('pointerdown', (e) => {
+    if (inGesture || !e.target?.closest?.('input[type="range"], [data-scrub]')) return;
+    inGesture = true;
+    useStudio.getState().beginGesture();
+  }, true);
+  window.addEventListener('pointerup', end, true);
+  window.addEventListener('pointercancel', end, true);
+  window.addEventListener('blur', end);
+}
 
 // handy in the browser console while developing (window.__studio.getState())
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') window.__studio = useStudio;

@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { ANIMATABLE, formatTime } from '../model';
 import { useStudio } from '../store';
+import { openEffectControls } from '../actions';
 import { KeyframeIcon } from './inspector/keyframes/KeyframeIcon';
 import { applyAssist, sideKind } from './inspector/keyframes/ease';
 import { openMenu } from './ui';
@@ -106,7 +107,7 @@ export function KeyframeLane({ clip, zoom, headerW }) {
           c.keyframes[p.key] = c.keyframes[p.key].filter((o) => ids.has(o) || !near(o.t, f.t));
         }
         for (const p of picked) c.keyframes[p.key]?.sort((a, b) => a.t - b.t);
-      });
+      }, { clips: [clip.id] });
       applied = d;
       S().setKfLaneSel(picked.map((p) => ({ key: p.key, t: p.t + d })));
       S().setTime(clip.start + t + d);
@@ -175,7 +176,7 @@ export function KeyframeLane({ clip, zoom, headerW }) {
       { label: 'Select all keyframes', onClick: () => setSel(keys.flatMap((k) => clip.keyframes[k].map((f) => ({ key: k, t: f.t })))) },
       { label: `Delete ${list.length > 1 ? `${list.length} keyframes` : 'keyframe'}`, shortcut: 'Del', disabled: !has || locked, onClick: () => removeKeys(clip, list) },
       '-',
-      { label: 'Edit in the Inspector (Keyframes tab)', onClick: () => S().setInspectorTab('anim') },
+      { label: 'Edit in Effect Controls', onClick: () => openEffectControls(clip.id) },
     ]);
   };
 

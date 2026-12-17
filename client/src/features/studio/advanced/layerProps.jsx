@@ -1,0 +1,286 @@
+'use client';
+
+/*
+ * The properties a layer shows (Advanced mode timeline, Effect Controls, Essential Graphics),
+ * how their values show (units) and the draggable number used to edit them. Kept apart from
+ * CompTimeline.jsx so the Basic editor can use them without loading the Advanced timeline.
+ */
+import { useState } from 'react';
+import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } from '../engine/three/scene3d';
+import { EFFECTS } from '../engine/catalog';
+import { GFX_BY_TYPE, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
+import { PIN_TYPES } from '../engine/gfx/puppet';
+import { LIGHT_TYPES } from './comp';
+
+// the Transform group, with the After Effects shortcut that reveals each property
+export const TRANSFORM = [
+  { id: 'anchor', label: 'Anchor Point', keys: ['ax', 'ay'], short: 'KeyA' },
+  { id: 'position', label: 'Position', keys: ['x', 'y'], short: 'KeyP' },
+  { id: 'scale', label: 'Scale', keys: ['scale'], short: 'KeyS' },
+  { id: 'rotation', label: 'Rotation', keys: ['rotation'], short: 'KeyR' },
+  { id: 'opacity', label: 'Opacity', keys: ['opacity'], short: 'KeyT' },
+];
+export const VOLUME = { id: 'volume', label: 'Audio Levels', keys: ['volume'] };
+// what "modified" compares with: the defaults of the Transform and audio properties
+export const DEFAULTS = { x: 0, y: 0, z: 0, ax: 0, ay: 0, scale: 1, rotation: 0, rx: 0, ry: 0, opacity: 1, volume: 1 };
+
+// 3D layers (the 3D switch): Position gets Z, and X / Y rotations join Z
+export const POS3 = { id: 'position', label: 'Position', keys: ['x', 'y', 'z'], short: 'KeyP' };
+export const ROT3 = [
+  { id: 'rx', label: 'X Rotation', keys: ['rx'] },
+  { id: 'ry', label: 'Y Rotation', keys: ['ry'] },
+  { id: 'rotation', label: 'Z Rotation', keys: ['rotation'], short: 'KeyR' },
+];
+export const TRANSFORM3 = [TRANSFORM[0], POS3, TRANSFORM[2], ...ROT3, TRANSFORM[4]];
+/** A setting kept on the clip (clip[obj][key]) that isn't keyframed: shown as a checkbox / menu / value. */
+export const field = (obj, key, label, type, defaults, extra = {}) => ({ id: `${obj}.${key}:f`, label, keys: [], static: true, field: { obj, key, type, defaults, label, ...extra }, group: '3D' });
+export const POI = { id: 'poi', label: 'Point of Interest', keys: ['cam.poiX', 'cam.poiY', 'cam.poiZ'] };
+
+export function cameraProps(clip) {
+  const o = { ...CAMERA_DEFAULTS, ...(clip.cam || {}) };
+  return [
+    field('cam', 'twoNode', 'Two-Node (aims at its point of interest)', 'checkbox', CAMERA_DEFAULTS),
+    ...(o.twoNode ? [POI] : []),
+    POS3,
+    ...ROT3,
+    { id: 'cam.zoom', label: 'Zoom', keys: ['cam.zoom'] },
+    field('cam', 'dof', 'Depth of Field', 'checkbox', CAMERA_DEFAULTS),
+    ...(o.dof ? [
+      { id: 'cam.focus', label: 'Focus Distance', keys: ['cam.focus'] },
+      { id: 'cam.aperture', label: 'Aperture', keys: ['cam.aperture'] },
+      { id: 'cam.blur', label: 'Blur Level', keys: ['cam.blur'] },
+    ] : []),
+  ];
+}
+
+export function lightProps(clip) {
+  const o = { ...LIGHT_DEFAULTS, ...(clip.light || {}) };
+  const aimed = o.type === 'spot' || o.type === 'parallel';
+  return [
+    field('light', 'type', 'Light Type', 'select', LIGHT_DEFAULTS, { options: LIGHT_TYPES }),
+    ...(aimed ? [POI] : []),
+    ...(o.type !== 'ambient' ? [POS3] : []),
+    { id: 'light.intensity', label: 'Intensity', keys: ['light.intensity'] },
+    field('light', 'color', 'Color', 'color', LIGHT_DEFAULTS),
+    ...(o.type === 'spot' ? [{ id: 'light.cone', label: 'Cone Angle', keys: ['light.cone'] }, { id: 'light.feather', label: 'Cone Feather', keys: ['light.feather'] }] : []),
+    ...(o.type !== 'ambient' ? [
+      field('light', 'shadows', 'Casts Shadows', 'checkbox', LIGHT_DEFAULTS),
+      field('light', 'darkness', 'Shadow Darkness (%)', 'value', LIGHT_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+      field('light', 'diffusion', 'Shadow Diffusion (px)', 'value', LIGHT_DEFAULTS, { min: 0, max: 200, step: 0.5 }),
+    ] : []),
+  ];
+}
+
+export const materialProps = (clip) => [
+  ...(clip.kind !== 'model' ? [
+    { id: 'ex.depth', label: 'Extrusion Depth', keys: ['ex.depth'], group: '3D' },
+    field('extrude', 'bevel', 'Bevel Depth (px)', 'value', EXTRUDE_DEFAULTS, { min: 0, max: 100, step: 0.25 }),
+    field('extrude', 'sideColor', 'Side Color', 'color', EXTRUDE_DEFAULTS),
+  ] : [field('model', 'shadowCatcher', 'Shadow Catcher (ground plane)', 'checkbox', { shadowCatcher: 0 })]),
+  field('material', 'castsShadows', 'Casts Shadows', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'acceptsShadows', 'Accepts Shadows', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'acceptsLights', 'Accepts Lights', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'diffuse', 'Diffuse (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+  field('material', 'specular', 'Specular Intensity (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+  field('material', 'shininess', 'Specular Shininess (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+];
+export const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
+// colours and gradients: keyframed like any property, edited with the paint picker
+export const paintProp = (key, label) => ({ id: key, label, keys: [key], paint: true });
+export const PAINTS = {
+  shape: (c) => [paintProp('shape.fill', 'Fill'), ...(c.shape?.strokeWidth > 0 ? [paintProp('shape.stroke', 'Stroke')] : [])],
+  text: (c) => [paintProp('text.color', 'Fill Color'), ...(c.text?.strokeWidth > 0 ? [paintProp('text.strokeColor', 'Stroke Color')] : []), ...(c.text?.background ? [paintProp('text.bgColor', 'Background')] : [])],
+  color: () => [paintProp('fill', 'Color')],
+};
+export const SHAPE_SIZE = { id: 'shape.size', label: 'Size', keys: ['shape.w', 'shape.h'] };
+// the text itself: not keyframed here, but it can take an expression (data, counters)
+export const SOURCE_TEXT = { id: 'text', label: 'Source Text', keys: [], sourceText: true };
+export const TRIM = [
+  { id: 'shape.trimStart', label: 'Trim · Start', keys: ['shape.trimStart'], group: 'Trim Paths' },
+  { id: 'shape.trimEnd', label: 'Trim · End', keys: ['shape.trimEnd'], group: 'Trim Paths' },
+  { id: 'shape.trimOffset', label: 'Trim · Offset', keys: ['shape.trimOffset'], group: 'Trim Paths' },
+];
+export const SHAPE_GROUPS = new Set(['Trim Paths', 'Repeater']);
+export const REPEATER = [
+  { id: 'shape.repCopies', label: 'Repeat · Copies', keys: ['shape.repCopies'], group: 'Repeater' },
+  { id: 'shape.repOffset', label: 'Repeat · Offset', keys: ['shape.repX', 'shape.repY'], group: 'Repeater' },
+  { id: 'shape.repRot', label: 'Repeat · Rotation', keys: ['shape.repRot'], group: 'Repeater' },
+  { id: 'shape.repScale', label: 'Repeat · Scale', keys: ['shape.repScale'], group: 'Repeater' },
+  { id: 'shape.repOpacity', label: 'Repeat · End opacity', keys: ['shape.repOpacity'], group: 'Repeater' },
+];
+// properties that can be referenced from another expression with the pick whip
+export const EXPR_PATHS = { position: 'transform.position', anchor: 'transform.anchorPoint', scale: 'transform.scale', rotation: 'transform.rotation', opacity: 'transform.opacity' };
+
+export function propsFor(clip, media) {
+  if (clip.kind === 'camera') return cameraProps(clip);
+  if (clip.kind === 'light') return lightProps(clip);
+  const list = [];
+  if (clip.keyframes?.remap?.length) list.push(REMAP);
+  const audio = clip.kind === 'audio';
+  // masks come first, as in After Effects
+  for (const m of audio ? [] : clip.masks || []) {
+    list.push(
+      { id: `mask.${m.id}.path`, label: `${m.name} · Path`, keys: [`mask.${m.id}.path`], mask: m, path: true, group: 'Masks' },
+      { id: `mask.${m.id}.feather`, label: `${m.name} · Feather`, keys: [`mask.${m.id}.feather`], mask: m, group: 'Masks' },
+      { id: `mask.${m.id}.opacity`, label: `${m.name} · Opacity`, keys: [`mask.${m.id}.opacity`], mask: m, group: 'Masks' },
+      { id: `mask.${m.id}.expansion`, label: `${m.name} · Expansion`, keys: [`mask.${m.id}.expansion`], mask: m, group: 'Masks' },
+    );
+  }
+  // then effects (Effect Controls), top of the stack first, under one "Effects" group row
+  const gfx = (clip.gfx || []).filter((e) => GFX_BY_TYPE[e.type]);
+  const basic = audio ? [] : clip.effects || [];
+  if (gfx.length + basic.length) list.push({ id: 'fx.group', label: 'Effects', keys: [], groupHeader: true, count: gfx.length + basic.length, group: 'Effects' });
+  gfx.forEach((e, n) => {
+    const def = GFX_BY_TYPE[e.type];
+    list.push({ id: `gfx.${e.id}`, label: def.name, index: n + 1, keys: [], header: true, effect: e, def, group: 'Effects' });
+    for (const p of def.params) {
+      const keys = isAnimatable(p) ? paramKeys(p).map((k) => `gfx.${e.id}.${k}`) : [];
+      list.push({ id: `gfx.${e.id}.${p.key}`, label: p.label, keys, param: p, effect: e, def, static: !keys.length, group: 'Effects', indent: true });
+    }
+    // Puppet pins, each a keyframed point
+    if (def.puppet) {
+      for (const i of puppetPins(e)) {
+        const type = e.params[`type${i}`] || 'position';
+        const name = `Pin ${i + 1} (${PIN_TYPES.find(([t]) => t === type)?.[1].split(' (')[0] || type})`;
+        const row = (key, label, u, keys) => list.push({ id: `gfx.${e.id}.${key}${i}`, label: `${name} · ${label}`, keys: keys || [`gfx.${e.id}.${key}${i}`], param: { type: 'number', key: `${key}${i}` }, units: u, effect: e, def, group: 'Effects', indent: true, pin: i });
+        if (type === 'position' || type === 'advanced') row('p', 'Position', PIN_UNITS.pos, [`gfx.${e.id}.p${i}X`, `gfx.${e.id}.p${i}Y`]);
+        if (type === 'advanced' || type === 'bend') {
+          row('rot', 'Rotation', PIN_UNITS.rot);
+          row('scl', 'Scale', PIN_UNITS.pct);
+        }
+        if (type === 'starch') row('amt', 'Amount', PIN_UNITS.amt);
+        if (type === 'overlap') row('amt', 'In Front', PIN_UNITS.front);
+        if (type !== 'position') row('ext', 'Extent', PIN_UNITS.pos);
+      }
+    }
+  });
+  // the Basic mode effects (one amount each), after the stack
+  for (const e of basic) {
+    list.push({ id: `fx.${e.id}`, label: EFFECTS.find((x) => x.type === e.type)?.name || e.type, keys: [`fx.${e.id}`], basicFx: true, group: 'Effects', indent: true });
+  }
+  if (audio) return [...list, VOLUME];
+  if (clip.kind === 'text') list.push(SOURCE_TEXT);
+  const three = clip.threeD || clip.kind === 'model';
+  list.push(...(three ? TRANSFORM3 : TRANSFORM));
+  if (three) list.push(...materialProps(clip));
+  if (clip.kind === 'shape') list.push(SHAPE_SIZE);
+  if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
+  if (clip.kind === 'shape' && clip.shape?.trim) list.push(...TRIM);
+  if (clip.kind === 'shape' && clip.shape?.repeat) list.push(...REPEATER);
+  for (const c of clip.controls || []) {
+    list.push({ id: `ctrl.${c.id}`, label: c.name, keys: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : [`ctrl.${c.id}`], control: c });
+  }
+  if (clip.kind === 'video' && media?.hasAudio !== false) list.push(VOLUME);
+  return list;
+}
+
+/** How another expression refers to this property (pick whip), or null. */
+export function exprRef(clip, prop, sameLayer) {
+  const path = EXPR_PATHS[prop.id] || (prop.control ? `effect("${prop.control.name}")()` : null);
+  if (!path) return null;
+  return sameLayer ? path : `thisComp.layer("${clip.name || clip.kind}").${path}`;
+}
+
+/** How a stored value shows in the timeline (After Effects units: pixels, %, degrees) and back. */
+// Puppet pin values: positions and extents as a share of the layer, the rest as AE shows them
+export const PIN_UNITS = {
+  pos: { to: (v) => v * 100, from: (d) => d / 100, step: 0.1, suffix: '%' },
+  rot: { to: (v) => v, from: (d) => d, step: 0.5, suffix: '°' },
+  pct: { to: (v) => v * 100, from: (d) => Math.max(0.01, d / 100), step: 0.5, suffix: '%' },
+  amt: { to: (v) => v, from: (d) => Math.max(0, Math.min(100, d)), step: 0.5, suffix: '%' },
+  front: { to: (v) => v, from: (d) => Math.max(-100, Math.min(100, d)), step: 0.5, suffix: '%' },
+};
+
+export function units(key, frame, prop) {
+  if (prop?.units) return prop.units;
+  const { W, H, rx, ry, fps = 30 } = frame;
+  const raw = (step, suffix, lo = -Infinity, hi = Infinity) => ({ to: (v) => v, from: (d) => Math.max(lo, Math.min(hi, d)), step, suffix });
+  if (key === 'remap') return raw(1 / fps, 's', 0);
+  if (key === 'shape.w' || key === 'shape.h') return raw(1, ' px', 0);
+  if (key === 'z' || key === 'ex.depth' || key.startsWith('cam.poi') || key === 'cam.zoom' || key === 'cam.focus' || key === 'cam.aperture') return raw(1, '', key === 'cam.zoom' || key === 'cam.focus' || key === 'ex.depth' || key === 'cam.aperture' ? 0 : -Infinity);
+  if (key === 'rx' || key === 'ry' || key === 'light.cone') return raw(0.5, '°', key === 'light.cone' ? 1 : -Infinity, key === 'light.cone' ? 179 : Infinity);
+  if (key === 'cam.blur' || key === 'light.intensity' || key === 'light.feather') return raw(0.5, '%', 0, key === 'light.feather' ? 100 : Infinity);
+  if (key.startsWith('gfx.') && prop?.param) {
+    const p = prop.param;
+    const suffix = p.type === 'angle' ? '°' : p.type === 'percent' ? '%' : p.type === 'point' ? ' px' : '';
+    return raw(p.step ?? (p.type === 'point' ? 1 : 0.1), suffix, p.min ?? -Infinity, p.max ?? Infinity);
+  }
+  if (key.startsWith('mask.')) {
+    if (key.endsWith('.opacity')) return { to: (v) => v * 100, from: (d) => Math.max(0, Math.min(1, d / 100)), step: 0.5, suffix: '%' };
+    return raw(0.5, ' px', key.endsWith('.feather') ? 0 : -Infinity);
+  }
+  if (key.startsWith('ctrl.')) {
+    const type = prop?.control?.type;
+    if (type === 'angle') return raw(0.5, '°');
+    if (type === 'checkbox') return raw(0.05, '', 0, 1);
+    return raw(type === 'point' ? 1 : 0.1);
+  }
+  if (key === 'shape.repCopies') return { to: (v) => Math.round(v), from: (d) => Math.max(1, Math.min(100, d)), step: 0.05 };
+  if (key === 'shape.repX' || key === 'shape.repY') return raw(1, ' px');
+  if (key === 'shape.repRot') return raw(0.5, '°');
+  if (key === 'shape.trimStart' || key === 'shape.trimEnd') return { to: (v) => v * 100, from: (d) => Math.max(0, Math.min(1, d / 100)), step: 0.25, suffix: '%' };
+  if (key === 'shape.trimOffset' || key === 'shape.repScale') return { to: (v) => v * 100, from: (d) => d / 100, step: 0.25, suffix: '%' };
+  if (key === 'shape.repOpacity') return { to: (v) => v * 100, from: (d) => Math.max(0, Math.min(1, d / 100)), step: 0.5, suffix: '%' };
+  if (key === 'x') return { to: (v) => rx + v * W, from: (d) => (d - rx) / W, step: 1 };
+  if (key === 'y') return { to: (v) => ry + v * H, from: (d) => (d - ry) / H, step: 1 };
+  if (key === 'ax') return { to: (v) => v * W, from: (d) => d / W, step: 1 };
+  if (key === 'ay') return { to: (v) => v * H, from: (d) => d / H, step: 1 };
+  if (key === 'rotation') return { to: (v) => v, from: (d) => d, step: 0.5, suffix: '°' };
+  const clamp = key === 'opacity' ? [0, 1] : key === 'volume' ? [0, 2] : key.startsWith('fx.') ? [0, 1.5] : [-100, 100];
+  return { to: (v) => v * 100, from: (d) => Math.max(clamp[0], Math.min(clamp[1], d / 100)), step: 0.5, suffix: '%' };
+}
+
+/** A value you drag left / right to change (Shift: faster, Ctrl: finer), or click to type. */
+export function Scrub({ value, units: u, onChange, disabled, expr }) {
+  const [editing, setEditing] = useState(false);
+  const shown = u.to(value);
+  const text = `${Math.round(shown * 10) / 10}${u.suffix || ''}`;
+  if (editing) {
+    const done = (el, ok) => {
+      setEditing(false);
+      const n = parseFloat(el.value);
+      if (ok && Number.isFinite(n)) onChange(u.from(n), 'commit');
+    };
+    return (
+      <input
+        autoFocus
+        className="ae-num-input"
+        defaultValue={Math.round(shown * 100) / 100}
+        onFocus={(e) => e.target.select()}
+        onBlur={(e) => done(e.target, true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') done(e.currentTarget, false);
+        }}
+      />
+    );
+  }
+  return (
+    <span
+      className={`ae-num ${expr ? 'expr' : disabled ? 'disabled' : ''}`}
+      title={expr ? 'Set by an expression' : undefined}
+      onPointerDown={(e) => {
+        if (e.button !== 0 || disabled) return;
+        e.preventDefault();
+        const x0 = e.clientX;
+        let moved = false;
+        const move = (ev) => {
+          const dx = ev.clientX - x0;
+          if (!moved && Math.abs(dx) < 3) return;
+          const k = ev.shiftKey ? 10 : ev.ctrlKey || ev.metaKey ? 0.1 : 1;
+          onChange(u.from(shown + dx * u.step * k), moved ? 'live' : 'start');
+          moved = true;
+        };
+        const up = () => {
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          if (!moved) setEditing(true);
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      }}
+    >
+      {text}
+    </span>
+  );
+}

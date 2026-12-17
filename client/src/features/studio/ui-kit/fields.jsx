@@ -86,7 +86,7 @@ export function ScrubbyNumber({ value, onChange, onStart, onEnd, min, max, step 
   return (
     <span role="spinbutton" tabIndex={disabled ? -1 : 0} aria-label={ariaLabel} aria-valuenow={v} aria-valuemin={min} aria-valuemax={max} aria-disabled={disabled || undefined}
       className={cx('uk-scrub', disabled && 'uk-disabled')} style={width ? { minWidth: width } : undefined}
-      onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+      data-scrub="" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onKeyDown={(e) => {
         if (disabled) return;
         const k = e.shiftKey ? 10 : e.ctrlKey || e.metaKey ? 0.1 : 1;

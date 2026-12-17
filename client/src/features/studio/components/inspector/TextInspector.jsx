@@ -24,6 +24,8 @@ import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
 import { bgPads, measureTextClip } from '../../engine/draw';
 import { paintColor } from '../../engine/paint';
+import { hasDevanagari } from '../../engine/textLayout';
+import { useT } from '../../i18n';
 import { paintToCss } from '../../ui-kit/swatches';
 
 const S = () => useStudio.getState();
@@ -318,7 +320,7 @@ export function TextStyleTab({ clip }) {
           <Row label="Roundness" value={s.bgRadius} min={0} max={80} onChange={(v) => set('bgRadius', v)} />
         </Card>
         <Card title="Spacing" defaultOpen={false}>
-          <Row label="Letters" value={s.letterSpacing} min={-10} max={50} step={0.5} onChange={(v) => set('letterSpacing', v)} />
+          <LetterSpacing s={s} set={set} />
           <Row label="Lines" value={s.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => set('lineHeight', v)} />
         </Card>
       </div>
@@ -326,7 +328,22 @@ export function TextStyleTab({ clip }) {
   );
 }
 
+/** Letter spacing; off for Hindi, where it would break the top line (the renderer ignores it too). */
+function LetterSpacing({ s, set }) {
+  const t = useT();
+  if (!hasDevanagari(s.content)) return <Row label={t('Letters')} value={s.letterSpacing} min={-10} max={50} step={0.5} onChange={(v) => set('letterSpacing', v)} />;
+  return (
+    <div aria-disabled="true">
+      <div className="opacity-40 pointer-events-none"><Row label={t('Letters')} value={0} min={-10} max={50} step={0.5} onChange={() => {}} /></div>
+      <div className="text-[11px] mt-0.5" style={{ color: 'var(--s-faint)' }}>{t('Not used for Hindi: it breaks the top line')}</div>
+    </div>
+  );
+}
+
 // ---- animations --------------------------------------------------------------------------
+
+// animations that can go letter by letter or word by word
+const UNIT_ANIMS = ['letters', 'typewriter'];
 
 const ANIMS = {
   in: [
@@ -357,13 +374,19 @@ function previewAnim(clip, which, anim) {
 }
 
 export function TextAnimTab({ clip }) {
+  const t = useT();
   const [which, setWhich] = useState(clip.text.anim.in !== 'none' || clip.text.anim.out === 'none' ? 'in' : 'out');
   const anim = clip.text.anim;
+  const unitKey = which === 'in' ? 'inUnit' : 'outUnit';
   const choose = (id) => {
-    const next = { ...anim, [which]: id };
-    updText(clip, (c) => (c.text.anim = { ...c.text.anim, [which]: id }));
+    const patch = { [which]: id };
+    // Hindi reads better (and draws faster) word by word
+    if (UNIT_ANIMS.includes(id) && !anim[unitKey] && hasDevanagari(clip.text.content)) patch[unitKey] = 'word';
+    const next = { ...anim, ...patch };
+    updText(clip, (c) => (c.text.anim = { ...c.text.anim, ...patch }));
     if (id !== 'none') previewAnim(clip, which, next);
   };
+  const setUnit = (u) => updText(clip, (c) => (c.text.anim = { ...c.text.anim, [unitKey]: u }));
   const durKey = which === 'in' ? 'inDuration' : 'outDuration';
   return (
     <div className="p-3 flex flex-col gap-3">
@@ -398,7 +421,17 @@ export function TextAnimTab({ clip }) {
         })}
       </div>
       {which !== 'loop' && anim[which] !== 'none' && (
-        <div className="rounded-xl p-2.5" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+        <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+          {UNIT_ANIMS.includes(anim[which]) && (
+            <div className="flex items-center gap-2.5">
+              <span className="text-[11.5px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('By')}</span>
+              <div className="st-seg flex-1 !flex" role="group" aria-label={t('Animate by')}>
+                {[['letter', 'Letter'], ['word', 'Word']].map(([id, label]) => (
+                  <button key={id} type="button" aria-pressed={(anim[unitKey] || 'letter') === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setUnit(id)}>{t(label)}</button>
+                ))}
+              </div>
+            </div>
+          )}
           <Row label="Duration" value={anim[durKey]} min={0.1} max={Math.min(3, clip.duration)} step={0.05} suffix="s" onChange={(v) => updText(clip, (c) => (c.text.anim = { ...c.text.anim, [durKey]: v }), `anim.${durKey}`)} />
         </div>
       )}

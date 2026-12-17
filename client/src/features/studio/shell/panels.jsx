@@ -10,7 +10,7 @@ import { useStudio } from '../store';
 import { CAPTIONS_ID } from '../captions';
 import { Preview } from '../components/Preview';
 import { Timeline } from '../components/Timeline';
-import { CompTimeline } from '../advanced/CompTimeline';
+import { CompTimeline } from '../advanced/LazyCompTimeline';
 import { AudioMeters } from '../components/AudioMeters';
 import { Scopes } from '../components/Scopes';
 import { AudioMixer } from '../components/AudioMixer';
@@ -18,15 +18,15 @@ import { EssentialSound } from '../components/EssentialSound';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { MarkersPanel } from '../components/MarkersPanel';
 import { Inspector, ClipInspector } from '../components/inspector/Inspector';
+import { EffectControls } from '../components/inspector/EffectControls';
 import { MediaPanel } from '../components/panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
 import { CaptionsPanel } from '../components/panels/CaptionsPanel';
 import { MotionPanel } from '../components/panels/MotionPanels';
 import { RecordPanel } from '../components/panels/RecordPanel';
-import { AiPanel } from '../components/panels/AiPanel';
+import { AiPanel } from '../components/panels/LazyAiPanel';
 import { TemplatesPanel } from '../components/panels/TemplatesPanel';
 import { BrandPanel } from '../components/panels/BrandPanel';
-import { EffectControls } from '../advanced/EffectControls';
 import { RenderQueuePanel } from '../advanced/RenderQueue';
 import { SegmentedControl } from '../ui-kit';
 import { ToolsPanel } from './ToolsPanel';
@@ -56,17 +56,11 @@ function Empty({ children }) {
   return <div className="dk-empty">{children}</div>;
 }
 
-/** Effect Controls (Premiere): the selected clip's fixed effects with keyframes, and its effect stack. */
+/** Effect Controls (Premiere): everything about the selected clip in one list, with its keyframes. */
 function EffectControlsPanel() {
   const clip = useSelectedClip();
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   if (!clip) return <Empty>Select a clip to see its effects and keyframes.</Empty>;
-  const sections = [
-    ['anim', 'Motion & keyframes', () => <ClipInspector key={`${clip.id}a`} clip={clip} tab="anim" />],
-    ['effects', 'Effects', () => <ClipInspector key={`${clip.id}e`} clip={clip} tab="effects" />],
-  ];
-  if (advanced || clip.gfx?.length) sections.push(['gfx', 'Layer effects', () => <EffectControls key={`${clip.id}g`} clip={clip} />]);
-  return <Sections key={clip.id} sections={sections} />;
+  return <EffectControls key={clip.id} clip={clip} />;
 }
 
 function ClipTab({ tab, kinds, what }) {

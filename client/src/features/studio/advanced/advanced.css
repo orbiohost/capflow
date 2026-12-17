@@ -177,12 +177,8 @@
 .ae-fxb-save { margin: 6px 4px 2px; padding: 7px; border-radius: 6px; border: 1px dashed var(--s-line-strong); color: var(--s-dim); font-size: 11.5px; }
 .ae-fxb-save:hover { color: var(--s-text); border-color: var(--s-accent); }
 .ae-ec { padding: 8px; display: flex; flex-direction: column; gap: 8px; font-size: 11.5px; }
-.ae-ec-bar { display: flex; align-items: center; gap: 8px; }
 .ae-ec-note { color: var(--s-faint); font-size: 11px; }
 .ae-ec-empty { color: var(--s-faint); padding: 16px 4px; text-align: center; }
-.ae-ec-fx { border: 1px solid var(--s-line); border-radius: 8px; overflow: hidden; }
-.ae-ec-fx[data-off] { opacity: .6; }
-.ae-ec-fx header { display: flex; align-items: center; gap: 4px; padding: 5px 6px; background: var(--s-raised); border-bottom: 1px solid var(--s-line); }
 .ae-ec-row { display: flex; align-items: center; gap: 5px; padding: 3px 6px; min-height: 24px; }
 .ae-ec-row.tall { align-items: flex-start; flex-wrap: wrap; }
 .ae-ec-label { width: 112px; flex-shrink: 0; color: var(--s-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -1,13 +1,45 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useStudio } from '../../store';
 import { valueAt } from '../../model';
 import { edit } from '../../actions';
 import { Slider } from '../ui';
 
-/** Local time of the playhead inside a clip. */
+// while playing, the inspector follows the playhead this often at most (paused: at once)
+const PLAYING_INTERVAL_MS = 100;
+
+/**
+ * Local time of the playhead inside a clip. During playback it updates at most 10 times a
+ * second, so the open panel doesn't render on every frame.
+ */
 export function useLocal(clip) {
-  return useStudio((s) => Math.max(0, Math.min(clip.duration, s.time - clip.start)));
+  const [time, setTime] = useState(() => useStudio.getState().time);
+  useEffect(() => {
+    let last = 0, timer = 0;
+    const update = () => {
+      timer = 0;
+      last = performance.now();
+      setTime(useStudio.getState().time);
+    };
+    update();
+    const unsub = useStudio.subscribe((s, p) => {
+      if (s.time === p.time && s.playing === p.playing) return;
+      if (!s.playing) {
+        clearTimeout(timer);
+        update();
+        return;
+      }
+      const wait = PLAYING_INTERVAL_MS - (performance.now() - last);
+      if (wait <= 0) update();
+      else if (!timer) timer = setTimeout(update, wait);
+    });
+    return () => {
+      unsub();
+      clearTimeout(timer);
+    };
+  }, []);
+  return Math.max(0, Math.min(clip.duration, time - clip.start));
 }
 
 /**

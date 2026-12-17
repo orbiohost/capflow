@@ -14,6 +14,8 @@
  * from one number to another over a stretch of the clip.
  */
 
+import { clusters } from './textLayout';
+
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const clamp01 = (v) => clamp(v, 0, 1);
 
@@ -200,7 +202,7 @@ export function compileExpression(src) {
 // ---- units -------------------------------------------------------------------------------
 
 /**
- * Index every character of the laid-out lines by character, character-without-spaces, word and
+ * Index every letter (grapheme cluster: क्ष, कि or an emoji is one) of the laid-out lines by character, character-without-spaces, word and
  * line, so a selector can pick any of them.
  */
 export function indexUnits(lines) {
@@ -208,8 +210,8 @@ export function indexUnits(lines) {
   let c = 0, cns = 0, w = -1, inWord = false;
   lines.forEach((line, li) => {
     inWord = false;
-    for (const ch of Array.from(line)) {
-      const space = /\s/.test(ch);
+    for (const ch of clusters(line)) {
+      const space = !ch.trim();
       if (!space && !inWord) w++;
       inWord = !space;
       chars.push({ ch, line: li, chars: c++, charsNoSpaces: space ? -1 : cns++, words: space ? -1 : w, lines: li, space });

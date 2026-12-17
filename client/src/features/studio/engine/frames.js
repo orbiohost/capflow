@@ -512,7 +512,7 @@ export class ExportFrames {
         const stats = await track.computePacketStats(90).catch(() => null);
         const step = 1 / Math.max(1, stats?.averagePacketRate || 30);
         wanted = times.flatMap((t) => [t, Math.min(media.duration - 0.001, t + step)]);
-        if (!this.retimer) this.retimer = createRetimer();
+        if (!this.retimer || this.retimer.lost) this.retimer = createRetimer();
       }
       const iter = sink.canvasesAtTimestamps(wanted)[Symbol.asyncIterator]();
       this.streams.set(key, { key, clip, iter, indices, times, pos: 0, canvas: null, mode, pair: null });

@@ -97,6 +97,16 @@ class MeshWarper {
     const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: true, alpha: true });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
+    // the browser can take the GPU context away (driver reset, too many contexts, a phone
+    // backgrounding the tab): this one is then dead and the getter builds a new one
+    this.lost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = true; // its programs and textures are gone; a fresh instance replaces it
+    });
     const sh = (type, src) => {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -186,6 +196,7 @@ class MeshWarper {
 
 let warper; // undefined: not tried yet, null: unavailable
 function getWarper() {
+  if (warper?.lost) warper = undefined;
   if (warper === undefined) {
     try {
       warper = new MeshWarper();

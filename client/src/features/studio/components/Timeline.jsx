@@ -339,7 +339,7 @@ export function Timeline({ mobile = false } = {}) {
       S().mutate((d) => {
         const c = d.clips.find((x) => x.id === clip.id);
         if (c) c.in = next;
-      });
+      }, { clips: [clip.id], frame: `slip:${clip.id}` });
       setFadeTip({ x: ev.clientX, y: ev.clientY, text: `In ${formatTime(next, S().doc.settings.fps)} (${next - in0 >= 0 ? '+' : ''}${(next - in0).toFixed(2)}s)` });
     };
     const up = () => {
@@ -458,7 +458,7 @@ export function Timeline({ mobile = false } = {}) {
             c.start = orig[c.id].start + delta;
             if (sameTrack && targetTrack && !targetTrack.locked && fitsTrack(c.kind, targetTrack)) c.trackId = targetTrack.id;
           }
-        });
+        }, { clips: Object.keys(orig), frame: 'tl-move' });
         setSnapLine(line);
       } else if (mode === 'fade-in' || mode === 'fade-out') {
         // fade handles: how far the handle is from its end of the clip
@@ -466,7 +466,7 @@ export function Timeline({ mobile = false } = {}) {
         const t = timeAt(ev.clientX);
         const len = Math.max(0, Math.min(c0.duration / 2, mode === 'fade-in' ? t - c0.start : clipEnd(c0) - t));
         const v = len < 2 / S().zoom ? 0 : Math.round(len * 100) / 100;
-        S().mutate((d) => setFade(d.clips.find((c) => c.id === clip.id), mode === 'fade-in' ? 'in' : 'out', v));
+        S().mutate((d) => setFade(d.clips.find((c) => c.id === clip.id), mode === 'fade-in' ? 'in' : 'out', v), { clips: [clip.id], frame: `fade:${clip.id}` });
         setFadeTip({ x: ev.clientX, y: ev.clientY, text: v ? `Fade ${mode === 'fade-in' ? 'in' : 'out'} ${v.toFixed(2)}s` : 'No fade' });
       } else {
         const edgeTime = mode === 'trim-start' ? orig[clip.id].start + dt : orig[clip.id].start + clip.duration + dt;
@@ -474,7 +474,7 @@ export function Timeline({ mobile = false } = {}) {
         S().mutate((d) => {
           d.clips = structuredClone(baseClips);
           ops.trimClip(d, clip.id, mode === 'trim-start' ? 'start' : 'end', sn.value, resolver, S().prefs.ripple || ev.altKey || S().tlTool === 'ripple');
-        });
+        }, { frame: 'tl-trim' });
         setSnapLine(sn.line);
       }
     };
@@ -482,6 +482,7 @@ export function Timeline({ mobile = false } = {}) {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
+      S().flushEdits(); // the last move may still wait for its frame
       if (touch) touchDragging = false;
       setSnapLine(null);
       setFadeTip(null);
@@ -681,6 +682,16 @@ export function Timeline({ mobile = false } = {}) {
   };
 
   const tracks = doc.tracks;
+  // per-track clip lists and a media lookup that keep their references while unchanged, and
+  // handlers that never change: a track row renders again only when its own clips change
+  const byTrack = useTrackClips(doc.clips);
+  const mediaById = useMemo(() => new Map(doc.media.map((m) => [m.id, m])), [doc.media]);
+  const clipDownRef = useRef(onClipPointerDown);
+  clipDownRef.current = onClipPointerDown;
+  const laneDownRef = useRef(onLanePointerDown);
+  laneDownRef.current = onLanePointerDown;
+  const stableClipDown = useCallback((...a) => clipDownRef.current(...a), []);
+  const stableLaneDown = useCallback((...a) => laneDownRef.current(...a), []);
 
   return (
     <div className="flex flex-col h-full min-h-0" data-tour="timeline">
@@ -701,7 +712,7 @@ export function Timeline({ mobile = false } = {}) {
           <Ruler timeAt={timeAt} duration={duration} scrollRef={scrollRef} mobile={mobile} />
           <CaptionLane />
           {tracks.map((track) => (
-            <TrackRow key={track.id} track={track} size={trackSize} doc={doc} zoom={zoom} selection={selection} onClipPointerDown={onClipPointerDown} onLanePointerDown={onLanePointerDown} dropHint={dropHint} />
+            <TrackRow key={track.id} track={track} size={trackSize} clips={byTrack.get(track.id) || NO_CLIPS} mediaById={mediaById} zoom={zoom} selection={selection} onClipPointerDown={stableClipDown} onLanePointerDown={stableLaneDown} highlighted={dropHint?.trackId === track.id} />
           ))}
           <div className="flex" style={{ height: 40 }} onPointerDown={onLanePointerDown}>
             <div className="sticky left-0 z-20 flex items-center gap-1 px-2" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}>
@@ -1387,10 +1398,29 @@ function Playhead({ scrollRef, mobile }) {
   );
 }
 
-const TrackRow = memo(function TrackRow({ track, size, doc, zoom, selection, onClipPointerDown, onLanePointerDown, dropHint }) {
+const NO_CLIPS = [];
+
+/** The clips of each track (trackId -> clips); a track's list keeps its reference while its clips do. */
+function useTrackClips(clips) {
+  const cache = useRef(new Map());
+  return useMemo(() => {
+    const next = new Map();
+    for (const c of clips) {
+      let list = next.get(c.trackId);
+      if (!list) next.set(c.trackId, (list = []));
+      list.push(c);
+    }
+    for (const [id, list] of next) {
+      const old = cache.current.get(id);
+      if (old && old.length === list.length && old.every((c, i) => c === list[i])) next.set(id, old);
+    }
+    cache.current = next;
+    return next;
+  }, [clips]);
+}
+
+const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, zoom, selection, onClipPointerDown, onLanePointerDown, highlighted }) {
   const h = trackHeight(track, size);
-  const clips = doc.clips.filter((c) => c.trackId === track.id);
-  const highlighted = dropHint?.trackId === track.id;
   const kfLaneId = useStudio((s) => s.kfLane);
   const laneClip = kfLaneId && clips.find((c) => c.id === kfLaneId && animatedKeys(c).length);
   return (
@@ -1399,7 +1429,7 @@ const TrackRow = memo(function TrackRow({ track, size, doc, zoom, selection, onC
       <TrackHeader track={track} height={h} size={size} />
       <div className="relative flex-1" style={{ background: highlighted ? 'var(--s-accent-soft)' : track.main ? 'rgba(255,255,255,0.025)' : undefined, opacity: track.hidden ? 0.45 : 1 }} onPointerDown={onLanePointerDown}>
         {clips.map((clip) => (
-          <ClipView key={clip.id} clip={clip} media={doc.media.find((m) => m.id === clip.mediaId)} zoom={zoom} selected={selection.includes(clip.id)} locked={track.locked} onPointerDown={onClipPointerDown} height={h} collapsed={!!track.collapsed} />
+          <ClipView key={clip.id} clip={clip} media={mediaById.get(clip.mediaId)} zoom={zoom} selected={selection.includes(clip.id)} locked={track.locked} onPointerDown={onClipPointerDown} height={h} collapsed={!!track.collapsed} />
         ))}
         {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} />}
       </div>

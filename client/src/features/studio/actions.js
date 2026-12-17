@@ -300,13 +300,16 @@ export const edit = {
       ops.settleClips(d, ids);
     }, 'nudge');
   },
-  /** Change a clip with `fn(clip, doc)` as one undo step (coalesced by `key`). */
+  /**
+   * Change a clip with `fn(clip, doc)` as one undo step (coalesced by `key`). A `fn` that only
+   * takes the clip can't touch anything else, so only that clip is copied (fast on big projects).
+   */
   updateClip: (id, fn, key) => S().commit((d) => {
     const c = d.clips.find((x) => x.id === id);
     if (c) fn(c, d);
-  }, key),
-  setProp: (clip, key, value) => S().commit((d) => ops.setAnimated(d, clip.id, key, value, localT(clip)), `${clip.id}:${key}`),
-  toggleKeyframe: (clip, key) => S().commit((d) => ops.toggleKeyframe(d, clip.id, key, localT(clip))),
+  }, key, fn.length < 2 ? { clips: [id] } : undefined),
+  setProp: (clip, key, value) => S().commit((d) => ops.setAnimated(d, clip.id, key, value, localT(clip)), `${clip.id}:${key}`, { clips: [clip.id] }),
+  toggleKeyframe: (clip, key) => S().commit((d) => ops.toggleKeyframe(d, clip.id, key, localT(clip)), undefined, { clips: [clip.id] }),
   copyKeyframes: () => {
     const c = selectedClip();
     if (c) S().setKeyframeClipboard(structuredClone(c.keyframes));
@@ -330,6 +333,19 @@ export const edit = {
     S().commit((d) => d.clips.forEach((c) => ids.includes(c.id) && (c.color = structuredClone(color))));
   },
 };
+
+/**
+ * Show a clip in Effect Controls, optionally opened and scrolled to one section (and property).
+ * Desktop: the Effect Controls panel of the workspace. Elsewhere (tablet, phone): the inspector
+ * shows it in place of its tabs.
+ */
+export function openEffectControls(clipId, section, key) {
+  const st = S();
+  if (clipId && !st.selection.includes(clipId)) st.select([clipId]);
+  st.focusEffectControls(clipId || st.selection[st.selection.length - 1], section || null, key || null);
+  if (typeof document !== 'undefined' && document.querySelector('.dk-group')) st.showPanel('effectControls');
+  else st.setInspectorTab('controls');
+}
 
 export const selectedClip = () => {
   const s = S();

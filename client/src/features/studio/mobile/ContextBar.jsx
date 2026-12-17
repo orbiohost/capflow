@@ -3,7 +3,7 @@
 /*
  * Phones: the bottom bar while a clip is selected (CapCut / Premiere on iPhone): Done, then the
  * clip's actions. Actions that are settings open the inspector sheet on their tab (Speed, Volume,
- * Animation, Adjust, Mask…); the rest act straight away (Split, Duplicate, Delete…). Only what
+ * Adjust…) or on Effect Controls (Animate, Effects, Mask); the rest act straight away (Split, Duplicate, Delete…). Only what
  * the clip kind has is shown.
  */
 import {
@@ -18,11 +18,15 @@ import { haptic } from './back';
 const S = () => useStudio.getState();
 
 export function ContextBar({ clip, openInspector }) {
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const cropMode = useStudio((s) => s.cropMode);
-  const tabs = inspectorTabs(clip, advanced).map(([id]) => id);
+  const tabs = inspectorTabs(clip).map(([id]) => id);
   const has = (tab) => tabs.includes(tab);
   const tab = (id) => () => openInspector(id);
+  // Effect Controls in the sheet, opened on one of its sections
+  const controls = (section) => () => {
+    S().focusEffectControls(clip.id, section);
+    openInspector('controls');
+  };
   const k = clip.kind;
   const visual = k !== 'audio';
   const media = ['video', 'image', 'gif', 'compound', 'lottie'].includes(k);
@@ -35,11 +39,10 @@ export function ContextBar({ clip, openInspector }) {
     has('speed') && ['speed', 'Speed', Gauge, tab('speed')],
     (has('audio') || k === 'audio') && ['volume', 'Volume', Volume2, tab('audio')],
     has('textanim') && ['anim', 'Animate', Sparkles, tab('textanim')],
-    !has('textanim') && has('anim') && ['anim', 'Animate', Sparkles, tab('anim')],
-    has('gfx') && ['gfx', 'Effects', Wand2, tab('gfx')],
-    !has('gfx') && has('effects') && ['effects', 'Effects', Wand2, tab('effects')],
+    !has('textanim') && visual && ['anim', 'Animate', Sparkles, controls('motion')],
+    ['effects', 'Effects', Wand2, controls(null)],
     has('color') && ['adjust', 'Adjust', Blend, tab('color')],
-    has('mask') && ['mask', 'Mask', BoxSelect, tab('mask')],
+    media && ['mask', 'Mask', BoxSelect, controls('mask')],
     visual && has('video') && ['transform', media ? 'Opacity' : 'Transform', Move, tab('video')],
     media && ['crop', 'Crop', Crop, () => S().setCropMode(!S().cropMode)],
     k === 'video' && ['reverse', clip.reverse ? 'Forward' : 'Reverse', Rewind, () => S().commit((d) => {

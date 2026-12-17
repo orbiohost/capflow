@@ -33,6 +33,7 @@ export class Player {
     this.audio = new AudioPlayer();
     this.compositor = new Compositor({
       fx: getFx(),
+      fxFactory: getFx,
       frames: this.frames,
       segment: (clip, src, t) => segmentFrame(src, t * 1000),
       luts: (id, doc) => doc.luts?.find((l) => l.id === id) || null,

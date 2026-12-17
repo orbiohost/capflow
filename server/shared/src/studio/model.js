@@ -746,7 +746,14 @@ export const MASK_MODES = [
 export const MASK_DEFAULTS = { feather: 0, opacity: 1, expansion: 0 };
 
 /** The clip's transform / crop / opacity at a local time, with keyframes applied. */
+/**
+ * Sections of Effect Controls switched off with their fx switch ('motion', 'opacity', 'crop'):
+ * the clip then draws as if that section were at its defaults. Saved projects have none.
+ */
+export const sectionOff = (clip, id) => !!clip.fxOffSections?.includes(id);
+
 export function animatedState(clip, t) {
+  const motionOff = sectionOff(clip, 'motion');
   const tr = {
     x: valueAt(clip, 'x', t),
     y: valueAt(clip, 'y', t),
@@ -758,7 +765,9 @@ export function animatedState(clip, t) {
     flipH: clip.transform.flipH,
     flipV: clip.transform.flipV,
   };
-  const crop = { l: valueAt(clip, 'crop.l', t), t: valueAt(clip, 'crop.t', t), r: valueAt(clip, 'crop.r', t), b: valueAt(clip, 'crop.b', t) };
+  if (motionOff) Object.assign(tr, { x: 0, y: 0, scale: 1, rotation: 0, ax: 0, ay: 0 });
+  if (sectionOff(clip, 'opacity')) tr.opacity = 1;
+  const crop = sectionOff(clip, 'crop') ? { l: 0, t: 0, r: 0, b: 0 } : { l: valueAt(clip, 'crop.l', t), t: valueAt(clip, 'crop.t', t), r: valueAt(clip, 'crop.r', t), b: valueAt(clip, 'crop.b', t) };
   return { transform: tr, crop };
 }
 

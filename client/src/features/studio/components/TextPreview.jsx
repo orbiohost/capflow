@@ -7,6 +7,7 @@
  */
 
 import { bgPads } from '../engine/draw';
+import { clusters, hasDevanagari } from '../engine/textLayout';
 import { isGradient, paintColor } from '../engine/paint';
 import { paintToCss } from '../ui-kit/swatches';
 
@@ -26,7 +27,8 @@ export function textCss(t, u) {
     color: paintColor(t.color, '#fff'),
     // a gradient fill: the gradient painted through the letters (no background box to share it with)
     ...(isGradient(t.color) && !t.background ? { backgroundImage: paintToCss(t.color), WebkitBackgroundClip: 'text', backgroundClip: 'text', WebkitTextFillColor: 'transparent' } : {}),
-    letterSpacing: t.letterSpacing ? u(t.letterSpacing) : undefined,
+    // Hindi: letter spacing breaks the top line, so it is not used (same as the renderer)
+    letterSpacing: t.letterSpacing && !hasDevanagari(t.content) ? u(t.letterSpacing) : undefined,
     lineHeight: t.lineHeight || 1.15,
     textAlign: t.align || 'center',
     textTransform: t.uppercase ? 'uppercase' : undefined,
@@ -39,16 +41,17 @@ export function textCss(t, u) {
   };
 }
 
-function Letters({ content, splitIn, splitLoop, reverse }) {
-  // words stay unbroken; letters inside them can move on their own
+function Letters({ content, splitIn, splitLoop, reverse, byWord }) {
+  // words stay unbroken; letters (grapheme clusters: क्ष, कि, an emoji) inside them can move on their own
   let i = 0;
-  const total = content.replace(/\s/g, '').length;
-  return content.split(/(\s+)/).map((part, w) => {
+  const parts = content.split(/(\s+)/);
+  const total = byWord ? parts.filter((p) => p && !/^\s+$/.test(p)).length : clusters(content.replace(/\s/g, '')).length;
+  return parts.map((part, w) => {
     if (!part) return null;
     if (/^\s+$/.test(part)) return part;
     return (
       <span key={w} className="st-tx-word">
-        {[...part].map((ch) => {
+        {(byWord ? [part] : clusters(part)).map((ch) => {
           const n = i++;
           const inner = splitLoop ? <span className="st-tx-cl" style={{ '--i': n }}>{ch}</span> : ch;
           return splitIn ? (
@@ -72,11 +75,12 @@ export function TextSample({ content, text = {}, anim = {}, phase, u = (px) => `
   const aLoop = phase === 'in' || phase === 'out' ? 'none' : anim.loop || 'none';
   const splitIn = PER_LETTER_IN.includes(aIn) || PER_LETTER_OUT.includes(aOut);
   const splitLoop = PER_LETTER_LOOP.includes(aLoop);
-  const css = textCss(text, u);
+  const css = textCss({ ...text, content }, u);
+  const byWord = (phase === 'out' ? anim.outUnit : anim.inUnit) === 'word';
   return (
     <span className="st-tx" data-in={aIn} data-out={aOut} data-loop={aLoop} style={{ ...css, fontSize: fontSize ?? u(text.size || 80), ...style }}>
       <span className="st-tx-loop">
-        {splitIn || splitLoop ? <Letters content={content} splitIn={splitIn} splitLoop={splitLoop} reverse={aOut === 'typewriter'} /> : content}
+        {splitIn || splitLoop ? <Letters content={content} splitIn={splitIn} splitLoop={splitLoop} reverse={aOut === 'typewriter'} byWord={byWord && !splitLoop} /> : content}
       </span>
     </span>
   );

@@ -626,6 +626,16 @@ class GLFx {
     const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false, powerPreference: glPowerPreference() });
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
+    // the browser can take the GPU context away (driver reset, too many contexts, a phone
+    // backgrounding the tab): this one is then dead and the getter builds a new one
+    this.lost = false;
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.lost = true;
+    });
+    this.canvas.addEventListener('webglcontextrestored', () => {
+      this.lost = true; // its programs and textures are gone; a fresh instance replaces it
+    });
     const sh = (type, src) => {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
@@ -986,6 +996,7 @@ class GLFx {
 /** Shared processor (null if WebGL2 is unavailable: clips then draw without grading). */
 export function getFx() {
   if (instance === undefined) return null;
+  if (instance?.lost) instance = null;
   if (!instance) {
     try {
       instance = new GLFx();
