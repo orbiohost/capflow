@@ -17,6 +17,7 @@ import {
   FolderOpen,
   LayoutGrid,
   List,
+  HardDrive,
   Loader2,
   MoreVertical,
   SquareArrowOutUpRight,
@@ -104,7 +105,7 @@ function toItems(projects, edits, account) {
 
 /** The project's own sync state, seen through the account's: signed out or mid-sync. */
 function syncBadgeState(state, account) {
-  if (state === 'synced' || state === 'conflict') return state;
+  if (state === 'synced' || state === 'conflict' || state === 'storageFull') return state;
   if (account === 'signedOut') return 'signedOut';
   if (account === 'syncing') return 'syncing';
   return state;
@@ -118,6 +119,7 @@ const SYNC_BADGE = {
   local: { icon: CloudOff, color: 'text-brand-amber', label: 'Only on this device: not synced to your account yet' },
   signedOut: { icon: CloudOff, color: 'text-white/50', label: 'Only on this device: sign in to sync it' },
   conflict: { icon: AlertTriangle, color: 'text-ios-red', label: 'Changed on two devices: open it and click Sync to choose a version' },
+  storageFull: { icon: HardDrive, color: 'text-ios-red', label: 'Storage full: the timeline is synced, but some files wait for room. Open it and click Sync to upgrade or free up space' },
 };
 
 function SyncBadge({ state, className }) {

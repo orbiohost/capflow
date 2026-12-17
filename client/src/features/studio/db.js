@@ -155,6 +155,38 @@ function announceStored(key) {
   }
 }
 
+/**
+ * Store bytes for a media key. A file under a plain id ("m_1", "font_2") is stored by content,
+ * so the same file is never kept twice; derived data ("m_1:proxy") follows the file's content.
+ */
+async function putBlobRaw(key, value) {
+  const [base, suffix] = splitKey(key);
+  if (!suffix && value instanceof Blob && !isContent(base) && typeof crypto !== 'undefined' && crypto.subtle) {
+    const saved = await putContent(base, value);
+    announceStored(key);
+    return saved;
+  }
+  const real = await resolve(key);
+  await run('blobs', 'readwrite', (s) => s.put(value, real));
+  announceStored(key);
+  return null;
+}
+
+// Studio keeps media in the browser, so a nearly full phone or laptop can't hold a very large file
+// even when the plan's storage could: say that plainly instead of a bare QuotaExceededError.
+function deviceFull(e, value) {
+  const name = e?.name || e?.inner?.name || '';
+  if (name !== 'QuotaExceededError' && !/quota/i.test(e?.message || '')) return e;
+  const size = value instanceof Blob ? value.size : 0;
+  const human = size >= 1e9 ? `${(size / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(size / 1e6))} MB`;
+  const err = new Error(
+    `This device is out of space${size ? ` for a ${human} file` : ''}. The editor keeps media on this device: free up space on it (or delete old projects here), then try again.`,
+  );
+  err.name = 'DeviceFullError';
+  err.cause = e;
+  return err;
+}
+
 export const db = {
   async listProjects() {
     const db = await open();
@@ -204,16 +236,11 @@ export const db = {
    * so the same file is never kept twice; derived data ("m_1:proxy") follows the file's content.
    */
   async putBlob(key, value) {
-    const [base, suffix] = splitKey(key);
-    if (!suffix && value instanceof Blob && !isContent(base) && typeof crypto !== 'undefined' && crypto.subtle) {
-      const saved = await putContent(base, value);
-      announceStored(key);
-      return saved;
+    try {
+      return await putBlobRaw(key, value);
+    } catch (e) {
+      throw deviceFull(e, value);
     }
-    const real = await resolve(key);
-    await run('blobs', 'readwrite', (s) => s.put(value, real));
-    announceStored(key);
-    return null;
   },
   /** Is there stored data for this media key? Only looks at the key, never reads the bytes. */
   async hasBlob(key) {

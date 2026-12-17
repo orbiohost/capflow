@@ -2,7 +2,10 @@
  * Cloud sync for Studio projects. IndexedDB stays the working copy (fast, works offline); the
  * server keeps a shared copy per account so projects open on every device the user signs in on.
  *
- *   push   upload the media files the server doesn't have yet, then the project document
+ *   push   upload the media files the server doesn't have yet, then the project document. A file
+ *          the plan's storage can't take waits (remembered per project) and the document is
+ *          saved anyway, so timeline edits still reach other devices; the file goes up after an
+ *          upgrade.
  *   pull   take the server's document when it is newer and this device hasn't changed its copy
  *
  * Per project this device remembers (localStorage) the server version it last synced and the
@@ -12,8 +15,9 @@
  * Media files download only when a project is opened (prepareProject), not on every list sync,
  * so a phone isn't filled with every video of every project.
  */
-import { api } from '@/lib/api';
-import { sendMultipart, sendToS3, StorageBlockedError } from '@/features/dashboard/api';
+import { api, isStorageFull } from '@/lib/api';
+import { finishUpload, sendResumable } from '@/features/dashboard/api';
+import { askForStorage } from '@/features/billing/UpgradeDialog';
 import { db } from './db';
 import { useStudio } from './store';
 import { askChoice } from './components/ui';
@@ -56,6 +60,39 @@ export const forgetUploaded = (mediaId) => {
   } catch {}
 };
 
+// Media a project's last push could not upload because the plan's storage was full:
+// { [projectId]: { files: [{ mediaId, name, size }], details } }. Uploaded at the next sync that has room.
+const waitingKey = (id) => `capflow:studio:waiting:${id}`;
+function readWaiting(id) {
+  try {
+    return JSON.parse(localStorage.getItem(waitingKey(id)) || 'null');
+  } catch {
+    return null;
+  }
+}
+function writeWaiting(id, value) {
+  try {
+    if (value?.files?.length) localStorage.setItem(waitingKey(id), JSON.stringify(value));
+    else localStorage.removeItem(waitingKey(id));
+  } catch {}
+}
+/** Files of this project still waiting for storage room, or [] */
+export const waitingFiles = (id) => readWaiting(id)?.files || [];
+
+/** Some media could not be uploaded because storage is full. err.details as for STORAGE_FULL. */
+export class StorageFullError extends Error {
+  constructor(waiting, details) {
+    const names = waiting.map((f) => f.name);
+    super(
+      `Storage full: ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` and ${names.length - 2} more` : ''} ${names.length === 1 ? 'waits' : 'wait'} for room. Your timeline is synced.`,
+    );
+    this.name = 'StorageFullError';
+    this.code = 'STORAGE_FULL';
+    this.waiting = waiting;
+    this.details = details;
+  }
+}
+
 export class ConflictError extends Error {
   constructor(remote) {
     super('This project was changed on another device since you last synced.');
@@ -72,6 +109,9 @@ export function changedSinceSync(doc) {
   return !st || (doc.updatedAt || 0) > (st.localAt || 0);
 }
 
+/** Changed here, or files still waiting for storage room: the next sync has work to do. */
+const needsPush = (doc) => changedSinceSync(doc) || waitingFiles(doc.id).length > 0;
+
 export const lastSyncedAt = (id) => readState(id)?.syncedAt || null;
 
 // projects the last sync found changed on two devices (until a sync of them succeeds)
@@ -83,9 +123,11 @@ const conflictIds = new Set();
  *   'pending'   changed here since the last sync
  *   'local'     never synced: only on this device
  *   'conflict'  changed here and on another device
+ *   'storageFull' the timeline is synced but some files wait for storage room
  */
 export function projectSyncState(p) {
   if (conflictIds.has(p.id)) return 'conflict';
+  if (waitingFiles(p.id).length) return 'storageFull';
   const st = readState(p.id);
   if (!st) return 'local';
   return (p.updatedAt || 0) > (st.localAt || 0) ? 'pending' : 'synced';
@@ -107,109 +149,72 @@ function filesOf(doc) {
 // one file at a time, used only a small slice of a fast connection.
 const FILE_CONCURRENCY = 3;
 const PART_CONCURRENCY = 4;
-// the bucket refused PUT once (its CORS rule lacks it): use single POSTs for the rest of the visit
-let partsBlocked = false;
 
-// A big file that stops halfway (connection dropped, tab closed, laptop asleep) carries on from
-// the parts already sent at the next sync, instead of starting again from zero. The server's
-// upload token lives 24 hours; after that the upload starts over.
-const RESUME_FOR_MS = 20 * 3600 * 1000;
-const resumeKey = (mediaId) => `capflow:studio:upload:${mediaId}`;
-function readResume(mediaId, size) {
-  try {
-    const st = JSON.parse(localStorage.getItem(resumeKey(mediaId)) || 'null');
-    if (st && st.size === size && Date.now() - st.at < RESUME_FOR_MS && st.token && st.upload) return { ...st, etags: st.etags || {} };
-    if (st) localStorage.removeItem(resumeKey(mediaId));
-  } catch {}
-  return null;
-}
-function writeResume(mediaId, value) {
-  try {
-    if (value) localStorage.setItem(resumeKey(mediaId), JSON.stringify(value));
-    else localStorage.removeItem(resumeKey(mediaId));
-  } catch {}
-}
-// the upload itself is gone or refused (expired token, aborted on S3): start a new one
-const uploadIsDead = (e) => e?.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 429;
-
+// A big file that stops halfway carries on from the parts already sent at the next sync (see
+// sendResumable), even after a reload, for as long as its upload token lives (7 days).
 async function uploadOne(doc, mediaId, info, file, onBytes) {
-  const progress = ({ fraction }) => onBytes(fraction * file.size);
-  const finish = async (token) => {
-    const { key } = await api('/api/studio/media/finish', { method: 'POST', body: { token } });
-    writeResume(mediaId, null);
-    return key;
-  };
-  const sendParts = async (state) => {
-    if (!state.completed) {
-      await sendMultipart(state.upload, state.token, file, progress, {
-        base: '/api/studio/media',
-        concurrency: PART_CONCURRENCY,
-        resume: {
-          etags: state.etags,
-          onPart: (n, etag) => {
-            state.etags[n] = etag;
-            writeResume(mediaId, state);
-          },
-          onComplete: () => {
-            state.completed = true;
-            writeResume(mediaId, state);
-          },
-        },
-      });
-    }
-    return finish(state.token);
-  };
-
-  // carry on with an upload an earlier sync started
-  const saved = partsBlocked ? null : readResume(mediaId, file.size);
-  if (saved) {
-    try {
-      return await sendParts(saved);
-    } catch (e) {
-      if (e instanceof StorageBlockedError) partsBlocked = true;
-      else if (!uploadIsDead(e)) throw e; // still resumable: the next sync carries on
-      writeResume(mediaId, null);
-      onBytes(0);
-    }
-  }
-
-  const startUpload = (parts) =>
-    api('/api/studio/media/start', { method: 'POST', body: { projectId: doc.id, mediaId, name: info.name, size: file.size, parts } });
-  let start = await startUpload(!partsBlocked);
-  if (start.exists) return start.key;
-  if (start.upload.method === 'multipart') {
-    const state = { token: start.token, upload: start.upload, size: file.size, etags: {}, at: Date.now() };
-    writeResume(mediaId, state);
-    try {
-      return await sendParts(state);
-    } catch (e) {
-      if (!(e instanceof StorageBlockedError)) {
-        if (uploadIsDead(e)) writeResume(mediaId, null);
-        throw e;
-      }
-      writeResume(mediaId, null);
-      partsBlocked = true;
-      onBytes(0);
-      start = await startUpload(false);
-      if (start.exists) return start.key;
-    }
-  }
-  await sendToS3(start.upload, file, progress);
-  return finish(start.token);
+  const resumeKey = `studio:${mediaId}`;
+  const sent = await sendResumable({
+    resumeKey,
+    file,
+    base: '/api/studio/media',
+    concurrency: PART_CONCURRENCY,
+    onProgress: ({ fraction }) => onBytes(fraction * file.size),
+    start: (parts) =>
+      api('/api/studio/media/start', { method: 'POST', body: { projectId: doc.id, mediaId, name: info.name, size: file.size, parts } }),
+  });
+  if (sent.exists) return sent.key;
+  const { key } = await finishUpload(resumeKey, () => api('/api/studio/media/finish', { method: 'POST', body: { token: sent.token } }));
+  return key;
 }
 
+/** { used, limit, remaining } bytes of the plan's storage, or null when it can't be read. */
+const storageRoom = () =>
+  api('/api/storage/room')
+    .then((d) => d.storage)
+    .catch(() => null);
+
+/**
+ * Upload the media the server doesn't have. Files the plan's storage can't take are not sent:
+ * the whole batch is checked first (each file alone would pass), smallest first, and a file the
+ * server still refuses for storage waits too. Returns { waiting: [{ mediaId, name, size }], details }.
+ * Any other failure throws.
+ */
 async function uploadMedia(doc, onProgress) {
   const pending = [...filesOf(doc)].filter(([id]) => !uploadedKey(id));
-  if (!pending.length) return;
+  const result = { waiting: [], details: null };
+  if (!pending.length) return result;
   // read sizes up front so progress follows bytes, not file count
-  const jobs = [];
+  let jobs = [];
   for (const [mediaId, info] of pending) {
     const blob = await db.getBlob(mediaId);
     if (!blob) continue; // not on this device (yet): another device may still have it
     const file = blob instanceof Blob ? blob : new Blob([blob], { type: info.mime || 'application/octet-stream' });
     jobs.push({ mediaId, info, file });
   }
-  if (!jobs.length) return;
+  if (!jobs.length) return result;
+
+  const wait = (job, details) => {
+    result.waiting.push({ mediaId: job.mediaId, name: job.info.name, size: job.file.size });
+    result.details = details || result.details;
+  };
+  const room = await storageRoom();
+  if (room && jobs.reduce((n, j) => n + j.file.size, 0) > room.remaining) {
+    // not everything fits: send what does, smallest first, and keep the rest waiting
+    let left = room.remaining;
+    const fits = [];
+    for (const job of [...jobs].sort((x, y) => x.file.size - y.file.size)) {
+      if (job.file.size <= left) {
+        left -= job.file.size;
+        fits.push(job);
+      } else wait(job, null);
+    }
+    const needed = result.waiting.reduce((n, f) => n + f.size, 0);
+    result.details = { neededBytes: needed, usedBytes: room.used, limitBytes: room.limit };
+    jobs = jobs.filter((j) => fits.includes(j));
+  }
+  if (!jobs.length) return result;
+
   const total = jobs.reduce((n, j) => n + j.file.size, 0) || 1;
   const sent = new Array(jobs.length).fill(0);
   const active = new Set();
@@ -224,18 +229,21 @@ async function uploadMedia(doc, onProgress) {
   const worker = async () => {
     while (!failed && next < jobs.length) {
       const i = next++;
-      const { mediaId, info, file } = jobs[i];
+      const job = jobs[i];
       active.add(i);
       report();
       try {
-        const key = await uploadOne(doc, mediaId, info, file, (bytes) => {
+        const key = await uploadOne(doc, job.mediaId, job.info, job.file, (bytes) => {
           sent[i] = bytes;
           report();
         });
-        rememberUploaded(mediaId, key);
-        sent[i] = file.size;
+        rememberUploaded(job.mediaId, key);
+        sent[i] = job.file.size;
       } catch (e) {
-        failed ||= e;
+        // no room for this one: it waits, the others carry on
+        if (isStorageFull(e)) wait(job, e.details);
+        else failed ||= e;
+        sent[i] = job.file.size;
       } finally {
         active.delete(i);
         report();
@@ -244,26 +252,52 @@ async function uploadMedia(doc, onProgress) {
   };
   await Promise.all(Array.from({ length: Math.min(FILE_CONCURRENCY, jobs.length) }, worker));
   if (failed) throw failed;
+  return result;
 }
 
-/** Upload one project (media first, then the document). Throws ConflictError unless `force`. */
+/**
+ * Upload one project: the media that fits, then always the document, so timeline edits reach
+ * other devices even when a video has to wait for storage. Throws ConflictError unless `force`,
+ * and StorageFullError (after the document is saved) when some files are still waiting.
+ */
 export async function pushProject(id, { force = false, onProgress } = {}) {
   const doc = await db.getProject(id);
   if (!doc) return null;
-  await uploadMedia(doc, onProgress);
+  const { waiting, details } = await uploadMedia(doc, onProgress);
   onProgress?.('Saving to your account', 1);
   const st = readState(id);
+  let res;
   try {
-    const res = await api(`/api/studio/projects/${encodeURIComponent(id)}`, {
+    res = await api(`/api/studio/projects/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: { doc, baseVersion: st?.version ?? null, force },
     });
-    writeState(id, { version: res.version, localAt: doc.updatedAt || 0, syncedAt: Date.now() });
-    conflictIds.delete(id);
-    return res;
   } catch (e) {
     if (e.status === 409) throw new ConflictError(e);
     throw e;
+  }
+  writeState(id, { version: res.version, localAt: doc.updatedAt || 0, syncedAt: Date.now() });
+  conflictIds.delete(id);
+  writeWaiting(id, waiting.length ? { files: waiting, details } : null);
+  if (waiting.length) throw new StorageFullError(waiting, details);
+  return res;
+}
+
+/**
+ * pushProject, and when files wait for storage: a click opens the upgrade window (with a plan
+ * that fits picked) and, once paid, pushes again so the waiting files go up by themselves. The
+ * automatic sync never interrupts: the Sync button shows "Storage full" instead.
+ */
+async function pushWithRoom(id, { auto, ...opts }) {
+  for (;;) {
+    try {
+      return await pushProject(id, opts);
+    } catch (e) {
+      if (!(e instanceof StorageFullError)) throw e;
+      setStatus({ state: 'storageFull', at: Date.now(), message: e.message, progress: null });
+      if (auto || !(await askForStorage(e))) throw e;
+      setStatus({ state: 'syncing', message: 'Uploading the files that were waiting…', progress: null });
+    }
   }
 }
 
@@ -311,11 +345,11 @@ export async function pushIfChanged(id) {
   // two pushes from the same base would make the second one look like a conflict
   if (current) await current.catch(() => {});
   const doc = await db.getProject(id);
-  if (!doc || !changedSinceSync(doc)) return;
+  if (!doc || !needsPush(doc)) return;
   try {
     await pushProject(id);
   } catch (e) {
-    if (!isSignedOut(e)) console.warn('[studio] sync after leaving the editor failed', e);
+    if (!isSignedOut(e) && !(e instanceof StorageFullError)) console.warn('[studio] sync after leaving the editor failed', e);
   }
 }
 
@@ -577,6 +611,8 @@ export function syncAll({ onProgress } = {}) {
     setStatus({ state: 'syncing', message: null });
     let changed = false;
     const conflicts = [];
+    const full = [];
+    const failed = [];
     try {
       const { projects: remote } = await api('/api/studio/projects');
       const remoteIds = new Set(remote.map((p) => p.id));
@@ -606,22 +642,34 @@ export function syncAll({ onProgress } = {}) {
           }
           writeState(p.id, null); // changed here since: upload it again as new
         }
-        if (!changedSinceSync(local)) continue;
+        if (!needsPush(local)) continue;
+        // each project fails on its own: one that can't sync doesn't hold up the rest
         try {
           await pushProject(p.id, { onProgress });
         } catch (e) {
           if (e instanceof ConflictError) {
             conflicts.push(local.name);
             conflictIds.add(p.id);
+          } else if (e instanceof StorageFullError) {
+            full.push(local.name);
+          } else if (isSignedOut(e)) {
+            throw e;
+          } else {
+            failed.push(`${local.name}: ${e.message}`);
           }
-          else throw e;
         }
       }
-      setStatus({
-        state: conflicts.length ? 'conflict' : 'synced',
-        at: Date.now(),
-        message: conflicts.length ? `Changed on two devices: ${conflicts.join(', ')}. Open it and click Sync to choose.` : null,
-      });
+      // in the background nobody is interrupted: a badge says so, and Sync or an upload opens
+      // the upgrade window
+      setStatus(
+        conflicts.length
+          ? { state: 'conflict', at: Date.now(), message: `Changed on two devices: ${conflicts.join(', ')}. Open it and click Sync to choose.` }
+          : full.length
+            ? { state: 'storageFull', at: Date.now(), message: `Storage full: files of ${full.join(', ')} wait for room. Timelines are synced.` }
+            : failed.length
+              ? { state: 'error', at: Date.now(), message: `Some projects did not sync. ${failed.slice(0, 2).join(' · ')}` }
+              : { state: 'synced', at: Date.now(), message: null },
+      );
     } catch (e) {
       setStatus(isSignedOut(e) ? { state: 'signedOut', message: 'Sign in to sync your projects' } : { state: 'error', message: e.message });
     } finally {
@@ -674,11 +722,11 @@ export function syncCurrent({ auto = false } = {}) {
     try {
       if (s.dirty) await s.save();
       const doc = await db.getProject(id);
-      if (!doc || (auto && !changedSinceSync(doc))) return true;
+      if (!doc || (auto && !needsPush(doc))) return true;
       setStatus({ state: 'syncing', message: 'Syncing…', progress: null });
       const onProgress = (message, progress) => setStatus({ message, progress });
       try {
-        await pushProject(id, { onProgress });
+        await pushWithRoom(id, { onProgress, auto });
       } catch (e) {
         if (!(e instanceof ConflictError)) throw e;
         conflictIds.add(id);
@@ -698,7 +746,7 @@ export function syncCurrent({ auto = false } = {}) {
           setStatus({ state: 'conflict', message: 'Changed on another device too. Click Sync to choose which version to keep.', progress: null });
           return false;
         }
-        if (choice === 'local') await pushProject(id, { force: true, onProgress });
+        if (choice === 'local') await pushWithRoom(id, { force: true, onProgress, auto });
         else {
           setStatus({ message: 'Getting the other version…' });
           await takeRemote(id, onProgress);
@@ -710,7 +758,10 @@ export function syncCurrent({ auto = false } = {}) {
       if (!auto) s.notify('Saved and synced. It will open on your other devices.');
       return true;
     } catch (e) {
-      if (isSignedOut(e)) {
+      if (e instanceof StorageFullError) {
+        // the timeline is synced; the status (set by pushWithRoom) keeps saying what waits
+        if (!auto) s.notify(e.message, 'error');
+      } else if (isSignedOut(e)) {
         setStatus({ state: 'signedOut', message: 'Sign in to sync your projects', progress: null });
         if (!auto) s.notify('Saved on this device. Sign in to sync it to your account.', 'error');
       } else {
@@ -723,4 +774,12 @@ export function syncCurrent({ auto = false } = {}) {
     }
   })();
   return current;
+}
+
+// Paid for a bigger plan (from any upgrade window): files waiting for room go up now, without
+// waiting for the next 15-minute sync.
+if (typeof window !== 'undefined') {
+  window.addEventListener('capflow:upgraded', () => {
+    if (useStudio.getState().doc) syncCurrent({ auto: true });
+  });
 }

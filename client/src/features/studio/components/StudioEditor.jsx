@@ -7,7 +7,7 @@ import {
   Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
   AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, Crosshair,
-  Cloud, CloudOff, CloudUpload, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
@@ -294,7 +294,8 @@ async function saveThenReload() {
   setLeaving({ state: 'saving', reload: true });
   const ok = await syncCurrent({ auto: true });
   const sync = useStudio.getState().sync;
-  if (ok || sync?.state === 'signedOut') return reloadNow();
+  // storage full: the timeline is synced, the waiting files stay on this device until there is room
+  if (ok || sync?.state === 'signedOut' || sync?.state === 'storageFull') return reloadNow();
   setLeaving({ state: 'failed', reload: true, message: sync?.message });
 }
 
@@ -455,7 +456,7 @@ async function leaveEditor(router) {
   setLeaving({ state: 'saving', exit: true });
   const ok = await syncCurrent({ auto: true });
   const sync = useStudio.getState().sync;
-  if (ok || sync?.state === 'signedOut') return router.push('/dashboard');
+  if (ok || sync?.state === 'signedOut' || sync?.state === 'storageFull') return router.push('/dashboard');
   setLeaving({ state: 'failed', exit: true, message: sync?.message });
 }
 
@@ -1270,6 +1271,7 @@ function SyncButton() {
     syncing: [Loader2, sync.progress != null ? `${Math.round(sync.progress * 100)}%` : 'Syncing', 'var(--s-dim)', sync.message || 'Syncing…'],
     synced: [Cloud, 'Synced', 'var(--s-ok)', `Synced to your account ${sync.at ? ago(sync.at) : ''}. Click to save & sync now (Ctrl+S). Syncs by itself every 15 minutes.`],
     conflict: [AlertTriangle, 'Sync', '#f59e0b', sync.message],
+    storageFull: [HardDrive, 'Storage full', 'var(--s-danger, #ef4444)', `${sync.message || 'Storage full.'} Click to upgrade or free up space.`],
     error: [CloudOff, 'Retry sync', 'var(--s-danger, #ef4444)', `Sync failed: ${sync.message}. Click to try again.`],
     signedOut: [CloudOff, 'Sign in to sync', 'var(--s-faint)', 'Projects stay on this device until you sign in.'],
     idle: [CloudUpload, 'Sync', 'var(--s-accent)', 'Save & sync this project to your account so it opens on your other devices (Ctrl+S). Syncs by itself every 15 minutes.'],
@@ -1279,7 +1281,7 @@ function SyncButton() {
     <button
       type="button"
       className="st-sync shrink-0"
-      data-state={sync.state in { syncing: 1, synced: 1, conflict: 1, error: 1, signedOut: 1 } ? sync.state : 'idle'}
+      data-state={sync.state in { syncing: 1, synced: 1, conflict: 1, error: 1, signedOut: 1 } ? sync.state : sync.state === 'storageFull' ? 'error' : 'idle'}
       style={{ '--sync-c': color }}
       title={title}
       aria-label={label}
@@ -1290,7 +1292,7 @@ function SyncButton() {
         <Icon className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
       </span>
       <span className="st-sync-label hidden lg:inline">{label}</span>
-      {(sync.state === 'idle' || sync.state === 'conflict' || sync.state === 'error') && <span className="st-sync-dot" aria-hidden="true" />}
+      {(sync.state === 'idle' || sync.state === 'conflict' || sync.state === 'error' || sync.state === 'storageFull') && <span className="st-sync-dot" aria-hidden="true" />}
     </button>
   );
 }
