@@ -10,6 +10,7 @@ import { create } from 'zustand';
 import { useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
+import { anchorToSpot, entryBounds, hasAnchor, snapSpot, writeAnchor } from '../advanced/anchor';
 import { fontString } from '../engine/draw';
 import { hasDevanagari } from '../engine/textLayout';
 import { DEFAULT_LIST, LIST_ICONS, listMarkers, listOn, markerWidth } from '../engine/textList';
@@ -529,6 +530,7 @@ function Interaction({ cssW, cssH }) {
   const doc = useStudio((s) => s.doc);
   const activeMask = useStudio((s) => s.activeMask);
   const trackPick = useStudio((s) => s.trackPick);
+  const anchorTool = useStudio((s) => s.anchorTool);
   const [, setDrawn] = useState(0);
   const ref = useRef(null);
   const [draft, setDraft] = useState(null);
@@ -1025,9 +1027,17 @@ function Interaction({ cssW, cssH }) {
     const [px0, py0] = toCanvas(e);
     const d0 = Math.hypot(px0 - primary.cx, py0 - primary.cy) || 1;
     const lt = local();
+    // the corner the anchor sits on has no distance to scale by: pull it away from the box's middle instead
+    const pts = corners(primary);
+    const mx = (pts[0][0] + pts[2][0]) / 2, my = (pts[0][1] + pts[2][1]) / 2;
+    const reach = Math.hypot(px0 - mx, py0 - my) || 1;
+    const onAnchor = d0 * k < 12;
     drag(e, (ev) => {
       const [px, py] = toCanvas(ev);
-      const s = Math.max(0.02, (s0 * Math.hypot(px - primary.cx, py - primary.cy)) / d0);
+      const f = onAnchor
+        ? 1 + ((px - px0) * (px0 - mx) + (py - py0) * (py0 - my)) / (2 * reach * reach)
+        : Math.hypot(px - primary.cx, py - primary.cy) / d0;
+      const s = Math.max(0.02, s0 * f);
       S().mutate((d) => ops.setAnimated(d, clip.id, 'scale', Math.round(s * 1000) / 1000, lt), { clips: [clip.id], frame: `scale:${clip.id}` });
     });
   };
@@ -1042,6 +1052,25 @@ function Interaction({ cssW, cssH }) {
       let r = r0 + ((Math.atan2(py - primary.cy, px - primary.cx) - a0) * 180) / Math.PI;
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
       S().mutate((d) => ops.setAnimated(d, clip.id, 'rotation', Math.round(r * 10) / 10, lt), { clips: [clip.id], frame: `rot:${clip.id}` });
+    });
+  };
+
+  /** Drag the anchor: it snaps to the corners, edges and centre (Ctrl: free) and the picture stays put. */
+  const startAnchor = (e) => {
+    if (e.button !== 0) return;
+    const lt = Math.max(0, Math.min(clip.duration, local()));
+    const from = clip, entry = primary;
+    const b = entryBounds(entry, from, lt, layout.w, layout.h);
+    const ax0 = valueAt(from, 'ax', lt), ay0 = valueAt(from, 'ay', lt);
+    const [gx, gy] = toLocal(entry, ...toCanvas(e));
+    const { width: W, height: H } = frameSize(S().doc.settings);
+    // 8 screen pixels, in frame pixels of the unscaled layer
+    const reach = ((8 / k) * (W / layout.w)) / Math.max(0.01, Math.abs(entry.sx));
+    drag(e, (ev) => {
+      const [lx, ly] = toLocal(entry, ...toCanvas(ev));
+      let at = [ax0 + (lx - gx) / layout.w, ay0 + (ly - gy) / layout.h];
+      if (!ev.ctrlKey && !ev.metaKey) at = snapSpot(b, at[0], at[1], W, H, reach) || at;
+      S().mutate((d) => writeAnchor(d, from.id, from, { ax: at[0], ay: at[1], lt, W, H }), { clips: [from.id], frame: `anchor:${from.id}` });
     });
   };
 
@@ -1507,7 +1536,8 @@ function Interaction({ cssW, cssH }) {
       {primary && clip && !tool && !primary.three && (() => {
         const pts = corners(primary).map(css);
         const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
-        const c = [primary.cx * k, primary.cy * k];
+        // outward from the middle of the box, not from the anchor (which may sit on this very edge)
+        const c = [(pts[0][0] + pts[2][0]) / 2, (pts[0][1] + pts[2][1]) / 2];
         const dirX = top[0] - c[0], dirY = top[1] - c[1];
         const len = Math.hypot(dirX, dirY) || 1;
         const rot = [top[0] + (dirX / len) * 24, top[1] + (dirY / len) * 24];
@@ -1526,6 +1556,9 @@ function Interaction({ cssW, cssH }) {
                   <Handle key={`box-${edge}`} p={p} shape="bar" onPointerDown={(e) => startBoxResize(e, edge)} title={edge === 'l' || edge === 'r' ? 'Box width' : 'Box height'} cursor={edge === 'l' || edge === 'r' ? 'ew-resize' : 'ns-resize'} />
                 ))}
             {!cropMode && <Handle p={rot} round onPointerDown={startRotate} title="Rotate (Shift = 15° steps)" cursor="grab" />}
+            {!cropMode && !textEdit && hasAnchor(clip) && (
+              <AnchorMark p={[primary.cx * k, primary.cy * k]} active={!!anchorTool && !clip.locked} onPointerDown={startAnchor} />
+            )}
           </>
         );
       })()}
@@ -1819,6 +1852,27 @@ function editLayoutVars(s, f, px) {
     '--lhpx': `${px * (s.lineHeight || 1.15)}px`, '--mcolor': color, '--mk': mk, '--mimg': img,
     counterReset: `item ${Math.max(0, Math.round(list.start ?? 1) - 1)}`,
   };
+}
+
+/**
+ * Where the selected layer turns and scales from. It only shows the spot until the Anchor Point
+ * window is open: the anchor is usually in the middle, right where people grab a layer to move it.
+ */
+function AnchorMark({ p, active, onPointerDown }) {
+  return (
+    <div className="st-anchor-mark" data-active={active || undefined} style={{ left: p[0], top: p[1] }}
+      title={active ? 'Anchor point · drag to move (Ctrl: no snapping) · double-click: centre' : undefined}
+      onPointerDown={active ? onPointerDown : undefined}
+      onDoubleClick={active ? (e) => { e.stopPropagation(); anchorToSpot(0.5, 0.5); } : undefined}>
+      <svg width="22" height="22" viewBox="-11 -11 22 22" aria-hidden>
+        {['#000', 'currentColor'].map((c, i) => (
+          <g key={c} fill="none" stroke={c} strokeWidth={i ? 1.5 : 3.5} strokeOpacity={i ? 1 : 0.55}>
+            <circle r="5" /><path d="M-9 0H-3M3 0H9M0 -9V-3M0 3V9" />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
 }
 
 function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {

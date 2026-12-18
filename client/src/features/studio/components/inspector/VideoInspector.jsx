@@ -27,6 +27,8 @@ import { setFade } from '../Timeline';
 import { Dropdown, InfoTip, NumberBox, transitionOptions } from '../ui';
 import { upd, useLocal } from './common';
 import { perfProfile } from '../../engine/perf';
+import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
+import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 
 const S = () => useStudio.getState();
@@ -98,9 +100,9 @@ export function VideoBasicTab({ clip, local }) {
       <Card
         title="Transform"
         defaultOpen
-        actions={<CardAction title="Reset position, scale and rotation" onClick={() => upd(clip, (c) => {
+        actions={<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
           c.transform = { ...DEFAULT_TRANSFORM, opacity: c.transform.opacity };
-          for (const k of ['x', 'y', 'scale', 'rotation']) delete c.keyframes[k];
+          for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) delete c.keyframes[k];
         })}><ResetIcon className="w-3.5 h-3.5" /></CardAction>}
       >
         <KRow clip={clip} k="scale" label="Scale" min={5} max={500} scale={100} suffix="%" local={local} />
@@ -114,6 +116,16 @@ export function VideoBasicTab({ clip, local }) {
           <IconToggle title="Flip horizontal" on={clip.transform.flipH} onClick={() => upd(clip, (c) => (c.transform.flipH = !c.transform.flipH))}><FlipHorizontal2 className="w-4 h-4" /></IconToggle>
           <IconToggle title="Flip vertical" on={clip.transform.flipV} onClick={() => upd(clip, (c) => (c.transform.flipV = !c.transform.flipV))}><FlipVertical2 className="w-4 h-4" /></IconToggle>
         </div>
+        {hasAnchor(clip) && (
+          <div className="flex items-center gap-2.5 mt-1">
+            <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }} title="The spot the clip turns and scales from">Anchor</span>
+            <AnchorGrid className="small" />
+            <div className="flex flex-col gap-1 items-start">
+              <button type="button" className="st-btn sm" title="Drag the anchor on the preview, or type it in pixels (Ctrl+Alt+A)" onClick={toggleAnchorTool}>Move on preview</button>
+              <button type="button" className="st-btn ghost sm" title="Put the anchor in the middle of what you see" onClick={() => anchorToSpot(0.5, 0.5)}>Centre</button>
+            </div>
+          </div>
+        )}
       </Card>
 
       <Card title="Opacity & blend" defaultOpen>

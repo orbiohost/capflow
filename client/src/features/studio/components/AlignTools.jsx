@@ -9,13 +9,14 @@
  */
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
-  AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter,
+  Anchor, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter,
   AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ChevronDown, Crosshair, Minimize2,
 } from 'lucide-react';
 import { create } from 'zustand';
 import { useStudio } from '../store';
 import { VISUAL_KINDS } from '../model';
 import { align, distribute } from '../align';
+import { toggleAnchorTool } from '../advanced/AnchorAligner';
 import { openMenu } from './ui';
 
 export const ALIGNS = [
@@ -137,12 +138,17 @@ export function AlignFloat() {
   }, []);
   const fold = (v) => useStudio.getState().setPref('alignFolded', v);
   const narrow = room < FULL_BAR;
+  const anchorOpen = useStudio((s) => !!s.anchorTool);
+  const one = state.count === 1;
   return (
     <div ref={host} className="st-alignfloat">
       {show && (folded || narrow ? (
         <div className="st-alignfloat-bar" role="toolbar" aria-label="Align">
           <button type="button" className="st-htool st-menu-btn" title="Align" aria-label="Align" aria-haspopup="menu"
-            onClick={(e) => openAlignMenu(e, state, narrow ? [] : ['-', { label: 'Show the align bar', onClick: () => fold(false) }])}>
+            onClick={(e) => openAlignMenu(e, state, [
+              ...(one ? ['-', { label: 'Anchor point…', shortcut: 'Ctrl+Alt+A', onClick: toggleAnchorTool }] : []),
+              ...(narrow ? [] : ['-', { label: 'Show the align bar', onClick: () => fold(false) }]),
+            ])}>
             <AlignCenterVertical className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" />
           </button>
         </div>
@@ -150,6 +156,9 @@ export function AlignFloat() {
         <div className="st-alignfloat-bar" role="toolbar" aria-label="Align">
           <AlignButtons />
           <Sep />
+          {one && (
+            <button type="button" className="st-htool" aria-pressed={anchorOpen} title="Anchor point: the spot the clip turns and scales from (Ctrl+Alt+A)" aria-label="Anchor point" onClick={toggleAnchorTool}><Anchor className="w-4 h-4" /></button>
+          )}
           <Tool icon={Minimize2} label="Fold the align bar to one button" onClick={() => fold(true)} />
         </div>
       ))}
