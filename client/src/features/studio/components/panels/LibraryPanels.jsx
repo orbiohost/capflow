@@ -407,13 +407,7 @@ export function TextPanel() {
 
   return (
     <div className="st-scroll h-full">
-      <Section>
-        <button type="button" className="st-text-add" onClick={() => addClip('text', newTextFields())}>
-          <Plus className="w-4 h-4" />{t('Add text')}
-        </button>
-      </Section>
-
-      <Section title={t('Text styles')} info="Hover a style to preview it. Click: restyle the selected text (your words stay), or add new text when none is selected.">
+      <Section title={t('Add text')} info="Click a style to add text in it (Plain is plain text). With a text selected, a click restyles it and your words stay.">
         <TextStyleGrid />
       </Section>
 

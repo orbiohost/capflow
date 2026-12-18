@@ -293,8 +293,6 @@
 
 /* ==== progress bars: flat accent =========================================================== */
 .studio .st-xp-bar > div, .studio .st-open-bar > div, .studio .rq-bar span { background: var(--accent); }
-.studio .st-text-add { background: var(--accent); border-radius: var(--radius); box-shadow: none; }
-.studio .st-text-add:hover { background: var(--accent-hover); }
 .studio .st-storage-check { background: var(--accent); }
 
 /* motion: quick fades, nothing bouncy */

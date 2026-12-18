@@ -499,6 +499,8 @@ export function editTextOnCanvas(id) {
 
 /** Add a generated (non-media) clip at the playhead. */
 export function addClip(kind, fields = {}, opts = {}) {
+  // new plain text has no shadow (styles and templates that want one say so)
+  if (kind === 'text' && fields.text?.shadow === undefined) fields = { ...fields, text: { ...(fields.text || {}), shadow: false } };
   const clip = makeClip(kind, { duration: 4, ...fields });
   const id = S().commit((d) => ops.placeClip(d, clip, { start: opts.start ?? S().time, trackId: opts.trackId }).id);
   S().select([id]);

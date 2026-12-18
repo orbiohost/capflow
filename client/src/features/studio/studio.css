@@ -1113,9 +1113,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 }
 
 /* text panel */
-.st-text-add { width: 100%; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 13px; font-weight: 600; color: #fff; background: var(--s-accent); transition: filter .15s, transform .15s; }
-.st-text-add:hover { filter: brightness(1.08); }
-.st-text-add:active { transform: scale(.98); }
 .st-text-hint { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 8px; font-size: 11px; color: var(--s-dim); background: var(--s-accent-soft); }
 
 /* ---- stickers panel ------------------------------------------------------------------------ */
@@ -1688,8 +1685,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio[data-layout='mobile'] .st-range::-moz-range-thumb { width: 20px; height: 20px; }
 .studio[data-layout='mobile'] .st-import { font-size: 13px; }
 /* leftover glows on add buttons and loading screens */
-.studio .st-text-add { box-shadow: none; border-radius: var(--s-r); height: 36px; }
-.studio .st-text-add:hover { transform: none; }
 .studio .st-tpv-add { box-shadow: none; border-radius: var(--s-r-sm); }
 
 /* ---- Basic timeline toolbar: left | timecode (centred) | right ------------------------------- */
