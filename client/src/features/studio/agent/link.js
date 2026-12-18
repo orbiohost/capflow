@@ -4,6 +4,7 @@
  * open editor can answer (pictures of the canvas, the playhead, "save the user's work first").
  */
 import { api } from '@/lib/api';
+import { finishMedia } from '../actions';
 import { useStudio } from '../store';
 import { hasUnsynced, syncCurrent, syncedVersion, takeAssistantEdit } from '../sync';
 import { useAgent } from './agentStore';
@@ -56,6 +57,7 @@ export function takeEdits(id) {
         await takeAssistantEdit(id, { ready: () => handsOff(30_000), onApply: (mine, after) => A().remember(mine, after) });
         if (!before && A().edits) S().notify(`${A().name || 'Your AI assistant'} is editing this project. You can undo its changes.`);
       } while (again);
+      finishMedia();
     } catch (e) {
       console.warn("[studio] could not take the assistant's change", e);
     } finally {

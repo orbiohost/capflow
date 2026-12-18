@@ -8,7 +8,7 @@
  * Expressions, bounce-style eases and other things Lottie can't describe are baked per frame.
  */
 import { EASE_FUNCS, EASINGS, clipEnd, frameSize, valueAt } from '../model';
-import { drawShape } from './draw';
+import { drawShape, shapeParts } from './draw';
 import { alphaOf, isGradient, paintColor, renderStops } from './paint';
 import { exprText } from './expressions';
 
@@ -237,38 +237,12 @@ class Exporter {
   shapes(c, t0) {
     const { unit } = this;
     const sh = c.shape || {};
-    const items = [];
     const size = (lt) => [Math.max(0, valueAt(c, 'shape.w', lt)) * unit, Math.max(0, valueAt(c, 'shape.h', lt)) * unit];
     const sized = c.keyframes?.['shape.w']?.length || c.keyframes?.['shape.h']?.length || c.expr?.['shape.size'];
     const s = sized ? this.bake(c, size, t0) : { a: 0, k: r3(size(0)) };
     const [w, h] = size(0);
-    if (sh.type === 'rect' || sh.type === 'roundRect') items.push({ ty: 'rc', d: 1, p: { a: 0, k: [0, 0] }, s, r: { a: 0, k: sh.type === 'roundRect' ? r3(Math.min(w, h) * 0.2) : 0 } });
-    else if (sh.type === 'circle') items.push({ ty: 'el', d: 1, p: { a: 0, k: [0, 0] }, s });
-    else if (sh.type === 'star' || sh.type === 'burst') {
-      const or = Math.min(w, h) / 2;
-      items.push({ ty: 'sr', sy: 1, d: 1, pt: { a: 0, k: sh.type === 'star' ? 5 : 12 }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 0 }, or: { a: 0, k: r3(or) }, ir: { a: 0, k: r3(or * (sh.type === 'star' ? 0.45 : 0.72)) }, os: { a: 0, k: 0 }, is: { a: 0, k: 0 } });
-    } else {
-      if (sized) this.skip('Animated size of custom shapes', c.name || 'Shape');
-      for (const path of tracePaths(sh, w, h)) items.push({ ty: 'sh', d: 1, ks: { a: 0, k: path } });
-    }
-    const filled = sh.fill && sh.fill !== 'transparent' && !(sh.type === 'path' && sh.closed === false);
-    if (filled) items.push(isGradient(sh.fill) ? gradientItem(sh.fill, w, h, false) : { ty: 'fl', c: { a: 0, k: rgb(sh.fill) }, o: { a: 0, k: 100 }, r: 1 });
-    if (sh.strokeWidth > 0) {
-      const line = { w: { a: 0, k: r3(sh.strokeWidth * unit) }, lc: sh.trim ? 2 : 1, lj: 2 };
-      items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, ...line });
-    }
-    if ([sh.fill, sh.stroke].some((p) => isGradient(p) && (p.type === 'angular' || p.type === 'diamond'))) this.skip('Angular / diamond gradients (exported as radial)', c.name || 'Shape');
-    if (sh.trim) {
-      items.push({
-        ty: 'tm', m: 1,
-        s: this.prop(c, 'shape.trimStart', (v) => v * 100, t0),
-        e: this.prop(c, 'shape.trimEnd', (v) => v * 100, t0),
-        o: this.prop(c, 'shape.trimOffset', (v) => v * 360, t0),
-      });
-    }
-    items.push({ ty: 'tr', p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 } });
-    const group = { ty: 'gr', nm: c.name || 'Shape', it: items };
-    const out = [group];
+    // a drawing is one group per part, the topmost first
+    const out = shapeParts({ ...sh, strokeWidth: (sh.strokeWidth || 0) * unit }, w, h).map((p) => this.shapeGroup(c, p, w, h, s, sized, t0)).reverse();
     if (sh.repeat) {
       const lt = 0;
       out.push({
@@ -283,6 +257,37 @@ class Exporter {
     }
     if (sh.anim && sh.anim !== 'none') this.skip('Sticker animations', c.name || 'Shape');
     return out;
+  }
+
+  /** One shape (or one part of a drawing) as a Lottie group. Outline widths are in output pixels. */
+  shapeGroup(c, sh, w, h, s, sized, t0) {
+    const items = [];
+    if (sh.type === 'rect' || sh.type === 'roundRect') items.push({ ty: 'rc', d: 1, p: { a: 0, k: [0, 0] }, s, r: { a: 0, k: sh.type === 'roundRect' ? r3(Math.min(w, h) * 0.2) : 0 } });
+    else if (sh.type === 'circle') items.push({ ty: 'el', d: 1, p: { a: 0, k: [0, 0] }, s });
+    else if (sh.type === 'star' || sh.type === 'burst') {
+      const or = Math.min(w, h) / 2;
+      items.push({ ty: 'sr', sy: 1, d: 1, pt: { a: 0, k: sh.type === 'star' ? 5 : 12 }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 0 }, or: { a: 0, k: r3(or) }, ir: { a: 0, k: r3(or * (sh.type === 'star' ? 0.45 : 0.72)) }, os: { a: 0, k: 0 }, is: { a: 0, k: 0 } });
+    } else {
+      if (sized) this.skip('Animated size of custom shapes', c.name || 'Shape');
+      for (const path of tracePaths(sh, w, h)) items.push({ ty: 'sh', d: 1, ks: { a: 0, k: path } });
+    }
+    const filled = sh.fill && sh.fill !== 'transparent' && !(sh.type === 'path' && sh.closed === false);
+    if (filled) items.push(isGradient(sh.fill) ? gradientItem(sh.fill, w, h, false) : { ty: 'fl', c: { a: 0, k: rgb(sh.fill) }, o: { a: 0, k: 100 }, r: sh.rule === 'evenodd' ? 2 : 1 });
+    if (sh.strokeWidth > 0) {
+      const line = { w: { a: 0, k: r3(sh.strokeWidth) }, lc: sh.trim || sh.cap ? 2 : 1, lj: 2 };
+      items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, ...line });
+    }
+    if ([sh.fill, sh.stroke].some((p) => isGradient(p) && (p.type === 'angular' || p.type === 'diamond'))) this.skip('Angular / diamond gradients (exported as radial)', c.name || 'Shape');
+    if (sh.trim) {
+      items.push({
+        ty: 'tm', m: 1,
+        s: this.prop(c, 'shape.trimStart', (v) => v * 100, t0),
+        e: this.prop(c, 'shape.trimEnd', (v) => v * 100, t0),
+        o: this.prop(c, 'shape.trimOffset', (v) => v * 360, t0),
+      });
+    }
+    items.push({ ty: 'tr', p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 } });
+    return { ty: 'gr', nm: c.name || 'Shape', it: items };
   }
 
   masks(c, t0) {

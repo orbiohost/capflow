@@ -4,7 +4,7 @@
  * traced into a point list by a stand-in for the canvas path API.
  */
 import { canvasPaint, isEmptyPaint } from './paint';
-import { drawShape } from './draw';
+import { drawShape, shapeParts } from './draw';
 
 /** Records canvas path calls as polylines (curves flattened). */
 class Flattener {
@@ -141,20 +141,50 @@ function tracePieces(ctx, pieces) {
   }
 }
 
+/**
+ * A shape drawing itself on (`fillIn`): the outline first, then the whole fill fades in under it. A
+ * shape without an outline gets a thin one in its fill's colour, gone again when the fill is in.
+ */
+function drawOnFrame(ctx, shape, w, h, pieces, k) {
+  const filled = !isEmptyPaint(shape.fill);
+  const shown = filled ? Math.max(0, Math.min(1, (k - 0.65) / 0.35)) : 0;
+  const alpha = ctx.globalAlpha;
+  if (shown) {
+    ctx.globalAlpha = alpha * shown;
+    drawShape(ctx, { ...shape, strokeWidth: 0 }, w, h);
+  }
+  const own = shape.strokeWidth > 0;
+  ctx.globalAlpha = own ? alpha : alpha * (1 - shown);
+  tracePieces(ctx, pieces);
+  ctx.strokeStyle = canvasPaint(ctx, own ? shape.stroke || '#fff' : shape.fill, -w / 2, -h / 2, w, h);
+  ctx.lineWidth = own ? shape.strokeWidth : Math.max(w, h) * 0.014;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (own || filled) ctx.stroke();
+  ctx.globalAlpha = alpha;
+  return undefined;
+}
+
 const trimOn = (s) => s.trim && (s.trimStart > 0.0005 || s.trimEnd < 0.9995);
 
 function drawOne(ctx, shape, w, h) {
   if (!trimOn(shape)) return drawShape(ctx, shape, w, h);
+  // the parts of a drawing are all drawn on at the same time
+  if (shape.type === 'vector') {
+    for (const part of shapeParts(shape, w, h)) drawOne(ctx, part, w, h);
+    return undefined;
+  }
   const start = Math.max(0, Math.min(1, Math.min(shape.trimStart, shape.trimEnd)));
   const end = Math.max(0, Math.min(1, Math.max(shape.trimStart, shape.trimEnd)));
   if (end - start < 1e-4) return undefined;
   const off = (((shape.trimOffset || 0) % 1) + 1) % 1;
   const from = (start + off) % 1;
   const pieces = trimmed(outline(shape, w, h), from, from + (end - start));
+  if (shape.fillIn) return drawOnFrame(ctx, shape, w, h, pieces, end - start);
   tracePieces(ctx, pieces);
   if (!isEmptyPaint(shape.fill)) {
     ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
-    ctx.fill();
+    ctx.fill(shape.rule === 'evenodd' ? 'evenodd' : 'nonzero');
   }
   if (shape.strokeWidth > 0) {
     ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -w / 2, -h / 2, w, h);

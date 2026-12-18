@@ -17,8 +17,11 @@ const CAN = [
   'List, read and create Studio projects',
   'See the canvas and check its own work, frame by frame (if you allow it)',
   'Work live in your editor with its own cursor, which you can pause',
+  'Upload files it found on the internet, or made itself, into your project',
   'Add clips and titles; move, trim, split and delete them',
   'Apply transitions, effects, colour looks and keyframes',
+  'Draw its own shapes, curves and icons, animated graphics and travel maps',
+  'Work in layers: masks, mattes, 3D, cameras, expressions and 60+ layer effects',
   'Edit captions, add tracks and markers',
   'Open the Export dialog in your editor',
 ];
@@ -83,7 +86,7 @@ export default function ConnectorsPage() {
               ))}
             </ul>
             <p className="mt-3 text-[11.5px] leading-relaxed text-white/35">
-              It works with media already in your projects; it can't upload files. Read-only tokens can't change anything.
+              It searches with its own web search and tells you where each file came from: check the licence before you publish. Read-only tokens can't change anything.
             </p>
           </Panel>
         </div>

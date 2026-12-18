@@ -9,45 +9,19 @@ import { prisma } from '../../db.js';
 import { badRequest, HttpError, notFound } from '../errors.js';
 import { ID, SUMMARY_FIELDS, emitProjectEvent, loadProject, openEditors, saveProject, summary } from '../studioProjects.js';
 import {
-  ANIMATABLE, ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, setBaseValue, uid,
+  ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
 } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
-import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
+import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { DEFAULT_STYLE } from '@framity/shared';
+import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
+import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
+import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
+import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
-
-// ---- small helpers ----------------------------------------------------------------------------
-
-const num = (v, what, { min = -Infinity, max = Infinity } = {}) => {
-  const n = Number(v);
-  if (!Number.isFinite(n)) throw badRequest(`${what} must be a number`);
-  if (n < min || n > max) throw badRequest(`${what} must be between ${min} and ${max}`);
-  return n;
-};
-const opt = (v, fn) => (v === undefined || v === null ? undefined : fn(v));
-const str = (v, what, max = 2000) => {
-  if (typeof v !== 'string') throw badRequest(`${what} must be text`);
-  return v.slice(0, max);
-};
-const oneOf = (v, list, what) => {
-  if (!list.includes(v)) throw badRequest(`Unknown ${what} "${v}". Use one of: ${list.slice(0, 60).join(', ')}${list.length > 60 ? '…' : ''}`);
-  return v;
-};
-const round = (n) => Math.round(n * 1000) / 1000;
-const clipOf = (doc, id) => {
-  const c = doc.clips.find((x) => x.id === id);
-  if (!c) throw notFound(`No clip ${id} in this project. Call get_project for the clip ids.`);
-  return c;
-};
-const mediaOfDoc = (doc) => (id) => doc.media.find((m) => m.id === id);
-const projectId = (args) => {
-  const id = String(args.project_id ?? '');
-  if (!ID.test(id)) throw badRequest('project_id is required (from list_projects)');
-  return id;
-};
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
 const captionPlace = (doc) => {
@@ -112,112 +86,17 @@ function describe(doc, version) {
         const keys = Object.keys(c.keyframes || {}).filter((k) => c.keyframes[k]?.length);
         if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, c.keyframes[k].map((f) => ({ time: round(f.t), value: f.v, ease: f.ease }))]));
         if (c.audio && (c.audio.volume !== 1 || c.audio.fadeIn || c.audio.fadeOut)) out.audio = { volume: c.audio.volume, fade_in: c.audio.fadeIn, fade_out: c.audio.fadeOut };
+        Object.assign(out, describeLayer(c));
         return out;
       }),
     })),
-    media: doc.media.map((m) => ({ id: m.id, name: m.name, type: m.type, duration: m.duration ? round(m.duration) : undefined, width: m.width, height: m.height })),
+    media: doc.media.map((m) => ({ id: m.id, name: m.name, type: m.type, duration: m.duration ? round(m.duration) : undefined, width: m.width, height: m.height, ...(m.origin ? { origin: m.origin } : {}) })),
     markers: (doc.markers || []).map((m) => ({ id: m.id, time: m.time, label: m.label })),
     captions: { enabled: doc.captions?.enabled !== false, segments: doc.captions?.segments?.length || 0, preset: doc.captions?.presetId, ...(doc.captions?.segments?.length ? captionPlace(doc) : {}) },
   };
 }
 
-/**
- * Load, change, save. `fn(doc)` mutates the document and returns what to tell the assistant.
- * A save racing another one (the editor saving at the same moment) is retried on the new version.
- */
-async function edit(user, args, fn) {
-  const id = projectId(args);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const { project, doc } = await loadProject(user.id, id);
-    if (!doc) throw new HttpError(500, 'This project could not be read');
-    // the assistant may say which version it looked at: then a change made since is not overwritten
-    if (args.base_version != null && Number(args.base_version) !== project.version) {
-      throw new HttpError(409, `The project changed since version ${args.base_version} (now ${project.version}). Call get_project again before editing.`);
-    }
-    const result = fn(doc);
-    // nothing to change: no new version, and nothing for open editors to reload
-    if (result?.unchanged) return { ...result, project_id: id, version: project.version };
-    doc.updatedAt = Date.now();
-    try {
-      const saved = await saveProject(user.id, id, doc, { baseVersion: project.version, source: 'mcp' });
-      return { ...(result || {}), project_id: id, version: saved.version, live: openEditors(user.id, id) > 0 };
-    } catch (err) {
-      if (err.status !== 409 || attempt === 2) throw err;
-    }
-  }
-  return null;
-}
-
-// clip fields an assistant may set, by group (merged into the clip)
-const TRANSFORM_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'flipH', 'flipV'];
-const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim'];
-const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
-const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
-
-function applyClipChanges(doc, clip, a) {
-  if (a.name !== undefined) clip.name = str(a.name, 'name', 200);
-  if (a.transform) {
-    const t = pick(a.transform, TRANSFORM_KEYS);
-    for (const k of ['x', 'y']) if (t[k] !== undefined) t[k] = num(t[k], `transform.${k}`, { min: -5, max: 5 });
-    if (t.scale !== undefined) t.scale = num(t.scale, 'transform.scale', { min: 0.01, max: 50 });
-    if (t.rotation !== undefined) t.rotation = num(t.rotation, 'transform.rotation');
-    if (t.opacity !== undefined) t.opacity = num(t.opacity, 'transform.opacity', { min: 0, max: 1 });
-    clip.transform = { ...clip.transform, ...t };
-  }
-  if (a.text) {
-    if (clip.kind !== 'text') throw badRequest('text changes only apply to text clips');
-    const t = pick(a.text, TEXT_KEYS);
-    if (t.content !== undefined) t.content = str(t.content, 'text.content', 5000);
-    if (t.size !== undefined) t.size = num(t.size, 'text.size', { min: 4, max: 1000 });
-    if (t.bgMode !== undefined) t.bgMode = oneOf(t.bgMode, TEXT_BG_MODES.map(([v]) => v), 'text.bgMode');
-    if (t.bgAnim !== undefined) t.bgAnim = oneOf(t.bgAnim, TEXT_BG_ANIMS.map(([v]) => v), 'text.bgAnim');
-    if (t.bgGap !== undefined) t.bgGap = num(t.bgGap, 'text.bgGap', { min: 0, max: 200 });
-    if (t.bgPadding !== undefined) t.bgPadding = num(t.bgPadding, 'text.bgPadding', { min: 0, max: 200 });
-    if (t.bgRadius !== undefined) t.bgRadius = num(t.bgRadius, 'text.bgRadius', { min: 0, max: 999 });
-    clip.text = { ...clip.text, ...t };
-    if (a.text.animation) {
-      const an = a.text.animation;
-      clip.text.anim = {
-        ...clip.text.anim,
-        ...(an.in ? { in: oneOf(an.in, TEXT_ANIMS.in.map(([v]) => v), 'text in animation') } : {}),
-        ...(an.out ? { out: oneOf(an.out, TEXT_ANIMS.out.map(([v]) => v), 'text out animation') } : {}),
-        ...(an.loop ? { loop: oneOf(an.loop, TEXT_ANIMS.loop.map(([v]) => v), 'text loop animation') } : {}),
-        ...(an.in_unit ? { inUnit: oneOf(an.in_unit, TEXT_UNITS, 'text animation unit') } : {}),
-      };
-    }
-  }
-  if (a.audio) {
-    const au = {};
-    if (a.audio.volume !== undefined) au.volume = num(a.audio.volume, 'audio.volume', { min: 0, max: 4 });
-    if (a.audio.fade_in !== undefined) au.fadeIn = num(a.audio.fade_in, 'audio.fade_in', { min: 0, max: clip.duration });
-    if (a.audio.fade_out !== undefined) au.fadeOut = num(a.audio.fade_out, 'audio.fade_out', { min: 0, max: clip.duration });
-    clip.audio = { ...clip.audio, ...au };
-  }
-  if (a.color) {
-    const c = pick(a.color, COLOR_KEYS);
-    for (const k of Object.keys(c)) c[k] = num(c[k], `color.${k}`, { min: -100, max: 100 });
-    clip.color = { ...clip.color, ...c };
-  }
-  if (a.fade) clip.fade = { in: opt(a.fade.in, (v) => num(v, 'fade.in', { min: 0 })) ?? clip.fade?.in ?? 0, out: opt(a.fade.out, (v) => num(v, 'fade.out', { min: 0 })) ?? clip.fade?.out ?? 0 };
-  if (a.speed !== undefined) ops.setSpeed(doc, clip.id, num(a.speed, 'speed', { min: 0.1, max: 100 }), mediaOfDoc(doc));
-  if (a.source_in !== undefined) clip.in = num(a.source_in, 'source_in', { min: 0 });
-}
-
 // ---- the tools ----------------------------------------------------------------------------------
-
-const P = { project_id: { type: 'string', description: 'Project id from list_projects' } };
-const BASE = { base_version: { type: 'integer', description: 'Optional: the version you read with get_project. The edit is refused if the project changed since, so nothing the user did is overwritten.' } };
-const CLIP_CHANGES = {
-  name: { type: 'string' },
-  transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
-  text: { type: 'object', description: 'Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, animation { in, out, loop, in_unit (letter | word | line) }' },
-  audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
-  color: { type: 'object', description: `Colour correction, each -100..100: ${COLOR_KEYS.join(', ')}` },
-  fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
-  speed: { type: 'number', description: '1 = normal, 2 = twice as fast' },
-  source_in: { type: 'number', description: 'Where in the source media the clip starts (seconds)' },
-};
-const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const MAX_FRAMES = 12;
 const MAX_BATCH = 100;
@@ -276,15 +155,16 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     run: async (user, a) => {
       const { project, doc } = await loadProject(user.id, projectId(a));
-      return describe(doc, project.version);
+      const uploads = uploadsOf(user.id, doc.id);
+      return { ...describe(doc, project.version), ...(uploads.length ? { uploads } : {}) };
     },
   },
   {
     name: 'list_catalog',
     title: 'List effects, transitions, filters…',
-    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others). Use the ids with set_transition, add_effect, set_filter, add_text and set_social_guide.',
+    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'fonts', 'social_guides'] } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
@@ -294,7 +174,7 @@ export const TOOLS = [
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v) };
         case 'fonts': return { fonts: FONT_FAMILIES };
         case 'social_guides': return { for_aspect: '9:16', social_guides: SOCIAL_GUIDES.map(guideInfo) };
-        default: throw badRequest('kind must be transitions, effects, filters, text_animations, fonts or social_guides');
+        default: return layerCatalog(a);
       }
     },
   },
@@ -314,7 +194,7 @@ export const TOOLS = [
   {
     name: 'create_project',
     title: 'Create a project',
-    description: 'A new, empty Studio project. Media is added by the user in the editor (or taken from their Storage there); this connector arranges and edits it.',
+    description: 'A new, empty Studio project. Add media with add_media or get_upload_link, or the user adds theirs in the editor.',
     scope: 'write',
     inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
     run: async (user, a) => {
@@ -346,36 +226,17 @@ export const TOOLS = [
       return { settings: doc.settings, name: doc.name };
     },
   },
-  {
-    name: 'add_media_clip',
-    title: 'Put media on the timeline',
-    description: 'Add a clip of one of the project\'s media files (video, audio, image, GIF, Lottie). Footage goes on the main video track (magnetic: clips pack together), audio on an audio track. Optionally trim it with source_in / duration.',
-    scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, media_id: { type: 'string' }, start: { type: 'number', description: 'Timeline seconds (default: the end of the timeline)' }, track_id: { type: 'string' }, source_in: { type: 'number' }, duration: { type: 'number' } }, ['project_id', 'media_id']),
-    apply: (doc, a) => {
-      const media = doc.media.find((m) => m.id === a.media_id);
-      if (!media) throw notFound(`No media ${a.media_id}. get_project lists the media ids.`);
-      const clip = ops.clipFromMedia(media);
-      if (a.source_in !== undefined) clip.in = num(a.source_in, 'source_in', { min: 0, max: media.duration || Infinity });
-      const room = media.duration ? media.duration - clip.in : Infinity;
-      if (a.duration !== undefined) clip.duration = Math.min(num(a.duration, 'duration', { min: 0.05 }), room);
-      else if (Number.isFinite(room)) clip.duration = Math.min(clip.duration, room);
-      const start = a.start !== undefined ? num(a.start, 'start', { min: 0 }) : projectDuration(doc);
-      ops.placeClip(doc, clip, { trackId: a.track_id, start });
-      return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
-    },
-  },
+  ...MEDIA_TOOLS,
   {
     name: 'add_text',
     title: 'Add a title',
-    description: 'Add a text clip (title, lower third, label). Placed on a video track above the footage.',
+    description: 'Add a text clip (title, lower third, label). It goes on top of everything else there, unless you give a track_id.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase' }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
     apply: (doc, a) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
       applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });
-      ops.placeClip(doc, clip, { trackId: a.track_id, start: a.start !== undefined ? num(a.start, 'start', { min: 0 }) : 0 });
-      return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
+      return placeLayer(doc, clip, a);
     },
   },
   {
@@ -511,12 +372,13 @@ export const TOOLS = [
   {
     name: 'remove_effect',
     title: 'Remove an effect',
-    description: 'Remove one effect from a clip (effect ids are in get_project).',
+    description: 'Remove one effect from a clip, from add_effect or add_layer_effect (effect ids are in get_project).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, effect_id: { type: 'string' } }, ['project_id', 'clip_id', 'effect_id']),
     annotations: { destructiveHint: true },
     apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
+      if (dropLayerEffect(clip, a.effect_id)) return { clip_id: clip.id };
       const n = clip.effects?.length || 0;
       clip.effects = (clip.effects || []).filter((e) => e.id !== a.effect_id);
       if (clip.effects.length === n) throw notFound('No such effect on that clip');
@@ -534,30 +396,6 @@ export const TOOLS = [
       clip.color.filter = a.filter == null ? null : oneOf(a.filter, FILTERS.map((f) => f.id), 'filter');
       if (a.intensity !== undefined) clip.color.filterIntensity = num(a.intensity, 'intensity', { min: 0, max: 1 });
       return { clip_id: clip.id, filter: clip.color.filter };
-    },
-  },
-  {
-    name: 'set_keyframes',
-    title: 'Animate a property',
-    description: `Animate a clip property with keyframes (replaces that property's keyframes; an empty list removes the animation and keeps the value). Properties: ${ANIMATABLE.map((p) => p.key).join(', ')}. time is seconds from the clip start; x / y are frame fractions, scale 1 = fitted, rotation degrees, opacity / volume 0..1, colour -100..100. ease: linear, easeIn, easeOut, easeInOut, hold.`,
-    scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string', enum: ANIMATABLE.map((p) => p.key) }, keyframes: { type: 'array', items: { type: 'object', properties: { time: { type: 'number' }, value: { type: 'number' }, ease: { type: 'string' } }, required: ['time', 'value'] } } }, ['project_id', 'clip_id', 'property', 'keyframes']),
-    apply: (doc, a) => {
-      const clip = clipOf(doc, a.clip_id);
-      const key = oneOf(a.property, ANIMATABLE.map((p) => p.key), 'property');
-      const list = Array.isArray(a.keyframes) ? a.keyframes : [];
-      if (!list.length) {
-        const last = clip.keyframes?.[key]?.at(-1);
-        delete clip.keyframes[key];
-        if (last) setBaseValue(clip, key, last.v);
-        return { clip_id: clip.id, property: key, keyframes: 0 };
-      }
-      const eases = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'hold'];
-      clip.keyframes[key] = list
-        .map((k) => ({ t: Math.max(0, Math.min(clip.duration, num(k.time, 'keyframe time'))), v: num(k.value, 'keyframe value'), ease: k.ease ? oneOf(k.ease, eases, 'ease') : 'easeInOut' }))
-        .sort((x, y) => x.t - y.t)
-        .filter((k, i, all) => i === 0 || Math.abs(k.t - all[i - 1].t) > 1e-4);
-      return { clip_id: clip.id, property: key, keyframes: clip.keyframes[key].length };
     },
   },
   {
@@ -768,6 +606,7 @@ export const TOOLS = [
       return frames(user, id, { times, size: 1568, labels: !!a.labels });
     },
   },
+  ...LAYER_TOOLS,
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

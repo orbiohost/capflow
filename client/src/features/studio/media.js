@@ -251,6 +251,29 @@ export async function importFile(file, folder = '', { id } = {}) {
   return entry;
 }
 
+/**
+ * Media an AI assistant added arrives without what only a browser can tell: its thumbnail, and
+ * whether this browser plays it. Resolves to the fields to set, or null when the file isn't here.
+ */
+export async function inspectMedia(entry) {
+  const blob = await db.getBlob(entry.id);
+  if (!blob) return null;
+  const file = new File([blob], entry.name, { type: entry.mime || blob.type || '' });
+  const read = { video: probeVideo, image: probeImage, gif: probeGif }[entry.type];
+  const meta = read ? await read(file) : {};
+  const out = {};
+  // (the duration stays: clips were already cut to it)
+  for (const k of ['thumb', 'hasAudio', 'fps', 'playable']) if (meta[k] !== undefined && meta[k] !== null) out[k] = meta[k];
+  // a photo's rotation is only known here; a scaled-down size is not the file's own size
+  if (meta.width && !(entry.type === 'image' && meta.blob)) Object.assign(out, { width: meta.width, height: meta.height });
+  // a MOV this browser only plays when it is called MP4: same bytes, other label
+  if (entry.type === 'video' && meta.blob) {
+    await db.putBlob(entry.id, meta.blob);
+    out.mime = meta.blob.type;
+  }
+  return out;
+}
+
 // ---- runtime caches --------------------------------------------------------------------------
 
 const blobCache = new Map(); // key -> Blob

@@ -866,7 +866,6 @@ export function stickerAnim(type, t, unit) {
   return a;
 }
 
-/** Shape centred on (0, 0) inside w x h. */
 /**
  * Trace a pen path. Points are { x, y, ix, iy, ox, oy }: a position and its in / out bezier
  * handles as offsets (0 = a sharp corner). (sx, sy) scale and (tx, ty) shift them into place.
@@ -886,7 +885,27 @@ export function tracePath(ctx, points, closed, sx = 1, sy = 1, tx = 0, ty = 0) {
   }
 }
 
+/**
+ * What a shape is drawn from: itself, or for a drawing (type 'vector', made from SVG) each of its
+ * parts, bottom first. A part without its own fill or outline takes the shape's, so the Fill and
+ * Outline controls recolour it. A part's outline width is a fraction of the longer side.
+ */
+export function shapeParts(shape, w, h) {
+  if (shape.type !== 'vector') return [shape];
+  return (shape.parts || []).map((p) => ({
+    ...shape, type: 'contours', contours: p.contours, rule: p.rule,
+    fill: p.fill ?? shape.fill, stroke: p.stroke ?? shape.stroke,
+    strokeWidth: p.strokeWidth === undefined ? shape.strokeWidth : p.strokeWidth * Math.max(w, h),
+    cap: shape.cap || 'round',
+  }));
+}
+
+/** Shape centred on (0, 0) inside w x h. */
 export function drawShape(ctx, shape, w, h) {
+  if (shape.type === 'vector') {
+    for (const part of shapeParts(shape, w, h)) drawShape(ctx, part, w, h);
+    return;
+  }
   ctx.beginPath();
   const hw = w / 2, hh = h / 2;
   switch (shape.type) {
@@ -926,13 +945,17 @@ export function drawShape(ctx, shape, w, h) {
     }
     // a custom shape drawn with the pen tool: points in -0.5..0.5 of the shape's box
     case 'path': tracePath(ctx, shape.points, shape.closed !== false, w, h); break;
+    // one part of a drawing: any number of outlines, with holes
+    case 'contours': for (const c of shape.contours || []) tracePath(ctx, c.points, c.closed, w, h); break;
     default: ctx.rect(-hw, -hh, w, h);
   }
   if (!isEmptyPaint(shape.fill) && !(shape.type === 'path' && shape.closed === false)) {
     ctx.fillStyle = canvasPaint(ctx, shape.fill, -hw, -hh, w, h);
-    ctx.fill();
+    if (shape.rule === 'evenodd') ctx.fill('evenodd');
+    else ctx.fill();
   }
   if (shape.strokeWidth > 0) {
+    if (shape.cap) ctx.lineCap = ctx.lineJoin = shape.cap;
     ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -hw, -hh, w, h);
     ctx.lineWidth = shape.strokeWidth;
     ctx.stroke();

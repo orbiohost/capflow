@@ -71,12 +71,30 @@ export async function loadProject(userId, clientId) {
   return { project, doc: parseJson(project.doc) };
 }
 
+// Saves of one project go one after the other. Checking the version and writing the next one are two
+// steps: two saves in the same instant would both pass the check, and the first one would be lost.
+// Kept in memory, like the feed: the API runs as one instance.
+const saving = new Map(); // "user:project" -> the last save in line
+async function inTurn(key, work) {
+  const turn = (saving.get(key) || Promise.resolve()).then(work, work);
+  saving.set(key, turn);
+  try {
+    return await turn;
+  } finally {
+    if (saving.get(key) === turn) saving.delete(key);
+  }
+}
+
 /**
  * Save a whole document. baseVersion is the version the change was made from: if the server copy
  * moved on since, the save is refused (409) unless `force`. source says who saved ('editor' | 'mcp').
  * Returns { version, updatedAt } or throws HttpError(409) with { version, updatedAt } on err.details.
  */
-export async function saveProject(userId, clientId, doc, { baseVersion, force = false, source = 'editor' } = {}) {
+export function saveProject(userId, clientId, doc, options) {
+  return inTurn(`${userId}:${clientId}`, () => save(userId, clientId, doc, options));
+}
+
+async function save(userId, clientId, doc, { baseVersion, force = false, source = 'editor' } = {}) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.id !== clientId) throw badRequest('Invalid project');
   if (!Array.isArray(doc.clips) || !Array.isArray(doc.media) || !Array.isArray(doc.tracks)) throw badRequest('Invalid project');
 

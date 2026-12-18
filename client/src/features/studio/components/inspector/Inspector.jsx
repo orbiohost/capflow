@@ -248,8 +248,16 @@ function ElementTab({ clip }) {
     const sh = clip.shape;
     const set = (k, v) => upd(clip, (c) => (c.shape[k] = v), `shape.${k}`);
     const isPath = sh.type === 'path';
+    const isDrawing = sh.type === 'vector'; // made from SVG: a custom shape or icon with several parts
+    const recolour = (key) => (v) => upd(clip, (c) => {
+      c.shape[key] = v;
+      if (key === 'stroke' && !c.shape.strokeWidth) c.shape.strokeWidth = 4;
+      // one colour for a drawing whose parts have their own
+      for (const p of c.shape.parts || []) if (p[key] && p[key] !== 'transparent') delete p[key];
+    }, `shape.${key}`);
+    const ownColour = (key) => (sh.parts || []).find((p) => p[key] && p[key] !== 'transparent')?.[key];
     return (
-      <Section title={isPath ? 'Custom shape' : 'Shape'}>
+      <Section title={isPath || isDrawing ? 'Custom shape' : 'Shape'}>
         {isPath ? (
           <>
             <div className="flex items-center gap-1">
@@ -263,17 +271,14 @@ function ElementTab({ clip }) {
               <InfoTip>On the preview: drag points to move them, drag the white dots to bend, double-click a point for corner / curve, right-click to remove it.</InfoTip>
             </div>
           </>
-        ) : (
+        ) : isDrawing ? null : (
           <Select label="Shape" value={sh.type} onChange={(v) => set('type', v)} options={SHAPES} />
         )}
         {(!isPath || sh.closed !== false) && (
-          <PaintRow label="Fill" value={sh.fill} onChange={(v) => set('fill', v)} />
+          <PaintRow label="Fill" value={ownColour('fill') || sh.fill} onChange={recolour('fill')} />
         )}
-        <PaintRow label="Outline" value={sh.stroke || '#ffffff'} allowNone={false} onChange={(v) => upd(clip, (c) => {
-          c.shape.stroke = v;
-          // picking an outline colour shows the outline
-          if (!c.shape.strokeWidth) c.shape.strokeWidth = 4;
-        }, 'shape.stroke')} />
+        {/* picking an outline colour shows the outline */}
+        <PaintRow label="Outline" value={ownColour('stroke') || sh.stroke || '#ffffff'} allowNone={false} onChange={recolour('stroke')} />
         <Slider label="Outline width" value={sh.strokeWidth || 0} min={0} max={40} step={1} onChange={(v) => set('strokeWidth', v)} />
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />

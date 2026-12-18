@@ -1,3 +1,4 @@
+import { createReadStream } from 'fs';
 import path from 'path';
 import {
   AbortMultipartUploadCommand,
@@ -8,6 +9,7 @@ import {
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  PutObjectCommand,
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
@@ -177,12 +179,17 @@ export function abortMultipartUpload(key, uploadId) {
   return s3.send(new AbortMultipartUploadCommand({ Bucket, Key: key, UploadId: uploadId }));
 }
 
-// Size of an object, or null if it isn't there.
+/** Store a file from this server's disk (up to 5 GB). */
+export function putFile(key, file, size) {
+  return s3.send(new PutObjectCommand({ Bucket, Key: key, Body: createReadStream(file), ContentLength: size, ContentType: contentTypeFor(key) }));
+}
+
 /** Copy an object inside the bucket (a template's bundled file). Up to 5 GB in one request. */
 export function copyObject(from, to) {
   return s3.send(new CopyObjectCommand({ Bucket, CopySource: `${Bucket}/${encodeURI(from)}`, Key: to, ContentType: contentTypeFor(to), MetadataDirective: 'REPLACE' }));
 }
 
+// Size of an object, or null if it isn't there.
 export async function objectSize(key) {
   try {
     const head = await s3.send(new HeadObjectCommand({ Bucket, Key: key }));

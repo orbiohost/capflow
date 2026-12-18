@@ -11,6 +11,8 @@ const LABELS = {
   get_frames: 'Looking through the frames',
   check_safe_area: 'Checking the safe area',
   update_project: 'Changing the project settings',
+  add_media: 'Uploading a file',
+  get_upload_link: 'Uploading a file',
   add_media_clip: 'Adding media',
   add_text: 'Adding a title',
   update_clip: 'Changing a clip',
@@ -30,6 +32,19 @@ const LABELS = {
   update_captions: 'Editing captions',
   set_social_guide: 'Setting the safe area guide',
   move_into_safe_area: 'Moving into the safe area',
+  add_shape: 'Drawing a shape',
+  update_shape: 'Changing a shape',
+  animate_along_path: 'Animating along a curve',
+  add_motion: 'Adding an animated graphic',
+  update_motion: 'Changing an animated graphic',
+  add_map: 'Adding a map',
+  update_map: 'Changing a map',
+  add_layer: 'Adding a layer',
+  set_layer: 'Changing layer settings',
+  set_mask: 'Masking a layer',
+  add_layer_effect: 'Adding an effect',
+  update_layer_effect: 'Changing an effect',
+  set_expression: 'Writing an expression',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
 };
@@ -41,9 +56,13 @@ const short = (s, n = 40) => {
 
 export function labelFor(tool, args = {}) {
   if (tool === 'add_text' && args.text) return `Adding "${short(args.text)}"`;
+  if ((tool === 'add_media' || tool === 'get_upload_link') && typeof args.name === 'string' && args.name) return `Uploading "${short(args.name, 28)}"`;
   if (tool === 'set_transition' && args.type == null) return 'Removing a transition';
   if (tool === 'set_filter' && args.filter == null) return 'Removing a colour look';
   if (tool === 'set_keyframes' && typeof args.property === 'string') return `Animating ${short(args.property, 24)}`;
+  if (tool === 'add_shape' && typeof args.name === 'string' && args.name) return `Drawing "${short(args.name, 24)}"`;
+  if (tool === 'set_mask' && args.delete) return 'Removing a mask';
+  if (tool === 'set_expression' && args.code === null) return 'Removing an expression';
   if (tool === 'batch_edit' && Array.isArray(args.edits)) return `Making ${args.edits.length} edit${args.edits.length === 1 ? '' : 's'}`;
   return LABELS[tool] || 'Working';
 }

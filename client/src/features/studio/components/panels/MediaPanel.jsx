@@ -102,6 +102,12 @@ const SORTS = [['date', 'Date added', 'Date'], ['name', 'Name', 'Name'], ['durat
 const resolution = (m) => (m.width && m.height ? `${m.width}×${m.height}` : null);
 const hasTime = (m) => m.duration > 0 && m.type !== 'image';
 /** A short line of properties: 1920×1080 · 25 fps · 00:10 */
+// where an AI assistant found a file (origin: { url, page, credit, license })
+const sourceOf = (m) => [m.origin?.page, m.origin?.url].find((u) => typeof u === 'string' && /^https?:\/\//i.test(u)) || null;
+const creditOf = (m) => {
+  const about = [m.origin?.credit, m.origin?.license].filter(Boolean).join(', ');
+  return about ? `\nCredit: ${about}` : '';
+};
 const props = (m) => [resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null, hasTime(m) ? formatTime(m.duration, 30, false) : null].filter(Boolean);
 
 export function MediaPanel() {
@@ -197,6 +203,7 @@ export function MediaPanel() {
       } },
       m.type === 'video' && { label: m.proxy === 'ready' ? 'Rebuild proxy' : t('Make proxy'), disabled: m.proxy === 'making', onClick: () => generateProxy(m.id) },
       m.type === 'video' && { label: 'Make proxies for all videos', onClick: () => S().doc.media.forEach((x) => x.type === 'video' && x.proxy !== 'ready' && x.proxy !== 'making' && queueProxy(x.id)) },
+      sourceOf(m) && { label: 'Open the page it came from', onClick: () => window.open(sourceOf(m), '_blank', 'noopener,noreferrer') },
       { label: 'Label colour', swatches: LABEL_COLORS, value: m.label ?? null, onPick: (c) => S().commit((d) => (d.media.find((x) => x.id === m.id).label = c)) },
       '-',
       { label: 'Move to: (no folder)', onClick: () => S().commit((d) => (d.media.find((x) => x.id === m.id).folder = '')) },
@@ -236,7 +243,7 @@ export function MediaPanel() {
       addMedia(m);
     },
     onContextMenu: (e) => itemMenu(e, m),
-    title: `${m.name}\n${[...props(m), formatBytes(m.size)].join(' · ')}\nClick to preview · double-click or drag to the timeline`,
+    title: `${m.name}\n${[...props(m), formatBytes(m.size)].join(' · ')}${creditOf(m)}\nClick to preview · double-click or drag to the timeline`,
   });
   const previewItem = previewId && media.find((x) => x.id === previewId);
   const PreviewBtn = ({ m }) => (

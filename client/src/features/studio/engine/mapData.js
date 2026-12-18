@@ -195,7 +195,7 @@ function makeCanvas(w, h) {
   return c;
 }
 
-const ALIASES = {
+export const ALIASES = {
   usa: 'united states of america', us: 'united states of america', 'united states': 'united states of america', america: 'united states of america',
   uk: 'united kingdom', england: 'united kingdom', britain: 'united kingdom', 'great britain': 'united kingdom', scotland: 'united kingdom',
   uae: 'united arab emirates', russia: 'russia', 'south korea': 'south korea', korea: 'south korea', 'north korea': 'north korea',

@@ -17,7 +17,7 @@ import { listenToAgent, takeEdits } from '../agent/link';
 import { AgentChip, AgentCursor } from '../agent/AgentPresence';
 import { syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
-import { cycleKeyframeView, edit, ensureProxies } from '../actions';
+import { cycleKeyframeView, edit, ensureProxies, finishMedia } from '../actions';
 import { getPlayer } from '../engine/player';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
@@ -144,6 +144,7 @@ export function StudioEditor({ id }) {
         useStudio.setState({ sync: { state: conflict ? 'conflict' : lastSyncedAt(id) ? 'synced' : 'idle', at: lastSyncedAt(id), message: conflict ? 'Changed on another device too. Click Sync to choose which version to keep.' : null, progress: null } });
         db.persist();
         ensureProxies();
+        finishMedia();
         const missing = [...(media?.failed || []), ...(media?.unavailable || [])];
         if (missing.length) {
           const names = missing.slice(0, 3).join(', ') + (missing.length > 3 ? ` and ${missing.length - 3} more` : '');

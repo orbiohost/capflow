@@ -5,7 +5,7 @@
 import { useStudio, mediaResolver, workRange } from './store';
 import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
-import { importFile, makeProxy, wantsProxy, primeAudioBuffer } from './media';
+import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
 import { isLowEnd } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { db } from './db';
@@ -451,6 +451,38 @@ export async function ensureProxies() {
     }
     if (!have && shouldAutoProxy(m)) queueProxy(m.id);
   }
+}
+
+let finishing = null;
+/** Complete the media an AI assistant added (see inspectMedia), once its files are on this device. */
+export function finishMedia() {
+  finishing ||= (async () => {
+    const seen = new Set();
+    for (;;) {
+      const m = S().doc?.media.find((x) => x.unseen && !seen.has(x.id));
+      if (!m) break;
+      seen.add(m.id);
+      const docId = S().doc.id;
+      let found = {};
+      try {
+        found = await inspectMedia(m);
+      } catch (e) {
+        S().notify(e.message, 'error');
+      }
+      if (!found || S().doc?.id !== docId) continue; // the file isn't here yet: next time
+      const done = (x) => {
+        const { unseen, ...rest } = x;
+        return { ...rest, ...found };
+      };
+      // not an edit of the user: no undo step
+      useStudio.setState((s) => ({ doc: { ...s.doc, media: s.doc.media.map((x) => (x.id === m.id ? done(x) : x)) }, dirty: true }));
+      const now = S().doc.media.find((x) => x.id === m.id);
+      if (now) autoProxy(now);
+    }
+  })()
+    .catch((e) => console.warn('[studio] could not finish new media', e))
+    .finally(() => (finishing = null));
+  return finishing;
 }
 
 export async function generateProxy(mediaId) {

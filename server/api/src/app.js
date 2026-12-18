@@ -27,6 +27,7 @@ import renderRoutes from './routes/render.js';
 import uploadRoutes from './routes/upload.js';
 import importRoutes from './routes/imports.js';
 import mcpRoutes from './routes/mcp.js';
+import { receiveUpload } from './lib/mcp/mediaTools.js';
 import oauthRoutes from './routes/oauth.js';
 import { razorpayWebhook } from './routes/webhooks.js';
 
@@ -74,6 +75,10 @@ export function createApp() {
     express.raw({ type: '*/*', limit: '1mb' }),
     razorpayWebhook,
   );
+
+  // An AI assistant sends a file to the one-time address it got (get_upload_link): the body is the
+  // file itself, so this too comes before the JSON parser
+  app.put('/api/mcp/uploads/:token', rateLimit({ name: 'mcp-upload', limit: 60, windowMs: 60_000 }), receiveUpload);
 
   // Studio projects are whole timeline documents, so they get a bigger body limit (the parser
   // below skips a body that was already read)
