@@ -194,14 +194,14 @@ export function drawCaptions(ctx, doc, t, W, H) {
   const style = isGradient(cap.textGradient) ? { ...captionStyle(cap.style), textGradient: cap.textGradient } : captionStyle(cap.style);
   const activeWordIndex = getActiveWordIndex(caption, t);
   const lines = splitWordsIntoLines(caption.words, style.maxWordsPerLine, style.maxCharsPerLine);
-  return drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H);
+  return drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H, { captions, index });
 }
 
-export function drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H) {
+export function drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H, around = {}) {
   // a Design Studio caption style: the motion engine draws it (same code as the designer)
   const design = style.designId ? getDesign(style.designId) : null;
   if (design) {
-    const box = drawDesignCaption(ctx, design, style, caption, t, W, H);
+    const box = drawDesignCaption(ctx, design, style, caption, t, W, H, around);
     return box && { x0: box.x0, y0: box.y0, x1: box.x1, y1: box.y1 };
   }
   const scale = H / 1920;

@@ -56,11 +56,15 @@ def _read_metrics(path):
     units_per_em = struct.unpack(">H", data[tables["head"] + 18: tables["head"] + 20])[0]
     os2 = tables["OS/2"]
     weight = struct.unpack(">H", data[os2 + 4: os2 + 6])[0]
+    italic = struct.unpack(">H", data[os2 + 62: os2 + 64])[0] & 1
     win_ascent, win_descent = struct.unpack(">HH", data[os2 + 74: os2 + 78])
     name = _name(data, tables["name"], 1)
     if name is None:
         raise ValueError(f"{path.name} has no family name")
     group = _name(data, tables["name"], 16) or name
+    if italic:
+        # a real italic is a family of its own ("Playfair Display Italic"), not another weight
+        group, name = f"{group} Italic", f"{name} Italic"
     return group, FontMetrics(path.name, name, weight, (win_ascent + win_descent) / units_per_em)
 
 

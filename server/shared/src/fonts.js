@@ -27,6 +27,8 @@ export const CAPTION_FONTS = {
 
   'Bebas Neue': { file: 'BebasNeue-Regular.ttf', weight: 400, lineHeight: 1.3000 },
 
+  'Bricolage Grotesque ExtraBold': { file: 'BricolageGrotesque-ExtraBold.ttf', weight: 800, lineHeight: 1.5600 },
+
   'Bungee': { file: 'Bungee-Regular.ttf', weight: 400, lineHeight: 2.5740 },
 
   'Caveat': { file: 'Caveat-Bold.ttf', weight: 700, lineHeight: 1.2890,
@@ -43,6 +45,10 @@ export const CAPTION_FONTS = {
 
     weights: { 400: { file: 'Hind-Regular.ttf', lineHeight: 1.6010 }, 500: { file: 'Hind-Medium.ttf', lineHeight: 1.6010 }, 600: { file: 'Hind-SemiBold.ttf', lineHeight: 1.6010 }, 700: { file: 'Hind-Bold.ttf', lineHeight: 1.6010 } } },
 
+  'Instrument Serif': { file: 'InstrumentSerif-Regular.ttf', weight: 400, lineHeight: 1.3000 },
+
+  'Instrument Serif Italic': { file: 'InstrumentSerif-Italic.ttf', weight: 400, lineHeight: 1.3000 },
+
   'Inter': { file: 'Inter-Bold.ttf', weight: 700, lineHeight: 1.4302,
 
     weights: { 400: { file: 'Inter-Regular.ttf', lineHeight: 1.4302 }, 500: { file: 'Inter-Medium.ttf', lineHeight: 1.4302 }, 600: { file: 'Inter-SemiBold.ttf', lineHeight: 1.4302 }, 700: { file: 'Inter-Bold.ttf', lineHeight: 1.4302 }, 800: { file: 'Inter-ExtraBold.ttf', lineHeight: 1.4302 }, 900: { file: 'Inter-Black.ttf', lineHeight: 1.4302 } } },
@@ -57,15 +63,21 @@ export const CAPTION_FONTS = {
 
     weights: { 400: { file: 'JosefinSans-Regular.ttf', lineHeight: 1.5660 }, 500: { file: 'JosefinSans-Medium.ttf', lineHeight: 1.5660 }, 600: { file: 'JosefinSans-SemiBold.ttf', lineHeight: 1.5660 }, 700: { file: 'JosefinSans-Bold.ttf', lineHeight: 1.5660 } } },
 
+  'Kalam': { file: 'Kalam-Bold.ttf', weight: 700, lineHeight: 1.5940 },
+
   'Khand': { file: 'Khand-Bold.ttf', weight: 700, lineHeight: 1.5290,
 
     weights: { 400: { file: 'Khand-Regular.ttf', lineHeight: 1.5290 }, 500: { file: 'Khand-Medium.ttf', lineHeight: 1.5290 }, 600: { file: 'Khand-SemiBold.ttf', lineHeight: 1.5290 }, 700: { file: 'Khand-Bold.ttf', lineHeight: 1.5290 } } },
 
   'Luckiest Guy': { file: 'LuckiestGuy-Regular.ttf', weight: 400, lineHeight: 1.2256 },
 
+  'Monoton': { file: 'Monoton-Regular.ttf', weight: 400, lineHeight: 1.5566 },
+
   'Montserrat': { file: 'Montserrat-Bold.ttf', weight: 700, lineHeight: 1.5620,
 
     weights: { 400: { file: 'Montserrat-Regular.ttf', lineHeight: 1.5620 }, 500: { file: 'Montserrat-Medium.ttf', lineHeight: 1.5620 }, 600: { file: 'Montserrat-SemiBold.ttf', lineHeight: 1.5620 }, 700: { file: 'Montserrat-Bold.ttf', lineHeight: 1.5620 }, 800: { file: 'Montserrat-ExtraBold.ttf', lineHeight: 1.5620 }, 900: { file: 'Montserrat-Black.ttf', lineHeight: 1.5620 } } },
+
+  'Mrs Saint Delafield': { file: 'MrsSaintDelafield-Regular.ttf', weight: 400, lineHeight: 1.5250 },
 
   'Mukta': { file: 'Mukta-Bold.ttf', weight: 700, lineHeight: 1.6620,
 
@@ -77,9 +89,13 @@ export const CAPTION_FONTS = {
 
   'Pacifico': { file: 'Pacifico-Regular.ttf', weight: 400, lineHeight: 1.9350 },
 
+  'Permanent Marker': { file: 'PermanentMarker-Regular.ttf', weight: 400, lineHeight: 1.4268 },
+
   'Playfair Display': { file: 'PlayfairDisplay-Bold.ttf', weight: 700, lineHeight: 1.4100,
 
     weights: { 400: { file: 'PlayfairDisplay-Regular.ttf', lineHeight: 1.4100 }, 500: { file: 'PlayfairDisplay-Medium.ttf', lineHeight: 1.4100 }, 600: { file: 'PlayfairDisplay-SemiBold.ttf', lineHeight: 1.4100 }, 700: { file: 'PlayfairDisplay-Bold.ttf', lineHeight: 1.4100 }, 800: { file: 'PlayfairDisplay-ExtraBold.ttf', lineHeight: 1.4100 }, 900: { file: 'PlayfairDisplay-Black.ttf', lineHeight: 1.4100 } } },
+
+  'Playfair Display Italic': { file: 'PlayfairDisplay-BoldItalic.ttf', weight: 700, lineHeight: 1.4100 },
 
   'Poppins': { file: 'Poppins-Bold.ttf', weight: 700, lineHeight: 1.7620,
 
@@ -87,16 +103,24 @@ export const CAPTION_FONTS = {
 
   'Righteous': { file: 'Righteous-Regular.ttf', weight: 400, lineHeight: 1.2417 },
 
+  'Rozha One': { file: 'RozhaOne-Regular.ttf', weight: 400, lineHeight: 1.4200 },
+
   'Saira Condensed ExtraBold': { file: 'SairaCondensed-ExtraBold.ttf', weight: 800, lineHeight: 1.5740 },
+
+  'Space Grotesk': { file: 'SpaceGrotesk-Bold.ttf', weight: 700, lineHeight: 1.4420 },
 
   'Staatliches': { file: 'Staatliches-Regular.ttf', weight: 400, lineHeight: 1.3120 },
 
+  'Syne ExtraBold': { file: 'Syne-ExtraBold.ttf', weight: 800, lineHeight: 1.4500 },
+
   'Ultra': { file: 'Ultra-Regular.ttf', weight: 400, lineHeight: 1.2827 },
+
+  'Unbounded ExtraBold': { file: 'Unbounded-ExtraBold.ttf', weight: 800, lineHeight: 1.5480 },
 
 };
 
 /** Fonts with Devanagari glyphs; anything else falls back to Noto for Hindi text. */
-export const DEVANAGARI_FONTS = ['Noto Sans Devanagari', 'Hind', 'Mukta', 'Poppins', 'Anek Devanagari ExtraBold', 'Khand'];
+export const DEVANAGARI_FONTS = ['Noto Sans Devanagari', 'Hind', 'Mukta', 'Poppins', 'Anek Devanagari ExtraBold', 'Khand', 'Rozha One', 'Kalam'];
 export const DEVANAGARI_FALLBACK_FONT = 'Noto Sans Devanagari';
 
 const DEVANAGARI_RE = /[ऀ-ॿ]/;

@@ -106,7 +106,7 @@ export function TemplatesDialog({ open, onOpenChange, onChoose }) {
                       <div className="px-1 pt-2.5">
                         <div className="text-[13.5px] font-semibold text-white truncate">{template.name}</div>
                         <div className="text-[11.5px] text-white/45 truncate">
-                          {template.style.fontFamily} · {animationLabel(template.style.animation)}
+                          {template.design ? template.tags.slice(0, 2).join(' · ') : `${template.style.fontFamily} · ${animationLabel(template.style.animation)}`}
                         </div>
                       </div>
                     </button>

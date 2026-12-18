@@ -21,7 +21,7 @@ const matchesSearch = (template, query) =>
     .includes(query.toLowerCase());
 
 /** Short sample so the look reads at card size. */
-const cardSample = (template) => template.sample.split(/\s+/).slice(0, 3).join(' ');
+const cardSample = (template) => (template.design ? template.sample : template.sample.split(/\s+/).slice(0, 3).join(' '));
 
 export function PresetsTab() {
   const style = useEditorStore((s) => s.style);
@@ -49,7 +49,7 @@ export function PresetsTab() {
   const visibleDesigns = designs.filter(
     (d) => (category === 'all' || category === 'studio' || d.category === category) && designMatches(d, search.trim()),
   );
-  const activeDesign = designs.find((d) => activePresetId === `design:${d.id}`);
+  const activeDesign = designs.find((d) => activePresetId === `design:${d.id}`) ?? TEMPLATES.find((t) => t.design && t.id === activePresetId);
 
   const saveCurrentStyle = async () => {
     if (!newPresetName.trim()) return;
@@ -155,7 +155,7 @@ export function PresetsTab() {
               <div className="px-2 py-1.5 bg-zinc-950/80">
                 <div className="text-[11px] font-bold text-white truncate">{template.name}</div>
                 <div className="text-[9px] text-zinc-500 truncate">
-                  {template.style.fontFamily} · {animationLabel(template.style.animation)}
+                  {template.design ? template.tags.slice(0, 2).join(' · ') : `${template.style.fontFamily} · ${animationLabel(template.style.animation)}`}
                 </div>
               </div>
             </button>

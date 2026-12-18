@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@framity/shared';
+import { DesignPreview } from '@/features/motion/DesignPreview';
+import { getDesign } from '@/features/motion/registry';
 import { CaptionText } from './CaptionText';
 
 // useLayoutEffect warns during server pre-rendering; the measurement only matters in the browser
@@ -36,6 +38,31 @@ function frameAt(captions, time) {
   return { index, word };
 }
 
+/** A template card. Animated designs are drawn by the motion engine, plain styles by CaptionText. */
+export function TemplatePreview(props) {
+  const { template, style } = props;
+  const design = style ? getDesign(style.designId) : template?.design;
+  if (!design) return <PlainPreview {...props} />;
+  const { sample, play = 'view', aspect = 9 / 16, zoom = 1, centered = false, fit = false, className, transparent, children } = props;
+  return (
+    <DesignPreview
+      design={design}
+      style={style}
+      sample={sample ?? template?.sample}
+      mood={template?.mood}
+      play={play}
+      aspect={aspect}
+      zoom={zoom}
+      centered={centered}
+      fit={fit}
+      className={className}
+      transparent={transparent}
+    >
+      {children}
+    </DesignPreview>
+  );
+}
+
 /**
  * A template playing its sample phrase in a 9:16 (or `aspect`) frame, drawn by the same
  * CaptionText the editor uses. Needs <CaptionFontFaces /> somewhere on the page.
@@ -48,7 +75,7 @@ function frameAt(captions, time) {
  * fit:      shrink the caption if it is wider than the card (keeps zoomed cards from clipping)
  * transparent: no mood gradient, so whatever is behind the card (e.g. a video) shows through
  */
-export function TemplatePreview({
+function PlainPreview({
   template,
   style: styleOverride,
   sample,

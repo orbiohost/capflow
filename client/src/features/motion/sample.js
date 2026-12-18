@@ -22,7 +22,7 @@ export function sampleCaptions(text, style, wordSec = 0.34, tags = {}) {
   });
   return regroupSegments(
     [{ id: 'sample', start: words[0].start, end: words[words.length - 1].end, text, words }],
-    groupingOptions(style, { autoEmoji: false, pauseSplit: 0, linger: 0.35 }),
+    groupingOptions(style, { autoEmoji: false, pauseSplit: 0, linger: Math.max(0.35, style.linger || 0) }),
   );
 }
 

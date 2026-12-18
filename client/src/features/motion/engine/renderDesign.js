@@ -81,10 +81,54 @@ function mergeLook(into, look) {
   if (look.shadows) into.shadows = look.shadows;
   if (look.box !== undefined) into.box = look.box;
   if (look.opacity !== undefined) into.opacity = look.opacity;
+  if (look.blur !== undefined) into.blur = look.blur;
+  if (look.sweep !== undefined) into.sweep = look.sweep;
   return into;
 }
 
-const emptyLook = () => ({ font: {}, transform: {}, fill: { type: 'solid', color: '$text' }, strokes: [], shadows: [], box: null, opacity: 100 });
+const emptyLook = () => ({ font: {}, transform: {}, fill: { type: 'solid', color: '$text' }, strokes: [], shadows: [], box: null, opacity: 100, blur: 0, sweep: null });
+
+const lerp = (a, b, p) => a + (b - a) * p;
+const rgb = (hex) => {
+  const h = String(hex).replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16) || 0;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+};
+const mixHex = (a, b, p) => {
+  const x = rgb(a), y = rgb(b);
+  return `#${x.map((v, i) => Math.round(lerp(v, y[i], p)).toString(16).padStart(2, '0')).join('')}`;
+};
+const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** Part of the way (p 0..1) from look a to look b. What can't be mixed (the font, the karaoke fill) is b's. */
+function mixLooks(a, b, p, style) {
+  const col = (x, y) => mixHex(resolveColor(x, style), resolveColor(y, style), p);
+  const out = { ...b, opacity: lerp(a.opacity ?? 100, b.opacity ?? 100, p), blur: lerp(a.blur || 0, b.blur || 0, p) };
+  const linear = a.fill.type === 'linear' || b.fill.type === 'linear';
+  const second = (f) => (f.type === 'linear' ? f.color2 ?? '$highlight' : f.color);
+  out.fill = {
+    type: linear ? 'linear' : 'solid', color: col(a.fill.color, b.fill.color), color2: col(second(a.fill), second(b.fill)),
+    angle: (b.fill.type === 'linear' ? b.fill : a.fill).angle, opacity: lerp(a.fill.opacity ?? 100, b.fill.opacity ?? 100, p),
+  };
+  const ta = a.transform, tb = b.transform;
+  out.transform = {
+    x: lerp(ta.x || 0, tb.x || 0, p), y: lerp(ta.y || 0, tb.y || 0, p), scale: lerp(ta.scale ?? 100, tb.scale ?? 100, p),
+    rotation: lerp(ta.rotation || 0, tb.rotation || 0, p), skew: lerp(ta.skew || 0, tb.skew || 0, p),
+  };
+  if ((a.font.family || '') === (b.font.family || '')) out.font = { ...b.font, sizeScale: lerp(a.font.sizeScale ?? 100, b.font.sizeScale ?? 100, p) };
+  const faded = (list, k) => list.map((s) => ({ ...s, opacity: (s.opacity ?? 100) * k }));
+  if (!same(a.shadows, b.shadows)) out.shadows = [...faded(a.shadows, 1 - p), ...faded(b.shadows, p)];
+  if (!same(a.strokes, b.strokes)) {
+    out.strokes = a.strokes.length === b.strokes.length
+      ? b.strokes.map((s, i) => ({ color: col(a.strokes[i].color, s.color), width: lerp(a.strokes[i].width, s.width, p), opacity: lerp(a.strokes[i].opacity ?? 100, s.opacity ?? 100, p) }))
+      : [...faded(a.strokes, 1 - p), ...faded(b.strokes, p)];
+  }
+  if (!same(a.box, b.box)) {
+    if (a.box && b.box) out.box = { ...b.box, color: col(a.box.color, b.box.color), opacity: lerp(a.box.opacity ?? 100, b.box.opacity ?? 100, p) };
+    else out.box = { ...(a.box || b.box), opacity: ((a.box || b.box).opacity ?? 100) * (b.box ? p : 1 - p) };
+  }
+  return out;
+}
 
 // ---- 3. motion sampling --------------------------------------------------------------------
 
@@ -202,10 +246,25 @@ function roundRect(ctx, x, y, w, h, r) {
   else ctx.rect(x, y, w, h);
 }
 
-function fillStyleFor(ctx, fill, style, x0, y0, w, h) {
-  const c1 = resolveColor(fill?.color ?? '$text', style);
+function fillStyleFor(ctx, look, style, x0, y0, w, h) {
+  const { fill, sweep } = look;
+  const a0 = (fill?.opacity ?? 100) / 100;
+  const paint = (hex) => (a0 >= 1 ? hex : hexA(hex, a0));
+  const c1 = paint(resolveColor(fill?.color ?? '$text', style));
+  if (sweep && look.sung > 0) {
+    const on = resolveColor(sweep.color, style);
+    if (look.sung >= 1) return on;
+    const soft = (sweep.soft ?? 10) / 100;
+    const at = look.sung * (1 + 2 * soft) - soft;
+    const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+    const a = clamp(at - soft, 0, 1);
+    g.addColorStop(0, at - soft > 0 ? on : mixHex(on, resolveColor(fill?.color ?? '$text', style), clamp((soft - at) / (2 * soft || 1), 0, 1)));
+    g.addColorStop(a, on);
+    g.addColorStop(clamp(at + soft, a, 1), c1);
+    return g;
+  }
   if (fill?.type !== 'linear') return c1;
-  const c2 = resolveColor(fill.color2 ?? '$highlight', style);
+  const c2 = paint(resolveColor(fill.color2 ?? '$highlight', style));
   const a = ((fill.angle ?? 90) - 90) * DEG; // 90° = top -> bottom, like CSS
   const cx = x0 + w / 2, cy = y0 + h / 2;
   const len = (Math.abs(w * Math.cos(a)) + Math.abs(h * Math.sin(a))) / 2;
@@ -259,7 +318,7 @@ function paintGlyphs(ctx, text, x, y, look, style, scale, box) {
     ctx.lineWidth = s.width * scale * 2; // half of a canvas stroke sits under the fill
     ctx.strokeText(text, x, y);
   }
-  ctx.fillStyle = fillStyleFor(ctx, look.fill, style, box.x, box.y, box.w, box.h);
+  ctx.fillStyle = fillStyleFor(ctx, look, style, box.x, box.y, box.w, box.h);
   ctx.fillText(text, x, y);
 }
 
@@ -281,6 +340,20 @@ function paintBox(ctx, b, x, y, w, h, size, style, scale) {
   }
   ctx.fill();
   ctx.restore();
+}
+
+/**
+ * Blur what is drawn next (until restore). A canvas filter works on everything inside the clip, so
+ * without one a single blurred letter costs a blur of the whole frame: clip to the text and its reach.
+ */
+function blurWithin(ctx, px, x, y, w, h, size, look, scale) {
+  let reach = px * 3 + size * 0.7; // script letters hang out of their box
+  if (look.box) reach = Math.max(reach, px * 3 + Math.max(look.box.padX, look.box.padY) * scale + size * 0.7);
+  for (const sh of look.shadows || []) reach = Math.max(reach, px * 3 + (Math.max(Math.abs(sh.x), Math.abs(sh.y)) + (sh.blur || 0) * 1.5 + (sh.depth || 0)) * scale);
+  ctx.beginPath();
+  ctx.rect(x - reach, y - reach, w + reach * 2, h + reach * 2);
+  ctx.clip();
+  ctx.filter = `blur(${px.toFixed(2)}px)`;
 }
 
 function applyPose(ctx, pose, cx, cy, scale) {
@@ -305,9 +378,14 @@ const merge = (a, b) => ({
  * `style` is the user's caption style (position, size, colours, grouping).
  * Returns the static layout in canvas px for hit-testing:
  *   { x0, y0, x1, y1, cx, cy, words: [{ index, text, x0, y0, x1, y1, styles: [ids] }] }
+ *
+ * opts.captions / opts.index: all captions and which one this is, for designs that also show the
+ * lines before and after it (design.context).
  */
 export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {}) {
   if (!caption?.words?.length) return null;
+  if (design.context && opts.captions && !opts.ghost) return drawWithContext(ctx, design, style, caption, t, W, H, opts);
+  const { ghost } = opts; // a line that isn't being sung: { state, dy, alpha, blur, scale, still }
   const scale = H / 1920;
   const words = caption.words;
   const lines = splitWordsIntoLines(words, style.maxWordsPerLine, style.maxCharsPerLine);
@@ -325,15 +403,32 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
   // 1. looks: layout look (rules that ignore speech) and the full look right now
   const wordStyles = (design.wordStyles || []).filter((ws) => ws.enabled !== false);
   const info = words.map((word, index) => {
-    const state = index === activeIndex ? 'active' : t >= word.start ? 'spoken' : 'upcoming';
+    const state = ghost?.state || (index === activeIndex ? 'active' : t >= word.start ? 'spoken' : 'upcoming');
     const layoutLook = emptyLook();
-    const look = emptyLook();
+    let look = emptyLook();
     const wears = [];
     for (const ws of wordStyles) {
       const m = ws.match || { target: 'all', state: 'any' };
       if (!targetMatches(m, { word, index, words, lineOf, lines, longest, styleId: ws.id })) continue;
       if ((m.state || 'any') === 'any') { mergeLook(layoutLook, ws.look); }
       if (stateMatches(m.state, state)) { mergeLook(look, ws.look); wears.push(ws.id); }
+    }
+    if (design.smooth > 0 && !ghost?.state && state !== 'upcoming') {
+      // on its way from the look it had before
+      const since = (t - (state === 'active' ? word.start : words[index + 1]?.start ?? t)) * 1000;
+      if (since >= 0 && since < design.smooth) {
+        const from = emptyLook();
+        const was = state === 'active' ? 'upcoming' : 'active';
+        for (const ws of wordStyles) {
+          const m = ws.match || {};
+          if (targetMatches(m, { word, index, words, lineOf, lines, longest, styleId: ws.id }) && stateMatches(m.state, was)) mergeLook(from, ws.look);
+        }
+        look = mixLooks(from, look, easeFn('easeInOut')(since / design.smooth), style);
+      }
+    }
+    if (look.sweep) {
+      const end = Math.max(word.start + 0.06, Math.min(word.end ?? Infinity, words[index + 1]?.start ?? Infinity));
+      look.sung = state === 'upcoming' ? 0 : state === 'spoken' ? 1 : clamp((t - word.start) / (end - word.start), 0, 1);
     }
     return { word, index, state, layoutLook, look, wears };
   });
@@ -349,15 +444,21 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
     return { w: m.width, asc: m.fontBoundingBoxAscent ?? font.size * 0.8, desc: m.fontBoundingBoxDescent ?? font.size * 0.2 };
   };
   const lineGap = (style.lineSpacing ?? 1.1) / 1.1;
-  const laid = lines.map((line) => {
+  const layLine = (line, mul) => {
     const items = line.map((wi) => {
       const it = info[wi];
-      const font = fontOf(it.layoutLook, style, it.word.word, scale, uppercaseText);
+      const font = fontOf(it.layoutLook, mul === 1 ? style : { ...style, fontSize: style.fontSize * mul }, it.word.word, scale, uppercaseText);
       const m = measure(font, font.text);
-      return { ...it, font, w: m.w, asc: m.asc, desc: m.desc };
+      return { ...it, font, mul, w: m.w, asc: m.asc, desc: m.desc };
     });
-    const space = items.length ? measure(items[0].font, ' ').w : 0;
-    const width = items.reduce((a, b) => a + b.w, 0) + space * Math.max(0, items.length - 1);
+    const space = (items.length ? measure(items[0].font, ' ').w : 0) + (design.wordGap || 0) * scale * mul;
+    return { items, space, width: items.reduce((a, b) => a + b.w, 0) + space * Math.max(0, items.length - 1) };
+  };
+  const laid = lines.map((line) => {
+    let one = layLine(line, 1);
+    // poster type: every line as wide as the others (within reason, so "a" doesn't fill the screen)
+    if (design.justify) one = layLine(line, clamp((W * design.justify) / 100 / Math.max(1, one.width), 0.3, 2.4));
+    const { items, space, width } = one;
     const height = Math.max(...items.map((i) => i.font.lineH)) * lineGap;
     const baseAsc = Math.max(...items.map((i) => i.asc));
     const baseDesc = Math.max(...items.map((i) => i.desc));
@@ -365,9 +466,15 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
   });
   const blockW = Math.max(1, ...laid.map((l) => l.width));
   const blockH = laid.reduce((a, l) => a + l.height, 0);
+  if (design.fit && blockW > W * 0.92) {
+    ctx.restore();
+    return drawDesignCaption(ctx, { ...design, fit: false }, { ...style, fontSize: (style.fontSize * W * 0.915) / blockW }, caption, t, W, H, opts);
+  }
   const cx = ((style.positionX ?? 50) / 100) * W;
-  const cy = ((style.positionY ?? 70) / 100) * H;
-  const left = cx - blockW / 2;
+  const cy = ((style.positionY ?? 70) / 100) * H + (ghost?.dy || 0);
+  // a list of lines shares one left (or right) edge; a caption on its own is centred on its place
+  const column = ghost && style.alignment !== 'center' ? Math.max(blockW, W * 0.8) : blockW;
+  const left = style.alignment === 'right' ? cx + column / 2 - blockW : cx - column / 2;
   const top = cy - blockH / 2;
 
   let y = top;
@@ -385,12 +492,17 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
     y += l.height;
   }
 
+  if (ghost?.measure) {
+    ctx.restore();
+    return { x0: left, y0: top, x1: left + blockW, y1: top + blockH };
+  }
+
   // 3. motion
   const tMs = t * 1000;
   const capStart = (caption.start ?? words[0].start) * 1000;
   const capEnd = (caption.end ?? words[words.length - 1].end) * 1000;
   const seed = Math.round(capStart) % 9973;
-  const tracks = (design.motion || []).filter((m) => m.enabled !== false && m.keys?.length);
+  const tracks = (ghost?.still ? [] : design.motion || []).filter((m) => m.enabled !== false && m.keys?.length);
   const blockPose = identity();
   const linePose = laid.map(() => identity());
   const wordPose = words.map(() => identity());
@@ -454,6 +566,15 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
     ctx.rotate(design.block.rotation * DEG);
     ctx.translate(-blockCx, -blockCy);
   }
+  if (ghost) {
+    const k = ghost.scale ?? 1;
+    const px = style.alignment === 'left' ? left : style.alignment === 'right' ? left + blockW : blockCx;
+    ctx.translate(px, blockCy);
+    ctx.scale(k, k);
+    ctx.translate(-px, -blockCy);
+    blockPose.alpha *= ghost.alpha ?? 1;
+    blockPose.blur += ghost.blur || 0;
+  }
   applyPose(ctx, blockPose, blockCx, blockCy, scale);
   const plates = (design.plates || []).filter((p) => p.enabled !== false);
   const paintPlate = (p, x0, y0, w, h) => {
@@ -488,7 +609,7 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
       const look = it.look;
       const tf = look.transform || {};
       const pose = merge(wordPose[it.index], {
-        ...identity(), x: tf.x || 0, y: tf.y || 0, scale: (tf.scale ?? 100) / 100, rot: tf.rotation || 0, skew: tf.skew || 0, alpha: (look.opacity ?? 100) / 100,
+        ...identity(), x: tf.x || 0, y: tf.y || 0, scale: (tf.scale ?? 100) / 100, rot: tf.rotation || 0, skew: tf.skew || 0, alpha: (look.opacity ?? 100) / 100, blur: look.blur || 0,
       });
       const total = merge(merge(blockPose, lp), pose);
       // tracking spreads letters out from the line's centre
@@ -503,18 +624,20 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
         applyPose(ctx, pose, wcx, wcy, scale);
         if (wordShift) ctx.translate(wordShift, 0);
         const blur = blockPose.blur + lp.blur + pose.blur;
-        if (blur > 0.05) ctx.filter = `blur(${(blur * scale).toFixed(2)}px)`;
 
         // a speech-dependent style may change the font: draw it centred in the same slot
-        const font = fontOf(look, style, it.word.word, scale, uppercaseText);
+        const font = fontOf(look, it.mul === 1 ? style : { ...style, fontSize: style.fontSize * it.mul }, it.word.word, scale, uppercaseText);
         const m = measure(font, font.text);
         const x = wcx - wordShift - m.w / 2;
         const baseline = l.baseline + (font.size !== it.font.size ? (m.asc - m.desc - (it.asc - it.desc)) / 2 : 0);
         const box = { x, y: baseline - m.asc, w: m.w, h: m.asc + m.desc };
+        const chars = charPoses.get(it.index);
+        const split = (chars || spread) && it.glyphs;
+        // letters that blur on their own set their own filter below
+        if (blur > 0.05 && !split) blurWithin(ctx, blur * scale, box.x, box.y, box.w, box.h, font.size, look, scale);
         if (look.box) paintBox(ctx, look.box, box.x, box.y, box.w, box.h, font.size, style, scale);
 
-        const chars = charPoses.get(it.index);
-        if ((chars || spread) && it.glyphs) {
+        if (split) {
           // letter by letter: x of each grapheme from the width of the text before it
           let prefix = '';
           it.glyphs.forEach((g, gi) => {
@@ -526,7 +649,7 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
             if (cp.alpha <= 0.001) return;
             ctx.save();
             applyPose(ctx, cp, gx + gw / 2 + shift, box.y + box.h / 2, scale);
-            if (cp.blur > 0.05) ctx.filter = `blur(${((blur + cp.blur) * scale).toFixed(2)}px)`;
+            if (blur + cp.blur > 0.05) blurWithin(ctx, (blur + cp.blur) * scale, gx + shift, box.y, gw, box.h, font.size, look, scale);
             ctx.font = font.css;
             if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
             paintGlyphs(ctx, g, gx + shift, baseline, look, style, scale, box);
@@ -549,6 +672,50 @@ export function drawDesignCaption(ctx, design, style, caption, t, W, H, opts = {
 
   if (opts.guides) drawGuides(ctx, left, top, blockW, blockH);
   return { x0: left, y0: top, x1: left + blockW, y1: top + blockH, cx, cy, words: hits };
+}
+
+/**
+ * The caption with its neighbours, like the lyrics of a music player. When the next line starts, the
+ * whole list moves up one place: the old line fades back while the new one comes forward.
+ */
+function drawWithContext(ctx, design, style, caption, t, W, H, opts) {
+  const c = design.context;
+  const { captions, index } = opts;
+  const scale = H / 1920;
+  const size = (i) => {
+    const b = drawDesignCaption(ctx, design, style, captions[i], t, W, H, { ghost: { measure: true, state: 'upcoming' } });
+    return b ? b.y1 - b.y0 : 0;
+  };
+  const before = captions[index - 1];
+  // after a pause nothing was on screen: the list fades in where it is instead of scrolling
+  const follows = !!before && caption.start - before.end < 0.05;
+  const run = c.scroll > 0 ? clamp(((t - caption.start) * 1000) / c.scroll, 0, 1) : 1;
+  const p = easeFn('expoOut')(run);
+  const s = follows ? 1 - p : 0;
+  const fade = follows ? 1 : p;
+  const dim = c.opacity / 100, small = c.scale / 100;
+  const gap = c.gap * scale;
+  const h = new Map();
+  const heightOf = (i) => {
+    if (!h.has(i)) h.set(i, size(i));
+    return h.get(i);
+  };
+  const slide = before ? ((heightOf(index - 1) + heightOf(index)) / 2 + gap) * s : 0;
+  const put = (i, dy, e, state, alpha = 1) => drawDesignCaption(ctx, design, style, captions[i], t, W, H, {
+    ghost: { state, still: i !== index, dy: dy + slide, alpha: lerp(dim, 1, e) * alpha * fade, blur: c.blur * (1 - e), scale: lerp(small, 1, e) },
+  });
+  // above: one more than asked for while the list moves, on its way out
+  let y = 0;
+  for (let k = 1; k <= c.prev + (s > 0 ? 1 : 0) && captions[index - k]; k++) {
+    y -= (heightOf(index - k) + heightOf(index - k + 1)) / 2 + gap;
+    put(index - k, y, k === 1 ? s : 0, 'spoken', k > c.prev ? s : 1);
+  }
+  y = 0;
+  for (let k = 1; k <= c.next && captions[index + k]; k++) {
+    y += (heightOf(index + k) + heightOf(index + k - 1)) / 2 + gap;
+    put(index + k, y, 0, 'upcoming', k === c.next && follows ? p : 1);
+  }
+  return put(index, 0, follows ? p : 1, null);
 }
 
 function drawGuides(ctx, x, y, w, h) {

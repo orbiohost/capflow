@@ -86,7 +86,7 @@ export function TemplateShowcase() {
               <div className="text-[17px] font-semibold tracking-tight text-white">{selected.name}</div>
               <div className="text-[13px] text-white/50 mt-0.5">{selected.description}</div>
               <div className="text-[11px] text-white/35 mt-1">
-                {animationLabel(selected.style.animation)} · {selected.tags.join(' · ')}
+                {[...(selected.design ? [] : [animationLabel(selected.style.animation)]), ...selected.tags].join(' · ')}
               </div>
             </div>
             <button

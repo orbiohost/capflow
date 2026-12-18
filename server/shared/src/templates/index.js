@@ -11,12 +11,19 @@ import { TEMPLATE_CATEGORIES } from './categories.js';
 import lyrics from './captions/lyrics/index.js';
 import creator from './captions/creator/index.js';
 import hindi from './captions/hindi/index.js';
+import { BUILTIN_DESIGNS, designTemplate } from '../design/builtin/index.js';
 
 export { TEMPLATE_CATEGORIES, findCategory } from './categories.js';
 export { defineTemplate } from './define.js';
 export * as templateStyles from './styles.js';
 
-export const TEMPLATES = [...lyrics, ...creator, ...hindi];
+/** Plain styles written in this folder. The database seed and the default style come from this list. */
+export const PRESETS = [...lyrics, ...creator, ...hindi];
+
+// The animated designs come first in their tabs. The plain lyric and creator styles are older and
+// moved to the Classic tab; their files, ids and names stay as they were.
+const classic = [...lyrics, ...creator].map((t) => ({ ...t, category: 'classic' }));
+export const TEMPLATES = [...BUILTIN_DESIGNS.map(designTemplate), ...hindi, ...classic];
 
 const byId = new Map();
 for (const t of TEMPLATES) {
@@ -37,8 +44,6 @@ for (const t of TEMPLATES) {
   }
 }
 
-/** The database seed and the editor's default style both come from this list. */
-export const PRESETS = TEMPLATES;
 export const ALL_PRESETS = TEMPLATES;
 
 export const findTemplate = (id) => byId.get(id) ?? null;

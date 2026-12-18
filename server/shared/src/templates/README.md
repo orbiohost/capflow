@@ -1,13 +1,19 @@
 # Caption templates
 
-One file per template in `captions/`, grouped by gallery tab:
+There are two kinds of template, and `TEMPLATES` joins them:
+
+- **Animated designs** in `src/design/builtin/` (ids `design:fx-…`): several fonts in one caption,
+  keyframed motion, karaoke fills, scrolling lyrics. They come first in the Song Lyrics, Creator and
+  Hindi tabs. To add one, copy an entry in `lyrics.js`, `creator.js` or `hindi.js` there.
+- **Plain styles** in this folder, one file per template in `captions/`. The lyric and creator ones show
+  under the Classic tab. Only these (`PRESETS`) go into the database seed.
 
 ```
 templates/
-  categories.js     the tabs (Song Lyrics, Creator, Hindi & Hinglish) and their sample phrases
+  categories.js     the tabs (Song Lyrics, Creator, Hindi & Hinglish, Classic) and their sample phrases
   styles.js         styling blocks: glow, outline, hardShadow, softShadow, noShadow, lineBox, layout
   define.js         defineTemplate(): fills in defaults and checks the template
-  index.js          joins every tab into TEMPLATES
+  index.js          joins every tab, and the built-in designs, into TEMPLATES
   captions/
     lyrics/  creator/  hindi/
       index.js      the tab's templates, in the order the gallery shows them

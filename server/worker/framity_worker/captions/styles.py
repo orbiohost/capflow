@@ -46,7 +46,7 @@ DEFAULT_STYLE = {
 _COLOR_RE = re.compile(r"^(#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*(,\s*[\d.]+\s*)?\))$")
 
 # Fonts in assets/fonts that include Devanagari glyphs
-DEVANAGARI_FONTS = ["Noto Sans Devanagari", "Hind", "Mukta", "Poppins", "Anek Devanagari ExtraBold", "Khand"]
+DEVANAGARI_FONTS = ["Noto Sans Devanagari", "Hind", "Mukta", "Poppins", "Anek Devanagari ExtraBold", "Khand", "Rozha One", "Kalam"]
 DEVANAGARI_FALLBACK_FONT = "Noto Sans Devanagari"
 
 

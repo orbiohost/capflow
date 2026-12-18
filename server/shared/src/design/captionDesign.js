@@ -124,6 +124,13 @@ const FillSchema = z.object({
   color: color.default('$text'),
   color2: color.default('$highlight'),
   angle: num(-360, 360).default(90),
+  opacity: num(0, 100).optional(), // 0 leaves the letters hollow: only strokes and shadows show
+});
+
+/** Karaoke: this colour runs through each word from left to right while it is sung, and stays. */
+const SweepSchema = z.object({
+  color: color.default('$highlight'),
+  soft: num(0, 60).default(10), // width of the soft edge, % of the word
 });
 
 const StrokeSchema = z.object({
@@ -135,8 +142,8 @@ const StrokeSchema = z.object({
 const ShadowSchema = z.object({
   color: color.default('#000000'),
   opacity: num(0, 100).default(80),
-  x: num(-80, 80).default(0),
-  y: num(-80, 80).default(6),
+  x: num(-300, 300).default(0),
+  y: num(-300, 300).default(6),
   blur: num(0, 80).default(0),
   depth: num(0, 40).default(0), // > 0: a solid extrusion this many px long instead of a single copy
 });
@@ -177,6 +184,8 @@ export const WordLookSchema = z.object({
   box: BoxSchema.nullable().optional(), // null switches an inherited box off
   transform: TransformSchema.optional(),
   opacity: num(0, 100).optional(),
+  blur: num(0, 60).optional(), // px on a 1920 frame
+  sweep: SweepSchema.nullable().optional(),
 });
 
 const MatchSchema = z.object({
@@ -237,6 +246,17 @@ export const MotionTrackSchema = z.object({
   keys: z.array(KeyframeSchema).min(1).max(24),
 });
 
+/** The lines before and after the one being sung, as in a music player; they scroll up one by one. */
+const ContextSchema = z.object({
+  prev: z.number().int().min(0).max(2).default(1),
+  next: z.number().int().min(0).max(3).default(2),
+  opacity: num(0, 100).default(35),
+  blur: num(0, 30).default(0),
+  scale: num(40, 100).default(90), // % of the current line's size
+  gap: num(0, 200).default(36), // px between captions
+  scroll: num(0, 2000).default(550), // ms to move up one line
+});
+
 export const CaptionDesignSchema = z.object({
   v: z.literal(DESIGN_VERSION).default(DESIGN_VERSION),
   base: CaptionStyleSchema.partial().default({}),
@@ -244,6 +264,11 @@ export const CaptionDesignSchema = z.object({
   wordStyles: z.array(WordStyleSchema).min(1).max(24),
   plates: z.array(PlateSchema).max(6).default([]),
   motion: z.array(MotionTrackSchema).max(24).default([]),
+  smooth: num(0, 2000).optional(), // ms a word takes to change look when it is spoken (0 = at once)
+  context: ContextSchema.nullable().optional(),
+  justify: num(20, 95).nullable().optional(), // every line as wide as this % of the frame (poster type)
+  wordGap: num(0, 200).optional(), // extra space between words, px (wide fonts have narrow spaces)
+  fit: z.boolean().optional(), // shrink captions that are wider than the frame
   sample: z.string().max(200).default('This is how your captions will look'),
 });
 

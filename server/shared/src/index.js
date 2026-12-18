@@ -13,3 +13,4 @@ export * from './framing.js';
 export * from './timeline.js';
 export * from './design/captionDesign.js';
 export * from './design/motionPresets.js';
+export * from './design/builtin/index.js';
