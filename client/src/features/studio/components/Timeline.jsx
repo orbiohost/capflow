@@ -343,6 +343,10 @@ export function Timeline({ mobile = false } = {}) {
     const baseClips = mode.startsWith('trim') ? structuredClone(s.doc.clips) : null;
     const startX = e.clientX;
     let moved = false;
+    const copy = mode === 'move' && e.altKey && !touch;
+    // Windows: letting go of Alt would focus the window / browser menu
+    const noAltMenu = (ev) => ev.key === 'Alt' && ev.preventDefault();
+    if (copy) window.addEventListener('keyup', noAltMenu, true);
     const targets = snapTargets(mode === 'move' ? ids : [clip.id]);
     const resolver = mediaResolver();
 
@@ -351,6 +355,8 @@ export function Timeline({ mobile = false } = {}) {
       if (!moved) {
         S().checkpoint();
         moved = true;
+        // Alt + drag a clip body: a copy stays here and the clips move (Alt on an edge is ripple trim)
+        if (copy) S().mutate((d) => ops.cloneInPlace(d, ids));
       }
       const dt = (ev.clientX - startX) / S().zoom;
       if (mode === 'move') {
@@ -426,6 +432,10 @@ export function Timeline({ mobile = false } = {}) {
         });
       }
       if (moved) S().mutate((d) => ops.settleClips(d, ids, orig));
+      if (copy) {
+        setTimeout(() => window.removeEventListener('keyup', noAltMenu, true), 400);
+        if (moved) S().notify(`Duplicated ${ids.length > 1 ? `${ids.length} clips` : 'the clip'}`);
+      }
       else if (!additive && mode === 'move') S().select(ops.linkedOf(S().doc, clip.id));
     };
     window.addEventListener('pointermove', move);
@@ -493,38 +503,86 @@ export function Timeline({ mobile = false } = {}) {
       window.addEventListener('pointerup', up);
       return;
     }
-    const r = innerRef.current.getBoundingClientRect();
-    const x0 = e.clientX - r.left, y0 = e.clientY - r.top;
+    // the browser must not start a text selection here: that scrolled the lanes every way
+    e.preventDefault();
+    // (preventDefault also keeps focus where it was: leave a text field so shortcuts work)
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.matches('input, textarea, select, [contenteditable="true"]')) focused.blur();
+    const inner = innerRef.current, el = scrollRef.current;
+    // marquee corners in content coordinates (they stay put in time while the view scrolls)
+    const at = (cx, cy) => {
+      const r = inner.getBoundingClientRect();
+      return [cx - r.left, cy - r.top];
+    };
+    const [x0, y0] = at(e.clientX, e.clientY);
+    const before = e.shiftKey || e.ctrlKey || e.metaKey ? S().selection : [];
     let dragging = false;
+    let last = { x: e.clientX, y: e.clientY };
+    let raf = 0;
+    const update = () => {
+      const [x1, y1] = at(last.x, last.y);
+      const box = { l: Math.min(x0, x1), r: Math.max(x0, x1), t: Math.min(y0, y1), b: Math.max(y0, y1) };
+      setMarquee({ x: box.l, y: box.t, w: box.r - box.l, h: box.b - box.t });
+      const rr = inner.getBoundingClientRect();
+      // clips light up as the box covers them
+      const hits = [...inner.querySelectorAll('.st-clip')].filter((c) => {
+        const cr = c.getBoundingClientRect();
+        const l = cr.left - rr.left, t = cr.top - rr.top;
+        return l < box.r && l + cr.width > box.l && t < box.b && t + cr.height > box.t;
+      }).map((c) => c.dataset.clipId);
+      const next = [...new Set([...before, ...hits])];
+      const cur = S().selection;
+      if (next.length !== cur.length || next.some((id, i) => id !== cur[i])) S().select(next);
+    };
+    // only near (or past) an edge of the lanes does the view scroll, and only along that edge's axis
+    const EDGE = 28;
+    const tick = () => {
+      raf = 0;
+      if (!dragging || !el) return;
+      const r = el.getBoundingClientRect();
+      const top = el.querySelector('.st-ruler-area')?.getBoundingClientRect().bottom ?? r.top;
+      const left = r.left + HEADER_W;
+      const speed = (d) => Math.min(40, d / 2 + 2);
+      let vx = 0, vy = 0;
+      if (last.x > r.right - EDGE) vx = speed(last.x - (r.right - EDGE));
+      else if (last.x < left + EDGE) vx = -speed(left + EDGE - last.x);
+      if (last.y > r.bottom - EDGE) vy = speed(last.y - (r.bottom - EDGE));
+      else if (last.y < top + EDGE) vy = -speed(top + EDGE - last.y);
+      if (!vx && !vy) return;
+      const sl = el.scrollLeft, st = el.scrollTop;
+      el.scrollLeft += vx;
+      el.scrollTop += vy;
+      if (el.scrollLeft !== sl || el.scrollTop !== st) update();
+      raf = requestAnimationFrame(tick);
+    };
     const move = (ev) => {
-      const x1 = ev.clientX - r.left, y1 = ev.clientY - r.top;
+      last = { x: ev.clientX, y: ev.clientY };
+      const [x1, y1] = at(ev.clientX, ev.clientY);
       if (!dragging && Math.hypot(x1 - x0, y1 - y0) < 4) return;
-      dragging = true;
-      setMarquee({ x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) });
+      if (!dragging) {
+        dragging = true;
+        inner.style.userSelect = 'none';
+      }
+      update();
+      if (!raf) raf = requestAnimationFrame(tick);
     };
     const up = (ev) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (raf) cancelAnimationFrame(raf);
+      inner.style.userSelect = '';
       setMarquee(null);
       if (!dragging) {
-        S().select([]);
+        if (!before.length) S().select([]);
         // clicking the timeline while playing stops playback right there
         S().setPlaying(false);
         S().scrubTo(snapCti(timeAt(e.clientX), ev.shiftKey));
-        return;
       }
-      const rr = innerRef.current.getBoundingClientRect();
-      const x1 = ev.clientX - rr.left, y1 = ev.clientY - rr.top;
-      const box = { l: Math.min(x0, x1), r: Math.max(x0, x1), t: Math.min(y0, y1), b: Math.max(y0, y1) };
-      const hits = [...innerRef.current.querySelectorAll('.st-clip')].filter((el) => {
-        const cr = el.getBoundingClientRect();
-        const l = cr.left - rr.left, t = cr.top - rr.top;
-        return l < box.r && l + cr.width > box.l && t < box.b && t + cr.height > box.t;
-      });
-      S().select(hits.map((el) => el.dataset.clipId), ev.shiftKey);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
 
   // ---- drag & drop from panels / the desktop ----
