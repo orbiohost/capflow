@@ -4,9 +4,15 @@ Picture and sound usually come as separate files; FFmpeg joins them without re-e
 the quality is kept and the server does little work. Up to 1080p H.264 is preferred (it plays
 everywhere); above that sites like YouTube only have VP9 or AV1, which go into MP4 as they are.
 A quality is only offered when the original has it: nothing is ever enlarged and called 4K.
+
+Part of a video (a clip): when the site gives plain web addresses, FFmpeg reads only that stretch
+from them (seeking with range requests), so a 30 s part of a 3 hour video costs 30 s of download.
+Otherwise the whole video is downloaded and the part cut from it here.
 """
+import os
 import re
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -22,6 +28,17 @@ STEPS = (2160, 1440, 1080, 720, 480, 360, 240)
 DISK_FACTOR = 2.2
 DISK_HEADROOM = 3 * 1024**3
 DISK_UNKNOWN_SIZE_MIN_FREE = 8 * 1024**3
+# parts up to this quality and length are re-encoded (H.264) so they start and end on the exact
+# frame; longer or bigger ones are copied as they are, which starts at the keyframe before (up to
+# a few seconds early) but costs the server almost nothing
+EXACT_CUT_MAX_HEIGHT = 1080
+EXACT_CUT_MAX_SECONDS = 20 * 60
+# formats FFmpeg can read a stretch of straight from the site (for HLS it fetches only the
+# segments the part needs)
+DIRECT_PROTOCOLS = ("https", "http", "m3u8", "m3u8_native")
+FFMPEG_THREADS = int(os.environ.get("FFMPEG_THREADS", "0"))
+
+TOO_BIG = "This video is bigger than the storage you have left. Free up space or upgrade, then try again, or download it to your device instead."
 
 
 def _base_params(site):
@@ -144,8 +161,9 @@ def _pick_audio(formats):
     audios = [f for f in formats if _is_audio_only(f)]
     if not audios:
         return None
-    # M4A (AAC) goes into MP4 everywhere; otherwise the best sound there is
-    return max(audios, key=lambda f: (f.get("ext") == "m4a", f.get("abr") or f.get("tbr") or 0))
+    # M4A (AAC) goes into MP4 everywhere; the original sound rather than YouTube's "DRC" copy
+    # (dynamic range squeezed for phones, and refused to FFmpeg's range reads); then the best there is
+    return max(audios, key=lambda f: (f.get("ext") == "m4a", "drc" not in str(f.get("format_id", "")).lower(), f.get("abr") or f.get("tbr") or 0))
 
 
 def _plan(info):
@@ -225,7 +243,7 @@ class _Watch:
             self.files[name] = d.get("total_bytes") or d.get("downloaded_bytes") or self.files.get(name, 0)
         got = sum(self.files.values())
         if self.max_bytes and got > self.max_bytes:
-            raise UserError("This video is bigger than the storage you have left. Free up space or upgrade, then try again, or download it to your device instead.")
+            raise UserError(TOO_BIG)
         now = time.monotonic()
         if now - self.last >= 1.5:
             self.last = now
@@ -234,8 +252,9 @@ class _Watch:
             self.on_progress(0.9 * fraction)  # the last tenth is joining and saving
 
 
-def download(url, site, option, work_dir, *, max_bytes, on_progress, on_joining, should_stop):
-    """Download one quality into work_dir. Returns (path, title)."""
+def download(url, site, option, work_dir, *, max_bytes, on_progress, on_joining, should_stop, clip=None):
+    """Download one quality into work_dir; with clip=(start, end) in seconds, only that part.
+    Returns (path, title)."""
     info = _extract(url, site)  # fresh: media addresses expire
     duration = info.get("duration")
     videos, audio, formats = _plan(info)
@@ -255,17 +274,60 @@ def download(url, site, option, work_dir, *, max_bytes, on_progress, on_joining,
         if f.get("url"):
             check_public(f["url"])
 
-    expected = sum(_size(f, duration) or 0 for f in chosen)
+    if clip:
+        start, end = clip
+        if duration:
+            end = min(end, duration)
+        if not 0 <= start < end:
+            raise UserError("The part chosen is not inside the video any more. Check the link again.")
+        clip = (start, end)
+    share = (clip[1] - clip[0]) / duration if clip and duration else 1.0
+    direct = bool(clip) and all(f.get("url") and f.get("protocol") in DIRECT_PROTOCOLS for f in chosen)
+
+    whole = sum(_size(f, duration) or 0 for f in chosen)
+    expected = int(whole * share) if direct else whole  # a cut made here needs the whole video first
     free = shutil.disk_usage(work_dir).free
     if expected and expected * DISK_FACTOR + DISK_HEADROOM > free:
         raise UserError("The server is short of space for a video this big right now. Please try again later.")
     if not expected and free < DISK_UNKNOWN_SIZE_MIN_FREE:
         raise UserError("The server is short of space right now. Please try again later.")
-    if max_bytes and expected and expected > max_bytes * 1.02:
-        raise UserError("This video is bigger than the storage you have left. Free up space or upgrade, then try again, or download it to your device instead.")
+    if max_bytes and whole and whole * share > max_bytes * 1.02:
+        raise UserError(TOO_BIG)
 
-    watch = _Watch(expected, max_bytes, on_progress, should_stop)
+    title = info.get("title") or "video"
+    if direct:
+        on_progress(0.0)
+        try:
+            path = _cut(
+                [(f["url"], f.get("http_headers") or info.get("http_headers")) for f in chosen],
+                clip, option, Path(work_dir) / ("part.m4a" if option["kind"] == "audio" else "part.mp4"),
+                max_bytes=max_bytes, on_fraction=lambda x: on_progress(0.9 * x), should_stop=should_stop,
+            )
+            return path, title
+        except (Cancelled, Stopping, UserError, BlockedLink):
+            raise
+        except Exception as e:  # noqa: BLE001 - the site refused a range read: the whole video, then cut here
+            print(f"[importer] reading only the part failed, downloading the whole video instead: {str(e)[-300:]}")
+            for leftover in Path(work_dir).glob("part.*"):
+                leftover.unlink(missing_ok=True)
+            if whole and whole * DISK_FACTOR + DISK_HEADROOM > shutil.disk_usage(work_dir).free:
+                raise UserError("The server is short of space for a video this big right now. Please try again later.") from e
 
+    if not clip:
+        watch = _Watch(expected, max_bytes, on_progress, should_stop)
+        return _fetch_whole(info, site, option, chosen, spec, work_dir, watch, on_joining), title
+
+    # the whole video first (no storage limit on it: only the part is kept), then the part
+    watch = _Watch(whole, None, lambda x: on_progress(0.6 * x / 0.9), should_stop)
+    source = _fetch_whole(info, site, option, chosen, spec, work_dir, watch, lambda: None)
+    out = Path(work_dir) / ("part.m4a" if option["kind"] == "audio" else "part.mp4")
+    path = _cut([(str(source), None)], clip, option, out, max_bytes=max_bytes,
+                on_fraction=lambda x: on_progress(0.6 + 0.3 * x), should_stop=should_stop, local=True)
+    source.unlink(missing_ok=True)
+    return path, title
+
+
+def _fetch_whole(info, site, option, chosen, spec, work_dir, watch, on_joining):
     def pp_hook(d):
         if d.get("status") == "started" and d.get("postprocessor") in ("Merger", "FFmpegExtractAudio", "FFmpegVideoRemuxer"):
             on_joining()
@@ -303,4 +365,81 @@ def download(url, site, option, work_dir, *, max_bytes, on_progress, on_joining,
         if not found:
             raise UserError("The download finished but no file came out. Please try again.")
         path = found[0]
-    return path, info.get("title") or "video"
+    return path
+
+
+def exact_cut(option, length):
+    """Re-encode for a frame-exact part? (sound always: it is cheap)"""
+    return option["kind"] == "audio" or (option.get("height", 0) <= EXACT_CUT_MAX_HEIGHT and length <= EXACT_CUT_MAX_SECONDS)
+
+
+def _cut(inputs, clip, option, out, *, max_bytes, on_fraction, should_stop, local=False):
+    """FFmpeg: the part clip=(start, end) of inputs [(address or path, http headers)] into out
+    (MP4, or M4A for sound). Picture from the first input, sound from the last."""
+    start, end = clip
+    length = end - start
+    exact = exact_cut(option, length)
+    args = []
+    for source, headers in inputs:
+        if not local:
+            # a stalled connection fails after 30 s instead of hanging the download
+            args += ["-rw_timeout", "30000000", "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+            # web addresses only, also inside an HLS playlist (never file: or other protocols)
+            args += ["-protocol_whitelist", "https,http,tls,tcp,crypto"]
+            if headers:
+                args += ["-headers", "".join(f"{k}: {v}\r\n" for k, v in headers.items())]
+        # seeking on the input: only the part is read (with range requests on a web address)
+        args += ["-ss", f"{start:.3f}", "-t", f"{length:.3f}", "-i", source]
+    last = len(inputs) - 1
+    if option["kind"] == "audio":
+        args += ["-map", f"{last}:a:0", "-vn", "-c:a", "aac", "-b:a", "192k"]
+    else:
+        args += ["-map", "0:v:0", "-map", f"{last}:a:0?"]
+        if exact:
+            args += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]
+        else:
+            args += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
+    if FFMPEG_THREADS:
+        args += ["-threads", str(FFMPEG_THREADS)]
+    args += ["-movflags", "+faststart", "-f", "mp4", str(out)]
+    _run_ffmpeg(args, length, out, max_bytes, on_fraction, should_stop)
+    if not out.exists() or out.stat().st_size == 0:
+        raise UserError("The part came out empty. Choose a slightly longer part and try again.")
+    return out
+
+
+def _run_ffmpeg(args, length, out, max_bytes, on_fraction, should_stop):
+    """Run FFmpeg, reporting how far it is (0..1) and stopping on cancel, shutdown or max_bytes."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg is not installed on the importer")
+    log = out.with_suffix(".log")
+    with open(log, "w+", encoding="utf-8", errors="replace") as err:
+        proc = subprocess.Popen(
+            [ffmpeg, "-hide_banner", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", *args],
+            stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8", errors="replace",
+        )
+        last = 0.0
+        try:
+            for line in proc.stdout:
+                key, _, value = line.strip().partition("=")
+                now = time.monotonic()
+                if now - last < 1.5:
+                    continue
+                last = now
+                should_stop()  # raises Cancelled / Stopping
+                if max_bytes and out.exists() and out.stat().st_size > max_bytes:
+                    raise UserError(TOO_BIG)
+                if key in ("out_time_us", "out_time_ms") and value.isdigit():
+                    on_fraction(min(int(value) / 1e6 / length, 1.0) if length else 0.0)
+            proc.wait()
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
+        if proc.returncode != 0:
+            err.seek(0)
+            raise RuntimeError(f"FFmpeg failed: {err.read()[-800:]}")
+    log.unlink(missing_ok=True)
+    if max_bytes and out.stat().st_size > max_bytes:
+        raise UserError(TOO_BIG)

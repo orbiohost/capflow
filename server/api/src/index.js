@@ -4,6 +4,9 @@ import { prisma } from './db.js';
 import { scheduleCleanup } from './lib/cleanup.js';
 import { scheduleImports } from './lib/imports.js';
 import { migrate } from './lib/migrate.js';
+import { warnIfClientIsStale } from './lib/prisma-check.js';
+
+warnIfClientIsStale();
 
 const app = createApp();
 

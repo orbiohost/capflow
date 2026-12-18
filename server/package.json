@@ -10,6 +10,7 @@
     "schema": "api/prisma/schema.prisma"
   },
   "scripts": {
+    "predev": "prisma generate",
     "dev": "node --watch api/src/index.js",
     "start": "node api/src/index.js",
     "worker": "node worker/start.js",

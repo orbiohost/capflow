@@ -26,7 +26,7 @@ import { isStorageFull } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { createStudioProject, importsApi, MOVING, studioProjects } from './api';
 import { LocalDownloader, useLocalDownloader } from './LocalDownloader';
-import { bytes, length, linksIn, Thumb } from './parts';
+import { bytes, ClipPicker, clipLabel, clipShare, length, linksIn, Thumb } from './parts';
 
 const POLL_MS = 2000;
 
@@ -117,7 +117,7 @@ export function Downloader() {
         <h1 className="text-[30px] sm:text-[34px] leading-tight font-bold tracking-[-0.025em] text-white">Video downloader</h1>
         <p className="text-white/50 text-[15px] mt-1">
           Paste a link from {sitesOn.length > 1 ? `${sitesOn.slice(0, -1).join(', ')} or ${sitesOn.at(-1)}` : sitesOn[0] || 'a supported site'}, pick a
-          quality, and save the video to Storage or your device.
+          quality, take the whole video or just a part, and save it to Storage, a project or your device.
         </p>
       </div>
 
@@ -240,7 +240,9 @@ function JobCard({ job, onChange, onRemoved }) {
             <div className="min-w-0 flex-1">
               <h2 className="text-[14.5px] font-semibold text-white leading-snug line-clamp-2">{job.title || job.url}</h2>
               <p className="mt-0.5 text-[12px] text-white/45 truncate">
-                {[job.siteName, job.uploader, length(job.duration), chosen && job.status !== 'ready' ? chosen.label : null].filter(Boolean).join(' · ')}
+                {[job.siteName, job.uploader, length(job.duration), chosen && job.status !== 'ready' ? chosen.label : null, job.status !== 'ready' ? clipLabel(job) : null]
+                  .filter(Boolean)
+                  .join(' · ')}
               </p>
             </div>
             {canRemove && (
@@ -365,6 +367,7 @@ function Choose({ job, onStarted }) {
   const firstOpen = job.options.find((o) => !o.locked && o.kind === 'video') || job.options.find((o) => !o.locked);
   const [quality, setQuality] = useState(firstOpen?.id || '');
   const [destination, setDestination] = useState('storage');
+  const [clip, setClip] = useState(null); // null = the whole video, else { start, end } in seconds
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [projects, setProjects] = useState(null);
@@ -391,7 +394,7 @@ function Choose({ job, onStarted }) {
       }
       for (;;) {
         try {
-          const started = await importsApi.start(job.id, { quality, destination, studioId: target?.id, projectName: target?.name });
+          const started = await importsApi.start(job.id, { quality, destination, studioId: target?.id, projectName: target?.name, clip });
           onStarted(started);
           // the new project opens in Studio; the video joins its Media when the download is done
           if (destination === 'project' && project === 'new') router.push(`/studio/${encodeURIComponent(target.id)}`);
@@ -435,12 +438,19 @@ function Choose({ job, onStarted }) {
                 {o.kind === 'audio' ? <Music className="w-3.5 h-3.5" /> : o.locked ? <Lock className="w-3.5 h-3.5" /> : active ? <Check className="w-3.5 h-3.5" /> : null}
                 <span>
                   <span className="block font-semibold">{o.label}</span>
-                  <span className={cn('block text-[11px]', active ? 'text-black/55' : 'text-white/40')}>{bytes(o.sizeBytes) ? `≈ ${bytes(o.sizeBytes)}` : 'size unknown'}</span>
+                  <span className={cn('block text-[11px]', active ? 'text-black/55' : 'text-white/40')}>
+                    {o.sizeBytes ? `≈ ${bytes(o.sizeBytes * clipShare(clip, job.duration))}` : 'size unknown'}
+                  </span>
                 </span>
               </button>
             );
           })}
         </div>
+      </fieldset>
+
+      <fieldset>
+        <legend className="text-[12px] font-medium text-white/55 mb-2">How much</legend>
+        <ClipPicker duration={job.duration} value={clip} onChange={setClip} className="text-white" />
       </fieldset>
 
       <fieldset>

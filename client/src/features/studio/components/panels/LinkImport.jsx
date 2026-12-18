@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, CheckCircle2, Link2, Loader2, Lock, Music, RotateCw, X } from 'lucide-react';
 import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';
 import { importsApi, MOVING } from '@/features/tools/api';
+import { ClipPicker, clipLabel, clipShare } from '@/features/tools/parts';
 import { isStorageFull } from '@/lib/api';
 import { useStudio } from '../../store';
 import { formatBytes } from '../../media';
@@ -131,6 +132,7 @@ function Row({ job, doc, onChange }) {
   const [busy, setBusy] = useState(false);
   const firstOpen = job.options.find((o) => !o.locked && o.kind === 'video') || job.options.find((o) => !o.locked);
   const [quality, setQuality] = useState(firstOpen?.id || '');
+  const [clip, setClip] = useState(null); // null = the whole video, else { start, end } in seconds
   const [confirmed, setConfirmed] = useState(false);
 
   const act = async (fn) => {
@@ -148,7 +150,7 @@ function Row({ job, doc, onChange }) {
     act(async () => {
       for (;;) {
         try {
-          return await importsApi.start(job.id, { quality, destination: 'project', studioId: doc.id, projectName: doc.name });
+          return await importsApi.start(job.id, { quality, destination: 'project', studioId: doc.id, projectName: doc.name, clip });
         } catch (e) {
           // no room: the upgrade window; after payment the download starts by itself
           if (isStorageFull(e) && (await askForStorage(e))) continue;
@@ -167,7 +169,7 @@ function Row({ job, doc, onChange }) {
         </span>
         <span className="flex-1 min-w-0">
           <span className="block truncate font-medium text-[12.5px]">{job.title || job.url}</span>
-          <span className="st-label block truncate">{[job.siteName, job.uploader].filter(Boolean).join(' · ')}</span>
+          <span className="st-label block truncate">{[job.siteName, job.uploader, job.status !== 'ready' ? clipLabel(job) : null].filter(Boolean).join(' · ')}</span>
           {MOVING.has(job.status) && (
             <span className="st-label flex items-center gap-1.5 mt-1">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -222,10 +224,11 @@ function Row({ job, doc, onChange }) {
               >
                 {o.kind === 'audio' ? <Music className="w-3 h-3" /> : o.locked ? <Lock className="w-3 h-3" /> : quality === o.id ? <Check className="w-3 h-3" /> : null}
                 {o.label}
-                {o.sizeBytes ? <span className="opacity-60"> · {formatBytes(o.sizeBytes)}</span> : null}
+                {o.sizeBytes ? <span className="opacity-60"> · {formatBytes(o.sizeBytes * clipShare(clip, job.duration))}</span> : null}
               </button>
             ))}
           </div>
+          <ClipPicker duration={job.duration} value={clip} onChange={setClip} className="text-[12px]" style={{ '--clip-accent': 'var(--s-accent)' }} />
           <div className="flex items-center gap-2 justify-between">
             <label className="st-label flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />

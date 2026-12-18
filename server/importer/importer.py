@@ -69,6 +69,20 @@ def run_check(job):
     )
 
 
+def clock(seconds):
+    """1m05s, 1h02m05s: a time for a file name (no colons)."""
+    seconds = int(round(seconds))
+    h, rest = divmod(seconds, 3600)
+    m, s = divmod(rest, 60)
+    return f"{h}h{m:02d}m{s:02d}s" if h else f"{m}m{s:02d}s"
+
+
+def clip_of(job):
+    """(start, end) in seconds when only part of the video was asked for, else None."""
+    start, end = job.get("clipStart"), job.get("clipEnd")
+    return (float(start), float(end)) if start is not None and end is not None else None
+
+
 def run_download(job):
     job_id = job["id"]
     options = json.loads(job["options"] or "[]")
@@ -100,6 +114,7 @@ def run_download(job):
                 on_progress=on_progress,
                 on_joining=on_joining,
                 should_stop=should_stop,
+                clip=clip_of(job),
             )
             size = path.stat().st_size
             if job["maxBytes"] and size > job["maxBytes"]:
@@ -109,6 +124,10 @@ def run_download(job):
                 raise Cancelled()
 
             ext = path.suffix.lower()
+            name = job["title"] or title
+            clip = clip_of(job)
+            if clip:
+                name = f"{name[:120]} ({clock(clip[0])}-{clock(clip[1])})"
             # Storage or a project: an upload that counts towards the plan. Device: a temporary copy under
             # outputs/ (not counted), deleted by the API after 24 hours.
             area = "outputs" if job["destination"] == "device" else "uploads"
@@ -121,7 +140,7 @@ def run_download(job):
                 progress=0.99,
                 fileKey=key,
                 bytes=size,
-                fileName=safe_name(job["title"] or title, ext),
+                fileName=safe_name(name, ext),
                 claimedAt=None,
             ):
                 _delete(key)  # cancelled meanwhile

@@ -6,7 +6,7 @@
 //   POST   /api/imports                 { urls: [...] } -> check the links (title, qualities)
 //   GET    /api/imports                 the user's downloads, newest first (?studioId= one project's)
 //   GET    /api/imports/:id             one download
-//   POST   /api/imports/:id/start       { quality, destination: storage|project|device, studioId?, projectName?, confirmed: true }
+//   POST   /api/imports/:id/start       { quality, destination: storage|project|device, studioId?, projectName?, clip?: { start, end }, confirmed: true }
 //   POST   /api/imports/:id/cancel
 //   POST   /api/imports/:id/retry
 //   DELETE /api/imports/:id             from the history (a device copy is deleted too)
@@ -36,6 +36,25 @@ const router = Router();
 const MAX_LINKS_AT_ONCE = 10;
 const STUDIO_ID = /^[\w-]{1,80}$/;
 const HISTORY = 50;
+// a part shorter than this is refused (nothing useful, and keyframes make it unreliable)
+const MIN_CLIP_SECONDS = 1;
+
+/**
+ * The part of the video to download, in whole tenths of a second: { clipStart, clipEnd }, or
+ * nulls for the whole video (also when the part chosen is the whole video).
+ */
+export function parseClip(raw, duration) {
+  if (raw == null) return { clipStart: null, clipEnd: null };
+  if (!duration) throw badRequest('This video’s length is unknown, so it can only be downloaded whole.');
+  const tenth = (v) => Math.round(Number(v) * 10) / 10;
+  const start = tenth(raw.start);
+  const end = tenth(raw.end);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) throw badRequest('Choose where the part starts and ends.');
+  if (start < 0 || end > duration + 0.5 || start >= end) throw badRequest('The part must start before it ends, inside the video.');
+  if (end - start < MIN_CLIP_SECONDS) throw badRequest(`Choose a part at least ${MIN_CLIP_SECONDS} second long.`);
+  if (start <= 0.1 && end >= duration - 0.1) return { clipStart: null, clipEnd: null };
+  return { clipStart: start, clipEnd: Math.min(end, duration) };
+}
 
 function parseOptions(job) {
   try {
@@ -64,6 +83,8 @@ function out(job, plan, settings) {
     destination: job.destination,
     studioId: job.studioId,
     projectName: job.projectName,
+    clipStart: job.clipStart ?? null,
+    clipEnd: job.clipEnd ?? null,
     progress: job.progress,
     bytes: job.bytes,
     error: job.errorMessage,
@@ -162,6 +183,10 @@ router.post('/:id/start', async (req, res) => {
 
   const option = parseOptions(job).find((o) => o.id === String(req.body?.quality ?? ''));
   if (!option) throw badRequest('Choose one of the qualities this video has.');
+  const { clipStart, clipEnd } = parseClip(req.body?.clip, job.duration);
+  // a part is about its share of the whole video's size
+  const share = clipEnd != null ? (clipEnd - clipStart) / job.duration : 1;
+  const expectedBytes = Math.ceil((option.sizeBytes || 0) * share);
   const { plan } = await currentUsage(req.user.id);
   const max = maxQualityFor(plan, req.downloader);
   if (option.kind === 'video' && option.height > max) {
@@ -180,7 +205,7 @@ router.post('/:id/start', async (req, res) => {
   // and the importer stops a download that passes the space left (some sites report no size)
   let maxBytes = null;
   if (destination !== 'device') {
-    await assertStorageFor(req.user.id, plan, option.sizeBytes || 0);
+    await assertStorageFor(req.user.id, plan, expectedBytes);
     maxBytes = (await storageUsage(req.user.id, plan)).remaining;
   }
 
@@ -189,7 +214,7 @@ router.post('/:id/start', async (req, res) => {
 
   const updated = await prisma.importJob.update({
     where: { id: job.id },
-    data: { status: 'queued', quality: option.id, destination, studioId, projectName, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
+    data: { status: 'queued', quality: option.id, destination, studioId, projectName, clipStart, clipEnd, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
   });
   res.json({ job: out(updated, plan, req.downloader) });
 });

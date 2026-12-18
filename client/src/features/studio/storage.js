@@ -146,10 +146,18 @@ export async function linkCaptionVideo({ studioId, name, captionId, mediaId }) {
 
 const taking = new Set(); // storage file ids being imported right now
 let running = null;
+let again = false; // asked for while a look was running: look once more after it
 
-/** Bring the open project in line with its Storage folder. Quiet when offline or signed out. */
+/**
+ * Bring the open project in line with its Storage folder. Quiet when offline or signed out.
+ * A call during a running look (a download just finished) is not lost: one more look follows.
+ */
 export function syncStorage() {
-  running ||= (async () => {
+  if (running) {
+    again = true;
+    return running;
+  }
+  running = (async () => {
     const doc = S().doc;
     if (!doc) return;
     const captionId = doc.captions?.capflowProjectId;
@@ -197,6 +205,10 @@ export function syncStorage() {
     }
   })().finally(() => {
     running = null;
+    if (again) {
+      again = false;
+      syncStorage();
+    }
   });
   return running;
 }

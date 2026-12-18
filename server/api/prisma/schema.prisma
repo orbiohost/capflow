@@ -498,10 +498,13 @@ model ImportJob {
   duration      Float?
   uploader      String?
   options       String? // JSON: [{ id, label, kind: video|audio, height, sizeBytes, codec }]
-  quality       String? // the chosen option id
+  quality       String? // the chosen option id (sizeBytes is for the whole video)
   destination   String? // storage | project | device
   studioId      String? // the Studio project (StudioProject.clientId) for destination "project"
   projectName   String?
+  // only part of the video (seconds from its start); both null = the whole video
+  clipStart     Float?
+  clipEnd       Float?
   progress      Float     @default(0.0)
   maxBytes      Float? // stop when the file passes this (the storage left when it started)
   bytes         Float? // size of the finished file

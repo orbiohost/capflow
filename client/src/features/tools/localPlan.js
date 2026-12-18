@@ -50,7 +50,8 @@ export function planOptions(info, maxQuality) {
     if (step) byStep.set(step, [...(byStep.get(step) || []), f]);
   }
   const audios = formats.filter(isAudioOnly);
-  const audio = audios.length ? best(audios, (f) => [Number(f.ext === 'm4a'), f.abr || f.tbr || 0]) : null;
+  // the original sound rather than YouTube's "DRC" copy (as the importer)
+  const audio = audios.length ? best(audios, (f) => [Number(f.ext === 'm4a'), Number(!/drc/i.test(String(f.id || ''))), f.abr || f.tbr || 0]) : null;
   const audioSize = audio ? sizeOf(audio, duration) : null;
 
   const options = [];

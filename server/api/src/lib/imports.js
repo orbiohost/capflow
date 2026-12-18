@@ -240,7 +240,8 @@ async function fileOne(job) {
       type: isAudio ? 'audio' : 'video',
       mime: isAudio ? 'audio/mp4' : 'video/mp4',
       size: job.bytes || 0,
-      duration: job.duration || null,
+      // a part lasts as long as the part
+      duration: job.clipEnd != null && job.clipStart != null ? job.clipEnd - job.clipStart : job.duration || null,
       source: 'upload',
     },
   });
