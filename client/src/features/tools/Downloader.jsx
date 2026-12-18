@@ -30,6 +30,9 @@ import { bytes, ClipPicker, clipLabel, clipShare, length, linksIn, Thumb } from 
 
 const POLL_MS = 2000;
 
+// the site blocks our server's address, not the video (importer/framity_importer/errors.py):
+// the same link usually works over the user's own internet
+const refusedServer = (job) => job.status === 'failed' && /refused the download from our server/i.test(job.error || '');
 
 const STEP_LABEL = {
   checking: 'Checking the link…',
@@ -46,6 +49,7 @@ export function Downloader() {
   const [checking, setChecking] = useState(false);
   const timer = useRef(null);
   const local = useLocalDownloader(); // the Windows app can also download on this PC
+  const [handOver, setHandOver] = useState(null); // a link our server was refused, to check on this PC
 
   const load = useCallback(async () => {
     try {
@@ -143,7 +147,7 @@ export function Downloader() {
       )}
 
       {local.where === 'pc' ? (
-        <LocalDownloader access={access} />
+        <LocalDownloader access={access} link={handOver} onLinkTaken={() => setHandOver(null)} />
       ) : (
         <>
           <form onSubmit={check} className="rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
@@ -179,7 +183,23 @@ export function Downloader() {
                 <Loader2 className="w-5 h-5 text-white/40 animate-spin" />
               </div>
             ) : jobs.length ? (
-              jobs.map((job) => <JobCard key={job.id} job={job} onChange={replace} onRemoved={(id) => setJobs((l) => l.filter((j) => j.id !== id))} />)
+              jobs.map((job) => (
+                <JobCard
+                  key={job.id}
+                  job={job}
+                  onChange={replace}
+                  onRemoved={(id) => setJobs((l) => l.filter((j) => j.id !== id))}
+                  windowsApp={local.canRunHere ? null : access.windowsApp}
+                  onRunHere={
+                    local.canRunHere
+                      ? () => {
+                          setHandOver(job.url);
+                          local.setWhere('pc');
+                        }
+                      : null
+                  }
+                />
+              ))
             ) : (
               <p className="py-10 text-center text-[13.5px] text-white/40">Videos you download show up here.</p>
             )}
@@ -203,7 +223,7 @@ export function Downloader() {
   );
 }
 
-function JobCard({ job, onChange, onRemoved }) {
+function JobCard({ job, onChange, onRemoved, onRunHere, windowsApp }) {
   const [busy, setBusy] = useState(false);
   const act = async (fn) => {
     setBusy(true);
@@ -273,9 +293,23 @@ function JobCard({ job, onChange, onRemoved }) {
                 {job.status === 'failed' && <AlertCircle className="w-3.5 h-3.5 mt-[2px] shrink-0" />}
                 {job.status === 'failed' ? job.error || 'The download failed.' : 'Cancelled.'}
               </p>
+              {onRunHere && refusedServer(job) && (
+                <Button size="sm" variant="primary" onClick={onRunHere} disabled={busy} title="Over your own internet, saved where you choose">
+                  <Download /> Download on this PC
+                </Button>
+              )}
               <Button size="sm" onClick={() => act(() => importsApi.retry(job.id))} disabled={busy}>
                 <RotateCw /> Try again
               </Button>
+              {windowsApp && refusedServer(job) && (
+                <p className="basis-full text-[12.5px] text-white/50">
+                  The{' '}
+                  <a href={windowsApp} target="_blank" rel="noreferrer" className="text-white/80 underline underline-offset-2 hover:text-white">
+                    Framity app for Windows
+                  </a>{' '}
+                  downloads over your own internet, which usually works for these videos.
+                </p>
+              )}
             </div>
           )}
         </div>

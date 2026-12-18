@@ -18,7 +18,10 @@ import { bytes, length, linksIn, Thumb } from './parts';
 
 const WHERE_KEY = 'framity:downloader:where';
 
-/** 'server' | 'pc', and whether this app can run downloads itself (Windows app 1.4 and later). */
+/**
+ * 'server' | 'pc', and whether this app can run downloads itself (Windows app 1.4 and later).
+ * This PC unless they chose our servers: sites like YouTube often refuse a server's address.
+ */
 export function useLocalDownloader() {
   const [canRunHere, setCanRunHere] = useState(false);
   const [where, setWhereState] = useState('server');
@@ -28,7 +31,7 @@ export function useLocalDownloader() {
       .localDownloader.available()
       .then((ok) => {
         setCanRunHere(ok);
-        if (ok && localStorage.getItem(WHERE_KEY) === 'pc') setWhereState('pc');
+        if (ok && localStorage.getItem(WHERE_KEY) !== 'server') setWhereState('pc');
       });
   }, []);
   const setWhere = (w) => {
@@ -52,7 +55,8 @@ const safeName = (title, ext) =>
 let counter = 0;
 const newId = () => `pc_${Date.now().toString(36)}_${(counter += 1)}`;
 
-export function LocalDownloader({ access }) {
+/** link: one to check as soon as the tools are ready (a site refused it to our server). */
+export function LocalDownloader({ access, link, onLinkTaken }) {
   const dl = desktop().localDownloader;
   const [tools, setTools] = useState(null); // null = looking, { ready }
   const [setup, setSetup] = useState(null); // { step, done, total } while fetching the tools
@@ -142,6 +146,18 @@ export function LocalDownloader({ access }) {
     setText('');
     added.forEach(probe);
   };
+
+  const taken = useRef(null);
+  useEffect(() => {
+    if (!link || !tools?.ready || taken.current === link) return;
+    taken.current = link;
+    const job = { id: newId(), url: link, status: 'checking', progress: 0 };
+    setJobs((list) => [job, ...list]);
+    probe(job);
+    onLinkTaken?.();
+    // probe is made anew on each render; the link is what starts this
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [link, tools?.ready]);
 
   const start = async (job, option) => {
     const target = await chooseSaveTarget(safeName(job.title, option.ext), {

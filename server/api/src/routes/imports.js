@@ -2,7 +2,7 @@
 // Pinterest) into Storage or onto the user's device. The importer service does the work; these
 // routes queue it and report on it. See lib/imports.js.
 //
-//   GET    /api/imports/access          { allowed, sites, maxQuality, concurrent }
+//   GET    /api/imports/access          { allowed, sites, maxQuality, concurrent, windowsApp }
 //   POST   /api/imports                 { urls: [...] } -> check the links (title, qualities)
 //   GET    /api/imports                 the user's downloads, newest first (?studioId= one project's)
 //   GET    /api/imports/:id             one download
@@ -112,6 +112,8 @@ router.get('/access', async (req, res) => {
     // copyright complaints: the address set for them, or the business email
     reportEmail: settings.reportEmail || (await getBilling()).email || null,
     concurrent: concurrentFor(plan),
+    // where to get the Windows app, which downloads over the user's own internet (null = not offered)
+    windowsApp: /^https:\/\//.test(process.env.WINDOWS_APP_URL || '') ? process.env.WINDOWS_APP_URL : null,
   });
 });
 
