@@ -11,7 +11,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '../store';
 import { valueAt } from '../model';
-import { curveOf, normalizeCurve, setInfluence } from '../components/inspector/keyframes/ease';
+import { curveOf, isContinuous, setInfluence } from '../components/inspector/keyframes/ease';
+import { fitRange, handleFraction, influenceAt, setHandle, valueHandles } from '../components/curves/graphMath';
 import { mutateComp, toCompTime } from './comp';
 
 const S = useStudio.getState;
@@ -59,20 +60,7 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
     ? [{ key: 'speed', color: '#ffd60a', pts: ts.map((t) => [t, speedAt(t - clip.start)]) }]
     : keys.map((k, i) => ({ key: k, color: keys.length > 1 ? COLORS[i] : '#ffd60a', pts: ts.map((t) => [t, shown(k, t - clip.start)]) }));
 
-  let lo = Infinity, hi = -Infinity;
-  for (const s of series) for (const [, v] of s.pts) {
-    lo = Math.min(lo, v);
-    hi = Math.max(hi, v);
-  }
-  if (!Number.isFinite(lo)) [lo, hi] = [0, 1];
-  if (hi - lo < 1e-6) {
-    const m = Math.max(Math.abs(hi) * 0.2, 1);
-    lo -= m;
-    hi += m;
-  }
-  const pad = (hi - lo) * 0.12;
-  lo -= pad;
-  hi += pad;
+  const [lo, hi] = fitRange(series.flatMap((s) => s.pts.map((p) => p[1])), 0.12, 2);
   const Y = (v) => PAD.t + ((hi - v) / (hi - lo)) * (h - PAD.t - PAD.b);
   const V = (py) => hi - ((py - PAD.t) / (h - PAD.t - PAD.b)) * (hi - lo);
 
@@ -95,71 +83,59 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
     window.addEventListener('pointerup', up);
   };
 
-  /** Change the segment(s) of this property that start at local time `ta`. */
-  const editSegment = (ta, fn) =>
-    mutateComp(path, (cd) => {
-      const c = cd.clips.find((x) => x.id === clip.id);
-      for (const k of prop.keys) {
-        const frames = c?.keyframes?.[k];
-        const i = frames ? frames.findIndex((f) => near(f.t, ta)) : -1;
-        if (i >= 0 && i < frames.length - 1) fn(frames, i, k);
-      }
-    });
-
   const selected = keySel.filter((s) => s.id === clip.id && s.prop === prop.id);
   const handles = [];
   for (const [ki, k] of keys.entries()) {
     const frames = clip.keyframes[k];
     for (let i = 0; i < frames.length; i++) {
       if (!selected.some((s) => near(s.t, frames[i].t))) continue;
-      // out handle: first control point of the segment leaving i; in handle: second of the one arriving
+      if (mode !== 'speed') {
+        const color = keys.length > 1 ? COLORS[ki] : '#ffd60a';
+        for (const hv of valueHandles(frames, i)) {
+          handles.push({ key: k, side: hv.side, i, kt: frames[i].t, kx: clip.start + frames[i].t, ky: us[k].to(frames[i].v), hx: clip.start + hv.t, hy: us[k].to(hv.v), color });
+        }
+        continue;
+      }
+      if (ki > 0) continue;
+      // speed graph: out handle of the segment leaving i, in handle of the one arriving
       for (const [seg, side] of [[i, 'out'], [i - 1, 'in']]) {
         if (seg < 0 || seg >= frames.length - 1) continue;
         const c = curveOf(frames[seg].ease);
         if (!Array.isArray(c)) continue;
-        const a = frames[seg], b = frames[seg + 1];
-        const va = us[k].to(a.v), vb = us[k].to(b.v);
-        const segT = b.t - a.t;
-        if (mode === 'speed') {
-          if (ki > 0) continue;
-          const inf = side === 'out' ? c[0] : 1 - c[2];
-          const at = side === 'out' ? frames[i].t + 1e-3 : frames[i].t - 1e-3;
-          const sp = speedAt(at);
-          const hx = side === 'out' ? frames[i].t + inf * segT : frames[i].t - inf * segT;
-          handles.push({ key: k, side, seg, segStart: a.t, kx: clip.start + frames[i].t, ky: sp, hx: clip.start + hx, hy: sp, color: '#ffd60a', i, segT });
-        } else {
-          const hx = side === 'out' ? a.t + c[0] * segT : a.t + c[2] * segT;
-          const hy = side === 'out' ? va + c[1] * (vb - va) : va + c[3] * (vb - va);
-          handles.push({ key: k, side, seg, kx: clip.start + frames[i].t, ky: side === 'out' ? va : vb, hx: clip.start + hx, hy, color: keys.length > 1 ? COLORS[ki] : '#ffd60a', i, segT, va, vb, a });
-        }
+        const segT = frames[seg + 1].t - frames[seg].t;
+        const inf = side === 'out' ? c[0] : 1 - c[2];
+        const sp = speedAt(side === 'out' ? frames[i].t + 1e-3 : frames[i].t - 1e-3);
+        const hx = side === 'out' ? frames[i].t + inf * segT : frames[i].t - inf * segT;
+        handles.push({ key: k, side, i, kt: frames[i].t, kx: clip.start + frames[i].t, ky: sp, hx: clip.start + hx, hy: sp, color: '#ffd60a' });
       }
     }
   }
 
-  const onHandle = (e, hd) =>
-    drag(e, (px, py) => {
+  /** Edit keyframe(s) of this property at local time `kt`: fn(frames, i, key). */
+  const editKey = (kt, fn) =>
+    mutateComp(path, (cd) => {
+      const c = cd.clips.find((x) => x.id === clip.id);
+      for (const k of prop.keys) {
+        const frames = c?.keyframes?.[k];
+        const i = frames ? frames.findIndex((f) => near(f.t, kt)) : -1;
+        if (i >= 0) fn(frames, i, k);
+      }
+    });
+
+  const onHandle = (e, hd) => {
+    // a smooth keyframe stays smooth: its other handle turns with this one. Alt breaks it.
+    const smooth = isContinuous(clip.keyframes[hd.key], hd.i);
+    drag(e, (px, py, ev) => {
       const T = tOf(px) - clip.start;
       if (mode === 'speed') {
-        const inf = Math.max(0.01, Math.min(1, Math.abs(T - (hd.kx - clip.start)) / hd.segT));
-        editSegment(hd.segStart, (frames, seg) => setInfluence(frames, hd.side === 'out' ? seg : seg + 1, hd.side, inf));
+        editKey(hd.kt, (frames, i) => setInfluence(frames, i, hd.side, influenceAt(frames, i, hd.side, T)));
         return;
       }
-      const x = Math.max(0, Math.min(1, (T - hd.a.t) / hd.segT));
-      const dv = hd.vb - hd.va;
-      const y = Math.abs(dv) > 1e-9 ? (V(py) - hd.va) / dv : null;
-      editSegment(hd.a.t, (frames, seg) => {
-        const c = curveOf(frames[seg].ease);
-        const cur = Array.isArray(c) ? [...c] : [1 / 3, 1 / 3, 2 / 3, 2 / 3];
-        if (hd.side === 'out') {
-          cur[0] = x;
-          if (y != null) cur[1] = y;
-        } else {
-          cur[2] = x;
-          if (y != null) cur[3] = y;
-        }
-        frames[seg].ease = normalizeCurve(cur);
-      });
+      const own = clip.keyframes[hd.key];
+      const { x, y } = handleFraction(own, hd.i, hd.side, T, us[hd.key].from(V(py)));
+      editKey(hd.kt, (frames, i) => setHandle(frames, i, hd.side, x, y, smooth && !ev.altKey));
     });
+  };
 
   /** Where each keyframe is drawn (graph pixels), for box selection. */
   const keyPoints = () => {

@@ -132,16 +132,75 @@ export function setSideSlope(frames, i, side, slope, influence) {
 }
 
 /**
+ * A side's real speed at the keyframe, in the property's own units per second (stored units, not
+ * the ×100 shown ones). null when the side has no bezier handle or the values aren't numbers.
+ */
+export function realSlope(frames, i, side) {
+  const s = sideSlope(frames, i, side);
+  const seg = side === 'out' ? i : i - 1;
+  if (!s || typeof frames[seg].v !== 'number' || typeof frames[seg + 1].v !== 'number') return null;
+  return Math.abs(s.dt) > 1e-9 ? (s.slope * s.dv) / s.dt : 0;
+}
+
+/**
+ * Give a side a real speed (units per second), keeping its influence unless one is given.
+ * Between two equal values the stored (normalised) curve can only hold a flat handle, so the side
+ * is eased there whatever the speed.
+ */
+export function setRealSlope(frames, i, side, speed, influence) {
+  const seg = side === 'out' ? i : i - 1;
+  if (seg < 0 || seg >= frames.length - 1) return;
+  const a = frames[seg], b = frames[seg + 1];
+  if (typeof a.v !== 'number' || typeof b.v !== 'number' || a.ease === 'hold') return;
+  const dt = b.t - a.t, dv = b.v - a.v;
+  const rel = Math.abs(dv) > 1e-9 ? (speed * dt) / dv : 0;
+  const inf = influence ?? influenceOf(frames, i, side) ?? DEFAULT_INFLUENCE;
+  setSideSlope(frames, i, side, Math.max(-20, Math.min(20, rel)), inf);
+}
+
+/**
+ * The speed Smooth gives keyframe i (Resolve's Smooth, After Effects' auto-bezier): the slope from
+ * its neighbours, flat at a peak, a dip or the first / last keyframe, and never steeper than three
+ * times either side's average speed, so the motion doesn't overshoot (Fritsch–Carlson).
+ */
+export function smoothSpeed(frames, i) {
+  const p = frames[i - 1], f = frames[i], n = frames[i + 1];
+  if (!p || !n || typeof p.v !== 'number' || typeof f.v !== 'number' || typeof n.v !== 'number') return 0;
+  const m0 = (f.v - p.v) / Math.max(1e-9, f.t - p.t);
+  const m1 = (n.v - f.v) / Math.max(1e-9, n.t - f.t);
+  if (m0 * m1 <= 0) return 0;
+  const s = (n.v - p.v) / Math.max(1e-9, n.t - p.t);
+  return Math.sign(s) * Math.min(Math.abs(s), 3 * Math.abs(m0), 3 * Math.abs(m1));
+}
+
+/** Both sides of keyframe i move at the same speed (a "continuous" keyframe), within `tol`. */
+export function isContinuous(frames, i, tol = 0.02) {
+  const a = realSlope(frames, i, 'in'), b = realSlope(frames, i, 'out');
+  if (a == null || b == null) return false;
+  return Math.abs(a - b) <= tol * Math.max(1e-6, Math.abs(a), Math.abs(b));
+}
+
+/**
  * The Keyframe Assistant: what F9 & co. do to keyframe i.
  *  'easy'     Easy Ease (F9): slow into and out of the keyframe
  *  'easeIn'   Easy Ease In (Shift+F9): slow into it (its incoming side)
  *  'easeOut'  Easy Ease Out (Ctrl+Shift+F9): slow out of it (its outgoing side)
+ *  'smooth'   Smooth: one speed through it, taken from the keyframes around it
  *  'linear'   constant speed through it
  *  'hold'     the value stays put until the next keyframe
  */
 export function applyAssist(frames, i, mode, influence = DEFAULT_INFLUENCE) {
   if (mode === 'hold') {
     if (i < frames.length - 1) frames[i].ease = 'hold';
+    return;
+  }
+  if (mode === 'smooth') {
+    // colours, paths…: no speed to share, so the nearest thing is an easy ease
+    if (typeof frames[i]?.v !== 'number') return applyAssist(frames, i, 'easy', influence);
+    if (frames[i].ease === 'hold' && i < frames.length - 1) frames[i].ease = 'linear';
+    const s = smoothSpeed(frames, i);
+    setRealSlope(frames, i, 'in', s, influence);
+    setRealSlope(frames, i, 'out', s, influence);
     return;
   }
   // un-hold first, so the sides below have a curve to shape
@@ -164,6 +223,13 @@ export function assistOf(frames, i) {
   if (ins === 'linear' && outs === 'linear') return 'linear';
   if (ins === 'ease' && outs === 'linear') return 'easeIn';
   if (ins === 'linear' && outs === 'ease') return 'easeOut';
+  // anything else may still be exactly what Smooth makes
+  if (typeof frames[i]?.v === 'number') {
+    const copy = frames.map((f) => ({ ...f, ease: Array.isArray(f.ease) ? [...f.ease] : f.ease }));
+    applyAssist(copy, i, 'smooth');
+    const segs = [i - 1, i].filter((s) => s >= 0 && s < frames.length - 1);
+    if (segs.length && segs.every((s) => sameEase(copy[s].ease, frames[s].ease))) return 'smooth';
+  }
   return null;
 }
 

@@ -149,7 +149,7 @@ function labelOf(clip, key) {
   return names[key] || key.split('.').pop();
 }
 
-const EASES = [['linear', 'Linear'], ['easy', 'Easy ease'], ['easeIn', 'Ease in'], ['easeOut', 'Ease out'], ['hold', 'Hold']];
+const EASES = [['linear', 'Linear'], ['easy', 'Easy ease'], ['easeIn', 'Ease in'], ['easeOut', 'Ease out'], ['smooth', 'Smooth'], ['hold', 'Hold']];
 
 export function KeyframeStrip({ clip, openKeyframes }) {
   const comp = useComp();

@@ -4,10 +4,11 @@ import { useLayoutEffect, useRef, useState } from 'react';
 
 // Each half of the icon shows how that side of the keyframe moves, as in After Effects / Premiere:
 //   pointed = linear (constant speed)   rounded = eased (slows to a stop)   square = hold (jumps)
+//   small round = smooth or a custom curve (keeps moving through the keyframe)
 const HALF = {
   linear: 'M6 0.5 L0.5 6 L6 11.5 Z',
   ease: 'M6 0.5 A5.5 5.5 0 0 0 6 11.5 Z',
-  curve: 'M6 0.5 A5.5 5.5 0 0 0 6 11.5 Z',
+  curve: 'M6 2 A4 4 0 0 0 6 10 Z', // smooth / custom bezier: a round dot, like After Effects' auto-bezier
   hold: 'M6 1 L1 1 L1 11 L6 11 Z',
 };
 

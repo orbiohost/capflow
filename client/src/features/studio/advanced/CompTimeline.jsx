@@ -477,6 +477,7 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: 'Easy Ease', shortcut: 'F9', onClick: () => assistKeys(sel, 'easy') },
       { label: 'Easy Ease In', shortcut: 'Shift+F9', onClick: () => assistKeys(sel, 'easeIn') },
       { label: 'Easy Ease Out', shortcut: 'Ctrl+Shift+F9', onClick: () => assistKeys(sel, 'easeOut') },
+      { label: 'Smooth (Auto Bezier)', onClick: () => assistKeys(sel, 'smooth') },
       { label: 'Toggle Hold Keyframe', onClick: () => assistKeys(sel, 'hold') },
       { label: 'Keyframe Velocity…', disabled: sel.length > 1 || !!prop.paint, onClick: () => setKvOpen({ clipId: clip.id, propId: prop.id, t }) },
       '-',

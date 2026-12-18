@@ -109,7 +109,7 @@
 .ec-pop-row { display: flex; align-items: center; gap: 6px; }
 .ec-pop-row > span:first-child { width: 64px; flex-shrink: 0; color: var(--text-dim, var(--s-dim)); }
 .ec-pop-foot { display: flex; gap: 6px; justify-content: space-between; }
-.ec-assist { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: var(--radius-pop, 4px); background: var(--bg-field, var(--s-bg)); }
+.ec-assist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; padding: 2px; border-radius: var(--radius-pop, 4px); background: var(--bg-field, var(--s-bg)); }
 .ec-assist button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 1px 4px; border-radius: var(--radius, 3px); font-size: 11px; color: var(--text-dim, var(--s-dim)); }
 .ec-assist button > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ec-assist button:hover:not(:disabled) { background: var(--bg-hover, var(--s-hover)); color: var(--text, var(--s-text)); }

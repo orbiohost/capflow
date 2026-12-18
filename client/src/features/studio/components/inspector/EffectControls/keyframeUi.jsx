@@ -27,6 +27,7 @@ export const ASSISTS = [
   ['easy', 'Easy ease', 'F9', ['ease', 'ease']],
   ['easeIn', 'Ease in', '⇧F9', ['ease', 'linear']],
   ['easeOut', 'Ease out', `${MOD}⇧F9`, ['linear', 'ease']],
+  ['smooth', 'Smooth', null, ['curve', 'curve']],
   ['hold', 'Hold', `${MOD}⌥H`, ['linear', 'hold']],
 ];
 
