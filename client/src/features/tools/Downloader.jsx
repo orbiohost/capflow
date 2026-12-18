@@ -26,13 +26,10 @@ import { isStorageFull } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { createStudioProject, importsApi, MOVING, studioProjects } from './api';
 import { LocalDownloader, useLocalDownloader } from './LocalDownloader';
-import { bytes, ClipPicker, clipLabel, clipShare, length, linksIn, Thumb } from './parts';
+import { bytes, ClipPicker, clipLabel, clipShare, length, linksIn, refusedServer, Thumb } from './parts';
+import { RefusedHelp } from './RefusedHelp';
 
 const POLL_MS = 2000;
-
-// the site blocks our server's address, not the video (importer/framity_importer/errors.py):
-// the same link usually works over the user's own internet
-const refusedServer = (job) => job.status === 'failed' && /refused the download from our server/i.test(job.error || '');
 
 const STEP_LABEL = {
   checking: 'Checking the link…',
@@ -258,7 +255,7 @@ function JobCard({ job, onChange, onRemoved, onRunHere, windowsApp }) {
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
-              <h2 className="text-[14.5px] font-semibold text-white leading-snug line-clamp-2">{job.title || job.url}</h2>
+              <h2 className="text-[14.5px] font-semibold text-white leading-snug line-clamp-2 break-words">{job.title || job.url}</h2>
               <p className="mt-0.5 text-[12px] text-white/45 truncate">
                 {[job.siteName, job.uploader, length(job.duration), chosen && job.status !== 'ready' ? chosen.label : null, job.status !== 'ready' ? clipLabel(job) : null]
                   .filter(Boolean)
@@ -293,27 +290,14 @@ function JobCard({ job, onChange, onRemoved, onRunHere, windowsApp }) {
                 {job.status === 'failed' && <AlertCircle className="w-3.5 h-3.5 mt-[2px] shrink-0" />}
                 {job.status === 'failed' ? job.error || 'The download failed.' : 'Cancelled.'}
               </p>
-              {onRunHere && refusedServer(job) && (
-                <Button size="sm" variant="primary" onClick={onRunHere} disabled={busy} title="Over your own internet, saved where you choose">
-                  <Download /> Download on this PC
-                </Button>
-              )}
               <Button size="sm" onClick={() => act(() => importsApi.retry(job.id))} disabled={busy}>
                 <RotateCw /> Try again
               </Button>
-              {windowsApp && refusedServer(job) && (
-                <p className="basis-full text-[12.5px] text-white/50">
-                  The{' '}
-                  <a href={windowsApp} target="_blank" rel="noreferrer" className="text-white/80 underline underline-offset-2 hover:text-white">
-                    Framity app for Windows
-                  </a>{' '}
-                  downloads over your own internet, which usually works for these videos.
-                </p>
-              )}
             </div>
           )}
         </div>
       </div>
+      {refusedServer(job) && <RefusedHelp job={job} windowsApp={windowsApp} onRunHere={onRunHere} />}
       {job.status === 'ready' && <Choose job={job} onStarted={onChange} />}
     </article>
   );

@@ -23,6 +23,7 @@ import {
   getDownloaderSettings,
   maxQualityFor,
   parseLink,
+  siteList,
   SITES,
 } from '../lib/imports.js';
 import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
@@ -136,9 +137,9 @@ router.post(
     const links = [...new Set(raw.map((u) => String(u ?? '').trim()).filter(Boolean))];
     if (!links.length) throw badRequest('Paste a link to a video.');
     if (links.length > MAX_LINKS_AT_ONCE) throw badRequest(`Paste up to ${MAX_LINKS_AT_ONCE} links at a time.`);
-    const parsed = links.map(parseLink);
+    const parsed = links.map((link) => parseLink(link, req.downloader.sites));
     const off = parsed.find((p) => req.downloader.sites[p.site] === false);
-    if (off) throw new HttpError(403, `Downloads from ${SITES[off.site].name} are switched off for now. Upload the file instead.`);
+    if (off) throw new HttpError(403, `${SITES[off.site].name} links are not supported. Use a link from ${siteList(req.downloader.sites)}, or upload the video file instead.`);
 
     const { plan } = await currentUsage(req.user.id);
     const jobs = [];
@@ -236,6 +237,7 @@ router.post('/:id/cancel', async (req, res) => {
 router.post('/:id/retry', async (req, res) => {
   const job = await ownJob(req);
   if (job.status !== 'failed' && job.status !== 'cancelled') throw badRequest('Only a failed or cancelled download can be tried again.');
+  if (req.downloader.sites[job.site] === false) throw new HttpError(403, `${SITES[job.site]?.name || 'These'} links are not supported any more. Upload the video file instead.`);
   // never checked: check again; checked: back to choosing a quality
   const status = parseOptions(job).length ? 'ready' : 'checking';
   const updated = await prisma.importJob.update({

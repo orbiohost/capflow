@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, CheckCircle2, Link2, Loader2, Lock, Music, RotateCw, X } from 'lucide-react';
 import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';
 import { importsApi, MOVING } from '@/features/tools/api';
-import { ClipPicker, clipLabel, clipShare } from '@/features/tools/parts';
+import { pickFiles } from '@/features/platform';
+import { ClipPicker, clipLabel, clipShare, refusedServer } from '@/features/tools/parts';
 import { isStorageFull } from '@/lib/api';
+import { importFiles } from '../../actions';
 import { useStudio } from '../../store';
 import { formatBytes } from '../../media';
 import { syncStorage } from '../../storage';
@@ -99,7 +101,7 @@ export function LinkImportDialog({ onClose }) {
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && check()}
-            placeholder="Paste a link from YouTube, Instagram, TikTok…"
+            placeholder="Paste an Instagram link…"
             aria-label="Video link"
           />
         </label>
@@ -160,6 +162,12 @@ function Row({ job, doc, onChange }) {
       }
     });
 
+  // the site refused our server: the user's own copy goes straight into Media
+  const importOwn = async () => {
+    const files = await pickFiles({ accept: 'video/*,audio/*' });
+    if (files.length) await importFiles(files);
+  };
+
   const pct = Math.round((job.progress || 0) * 100);
   return (
     <div className="st-storage-row !items-start !cursor-default" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
@@ -206,6 +214,17 @@ function Row({ job, doc, onChange }) {
       {MOVING.has(job.status) && job.status !== 'checking' && (
         <div className="mt-2 h-1 rounded-full overflow-hidden" style={{ background: 'var(--s-line, rgba(255,255,255,0.1))' }}>
           <div className="h-full rounded-full transition-all duration-500" style={{ width: `${Math.max(pct, 2)}%`, background: 'var(--s-accent)' }} />
+        </div>
+      )}
+
+      {refusedServer(job) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="st-label flex-1" style={{ minWidth: 180 }}>
+            If you have the video file, import it here.
+          </span>
+          <Btn variant="primary" size="sm" onClick={importOwn}>
+            Import the file
+          </Btn>
         </div>
       )}
 

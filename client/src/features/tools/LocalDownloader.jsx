@@ -20,7 +20,7 @@ const WHERE_KEY = 'framity:downloader:where';
 
 /**
  * 'server' | 'pc', and whether this app can run downloads itself (Windows app 1.4 and later).
- * This PC unless they chose our servers: sites like YouTube often refuse a server's address.
+ * Our servers unless they chose this PC: only those can save to Storage or a project.
  */
 export function useLocalDownloader() {
   const [canRunHere, setCanRunHere] = useState(false);
@@ -31,7 +31,7 @@ export function useLocalDownloader() {
       .localDownloader.available()
       .then((ok) => {
         setCanRunHere(ok);
-        if (ok && localStorage.getItem(WHERE_KEY) !== 'server') setWhereState('pc');
+        if (ok && localStorage.getItem(WHERE_KEY) === 'pc') setWhereState('pc');
       });
   }, []);
   const setWhere = (w) => {

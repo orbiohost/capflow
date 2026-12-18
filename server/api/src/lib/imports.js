@@ -24,8 +24,11 @@ export const SITES = {
 // Pinterest also uses country domains (in.pinterest.com, pinterest.co.uk...)
 const PINTEREST_COUNTRY = /^(?:[a-z]{2}\.)?pinterest\.(?:[a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})$/;
 
-/** { site, url } for a link from an accepted site, or throws a 400 that says what is accepted. */
-export function parseLink(value) {
+/**
+ * { site, url } for a link from an accepted site, or throws a 400 that says what is accepted.
+ * sites: the settings' { site: on }, so the message names only the ones switched on.
+ */
+export function parseLink(value, sites = null) {
   const text = String(value ?? '').trim();
   let url;
   try {
@@ -41,15 +44,15 @@ export function parseLink(value) {
   if (net.isIP(host)) throw new HttpError(400, 'This link cannot be used.');
   const site = Object.entries(SITES).find(([, s]) => s.hosts.some((h) => host === h || host.endsWith(`.${h}`)))?.[0]
     || (PINTEREST_COUNTRY.test(host) ? 'pinterest' : null);
-  if (!site) throw new HttpError(400, `Links from ${host} are not supported. Use a link from ${siteList()}.`);
+  if (!site) throw new HttpError(400, `Links from ${host} are not supported. Use a link from ${siteList(sites)}.`);
   url.hash = '';
   url.protocol = 'https:';
   return { site, url: url.toString().slice(0, 2000) };
 }
 
-const siteList = () => {
-  const names = Object.values(SITES).map((s) => s.name);
-  return `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+export const siteList = (sites = null) => {
+  const names = Object.entries(SITES).filter(([id]) => sites?.[id] !== false).map(([, s]) => s.name);
+  return names.length < 2 ? names[0] || 'a supported site' : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 };
 
 // --- who may use it ----------------------------------------------------------------------------
@@ -60,7 +63,8 @@ export const DEFAULT_DOWNLOADER = {
   enabled: false, // everyone
   emails: [], // these accounts may use it while it is off for everyone
   blocked: [], // never these accounts (repeat copyright complaints)
-  sites: Object.fromEntries(Object.keys(SITES).map((k) => [k, true])),
+  // Instagram only: YouTube refuses most links from the server's address (a bot check)
+  sites: Object.fromEntries(Object.keys(SITES).map((k) => [k, k === 'instagram'])),
   // best quality per plan code (short side: 720, 1080, 1440, 2160); unset follows the plan's export
   qualities: {},
   // one public video per site, checked by the importer once a day (Admin -> Video downloader)

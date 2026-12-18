@@ -16,6 +16,14 @@ export const length = (s) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 };
 
+/**
+ * The site blocks our server's address, not the video (server/importer/framity_importer/errors.py):
+ * the same link usually works over the user's own internet.
+ */
+export const refusedServer = (job) => job.status === 'failed' && /refused the download from our server/i.test(job.error || '');
+
+export const onWindows = () => typeof navigator !== 'undefined' && /Windows NT/.test(navigator.userAgent);
+
 /** Links in pasted text: one per line, or separated by spaces */
 export const linksIn = (text) => [
   ...new Set(
@@ -29,7 +37,7 @@ export const linksIn = (text) => [
 export function Thumb({ job }) {
   const [broken, setBroken] = useState(false);
   return (
-    <div className="w-[104px] sm:w-[136px] aspect-video shrink-0 rounded-[10px] overflow-hidden bg-white/[0.05] flex items-center justify-center">
+    <div className="w-[104px] sm:w-[136px] aspect-video shrink-0 self-start rounded-[10px] overflow-hidden bg-white/[0.05] flex items-center justify-center">
       {job.thumbnail && !broken ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={job.thumbnail} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="w-full h-full object-cover" />
