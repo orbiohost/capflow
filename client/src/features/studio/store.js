@@ -87,6 +87,15 @@ export const useStudio = create((set, get) => ({
   // the timeline's keyframe diamonds: the picked ones { clipId, times: [clip-local seconds] } or null
   kfPick: null,
   setKfPick: (kfPick) => set({ kfPick }),
+  // clips whose keyframe row was turned on / off with the ◆ on the clip: { [clipId]: true | false }
+  kfOpen: {},
+  setKfOpen: (clipId, on) => set((s) => ({ kfOpen: { ...s.kfOpen, [clipId]: on } })),
+  // the Curve window: { clipId, path (composition path), row: row id to show, t: keyframe to pick, n } or null
+  curves: null,
+  openCurves: (clipId, row = null, t = null, path = null) => set((s) => ({
+    curves: { clipId, row, t, path: path ?? (s.prefs.editorMode === 'advanced' ? s.compPath : []), n: (s.curves?.n || 0) + 1 },
+  })),
+  closeCurves: () => set({ curves: null }),
   // the value line drawn over one clip ("Show on clip"): { clipId, prop } or null
   clipLine: null,
   setClipLine: (clipLine) => set({ clipLine }),
@@ -196,6 +205,7 @@ export const useStudio = create((set, get) => ({
     // the effects library: starred items and the last ones used (keys such as 'effect:glow')
     fxFavs: readPref('fxFavs', []),
     fxRecent: readPref('fxRecent', []),
+    curveBox: readPref('curveBox', null), // the Curve window: { x, y, w, h, mode: 'value' | 'speed' }
     kfShow: readPref('kfShow', 'selected'), // timeline keyframe diamonds: 'off' | 'selected' (the selected clip) | 'all'
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
     view3d: { kind: 'active' },
@@ -204,10 +214,10 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => (held = [], set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null })),
+  load: (doc) => (held = [], set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null, curves: null, kfOpen: {} })),
   unload: () => (held = [], set({ doc: null, past: [], future: [], selection: [] })),
   /**
    * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening

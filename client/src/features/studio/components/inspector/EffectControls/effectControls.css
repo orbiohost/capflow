@@ -6,7 +6,6 @@
   font-size: var(--fs, 12px); color: var(--text, var(--s-text));
 }
 
-
 .ec-bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-bottom: 1px solid var(--line-inner, var(--s-line)); flex-shrink: 0; }
 .ec-clip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .ec-back { margin-right: -2px; }
@@ -115,14 +114,6 @@
 .ec-assist button:hover:not(:disabled) { background: var(--bg-hover, var(--s-hover)); color: var(--text, var(--s-text)); }
 .ec-assist button[aria-pressed='true'] { background: var(--bg-selected, var(--s-raised)); color: var(--text, var(--s-text)); }
 .ec-assist button:disabled { opacity: .35; }
-
-/* curve drawer */
-.ec-drawer { flex-shrink: 0; max-height: 55%; overflow-y: auto; border-top: 1px solid var(--line-strong, var(--s-line)); padding: 6px 8px 8px; background: var(--bg-panel, var(--s-panel)); }
-.ec-drawer-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
-.ec-drawer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.ec-chips { display: flex; gap: 4px; margin-bottom: 4px; }
-.ec-influence { margin-top: 6px; display: flex; flex-direction: column; gap: 4px; }
-.ec-influence-val { width: 34px; text-align: right; font-size: var(--fs-sm, 11px); color: var(--text-dim, var(--s-dim)); }
 
 /* phones: the panel lives in the Inspector sheet */
 .studio[data-layout='mobile'] .ec-left { grid-template-columns: 32px minmax(64px, 32%) minmax(0, 1fr) auto 32px; }

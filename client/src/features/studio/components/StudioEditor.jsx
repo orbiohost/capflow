@@ -58,6 +58,7 @@ import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
+import { CurveWindowHost } from './curves/CurveWindow';
 import { useCustomShortcuts } from '../shell/keymap';
 import { useNativeMenu } from '../shell/nativeMenu';
 
@@ -944,6 +945,7 @@ function Workspace() {
       <AnchorAligner />
       <LeaveOverlay />
       <ContextMenuHost />
+      <CurveWindowHost />
       <CaptionFontFaces />
       {modal === 'export' && <ExportDialog defaults={exportDefaults} onClose={() => (setModal(null), setExportDefaults(null))} />}
       {modal === 'saveFile' && <SaveProjectDialog onClose={() => setModal(null)} />}

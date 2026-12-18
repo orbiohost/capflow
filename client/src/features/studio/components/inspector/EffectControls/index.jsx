@@ -25,7 +25,7 @@ import { DEFAULT_INFLUENCE, applyAssist } from '../keyframes/ease';
 import { SWITCHABLE, filterRows, rowEdited, sectionsFor } from './sections';
 import { MOTION_PRESETS, applyPreset, presetConflicts } from './presets';
 import { Lane, Ruler, ScrollBar, same, targetsAt, useTimeView } from './lanes';
-import { CurveDrawer, deleteAt, openKeyframePopover } from './keyframeUi';
+import { deleteAt, openKeyframePopover } from './keyframeUi';
 import { PropRow, StaticRow } from './rows';
 import { MaskSection } from './MaskSection';
 import './effectControls.css';
@@ -67,7 +67,6 @@ export function EffectControls({ clip, onBack }) {
   const sections = useMemo(() => sectionsFor(clip, media), [clip, media]);
   const rowById = useMemo(() => new Map(sections.flatMap((s) => s.rows.map((r) => [r.id, r]))), [sections]);
   const [picked, setPicked] = useState([]); // [{ row: row id, t }]
-  const [curve, setCurve] = useState(null); // { row: row id, t }: the drawer is open on it
   const [forced, setForced] = useState(NONE); // sections opened by a request (ecFocus)
   const [box, setBox] = useState(null);
   const listRef = useRef(null);
@@ -94,7 +93,6 @@ export function EffectControls({ clip, onBack }) {
   useEffect(() => {
     const exists = (p) => rowById.get(p.row)?.keys.some((k) => clip.keyframes?.[k]?.some((f) => same(f.t, p.t)));
     if (picked.some((p) => !exists(p))) setPicked((ps) => ps.filter(exists));
-    if (curve && !exists(curve)) setCurve(null);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   const isOpen = (sec) => filter !== 'all' || forced[sec.id] || (opened[openKey(sec)] ?? openByDefault(sec));
@@ -111,7 +109,7 @@ export function EffectControls({ clip, onBack }) {
   const openPopover = (row, time, el) => {
     setPicked([{ row: row.id, t: time }]);
     S().scrubTo(clip.start + time);
-    openKeyframePopover(el, { clipId: clip.id, row, t: time, onEditCurve: (ct) => setCurve({ row: row.id, t: ct }) });
+    openKeyframePopover(el, { clipId: clip.id, row, t: time, onEditCurve: (ct) => S().openCurves(clip.id, row.id, ct) });
   };
 
   const live = useRef({});
@@ -242,7 +240,6 @@ export function EffectControls({ clip, onBack }) {
   const shown = sections
     .map((sec) => ({ sec, rows: filterRows(clip, sec.rows, filter) }))
     .filter(({ sec, rows }) => filter === 'all' || rows.length);
-  const curveRow = curve && rowById.get(curve.row);
 
   return (
     <div ref={rootRef} className="ec" data-lanes={lanesOn || undefined}>
@@ -293,7 +290,6 @@ export function EffectControls({ clip, onBack }) {
         )}
       </div>
 
-      {curveRow && <CurveDrawer clip={clip} row={curveRow} focusT={curve.t} range={tv.range} local={local} onFocus={(time) => setCurve({ row: curve.row, t: time })} onClose={() => setCurve(null)} />}
     </div>
   );
 }

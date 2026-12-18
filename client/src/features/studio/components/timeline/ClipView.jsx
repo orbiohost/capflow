@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Check } from 'lucide-react';
+import { ArrowRightLeft, Check, Diamond, Spline } from 'lucide-react';
 import { useStudio } from '../../store';
 import { clipEnd, formatTime, sourceTimeAt } from '../../model';
 import * as ops from '../../ops';
@@ -133,7 +133,12 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
   // keyframes: a diamond row along the bottom (the selected clip, or every clip), else a tiny ◆ in the header
   const kfShow = useStudio((s) => s.prefs.kfShow || 'selected');
   const keyed = animatedKeys(clip).length > 0;
-  const keyRow = keyed && bodyH >= KEY_ROW_H && (kfShow === 'all' || (kfShow === 'selected' && selected));
+  // the ◆ on the clip overrides the timeline-wide setting for this clip
+  const kfOpen = useStudio((s) => s.kfOpen[clip.id]);
+  const rowWanted = kfOpen ?? (kfShow === 'all' || (kfShow === 'selected' && selected));
+  const keyRow = keyed && bodyH >= KEY_ROW_H && rowWanted;
+  // ◆ / 〰 live in the name bar, so they show at every track height (compressed tracks too)
+  const keyBtns = keyed && w >= 44;
   const lineProp = useStudio((s) => (s.clipLine?.clipId === clip.id ? s.clipLine.prop : null));
   return (
     <div
@@ -153,12 +158,25 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
       title={`${label} · ${formatTime(clip.duration)}`}
     >
       <div className="clip-head">
-        {keyed && !keyRow && <KeyMark />}
+        {keyed && !keyRow && !keyBtns && <KeyMark />}
         {(clip.effects?.length > 0 || clip.gfx?.length > 0) && <FxBadge clip={clip} />}
         <span className="label">
           {label}
           {badges.length > 0 && <span className="ml-1.5 opacity-75 font-normal">{badges.join(' · ')}</span>}
         </span>
+        {keyBtns && (
+          // Resolve: a keyframe toggle and a curve toggle on the clip
+          <span className="clip-kbtns" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+            <button type="button" className="clip-kbtn" aria-pressed={keyRow} title={keyRow ? 'Hide keyframes' : 'Show keyframes'} aria-label={keyRow ? 'Hide keyframes' : 'Show keyframes'}
+              onClick={(e) => { e.stopPropagation(); useStudio.getState().setKfOpen(clip.id, !keyRow); }}>
+              <Diamond className="w-2.5 h-2.5" />
+            </button>
+            <button type="button" className="clip-kbtn" title="Curves: shape the motion" aria-label="Open curves"
+              onClick={(e) => { e.stopPropagation(); useStudio.getState().openCurves(clip.id); }}>
+              <Spline className="w-2.5 h-2.5" />
+            </button>
+          </span>
+        )}
       </div>
       {clip.kind === 'video' && media && picH >= 6 && <Filmstrip clip={clip} media={media} zoom={zoom} left={left} width={w} height={picH} top={CLIP_HEAD_H} />}
       {(clip.kind === 'image' || clip.kind === 'gif') && media?.thumb && (

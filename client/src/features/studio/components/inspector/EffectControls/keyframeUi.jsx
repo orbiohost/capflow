@@ -1,8 +1,7 @@
 'use client';
 /*
  * Effect Controls' keyframe editing: the small popover a keyframe opens (interpolation, time,
- * value, Edit curve, Delete) and the curve drawer at the bottom of the panel (ease curve with its
- * influence sliders, or the value graph).
+ * value, Edit curve, Delete). "Edit curve" opens the Curve window (components/curves).
  */
 import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
@@ -10,12 +9,9 @@ import { useStudio } from '../../../store';
 import { useT } from '../../../i18n';
 import { NumberBox, openMenu } from '../../ui';
 import { PaintButton } from '../../../ui-kit/paint';
-import { SegmentedControl } from '../../../ui-kit';
 import { upd } from '../common';
 import { KeyframeIcon } from '../keyframes/KeyframeIcon';
-import { EaseCurve, EasePresets } from '../keyframes/EaseCurve';
-import { ValueGraph } from '../keyframes/ValueGraph';
-import { DEFAULT_INFLUENCE, applyAssist, assistOf, influenceOf, setInfluence, sideKind } from '../keyframes/ease';
+import { DEFAULT_INFLUENCE, applyAssist, assistOf } from '../keyframes/ease';
 import { frameOf, same, targetsAt } from './lanes';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
@@ -117,81 +113,11 @@ function KeyframePopover({ clipId, row, t: t0, onEditCurve, close }) {
         );
       })}
       <div className="ec-pop-foot">
-        <button type="button" className="st-btn sm" disabled={!hasNext && at.i === 0} onClick={() => { close(); onEditCurve(hasNext ? time : at.frames[at.i - 1].t); }}>{t('Edit curve')}</button>
+        <button type="button" className="st-btn sm" disabled={at.frames.length < 2 || typeof at.f.v !== 'number'} onClick={() => { close(); onEditCurve(time); }}>{t('Edit curve')}</button>
         <button type="button" className="st-btn sm danger" onClick={() => { close(); deleteAt(clip, [{ row, t: time }]); }} title={t('Delete (Del)')}>
           <Trash2 className="w-3.5 h-3.5" />{t('Delete')}
         </button>
       </div>
-    </div>
-  );
-}
-
-/* ---- the curve drawer ------------------------------------------------------------------------ */
-
-function InfluenceRow({ frames, idx, onSet }) {
-  const t = useT();
-  const sides = [['in', 'Ease in'], ['out', 'Ease out']]
-    .map(([side, label]) => ({ side, label, kind: sideKind(frames, idx, side), inf: influenceOf(frames, idx, side) }))
-    .filter((s) => s.inf != null);
-  if (!sides.length) return null;
-  return (
-    <div className="ec-influence">
-      {sides.map(({ side, label, kind, inf }) => (
-        <label key={side} className="ec-pop-row" title={t('Influence: how far the easing reaches. Easy ease is 33%.')}>
-          <span>{t(label)}</span>
-          <input type="range" className="st-range flex-1" min={1} max={100} step={1} value={Math.round(inf * 100)} disabled={kind === 'linear'} onChange={(e) => onSet(side, Number(e.target.value) / 100)} onDoubleClick={() => onSet(side, DEFAULT_INFLUENCE)} />
-          <span className="ec-influence-val">{kind === 'linear' ? '—' : `${Math.round(inf * 100)}%`}</span>
-        </label>
-      ))}
-    </div>
-  );
-}
-
-/**
- * The bottom drawer: the curve leaving the keyframe at `focus.t` on `row` (and the influence of
- * both its sides), or the row's value graph.
- */
-export function CurveDrawer({ clip, row, focusT, range, local, onFocus, onClose }) {
-  const t = useT();
-  const [mode, setMode] = useState('curve');
-  const numeric = row.keys.filter((k) => typeof clip.keyframes?.[k]?.[0]?.v === 'number');
-  const [gk, setGk] = useState(null);
-  const graphKey = numeric.includes(gk) ? gk : numeric[0];
-  const at = frameOf(clip, row, focusT);
-  const hasNext = at && at.i < at.frames.length - 1;
-  const linked = useStudio((s) => s.prefs.kfLinked ?? true);
-  const onTargets = (fn, coalesce) => upd(clip, (c) => {
-    for (const [k, i] of targetsAt(c.keyframes, row.keys, focusT, linked)) if (c.keyframes[k]?.[i]) fn(c.keyframes[k], i);
-  }, coalesce);
-  const setCurve = (e, coalesce) => onTargets((list, i) => {
-    if (i < list.length - 1) list[i].ease = Array.isArray(e) ? [...e] : e;
-  }, coalesce ? `curve:${row.id}` : undefined);
-
-  return (
-    <div className="ec-drawer">
-      <div className="ec-drawer-head">
-        <span className="ec-drawer-title">{t(row.label)}{at && hasNext ? ` · ${at.f.t.toFixed(2)}s → ${at.frames[at.i + 1].t.toFixed(2)}s` : ''}</span>
-        {numeric.length > 0 && <SegmentedControl size="sm" value={mode} onChange={setMode} options={[{ value: 'curve', label: t('Curve') }, { value: 'value', label: t('Value graph') }]} />}
-        <button type="button" className="ec-icon" onClick={onClose} aria-label={t('Close the curve')}><X className="w-3.5 h-3.5" /></button>
-      </div>
-      {mode === 'value' && graphKey ? (
-        <>
-          {numeric.length > 1 && (
-            <div className="ec-chips">
-              {numeric.map((k, n) => <button key={k} type="button" className="ec-chip" aria-pressed={k === graphKey} onClick={() => setGk(k)}>{row.axes?.[n] || k}</button>)}
-            </div>
-          )}
-          <ValueGraph clip={clip} k={graphKey} local={local} view={range} selT={at ? focusT : null} onSelect={(time) => onFocus(time)} />
-        </>
-      ) : at && hasNext ? (
-        <>
-          <EaseCurve value={at.f.ease} onChange={setCurve} />
-          <EasePresets value={at.f.ease} onPick={(e) => setCurve(e)} />
-          <InfluenceRow frames={at.frames} idx={at.i} onSet={(side, v) => onTargets((list, i) => setInfluence(list, i, side, v), `infl:${side}`)} />
-        </>
-      ) : (
-        <p className="ec-note">{t('Pick a keyframe that has another one after it: the curve shapes the motion between two keyframes.')}</p>
-      )}
     </div>
   );
 }

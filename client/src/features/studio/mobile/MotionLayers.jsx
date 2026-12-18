@@ -19,6 +19,7 @@ import { applyAssist, assistOf } from '../components/inspector/keyframes/ease';
 import { KeyframeIcon } from '../components/inspector/keyframes/KeyframeIcon';
 import { sideKind } from '../components/inspector/keyframes/ease';
 import { openMenu } from '../components/ui';
+import { rowOfKey } from '../components/inspector/EffectControls/sections';
 import { KIND_ICONS } from './kindIcons';
 import { haptic } from './back';
 
@@ -213,7 +214,11 @@ export function KeyframeStrip({ clip, openKeyframes }) {
             if (fs) applyAssist(fs, i, mode);
           }),
         })),
-        { label: 'Custom curve…', onClick: () => (seek(t0), openKeyframes()) },
+        { label: 'Edit curves…', onClick: () => {
+          seek(t0);
+          const media = S().doc.media.find((m) => m.id === clip.mediaId);
+          S().openCurves(clip.id, rowOfKey(clip, media, key)?.row || null, t0, path);
+        } },
         '-',
         { label: 'Go to keyframe', onClick: () => seek(t0) },
         { label: 'Delete keyframe', danger: true, onClick: () => commitComp(path, (cd) => {

@@ -4,7 +4,7 @@
  * Keyframes on the timeline's clips (detailed editing lives in Effect Controls):
  *   KeyRow     one thin row of diamonds along a clip's bottom edge, drawn in ONE canvas. Keyframes
  *              closer than 8px share a diamond with a count. Click: pick + move the playhead; drag:
- *              retime; right-click: ease / delete / Effect Controls; double-click: Effect Controls.
+ *              retime; right-click: ease / delete / curves / Effect Controls; double-click: Effect Controls.
  *   KeyMark    the tiny ◆ in the header of a keyframed clip whose row isn't shown
  *   ValueLine  "Show on clip": one property's value as a line over the clip; drag a point up / down,
  *              Ctrl+click the line to add one
@@ -92,6 +92,13 @@ export function openKeyInControls(clip, t) {
   const media = doc.media.find((m) => m.id === clip.mediaId);
   const at = key && rowOfKey(clip, media, key);
   openEffectControls(clip.id, at?.section, at?.row, t);
+}
+
+/** The Curve window, on the property keyed first at `t` (that keyframe picked). */
+export function openKeyInCurves(clip, t) {
+  const key = animatedKeys(clip).find((k) => clip.keyframes[k].some((f) => near(f.t, t)));
+  const media = S().doc.media.find((m) => m.id === clip.mediaId);
+  S().openCurves(clip.id, (key && rowOfKey(clip, media, key)?.row) || null, t);
 }
 
 // ---- the diamond row ------------------------------------------------------------------------------
@@ -251,6 +258,7 @@ export const KeyRow = memo(function KeyRow({ clip, zoom, width, left, locked, on
       '-',
       { label: n > 1 ? `Delete ${n} keyframes` : 'Delete keyframe', shortcut: 'Del', danger: true, disabled: locked, onClick: () => deleteTimes(clip.id, g.times) },
       '-',
+      { label: 'Edit curves…', onClick: () => openKeyInCurves(clip, g.times[0]) },
       { label: 'Open in Effect Controls', onClick: () => openKeyInControls(clip, g.times[0]) },
     ]);
   };
