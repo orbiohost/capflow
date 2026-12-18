@@ -11,7 +11,7 @@
  * timeline. ☆ keeps it under Favourites.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Flame, Layers, Search, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { Check, Flame, Layers, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { useStudio } from '../../store';
 import { openEffectControls } from '../../actions';
 import { useT } from '../../i18n';
@@ -24,6 +24,7 @@ import { THUMB_H, THUMB_W, captureBase, onBaseChange, renderThumb, requestThumb 
 import { EFFECT_MIME } from '../Timeline';
 import { TransitionsPanel } from '../panels/LibraryPanels';
 import './effectsLibrary.css';
+import { ChipRow, LibrarySearch } from '../panels/LibraryHeader';
 import { applyItem, applyToAdjustment, itemsFor, libraryChips, libraryItems, targetsFor, toggleFavourite, withItem } from './library';
 
 const S = () => useStudio.getState();
@@ -120,24 +121,25 @@ export function EffectsLibrary({ popover = false, ids = null, path = NONE, onClo
   return (
     <div className={`fxl ${popover ? 'fxl-pop' : ''}`} onKeyDown={(e) => e.stopPropagation()} onMouseLeave={endTry}>
       <div className="fxl-bar">
-        <div className="st-sticker-search">
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <input autoFocus={popover} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('Search effects')} aria-label={t('Search effects')}
-            onKeyDown={(e) => {
+        <LibrarySearch
+          value={query}
+          onChange={setQuery}
+          placeholder={t('Search effects')}
+          inputProps={{
+            autoFocus: popover,
+            onKeyDown: (e) => {
               if (e.key === 'Escape') (query ? setQuery('') : onClose?.());
               if (e.key === 'Enter' && shown?.[0]) pick(shown[0]);
-            }} />
-          {query && <button type="button" title={t('Clear')} aria-label={t('Clear')} onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-        </div>
-        <div className="fxl-chips" role="tablist" aria-label={t('Categories')}>
-          {chips.map(([id, label]) => (
-            <button key={id} type="button" role="tab" className="st-chip" aria-pressed={!query.trim() && chip === id} onClick={() => (setChip(id), setQuery(''))}>
-              {id === 'Trending' && <Flame className="w-3 h-3" style={{ color: 'var(--warn, #ff9f0a)' }} />}
-              {id === 'fav' && <Star className="w-3 h-3" />}
-              {t(label)}
-            </button>
-          ))}
-        </div>
+            },
+          }}
+        />
+        <ChipRow
+          label={t('Categories')}
+          items={chips.map(([id, label]) => [id, t(label)])}
+          value={query.trim() ? null : chip}
+          onPick={(id) => (setChip(id), setQuery(''))}
+          renderIcon={(id) => (id === 'Trending' ? <Flame className="w-3 h-3" style={{ color: 'var(--warn, #ff9f0a)' }} /> : id === 'fav' ? <Star className="w-3 h-3" /> : null)}
+        />
         {needClip && (
           <div className="fxl-need" role="alert">
             <span className="flex-1">{t('Select a clip first')}</span>

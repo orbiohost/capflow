@@ -6,12 +6,13 @@
  * export: a still frame at rest, the animation looping while hovered or focused.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Search, Ship, Sparkles, TrainFront, X } from 'lucide-react';
+import { ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
 import { useStudio } from '../../store';
 import { addClip } from '../../actions';
 import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields } from '../../engine/motion';
 import { PLACES, findPlace, onMapData } from '../../engine/mapData';
 import { Dropdown } from '../ui';
+import { ChipRow, LibrarySearch, ViewPill } from './LibraryHeader';
 
 const S = () => useStudio.getState();
 
@@ -103,30 +104,34 @@ export function MotionPanel() {
     setView(v);
     try { localStorage.setItem('capflow.studio.motionView', v); } catch {}
   };
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
   // a motion clip is selected: say where its settings are
   const selected = useStudio((s) => {
     const c = s.doc?.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
     return c?.kind === 'motion' ? MOTION_BY_ID[c.motion?.type]?.name || 'Motion graphic' : null;
   });
+  const maps = view === 'maps';
   return (
     <div className="st-scroll h-full">
-      <div className="st-mg-head">
-        <div className="st-mg-switch" role="tablist" aria-label="Motion library">
-          <button type="button" role="tab" aria-selected={view === 'graphics'} onClick={() => pick('graphics')}>
-            <Sparkles className="w-3.5 h-3.5" />Graphics<span>{GRAPHICS.length}</span>
-          </button>
-          <button type="button" role="tab" aria-selected={view === 'maps'} onClick={() => pick('maps')}>
-            <MapIcon className="w-3.5 h-3.5" />Maps<span>{MAP_PRESETS.length + REGION_PRESETS.length}</span>
-          </button>
-        </div>
+      <div className="lib-head">
+        <LibrarySearch
+          value={query}
+          onChange={setQuery}
+          placeholder={maps ? 'Search maps…' : 'Search graphics…'}
+          label={maps ? 'Search map animations' : 'Search motion graphics'}
+          hint="Hover a tile to preview it · click to add it at the playhead · every colour, word and timing is editable in the inspector"
+          right={<ViewPill value={view} onChange={(v) => { pick(v); setQuery(''); }} label="Motion library" options={[['graphics', 'Graphics', Sparkles], ['maps', 'Maps', MapIcon]]} />}
+        />
+        {!maps && <ChipRow items={FILTERS} value={query.trim() ? null : filter} onPick={(id) => { setFilter(id); setQuery(''); }} />}
         {selected && (
-          <div className="st-mg-selected">
+          <div className="lib-selected">
             <span className="st-fx-dot on" />
-            <span className="flex-1 min-w-0 truncate"><b>{selected}</b> selected · edit colours, text and timing in the inspector</span>
+            <span className="flex-1 min-w-0 truncate"><b>{selected}</b> selected · edit it in the inspector</span>
           </div>
         )}
       </div>
-      {view === 'maps' ? <MapsView /> : <GraphicsView />}
+      {maps ? <MapsView query={query} /> : <GraphicsView query={query} filter={filter} setFilter={setFilter} />}
     </div>
   );
 }
@@ -134,56 +139,66 @@ export function MotionPanel() {
 // ---- graphics -----------------------------------------------------------------------------------
 
 const GROUP_ICONS = { Social: MousePointerClick, Annotate: PenLine, Data: BarChart3, Titles: Heading };
-const FILTERS = [['all', 'All', Sparkles], ['hot', 'Trending', Flame], ...MOTION_GROUPS.map(([id, name]) => [id, name.split(' ')[0], GROUP_ICONS[id]])];
+// text-only chips; Trending is a section ("See all" opens it), not a chip
+const FILTERS = [['all', 'All'], ...MOTION_GROUPS.map(([id, name]) => [id, name.split(' ')[0]])];
+// tiles a section shows in the All view before "See all"
+const PEEK = 4;
 
-function GraphicsView() {
-  const [filter, setFilter] = useState('all');
-  const [query, setQuery] = useState('');
+/** A section heading: icon, title, count, and "See all ›" (or "‹ All" in a one-section view). */
+function SectionHead({ id, title, count, onSeeAll, onBack }) {
+  const Icon = id === 'hot' ? Flame : GROUP_ICONS[id];
+  return (
+    <h4>
+      {Icon && <Icon className="w-3.5 h-3.5" style={id === 'hot' ? { color: '#ff9f0a' } : undefined} />}
+      <span className="flex-1">{title}</span>
+      {onBack ? (
+        <button type="button" className="lib-see" onClick={onBack}><ChevronLeft className="w-3 h-3" />All</button>
+      ) : onSeeAll ? (
+        <button type="button" className="lib-see" onClick={onSeeAll}>See all {count}<ChevronRight className="w-3 h-3" /></button>
+      ) : (
+        <span className="st-acc-count">{count}</span>
+      )}
+    </h4>
+  );
+}
+
+function GraphicsView({ query, filter, setFilter }) {
   const [hovered, hover] = useHover();
   const q = query.trim().toLowerCase();
-  // sections: trending first, then each group; a filter or a search shows one flat grid
+  // the All view: a short peek of each section; a filter or a search: one full grid
   const sections = useMemo(() => {
     if (q) return [['search', `Results for “${query.trim()}”`, GRAPHICS.filter((g) => `${g.name} ${g.group}`.toLowerCase().includes(q))]];
     if (filter === 'hot') return [['hot', 'Trending now', GRAPHICS.filter((g) => g.hot)]];
     if (filter !== 'all') return MOTION_GROUPS.filter(([id]) => id === filter).map(([id, name]) => [id, name, GRAPHICS.filter((g) => g.group === id)]);
     return [['hot', 'Trending now', GRAPHICS.filter((g) => g.hot)], ...MOTION_GROUPS.map(([id, name]) => [id, name, GRAPHICS.filter((g) => g.group === id)])];
   }, [q, query, filter]);
+  const peek = !q && filter === 'all';
 
   return (
     <>
-      <div className="st-mg-tools">
-        <div className="st-sticker-search">
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search: counter, arrow, subscribe…" aria-label="Search motion graphics" />
-          {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-        </div>
-        <div className="st-mg-chips">
-          {FILTERS.map(([id, label, Icon]) => (
-            <button key={id} type="button" className="st-chip" aria-pressed={!q && filter === id} onClick={() => { setFilter(id); setQuery(''); }}>
-              <Icon className="w-3 h-3" style={id === 'hot' ? { color: '#ff9f0a' } : undefined} />{label}
-            </button>
-          ))}
-        </div>
-      </div>
-      {sections.map(([id, title, list]) => (
-        <section key={id} className="st-mg-section">
-          <h4>
-            {id === 'hot' ? <Flame className="w-3.5 h-3.5" style={{ color: '#ff9f0a' }} /> : GROUP_ICONS[id] ? (() => { const I = GROUP_ICONS[id]; return <I className="w-3.5 h-3.5" />; })() : null}
-            <span className="flex-1">{title}</span>
-            <span className="st-acc-count">{list.length}</span>
-          </h4>
-          {list.length ? (
-            <div className="st-mg-grid">
-              {list.map((g) => (
-                <Tile key={`${id}:${g.id}`} id={`${id}:${g.id}`} type={g.id} name={g.name} hot={g.hot && id !== 'hot'} full={g.full} dur={g.dur} playing={hovered === `${id}:${g.id}`} hover={hover} onAdd={() => addMotion(g.id)} />
-              ))}
-            </div>
-          ) : (
-            <p className="st-label py-6 text-center">Nothing matches that search.</p>
-          )}
-        </section>
-      ))}
-      <p className="st-mg-foot">Hover to preview · click to add at the playhead · every colour, word and timing is editable</p>
+      {sections.map(([id, title, list]) => {
+        const shown = peek ? list.slice(0, PEEK) : list;
+        return (
+          <section key={id} className="st-mg-section">
+            <SectionHead
+              id={id}
+              title={title}
+              count={list.length}
+              onSeeAll={peek && list.length > PEEK ? () => setFilter(id) : null}
+              onBack={!peek && !q ? () => setFilter('all') : null}
+            />
+            {list.length ? (
+              <div className="st-mg-grid">
+                {shown.map((g) => (
+                  <Tile key={`${id}:${g.id}`} id={`${id}:${g.id}`} type={g.id} name={g.name} hot={g.hot && id !== 'hot'} full={g.full} dur={g.dur} playing={hovered === `${id}:${g.id}`} hover={hover} onAdd={() => addMotion(g.id)} />
+                ))}
+              </div>
+            ) : (
+              <p className="st-label py-6 text-center">Nothing matches that search.</p>
+            )}
+          </section>
+        );
+      })}
     </>
   );
 }
@@ -239,7 +254,10 @@ const placeOptions = (() => {
   return [...groups].map(([group, options]) => ({ group, options }));
 })();
 
-function MapsView() {
+function MapsView({ query = '' }) {
+  const q = query.trim().toLowerCase();
+  const regions = REGION_PRESETS.filter((p) => !q || p.name.toLowerCase().includes(q));
+  const routes = MAP_PRESETS.filter((p) => !q || p.name.toLowerCase().includes(q));
   const [from, setFrom] = useState('New Delhi');
   const [to, setTo] = useState('Paris');
   const [vehicle, setVehicle] = useState('plane');
@@ -259,7 +277,7 @@ function MapsView() {
 
   return (
     <>
-      <div className="st-mg-builder">
+      {!q && <div className="st-mg-builder">
         <div className="st-mg-stage">
           <MotionThumb type="map" overrides={built} playing w={320} h={180} />
           <span className="st-mg-live"><span />Live preview</span>
@@ -304,26 +322,27 @@ function MapsView() {
           <Plus className="w-4 h-4" />{from === to ? 'Pick two different places' : 'Add map to timeline'}
         </button>
         <p className="st-mg-hint">Add more stops, a custom place, countries to highlight or another camera move in the inspector.</p>
-      </div>
+      </div>}
+      {q && !regions.length && !routes.length && <p className="st-label py-6 text-center">No map animation matches that search.</p>}
 
-      <section className="st-mg-section">
-        <h4><Flag className="w-3.5 h-3.5" style={{ color: 'var(--s-accent-text)' }} /><span className="flex-1">Highlight a place</span><span className="st-acc-count">{REGION_PRESETS.length}</span></h4>
+      {regions.length > 0 && <section className="st-mg-section">
+        <h4><Flag className="w-3.5 h-3.5" style={{ color: 'var(--s-accent-text)' }} /><span className="flex-1">Highlight a place</span><span className="st-acc-count">{regions.length}</span></h4>
         <p className="st-mg-sub">Light up countries, a city area or a region you draw yourself. It pops up in 3D while the world dims.</p>
         <div className="st-mg-grid">
-          {REGION_PRESETS.map((p) => (
+          {regions.map((p) => (
             <Tile key={p.id} id={p.id} type="region" overrides={p.o} name={p.name} hot={p.hot} dur={MOTION_BY_ID.region.dur} playing={hovered === p.id} hover={hover} onAdd={() => addMotion('region', p.o, p.name)} />
           ))}
         </div>
-      </section>
+      </section>}
 
-      <section className="st-mg-section">
-        <h4><Sparkles className="w-3.5 h-3.5" /><span className="flex-1">Route animations</span><span className="st-acc-count">{MAP_PRESETS.length}</span></h4>
+      {routes.length > 0 && <section className="st-mg-section">
+        <h4><Sparkles className="w-3.5 h-3.5" /><span className="flex-1">Route animations</span><span className="st-acc-count">{routes.length}</span></h4>
         <div className="st-mg-grid">
-          {MAP_PRESETS.map((p) => (
+          {routes.map((p) => (
             <Tile key={p.id} id={p.id} type="map" overrides={p.o} name={p.name} hot={p.hot} dur={MOTION_BY_ID.map.dur} playing={hovered === p.id} hover={hover} onAdd={() => addMotion('map', p.o, p.name)} />
           ))}
         </div>
-      </section>
+      </section>}
     </>
   );
 }

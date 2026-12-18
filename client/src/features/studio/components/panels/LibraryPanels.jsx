@@ -14,6 +14,7 @@ import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, tw
 import { synthMusic, synthSfx } from '../../engine/audio';
 import { TITLE_TEMPLATES } from '../../templates';
 import { useT } from '../../i18n';
+import { LibrarySearch } from './LibraryHeader';
 import { TRANSITION_MIME } from '../Timeline';
 import { Btn, InfoTip, Section, Toggle, pickFiles } from '../ui';
 
@@ -527,12 +528,8 @@ export function StickersPanel() {
 
   return (
     <div className="st-scroll h-full">
-      <div className="st-sticker-bar">
-        <div className="st-sticker-search">
-          <Search className="w-3.5 h-3.5 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search 1,900+ emoji" aria-label="Search emoji" />
-          {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-        </div>
+      <div className="lib-head">
+        <LibrarySearch value={query} onChange={setQuery} placeholder="Search 1,900+ emoji" label="Search emoji" />
         <div className="st-sticker-tabs" role="tablist" aria-label="Emoji categories">
           {EMOJI_TABS.map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" title={label} aria-selected={!q && tab === id} onClick={() => { setTab(id); setQuery(''); }}>

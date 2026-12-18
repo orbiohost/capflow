@@ -1,10 +1,10 @@
 /* The effects library (components/effects/EffectsLibrary.jsx). Tiles reuse .st-fx* (studio.css). */
 .fxl { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .fxl-pop { width: min(440px, 92vw); height: min(520px, 70vh); }
-.fxl-bar { flex-shrink: 0; padding: 8px 10px 6px; border-bottom: 1px solid var(--line-inner, var(--s-line)); background: var(--bg-panel, var(--s-panel)); }
-.fxl-chips { display: flex; gap: 4px; margin-top: 6px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-.fxl-chips::-webkit-scrollbar { display: none; }
-.fxl-chips .st-chip { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; }
+.fxl-bar { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 6px; border-bottom: 1px solid var(--line-inner, var(--s-line)); background: var(--bg-panel, var(--s-panel)); }
+
+
+
 .fxl-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; overscroll-behavior: contain; }
 .fxl-empty { padding: 28px 12px; text-align: center; color: var(--text-dim, var(--s-dim)); font-size: var(--fs-sm, 11px); }
 .fxl-need { display: flex; align-items: center; gap: 6px; margin-top: 6px; padding: 6px 8px; border-radius: var(--radius-pop, 4px); background: var(--accent-soft, var(--s-accent-soft)); font-size: var(--fs-sm, 11px); }
@@ -18,5 +18,4 @@
 .st-tr-embedded { margin-bottom: 8px; }
 @media (pointer: coarse) {
   .fxl-star { opacity: 1; width: 32px; height: 32px; }
-  .fxl-chips .st-chip { min-height: 36px; }
 }
