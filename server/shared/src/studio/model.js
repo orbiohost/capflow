@@ -79,6 +79,9 @@ export const DEFAULT_TEXT = {
   // the Devanagari font for Hindi letters when `font` has none (null: Noto Sans Devanagari, as before)
   hiFont: null,
   letterSpacing: 0, lineHeight: 1.15, align: 'center', uppercase: false,
+  // all-caps text sits in the middle of its box (client engine/draw.js capShift). Text made before this
+  // existed has no such field and keeps its place.
+  capCenter: true,
   // wordSpacing: extra px at each space; paraSpacing: extra space after each line break (Enter); indent:
   // the first line of each paragraph pushed in; list: bullets / numbers / icons before each line
   // (client engine/textList.js), null for none

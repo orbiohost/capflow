@@ -2,14 +2,14 @@
 
 /*
  * The page bar (Resolve style), centred in the status bar: each page is one of the existing
- * workspaces, Motion is Advanced mode and Export opens the export dialog. Phones keep their own
+ * workspaces (Edit: the editing layout used last, so a vertical one stays vertical), Motion is Advanced mode and Export opens the export dialog. Phones keep their own
  * bottom bar (the status bar isn't shown there).
  */
 import { AudioLines, Film, Layers3, Palette, Sparkles, Type, Upload } from 'lucide-react';
 import { useStudio } from '../store';
 import { useT } from '../i18n';
 import { applyPreset, switchEditorMode } from './workspaces';
-import { defaultPreset } from './layouts';
+import { PRESET_INFO, defaultPreset } from './layouts';
 
 const PAGES = [
   { id: 'edit', label: 'Edit', icon: Film, preset: 'Editing', hint: 'Cut and arrange clips' },
@@ -24,12 +24,18 @@ export function PageBar() {
   const t = useT();
   const mode = useStudio((s) => s.prefs.editorMode || 'basic');
   const workspace = useStudio((s) => s.prefs.dock?.basic?.name) || defaultPreset('basic');
-  const current = mode === 'advanced' ? 'motion' : PAGES.find((p) => p.preset === workspace)?.id;
+  const editing = useStudio((s) => s.prefs.editWorkspace);
+  const current = mode === 'advanced' ? 'motion' : PRESET_INFO.basic[workspace]?.page || PAGES.find((p) => p.preset === workspace)?.id;
+  const presetOf = (page) => {
+    if (page.id === 'edit' && PRESET_INFO.basic[editing]) return editing;
+    if (page.id === 'text' && PRESET_INFO.basic[editing]?.group === 'Vertical video') return 'Vertical Captions';
+    return page.preset;
+  };
   const go = (page) => {
     if (page.id === current) return;
     if (page.mode) return switchEditorMode(page.mode);
     switchEditorMode('basic');
-    applyPreset('basic', page.preset);
+    applyPreset('basic', presetOf(page));
   };
   return (
     <nav className="st-pagebar" aria-label={t('Pages')}>

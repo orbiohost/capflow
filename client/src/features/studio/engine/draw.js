@@ -357,6 +357,21 @@ export function measureTextClip(s) {
 }
 
 /**
+ * How far down (px) all-caps text moves to sit in the middle of its lines. Fonts leave room below the
+ * baseline for letters such as g and y; capitals don't use it, so they looked 8 to 17% of their height
+ * too high. Only for text without small letters (they need that room), and only where `capCenter` is
+ * set: older projects keep their look. The font must already be set on ctx.
+ */
+export function capShift(ctx, s, content) {
+  if (!s.capCenter || !/[\p{Lu}\p{Nd}]/u.test(content) || /[\p{Ll}\p{Lo}]/u.test(content)) return 0;
+  const keep = ctx.textBaseline;
+  ctx.textBaseline = 'middle';
+  const m = ctx.measureText('H');
+  ctx.textBaseline = keep;
+  return ((m.actualBoundingBoxAscent || 0) - (m.actualBoundingBoxDescent || 0)) / 2;
+}
+
+/**
  * Draw a text clip centred at (0, 0) of the current transform. `px` = pixels per design unit
  * (frame height / 1080). Returns its { w, h } in those pixels.
  * opts.fast: a cheaper look for slow devices in preview (no per-letter blur).
@@ -405,7 +420,8 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
   const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;
   // a gradient fill / stroke spans the whole block of lines, not each glyph
-  const area = { x: -w / 2, y: top, w, h };
+  const dy = (L.capDy ??= {})[s.capCenter ? 1 : 0] ??= capShift(ctx, s, content);
+  const area = { x: -w / 2, y: top - dy, w, h };
   const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
   // where line li's text starts (after its indent / list marker), and where the line's top is
   const X = (li, extra = 0) => lineXOf(L.widths[li] + L.leads[li], extra) + L.leads[li];
@@ -414,6 +430,8 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
     const blockRect = { x: -box.w / 2 - shiftX, y: -box.h / 2 - shiftY, w: box.w, h: box.h };
     drawTextBackground(ctx, s, L, { px, top, X, Y, t, st, blockRect });
   }
+  // the letters and list markers, not the background behind them
+  if (dy) ctx.translate(0, dy);
 
   // After Effects style text animators (Animation tab > Advanced): a transform per letter
   const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;

@@ -6,7 +6,7 @@
 import { useStudio } from '../store';
 import { allPanels, normalize } from './dock';
 import { PANELS } from './panels';
-import { PRESETS_VERSION, defaultPreset, presetsFor } from './layouts';
+import { PRESETS_VERSION, PRESET_INFO, defaultPreset, presetsFor } from './layouts';
 
 const S = () => useStudio.getState();
 
@@ -33,7 +33,11 @@ export function saveLayout(mode, layout) {
 
 export function applyPreset(mode, name) {
   const make = presetsFor(mode)[name];
-  if (make) saveLayout(mode, { name, tree: make() });
+  if (!make) return;
+  saveLayout(mode, { name, tree: make() });
+  // the page bar's Edit page comes back to the editing layout used last
+  if (mode === 'basic' && PRESET_INFO.basic[name]?.page === 'edit') S().setPref('editWorkspace', name);
+  if (mode === 'basic' && name === 'Vertical Captions') S().setPref('editWorkspace', 'Vertical Video');
 }
 
 export const customWorkspaces = (mode) => (S().prefs.workspaces || []).filter((w) => w.tree && w.mode === mode);

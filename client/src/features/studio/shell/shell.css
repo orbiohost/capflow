@@ -262,3 +262,25 @@
 }
 .tt-pop-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; font-weight: 600; }
 .tt-x { width: 36px; height: 36px; border-radius: 99px; display: flex; align-items: center; justify-content: center; color: var(--s-dim); }
+
+/* ---- workspace picker (the dropdown in the menu bar) and the vertical-video tip ------------------ */
+.studio .dk-wspick { width: min(560px, calc(100vw - 32px)); max-height: min(600px, calc(100vh - 150px)); overflow-y: auto; padding: 2px 6px 6px; }
+.studio .dk-wspick h4 { margin: 8px 2px 5px; font-size: var(--fs-sm, 11px); font-weight: 600; color: var(--text-dim); }
+.studio .dk-wsgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.studio .dk-wscard { position: relative; border-radius: var(--radius); border: 1px solid transparent; }
+.studio .dk-wscard:hover { background: var(--bg-hover); }
+.studio .dk-wscard[data-on] { border-color: var(--accent); background: var(--accent-soft); }
+.studio .dk-wscard-main { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px; text-align: left; border-radius: inherit; }
+.studio .dk-wscard-main:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.studio .dk-wscard-text { flex: 1; display: flex; flex-direction: column; gap: 1px; min-width: 0; font-size: var(--fs); color: var(--text); }
+.studio .dk-wscard-text b { font-weight: 600; }
+.studio .dk-wscard-text span { font-size: var(--fs-sm, 11px); line-height: 1.3; color: var(--text-dim); white-space: normal; }
+.studio .dk-wscard-x { position: absolute; top: 4px; right: 4px; }
+.dk-thumb { display: flex; width: 64px; height: 40px; flex-shrink: 0; padding: 2px; border-radius: 4px; background: var(--bg-field); }
+.dk-thumb-split { display: flex; flex: 1; gap: 2px; min-width: 0; min-height: 0; }
+.dk-thumb-slot { display: flex; min-width: 0; min-height: 0; }
+.dk-thumb-cell { flex: 1; border-radius: 1.5px; background: var(--text-dim); opacity: .3; }
+.dk-thumb-cell[data-what='program'] { background: var(--accent); opacity: 1; }
+.dk-thumb-cell[data-what='timeline'] { opacity: .6; }
+.studio .dk-root { position: relative; }
+.studio .dk-tip { position: absolute; z-index: 30; left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--s-panel); border: 1px solid var(--line-strong); box-shadow: 0 6px 20px rgba(0, 0, 0, .4); font-size: var(--fs); color: var(--text); white-space: nowrap; }

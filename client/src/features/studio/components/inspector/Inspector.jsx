@@ -60,14 +60,16 @@ export function Inspector() {
   return <ClipOrProjectInspector />;
 }
 
-/** Caption templates, style and grouping: the caption editor's own panel. */
-function CaptionInspector() {
+/** Caption templates, style and grouping: the caption editor's own panel. docked: a panel of its own (no title row). */
+export function CaptionInspector({ docked = false }) {
   return (
     <div className="flex flex-col h-full min-h-0" data-tour="inspector">
-      <div className="st-head">
-        <span className="flex-1">Inspector · captions</span>
-        <button type="button" className="st-btn ghost sm" onClick={() => useStudio.getState().select([])}>Close</button>
-      </div>
+      {!docked && (
+        <div className="st-head">
+          <span className="flex-1">Inspector · captions</span>
+          <button type="button" className="st-btn ghost sm" onClick={() => useStudio.getState().select([])}>Close</button>
+        </div>
+      )}
       <CaptionGradient />
       <div className="flex-1 min-h-0 studio-caption-style">
         <StylePanel className="h-full" />

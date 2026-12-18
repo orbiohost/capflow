@@ -14,34 +14,17 @@ import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
 import { MEDIA_ACCEPT } from '../formats';
 import { CAPTIONS_ID } from '../captions';
-import { openMenu, pickFiles, askText } from '../components/ui';
+import { openMenu, pickFiles } from '../components/ui';
 import { askConvertCaptions } from '../components/captionConvert';
 import { allPanels } from './dock';
 import { WINDOW_PANELS, panelInMode, panelTitle } from './panels';
-import { presetsFor } from './layouts';
 import { CompSettingsDialog } from './CompSettings';
-import { applyCustom, applyPreset, currentLayout, customWorkspaces, deleteCustom, resetLayout, saveCustom } from './workspaces';
+import { currentLayout } from './workspaces';
+import { workspaceMenu, workspacePicker } from './WorkspacePicker';
 
 const S = () => useStudio.getState();
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
 const togglePref = (k) => S().setPref(k, !S().prefs[k]);
-
-/** Window > Workspaces (also the workspace dropdown at the right of the bar). */
-export function workspaceMenu(mode) {
-  const cur = currentLayout(mode).name;
-  const mine = customWorkspaces(mode);
-  return [
-    ...Object.keys(presetsFor(mode)).map((name) => ({ label: check(cur === name, name), onClick: () => applyPreset(mode, name) })),
-    ...(mine.length ? ['-'] : []),
-    ...mine.map((w) => ({ label: check(cur === w.name, w.name), items: [{ label: 'Use', onClick: () => applyCustom(mode, w.name) }, { label: 'Delete', danger: true, onClick: () => deleteCustom(mode, w.name) }] })),
-    '-',
-    { label: 'Reset to saved layout', onClick: () => resetLayout(mode) },
-    { label: 'Save as new workspace…', onClick: async () => {
-      const name = await askText({ title: 'Save workspace', label: 'Name', value: 'My workspace' });
-      if (name) saveCustom(mode, name, currentLayout(mode).tree);
-    } },
-  ];
-}
 
 function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, onReduce, onShortcuts, onPalette, onTour, onSaveTemplate, isAdmin, router, t }) {
   const prefs = S().prefs;
@@ -225,7 +208,7 @@ export function MenuBar(props) {
         </span>
         <button type="button" className="uk-icon-btn" title="Find a tool or action (Ctrl+K)" aria-label="Search tools and actions" onClick={onPalette}><Search className="uk-icon" strokeWidth={1.5} /></button>
         {right}
-        <button type="button" className="dk-ws" title="Workspace" onClick={(e) => openAt(e, workspaceMenu(mode))}>{ws}<ChevronDown className="w-3 h-3 opacity-70" /></button>
+        <button type="button" className="dk-ws" title="Workspace" onClick={(e) => openAt(e, workspacePicker(mode))}>{ws}<ChevronDown className="w-3 h-3 opacity-70" /></button>
         <button type="button" className="st-btn primary st-export dk-export" data-tour="export" onClick={onExport}><Download className="w-3.5 h-3.5" />{t('Export')}</button>
       </div>
       {compSettings && <CompSettingsDialog onClose={() => setCompSettings(false)} />}

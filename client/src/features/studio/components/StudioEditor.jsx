@@ -703,7 +703,7 @@ function Workspace() {
     if (mode === 'tablet') setTabLeft(true);
     else if (landscape) setSide('tool');
   }, [mode, landscape]); // eslint-disable-line react-hooks/exhaustive-deps
-  const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router }), [router, openTool]);
+  const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router, docked: pro }), [router, openTool, pro]);
   // Ctrl + Shift + S (and the project menu) save the project as a .framity file
   // the "Export" command (a custom shortcut) opens the export screen
   useEffect(() => {

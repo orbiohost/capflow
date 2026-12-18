@@ -149,14 +149,29 @@ export function dockPanel(tree, panelId, targetId, zone, index) {
 export function showPanel(tree, panelId, near = []) {
   const g = findGroup(tree, panelId);
   if (g) return activate(tree, g.id, panelId);
-  const host = near.map((id) => findGroup(tree, id)).find((x) => x && !x.bare) || firstGroup(tree);
-  return host ? dockPanel(tree, panelId, host.id, 'center') : tree;
+  // never as a tab over the viewer or the timeline: it would hide what is being worked on
+  const main = (n) => n.panels.includes('program') || n.panels.includes('timeline');
+  const host = near.map((id) => findGroup(tree, id)).find((x) => x && !x.bare && !main(x)) || firstGroup(tree, (n) => !main(n));
+  if (host) return dockPanel(tree, panelId, host.id, 'center');
+  // a layout with only those two: a narrower column beside the viewer
+  const viewer = findGroup(tree, 'program') || firstGroup(tree);
+  if (!viewer) return tree;
+  const t = dockPanel(tree, panelId, viewer.id, 'right');
+  walk(t, (n) => {
+    if (n.type !== 'split' || n.dir !== 'row') return;
+    const i = n.children.findIndex((c) => c.type === 'group' && c.panels.includes(panelId));
+    if (i < 1) return;
+    const both = n.sizes[i - 1] + n.sizes[i];
+    n.sizes[i - 1] = both * 0.7;
+    n.sizes[i] = both * 0.3;
+  });
+  return t;
 }
 
-export function firstGroup(tree) {
+export function firstGroup(tree, ok = () => true) {
   let hit = null;
   walk(tree, (n) => {
-    if (!hit && n.type === 'group' && !n.bare) hit = n;
+    if (!hit && n.type === 'group' && !n.bare && ok(n)) hit = n;
   });
   return hit;
 }

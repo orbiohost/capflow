@@ -488,7 +488,7 @@ function MenuPanel({ menu, close }) {
   useEffect(() => {
     if (!ref.current) return setPos(null);
     const r = ref.current.getBoundingClientRect();
-    setPos({ x: Math.min(menu.x, window.innerWidth - r.width - 8), y: Math.min(menu.y, window.innerHeight - r.height - 8) });
+    setPos({ x: Math.min(menu.x, window.innerWidth - r.width - 8), y: Math.max(8, Math.min(menu.y, window.innerHeight - r.height - 8)) });
   }, [menu]);
   return (
     <div ref={ref} className={`st-menu${phone ? ' ph-sheet' : ''}`} style={phone ? undefined : { left: pos?.x ?? menu.x, top: pos?.y ?? menu.y, visibility: pos ? 'visible' : 'hidden' }} role="menu">
@@ -507,7 +507,7 @@ function MenuItems({ items, close }) {
           <div key={i}>{item.render(close)}</div>
         ) : item.items ? (
           // a submenu, opened on hover (or click, for touch)
-          <SubMenu key={i} item={item} open={sub === i} onOpen={(o) => setSub(o ? i : -1)} close={close} />
+          <SubMenu key={i} item={item} open={sub === i} onOpen={(o) => setSub((cur) => (o ? i : cur === i ? -1 : cur))} close={close} />
         ) : item.swatches ? (
           // a row of colour dots (label colours)
           <div key={i} className="px-2.5 py-1.5">

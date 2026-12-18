@@ -17,7 +17,7 @@ import { AudioMixer } from '../components/AudioMixer';
 import { EssentialSound } from '../components/EssentialSound';
 import { HistoryPanel } from '../components/HistoryPanel';
 import { MarkersPanel } from '../components/MarkersPanel';
-import { Inspector, ClipInspector } from '../components/inspector/Inspector';
+import { Inspector, CaptionInspector, ClipInspector } from '../components/inspector/Inspector';
 import { EffectControls } from '../components/inspector/EffectControls';
 import { MediaPanel } from '../components/panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel } from '../components/panels/LibraryPanels';
@@ -96,6 +96,7 @@ export const PANELS = {
     render: () => <Sections sections={[['text', 'Text', () => <TextPanel />], ['stickers', 'Stickers', () => <StickersPanel />], ['audio', 'Music & sound', () => <AudioPanel />]]} />,
   },
   text: { title: 'Text', render: () => <CaptionsPanel />, near: ['effectControls'] },
+  captionStyle: { title: 'Caption style', render: () => <CaptionInspector docked />, near: ['properties', 'text'] },
   motion: { title: 'Motion graphics', render: () => <MotionPanel />, near: ['project'] },
   record: { title: 'Record', render: () => <RecordPanel />, near: ['project'] },
   ai: { title: 'AI tools', render: () => <AiPanel openTab={(id) => useStudio.getState().showPanel(TOOL_PANEL[id] || 'project')} />, near: ['project'] },
@@ -131,7 +132,7 @@ export const panelTitle = (id, mode) => {
 
 /** Window menu order. */
 export const WINDOW_PANELS = [
-  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'libraries', 'text', 'motion', 'tools', 'meters', 'history', 'markers',
+  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'libraries', 'text', 'captionStyle', 'motion', 'tools', 'meters', 'history', 'markers',
   'info', 'preview', 'align', 'character', 'paragraph', 'tracker', 'renderQueue',
   'ai', 'templates', 'brand', 'record',
 ];

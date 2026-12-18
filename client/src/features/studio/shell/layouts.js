@@ -1,5 +1,6 @@
 /*
- * Workspace presets. Basic = Premiere Pro style, Advanced = After Effects style.
+ * Workspace presets. Basic = Premiere Pro style, Advanced = After Effects style. PRESET_INFO says what
+ * each is for (the picker shows it) and which page of the page bar it belongs to.
  * Each preset builds a fresh dock tree (see dock.js); the user's changes are saved per mode in
  * prefs.dock and "Reset to saved layout" rebuilds the preset.
  */
@@ -14,7 +15,27 @@ const editBottom = (left = ['project', 'effects', 'libraries'], leftSize = 0.27)
     group(['meters'], { bare: true, fixed: 58 }),
   ], [leftSize, 0, 1 - leftSize, 0]);
 
+// vertical video: the viewer takes the full height on the right, everything else sits beside it
+const tallViewer = (left, right) => () => row([
+  col([
+    row([group(left), group(right)], [0.5, 0.5]),
+    row([group(['tools'], { bare: true, fixed: 34 }), group(['timeline'])], [0, 1]),
+  ], [0.56, 0.44]),
+  group(['program']),
+], [0.68, 0.32]);
+
 export const BASIC_PRESETS = {
+  'Vertical Video': tallViewer(['project', 'libraries', 'effects', 'text'], ['properties', 'color', 'align', 'effectControls']),
+  'Vertical Captions': tallViewer(['text', 'project'], ['captionStyle', 'properties', 'align']),
+  Essentials: () => col([
+    row([group(['project', 'libraries', 'effects', 'text']), group(['program']), group(['properties'])], [0.27, 0.47, 0.26]),
+    group(['timeline']),
+  ], [0.6, 0.4]),
+  Focus: () => col([group(['program']), group(['timeline'])], [0.72, 0.28]),
+  'Dual Monitor': () => col([
+    row([group(['source']), group(['program'])], [0.5, 0.5]),
+    editBottom(['project', 'properties', 'effects', 'libraries'], 0.3),
+  ], [0.62, 0.38]),
   Editing: () => col([
     row([group(['source', 'effectControls', 'audioClip', 'text']), group(['program']), group(['properties', 'color', 'align'])], [0.3, 0.45, 0.25]),
     editBottom(),
@@ -80,6 +101,34 @@ export const ADVANCED_PRESETS = {
     aeBottom(),
   ], [0.56, 0.44]),
   Minimal: () => col([group(['program']), group(['timeline'])], [0.6, 0.4]),
+};
+
+// the picker's sections, in order ('Workspaces' holds any preset without a group)
+export const PRESET_GROUPS = ['Vertical video', 'Everyday', 'By task', 'Workspaces'];
+export const PRESET_INFO = {
+  basic: {
+    'Vertical Video': { group: 'Vertical video', page: 'edit', about: 'Tall preview for Reels, Shorts and TikTok' },
+    'Vertical Captions': { group: 'Vertical video', page: 'text', about: 'Transcript and caption style by a tall preview' },
+    Essentials: { group: 'Everyday', page: 'edit', about: 'Only media, preview, properties and timeline' },
+    Focus: { group: 'Everyday', page: 'edit', about: 'Big preview and the timeline, nothing else' },
+    Editing: { group: 'Everyday', page: 'edit', about: 'The full set, with a source monitor' },
+    'Dual Monitor': { group: 'Everyday', page: 'edit', about: 'Large source and program, side by side' },
+    Assembly: { group: 'By task', page: 'edit', about: 'Sort footage with a tall media bin' },
+    Color: { group: 'By task', about: 'Colour correction with scopes' },
+    Effects: { group: 'By task', about: 'Effects library and Effect Controls' },
+    Audio: { group: 'By task', about: 'Mixer and audio clean-up' },
+    'Captions & Graphics': { group: 'By task', page: 'text', about: 'Titles, captions and graphics' },
+    Creator: { group: 'By task', about: 'AI tools, templates, brand kit, recording' },
+  },
+  advanced: {
+    Default: { about: 'Project, composition and effects' },
+    Animation: { about: 'A tall timeline for keyframes' },
+    'Motion Tracking': { about: 'Tracker beside the composition' },
+    Effects: { about: 'Effect Controls and the library' },
+    Text: { about: 'Character and Paragraph panels' },
+    '3D': { about: 'Layer controls beside a wide view' },
+    Minimal: { about: 'Composition and timeline only' },
+  },
 };
 
 // bump when a built-in preset changes, so layouts saved from the old one are rebuilt once

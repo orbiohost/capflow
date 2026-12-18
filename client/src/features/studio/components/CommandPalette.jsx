@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
-  LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
+  LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
   Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
  Orbit } from 'lucide-react';
 import { useStudio } from '../store';
@@ -18,10 +18,12 @@ import { LANGUAGES } from '../i18n';
 import { pickFiles } from './ui';
 import { askConvertCaptions } from './captionConvert';
 import { MEDIA_ACCEPT } from '../formats';
+import { BASIC_PRESETS } from '../shell/layouts';
+import { applyPreset, switchEditorMode } from '../shell/workspaces';
 
 const S = () => useStudio.getState();
 
-export function buildCommands({ setTool, openModal, startTour, router }) {
+export function buildCommands({ setTool, openModal, startTour, router, docked }) {
   const tools = [
     ['media', 'Media', Film], ['audio', 'Audio', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
     ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
@@ -68,6 +70,8 @@ export function buildCommands({ setTool, openModal, startTour, router }) {
     { group: 'View', label: 'Show / hide timeline', icon: PanelBottom, run: () => S().setPref('showTimeline', !S().prefs.showTimeline) },
     { group: 'View', label: 'Light / dark theme', icon: Moon, run: () => S().setPref('theme', S().prefs.theme === 'dark' ? 'light' : 'dark') },
     ...LANGUAGES.map(([v, l]) => ({ group: 'View', label: `Language: ${l}`, icon: Languages, run: () => S().setPref('lang', v) })),
+    // the docking workspace only exists on computers
+    ...(docked ? Object.keys(BASIC_PRESETS).map((name) => ({ group: 'Workspace', label: `Workspace: ${name}`, icon: LayoutPanelLeft, run: () => (switchEditorMode('basic'), applyPreset('basic', name)) })) : []),
     { group: 'Help', label: 'Keyboard shortcuts', icon: Keyboard, keys: '?', run: () => openModal('shortcuts') },
     { group: 'Help', label: 'Take the tour', icon: HelpCircle, run: startTour },
     { group: 'Help', label: 'Back to home', icon: Clapperboard, run: () => router.push('/dashboard') },

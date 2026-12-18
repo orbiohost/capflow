@@ -416,7 +416,8 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-menu button { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 10px; border-radius: 5px; text-align: left; color: var(--s-text); }
 .st-menu button:hover:not(:disabled) { background: var(--s-accent-soft); }
 .st-menu button:disabled { opacity: .4; }
-.st-menu.st-submenu { position: absolute; z-index: 1001; }
+/* its own width, not what is left beside the parent: it is measured before it flips to the left */
+.st-menu.st-submenu { position: absolute; z-index: 1001; width: max-content; max-width: min(360px, calc(100vw - 16px)); }
 .st-menu button.st-menu-open { background: var(--s-accent-soft); }
 .st-menu hr { border: 0; border-top: 1px solid var(--s-line); margin: 4px 0; }
 .st-menu kbd, .st-kbd { font-family: inherit; font-size: 11px; color: var(--s-faint); }
@@ -596,7 +597,11 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
   .st-tc { padding: 0 7px; }
 }
 @container (max-width: 500px) {
-  .st-tx-guides, .st-tx-loop { display: none !important; }
+  .st-tx-loop, .st-tx-guides .st-menu-btn svg + svg { display: none !important; }
+}
+/* below this the guides are in the viewer menu (Fit …) */
+@container (max-width: 420px) {
+  .st-tx-guides { display: none !important; }
 }
 /* phones (portrait: the keyframe buttons share the row; landscape: the preview column can be ~250px wide) */
 @container (max-width: 420px) {

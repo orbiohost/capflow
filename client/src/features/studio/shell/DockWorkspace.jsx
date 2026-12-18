@@ -14,6 +14,7 @@ import { openMenu } from '../components/ui';
 import { activate, dockPanel, findNode, removePanel, resizeSplit, showPanel } from './dock';
 import { PANELS, panelTitle } from './panels';
 import { currentLayout, resetLayout, saveLayout } from './workspaces';
+import { VerticalTip } from './WorkspacePicker';
 
 const MIME = 'application/x-studio-panel';
 // panels a workspace can't do without: they can be moved, not closed
@@ -90,6 +91,7 @@ export function DockWorkspace() {
   return (
     <div className="dk-root" data-dragging={dragging ? '' : undefined}>
       {maxNode?.type === 'group' ? <GroupView node={maxNode} ctx={ctx} /> : <NodeView node={tree} ctx={ctx} />}
+      <VerticalTip />
     </div>
   );
 }
