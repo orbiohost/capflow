@@ -15,6 +15,8 @@ const APPS = [
 
 const CAN = [
   'List, read and create Studio projects',
+  'See the canvas and check its own work, frame by frame (if you allow it)',
+  'Work live in your editor with its own cursor, which you can pause',
   'Add clips and titles; move, trim, split and delete them',
   'Apply transitions, effects, colour looks and keyframes',
   'Edit captions, add tracks and markers',

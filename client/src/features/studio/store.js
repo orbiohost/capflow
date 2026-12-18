@@ -225,17 +225,23 @@ export const useStudio = create((set, get) => ({
   unload: () => (held = [], set({ doc: null, past: [], future: [], selection: [] })),
   /**
    * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening
-   * the editor: it becomes one undo step, and it is already saved, so nothing is marked unsaved.
+   * the editor: it becomes one undo step, and it is already saved, so nothing is marked unsaved
+   * (unsaved: true when it was merged with edits of the user that still have to be saved).
    */
-  applyRemote: (doc) => set((s) => ({
+  applyRemote: (doc, { unsaved = false } = {}) => set((s) => ({
     doc,
     past: s.doc ? [...s.past.slice(-maxHistory() + 1), s.doc] : s.past,
     future: [],
-    dirty: false,
+    dirty: unsaved,
     lastCommit: null,
     savedAt: doc.updatedAt,
     selection: s.selection.filter((id) => doc.clips.some((c) => c.id === id)),
   })),
+  /** Put a whole other version of the document in place, as one undo step. */
+  restore: (doc) => {
+    set((s) => ({ doc, past: [...s.past.slice(-maxHistory() + 1), s.doc], future: [], dirty: true, lastCommit: null }));
+    get().pruneSelection();
+  },
 
   /**
    * Record the current document for undo (call once at the start of a drag). No copy is needed:
@@ -392,7 +398,8 @@ export const useStudio = create((set, get) => ({
   save: async (thumb, at) => {
     const { doc } = get();
     if (!doc) return;
-    const saved = { ...doc, updatedAt: at || Date.now(), ...(thumb ? { thumb } : {}) };
+    // always later than the version before it, which may carry the server's clock (an assistant's edit)
+    const saved = { ...doc, updatedAt: at || Math.max(Date.now(), (get().savedAt || 0) + 1), ...(thumb ? { thumb } : {}) };
     await db.saveProject(saved);
     // keep the thumb in the live doc without recording history
     if (get().doc?.id === doc.id) set((s) => ({ dirty: s.doc === doc ? false : s.dirty, savedAt: saved.updatedAt, doc: s.doc === doc && thumb ? { ...s.doc, thumb } : s.doc }));

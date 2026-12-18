@@ -6,7 +6,9 @@
 import crypto from 'crypto';
 import { prisma } from '../../db.js';
 
-export const SCOPES = ['read', 'write'];
+// read: projects and captions; write: edit them; view: see pictures of the video (frames of the
+// user's footage go to the AI company, so it is its own choice)
+export const SCOPES = ['read', 'write', 'view'];
 const PREFIX = { pat: 'cfp_', access: 'cfa_', refresh: 'cfr_' };
 export const ACCESS_TTL_S = 3600;
 const REFRESH_TTL_MS = 60 * 24 * 3600 * 1000;
@@ -16,7 +18,20 @@ const randomToken = (kind) => PREFIX[kind] + crypto.randomBytes(32).toString('ba
 
 export function cleanScopes(list) {
   const out = [...new Set((Array.isArray(list) ? list : String(list || '').split(/[\s,]+/)).filter((s) => SCOPES.includes(s)))];
-  return out.length ? out : ['read', 'write'];
+  return out.some((s) => s !== 'view') ? out : ['read', 'write', ...out];
+}
+
+export const withView = (scopes, on) => [...scopes.filter((s) => s !== 'view'), ...(on ? ['view'] : [])];
+
+/** Let a connection (and every token of its OAuth grant) see the video, or stop it. */
+export async function setView(userId, id, on) {
+  const record = await prisma.mcpToken.findFirst({ where: { id, userId } });
+  if (!record) return false;
+  await prisma.mcpToken.updateMany({
+    where: record.grantId ? { userId, grantId: record.grantId } : { id: record.id },
+    data: { scopes: { set: withView(record.scopes, on) } },
+  });
+  return true;
 }
 
 /** Make a token and store its hash. Returns { token, record }: the token is shown once. */

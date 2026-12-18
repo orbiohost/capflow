@@ -1,0 +1,74 @@
+// What the editor shows while an assistant works: who it is, what it is doing in plain words, and
+// which clips its cursor should go to.
+import { CAPTIONS } from './safeArea.js';
+
+const LABELS = {
+  get_project: 'Reading the project',
+  get_clip: 'Reading a clip',
+  get_captions: 'Reading the captions',
+  get_editor_state: 'Checking where you are',
+  get_frame: 'Looking at the picture',
+  get_frames: 'Looking through the frames',
+  check_safe_area: 'Checking the safe area',
+  update_project: 'Changing the project settings',
+  add_media_clip: 'Adding media',
+  add_text: 'Adding a title',
+  update_clip: 'Changing a clip',
+  move_clip: 'Moving a clip',
+  trim_clip: 'Trimming a clip',
+  split_clips: 'Splitting clips',
+  delete_clips: 'Deleting clips',
+  duplicate_clips: 'Duplicating clips',
+  set_transition: 'Adding a transition',
+  transition_all: 'Adding transitions',
+  add_effect: 'Adding an effect',
+  remove_effect: 'Removing an effect',
+  set_filter: 'Applying a colour look',
+  set_keyframes: 'Animating',
+  add_track: 'Adding a track',
+  add_marker: 'Adding a marker',
+  update_captions: 'Editing captions',
+  set_social_guide: 'Setting the safe area guide',
+  move_into_safe_area: 'Moving into the safe area',
+  batch_edit: 'Editing',
+  request_export: 'Opening Export',
+};
+
+const short = (s, n = 40) => {
+  const t = String(s).replace(/\s+/g, ' ').trim();
+  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
+};
+
+export function labelFor(tool, args = {}) {
+  if (tool === 'add_text' && args.text) return `Adding "${short(args.text)}"`;
+  if (tool === 'set_transition' && args.type == null) return 'Removing a transition';
+  if (tool === 'set_filter' && args.filter == null) return 'Removing a colour look';
+  if (tool === 'set_keyframes' && typeof args.property === 'string') return `Animating ${short(args.property, 24)}`;
+  if (tool === 'batch_edit' && Array.isArray(args.edits)) return `Making ${args.edits.length} edit${args.edits.length === 1 ? '' : 's'}`;
+  return LABELS[tool] || 'Working';
+}
+
+/** The clips a call is about, from what was asked and (afterwards) what came back. */
+export function targetsOf(args = {}, result = null) {
+  const ids = [args.clip_id, ...(Array.isArray(args.clip_ids) ? args.clip_ids : []), ...(Array.isArray(args.ids) ? args.ids : [])];
+  if (result) ids.push(result.clip_id, ...(result.new_clip_ids || []), ...(Array.isArray(result.moved) ? result.moved.map((m) => m.id) : []));
+  // "$1.clip_id" in a batch stands for a clip that does not exist yet
+  return [...new Set(ids.filter((id) => typeof id === 'string' && id && id.length <= 80 && !id.startsWith('$')))].slice(0, 12);
+}
+
+const aboutCaptions = (tool) => tool === 'update_captions' || tool === 'get_captions';
+
+/** One entry of the assistant's activity: { tool, label, targets, time }. */
+export function activity(tool, args, result) {
+  const targets = targetsOf(args, result);
+  const time = [args?.time, args?.start, result?.start].find((t) => Number.isFinite(t));
+  return { tool, label: labelFor(tool, args), targets: targets.length ? targets : aboutCaptions(tool) ? [CAPTIONS] : [], ...(time !== undefined ? { time } : {}) };
+}
+
+/** A short name for the cursor: "Claude", "ChatGPT", or what the user called the token. */
+export function agentName(record) {
+  const name = String(record?.name || '').trim();
+  if (/chatgpt|openai/i.test(name)) return 'ChatGPT';
+  if (/^claude\b/i.test(name)) return short(name.replace(/\s*\(.*\)$/, ''), 24);
+  return short(name || 'AI assistant', 24);
+}

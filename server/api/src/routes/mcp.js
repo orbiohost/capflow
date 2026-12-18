@@ -5,21 +5,27 @@
 //
 // An unauthenticated call gets 401 with WWW-Authenticate pointing at the protected-resource
 // metadata, which is how connectors find the OAuth server and sign the user in.
+import crypto from 'crypto';
 import { Router } from 'express';
 import { config } from '../config.js';
 import { HttpError } from '../lib/errors.js';
 import { hit } from '../lib/rate-limit.js';
+import { announce, isPaused, syncEditors } from '../lib/mcp/editorLink.js';
+import { activity, agentName } from '../lib/mcp/presence.js';
 import { verifyToken } from '../lib/mcp/tokens.js';
 import { TOOLS, TOOLS_BY_NAME } from '../lib/mcp/tools.js';
+import { ID, openEditors } from '../lib/studioProjects.js';
 
 const router = Router();
 
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const SERVER_INFO = { name: 'capflow-studio', title: 'Framity Studio', version: '1.0.0' };
+const SERVER_INFO = { name: 'capflow-studio', title: 'Framity Studio', version: '1.1.0' };
 const INSTRUCTIONS = [
   'Framity Studio is a browser video editor. These tools edit the user\'s Studio projects (timeline documents).',
   'Start with list_projects, then get_project for the tracks, clip ids and media ids. Times are in seconds.',
   'Every edit is saved as a new version and appears in the user\'s open editor within a second.',
+  'You can see the video: get_frame is a picture of one moment, get_frames a grid of several, both with a list of what is on screen. Look before placing things, and look again after editing to check your work. They need the project open in the user\'s editor. If your app does not show you the picture, work from the on-screen list: it has the exact position of every layer.',
+  'Use batch_edit when you make more than one edit: it is faster, and one undo for the user. The user watches your cursor move in the editor and can pause you; if an edit is refused because they paused, stop and tell them.',
   'Media files are added by the user in the editor; you can arrange, trim, title, animate and grade what is there.',
   'When the user names an app (Instagram Reels or Stories, YouTube Shorts, TikTok, Facebook Reels, Snapchat, Pinterest) or asks about safe margins, safe zones or text hidden by buttons: show its guide with set_social_guide, see what is covered with check_safe_area, and fix it with move_into_safe_area. Keep new titles inside the guide\'s safe_transform range. With no app named, the guide "all" suits every vertical app. These need a 9:16 project: ask before changing the aspect ratio.',
   'Pass base_version from get_project when you edit after a pause, so a change the user made meanwhile is never overwritten.',
@@ -58,7 +64,7 @@ const toolList = () => TOOLS.map((t) => ({
   title: t.title,
   description: t.description,
   inputSchema: t.inputSchema,
-  annotations: { title: t.title, readOnlyHint: t.scope === 'read', destructiveHint: false, openWorldHint: false, ...(t.annotations || {}) },
+  annotations: { title: t.title, readOnlyHint: t.scope !== 'write', destructiveHint: false, openWorldHint: false, ...(t.annotations || {}) },
 }));
 
 async function callTool(auth, params) {
@@ -67,10 +73,31 @@ async function callTool(auth, params) {
   if (tool.scope === 'write' && !auth.scopes.includes('write')) {
     return { content: [{ type: 'text', text: 'This connection can only read projects (it was given read access). Reconnect with edit access to change them.' }], isError: true };
   }
+  if (tool.scope === 'view' && !auth.scopes.includes('view')) {
+    return { content: [{ type: 'text', text: `This connection is not allowed to see the video. Ask the user to turn on "Can see the video" for it at ${config.appOrigin}/connectors, then try again.` }], isError: true };
+  }
+  const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
+  const userId = auth.user.id;
+  const pid = typeof args.project_id === 'string' && ID.test(args.project_id) ? args.project_id : null;
+  if (pid && tool.scope === 'write' && isPaused(userId, pid)) {
+    return { content: [{ type: 'text', text: 'The user pressed "Pause AI" in the editor, so nothing was changed. Stop editing, tell them, and wait until they press Resume there.' }], isError: true };
+  }
+  // the editor shows the assistant's cursor from here until the call is done
+  const show = pid && openEditors(userId, pid) > 0 ? { call: crypto.randomUUID(), name: agentName(auth.record) } : null;
+  const say = (phase, step) => show && announce(userId, pid, { ...show, phase, write: tool.scope === 'write', ...step });
   try {
-    const out = await tool.run(auth.user, params.arguments || {});
-    return { content: [{ type: 'text', text: JSON.stringify(out, null, 1) }], structuredContent: out };
+    say('start', activity(tool.name, args));
+    // what the user just did in the editor is saved first, so this works on what they see
+    if (show && tool.name !== 'get_editor_state') await syncEditors(userId, pid);
+    const result = (await tool.run(auth.user, args)) || {};
+    const { $images: images, $steps: steps, ...out } = result;
+    say('done', { ...activity(tool.name, args, out), ...(steps ? { steps: steps.slice(0, 30) } : {}), ...(out.version && tool.scope === 'write' ? { version: out.version } : {}) });
+    const text = { type: 'text', text: JSON.stringify(out, null, 1) };
+    // with a picture there is no structuredContent: several apps show the model only that when it is there
+    if (images) return { content: [text, ...images.map((i) => ({ type: 'image', data: i.data, mimeType: i.mimeType }))] };
+    return { content: [text], structuredContent: out };
   } catch (err) {
+    say('failed', activity(tool.name, args));
     if (err instanceof HttpError) return { content: [{ type: 'text', text: err.message }], isError: true };
     console.error(`mcp: tool ${tool.name} failed`, err);
     return { content: [{ type: 'text', text: 'The tool failed on the server. Try again, or check the project in the editor.' }], isError: true };

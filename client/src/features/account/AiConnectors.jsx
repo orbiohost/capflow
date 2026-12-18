@@ -34,12 +34,23 @@ function CopyField({ value, label }) {
   );
 }
 
+/** Whether this connection may see pictures of the canvas (they go to the AI company). */
+function ViewSwitch({ item, onChange }) {
+  return (
+    <label className="inline-flex items-center gap-2 text-[12px] text-white/55 select-none shrink-0" title="Pictures of your canvas are sent to the assistant, so it can check its work">
+      <input type="checkbox" checked={item.scopes.includes('view')} onChange={(e) => onChange(item.id, e.target.checked)} className="accent-white" aria-label={`${item.name} can see the video`} />
+      Can see the video
+    </label>
+  );
+}
+
 const ago = (d) => (d ? `used ${fmtDate(d)}` : 'never used');
 
 export function AiConnectors() {
   const [data, setData] = useState(null);
   const [name, setName] = useState('');
   const [write, setWrite] = useState(true);
+  const [view, setView] = useState(true);
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState(null); // the token just made: shown once
   const [origin, setOrigin] = useState('');
@@ -54,7 +65,7 @@ export function AiConnectors() {
     e.preventDefault();
     setBusy(true);
     try {
-      const t = await api('/api/account/mcp/tokens', { method: 'POST', body: { name: name.trim() || 'AI assistant', scopes: write ? ['read', 'write'] : ['read'] } });
+      const t = await api('/api/account/mcp/tokens', { method: 'POST', body: { name: name.trim() || 'AI assistant', scopes: ['read', ...(write ? ['write'] : []), ...(view ? ['view'] : [])] } });
       setFresh(t);
       setName('');
       load();
@@ -69,6 +80,15 @@ export function AiConnectors() {
       await api(`/api/account/mcp/${encodeURIComponent(id)}`, { method: 'DELETE' });
       toast.success(`${what} disconnected`);
       if (fresh?.id === id) setFresh(null);
+      load();
+    } catch (err) {
+      toast.error(err.message);
+    }
+  };
+
+  const allowView = async (id, on) => {
+    try {
+      await api(`/api/account/mcp/${encodeURIComponent(id)}`, { method: 'PATCH', body: { view: on } });
       load();
     } catch (err) {
       toast.error(err.message);
@@ -99,6 +119,7 @@ export function AiConnectors() {
                   <div className="text-[13px] text-white truncate">{a.name}</div>
                   <div className="text-[12px] text-white/40">{a.scopes.includes('write') ? 'Can edit projects' : 'Can read projects'} · connected {fmtDate(a.createdAt)} · {ago(a.lastUsedAt)}</div>
                 </div>
+                <ViewSwitch item={a} onChange={allowView} />
                 <button type="button" className={btn.icon} onClick={() => revoke(a.id, a.name)} title="Disconnect" aria-label={`Disconnect ${a.name}`}><Trash2 className="w-4 h-4" /></button>
               </li>
             ))}
@@ -113,6 +134,10 @@ export function AiConnectors() {
           <label className="inline-flex items-center gap-2 text-[13px] text-white/65 px-1 select-none">
             <input type="checkbox" checked={write} onChange={(e) => setWrite(e.target.checked)} className="accent-white" />
             Can edit
+          </label>
+          <label className="inline-flex items-center gap-2 text-[13px] text-white/65 px-1 select-none" title="Pictures of your canvas are sent to the assistant, so it can check its work">
+            <input type="checkbox" checked={view} onChange={(e) => setView(e.target.checked)} className="accent-white" />
+            Can see the video
           </label>
           <button type="submit" className={cn(btn.secondary, 'inline-flex items-center gap-1.5 justify-center')} disabled={busy}>
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}Create token
@@ -140,6 +165,7 @@ export function AiConnectors() {
                   <div className="text-[13px] text-white truncate">{t.name} <span className="font-mono text-white/35">{t.prefix}…</span></div>
                   <div className="text-[12px] text-white/40">{t.scopes.includes('write') ? 'Can edit' : 'Read only'} · made {fmtDate(t.createdAt)} · {ago(t.lastUsedAt)}</div>
                 </div>
+                <ViewSwitch item={t} onChange={allowView} />
                 <button type="button" className={btn.icon} onClick={() => revoke(t.id, t.name)} title="Revoke" aria-label={`Revoke ${t.name}`}><Trash2 className="w-4 h-4" /></button>
               </li>
             ))}

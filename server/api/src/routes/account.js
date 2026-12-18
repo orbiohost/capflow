@@ -10,7 +10,7 @@ import { rateLimit } from '../lib/rate-limit.js';
 import { endSession, startSession } from '../lib/session.js';
 import { deleteKeys, deletePrefix, userPrefix } from '../lib/s3.js';
 import { storageKeysOf } from '../lib/storage.js';
-import { cleanScopes, issueToken, listConnections, revokeToken } from '../lib/mcp/tokens.js';
+import { cleanScopes, issueToken, listConnections, revokeToken, setView } from '../lib/mcp/tokens.js';
 
 const router = Router();
 
@@ -232,6 +232,13 @@ router.post('/mcp/tokens', rateLimit({ name: 'mcp-token', limit: 20, windowMs: 6
   const { token, record } = await issueToken({ userId: req.user.id, name, kind: 'pat', scopes: cleanScopes(req.body?.scopes) });
   // the only time the token itself is sent
   res.status(201).json({ token, id: record.id, name: record.name, prefix: record.prefix, scopes: record.scopes, createdAt: record.createdAt });
+});
+
+// { view }: may this connection see pictures of the video?
+router.patch('/mcp/:id', async (req, res) => {
+  if (typeof req.body?.view !== 'boolean') throw badRequest('view must be true or false');
+  if (!(await setView(req.user.id, String(req.params.id), req.body.view))) throw new HttpError(404, 'Not found');
+  res.json({ ok: true });
 });
 
 router.delete('/mcp/:id', async (req, res) => {

@@ -18,7 +18,7 @@ import { badRequest, HttpError } from '../lib/errors.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { loadUser } from '../middleware/auth.js';
 import { sameOrigin } from '../middleware/same-origin.js';
-import { SCOPES, cleanScopes, hashToken, issueGrant, sweepExpired, verifyToken } from '../lib/mcp/tokens.js';
+import { SCOPES, cleanScopes, hashToken, issueGrant, sweepExpired, verifyToken, withView } from '../lib/mcp/tokens.js';
 
 const router = Router();
 const CODE_TTL_MS = 5 * 60 * 1000;
@@ -139,7 +139,9 @@ router.post('/authorize', sameOrigin, loadUser, async (req, res) => {
       userId: req.user.id,
       redirectUri,
       codeChallenge: String(q.code_challenge),
-      scopes: cleanScopes(q.scope),
+      // seeing the video is the user's choice on the consent page, whatever the app asked for (the
+      // token answer says which scopes were given)
+      scopes: withView(cleanScopes(q.scope), q.allow_view === true),
       resource: q.resource ? String(q.resource) : null,
       expiresAt: new Date(Date.now() + CODE_TTL_MS),
     },
@@ -169,7 +171,9 @@ router.post('/token', open, rateLimit({ name: 'oauth-token', limit: 120, windowM
     if (!auth || (b.client_id && auth.record.clientId !== b.client_id)) return oauthError(res, 400, 'invalid_grant', 'Sign in again');
     // rotate: the old refresh token and the grant's old access tokens stop working
     await prisma.mcpToken.deleteMany({ where: { userId: auth.user.id, grantId: auth.record.grantId } });
-    const scopes = b.scope ? cleanScopes(b.scope).filter((s) => auth.scopes.includes(s)) : auth.scopes;
+    // 'view' follows the switch on the connectors page, not the scopes the app remembers
+    const asked = b.scope ? cleanScopes(b.scope).filter((s) => auth.scopes.includes(s)) : auth.scopes;
+    const scopes = withView(asked, auth.scopes.includes('view'));
     return res.json(await issueGrant({ userId: auth.user.id, clientId: auth.record.clientId, clientName: auth.record.name, scopes, grantId: auth.record.grantId }));
   }
   return oauthError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token');

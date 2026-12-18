@@ -10,6 +10,9 @@
 //   POST   /api/studio/media/complete      { token, parts } stitches a multipart upload
 //   POST   /api/studio/media/abort         { token } gives a multipart upload up
 //   POST   /api/studio/media/finish        { token } once the file is in S3
+//   GET    /api/studio/projects/:id/events        live changes and the AI assistant's activity (SSE)
+//   POST   /api/studio/projects/:id/agent/replies/:requestId   the editor's answer to an assistant's request
+//   POST   /api/studio/projects/:id/agent/pause   { paused } the "Pause AI" button
 //
 // Every save also updates the project's Storage folder (lib/storage.js), so the media library
 // shows up in the dashboard's Storage.
@@ -27,6 +30,7 @@ import { rateLimit } from '../lib/rate-limit.js';
 import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
+import { answerRequest, isPaused, setPaused } from '../lib/mcp/editorLink.js';
 import { SUMMARY_FIELDS, cleanId, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
 
 const router = Router();
@@ -99,12 +103,25 @@ router.get('/projects/:id/events', (req, res) => {
   res.write('retry: 5000\n\n');
   const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
   const off = onProjectEvent(req.user.id, clientId, send);
+  send({ type: 'agent-paused', paused: isPaused(req.user.id, clientId) });
   // a comment every 25 s keeps proxies from closing an idle stream
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
   req.on('close', () => {
     clearInterval(ping);
     off();
   });
+});
+
+// An AI assistant asked this editor for something (a 'request' event): its answer
+router.post('/projects/:id/agent/replies/:requestId', (req, res) => {
+  const ok = answerRequest(req.user.id, cleanId(req.params.id), String(req.params.requestId), req.body && typeof req.body === 'object' ? req.body : {});
+  res.json({ ok }); // false: another tab was faster, or it took too long
+});
+
+router.post('/projects/:id/agent/pause', (req, res) => {
+  const clientId = cleanId(req.params.id);
+  setPaused(req.user.id, clientId, !!req.body?.paused);
+  res.json({ paused: isPaused(req.user.id, clientId) });
 });
 
 router.delete('/projects/:id', async (req, res) => {

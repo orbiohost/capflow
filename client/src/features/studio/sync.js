@@ -15,6 +15,7 @@
  * Media files download only when a project is opened (prepareProject), not on every list sync,
  * so a phone isn't filled with every video of every project.
  */
+import { mergeDocs } from '@framity/shared/studio/merge';
 import { api, isStorageFull } from '@/lib/api';
 import { finishUpload, sendResumable } from '@/features/dashboard/api';
 import { askForStorage } from '@/features/billing/UpgradeDialog';
@@ -107,6 +108,18 @@ export const isSignedOut = (e) => e?.status === 401;
 export function changedSinceSync(doc) {
   const st = readState(doc.id);
   return !st || (doc.updatedAt || 0) > (st.localAt || 0);
+}
+
+// The open project's document as it was at the server version last synced: what both sides' changes
+// are compared with when an assistant and the user edit at the same time
+let synced = null; // { id, doc }
+
+export const syncedVersion = (id) => readState(id)?.version || 0;
+
+/** Does the open project have edits the account doesn't have yet? */
+export function hasUnsynced() {
+  const s = useStudio.getState();
+  return !!s.doc && (s.dirty || !!s.saving || changedSinceSync({ id: s.doc.id, updatedAt: s.savedAt }));
 }
 
 /** Changed here, or files still waiting for storage room: the next sync has work to do. */
@@ -277,6 +290,7 @@ export async function pushProject(id, { force = false, onProgress } = {}) {
     throw e;
   }
   writeState(id, { version: res.version, localAt: doc.updatedAt || 0, syncedAt: Date.now() });
+  if (useStudio.getState().doc?.id === id) synced = { id, doc };
   conflictIds.delete(id);
   writeWaiting(id, waiting.length ? { files: waiting, details } : null);
   if (waiting.length) throw new StorageFullError(waiting, details);
@@ -575,6 +589,7 @@ export async function prepareProject(id, onProgress) {
     doc = await storeRemote(remote);
   } else if (remoteNewer && local.updatedAt !== remote.project.updatedAt) conflict = true;
   onProgress?.('Checking files on this device', null);
+  if (doc && !conflict && !changedSinceSync(doc)) synced = { id, doc };
   const media = await downloadMissingMedia(doc, remote.media || {}, onProgress);
   return { conflict, media };
 }
@@ -586,6 +601,54 @@ export async function takeRemote(id, onProgress) {
   const doc = await storeRemote(remote);
   await downloadMissingMedia(doc, remote.media || {}, onProgress);
   return doc;
+}
+
+/**
+ * An AI assistant saved this project (MCP): bring its version into the open editor without
+ * reopening it. Edits the user made meanwhile are merged in (setting by setting; theirs win where
+ * both changed the same one), never dropped. ready() resolves when the user isn't in the middle of
+ * a drag; onApply(before, after) is told about the change. Resolves to true when something changed.
+ */
+export async function takeAssistantEdit(id, { ready, onApply } = {}) {
+  if (current) await current.catch(() => {});
+  const remote = await fetchRemote(id);
+  if (!remote || remote.project.version <= syncedVersion(id)) return false;
+  const media = await downloadMissingMedia(remote.doc, remote.media || {});
+  if (media.failed.length) useStudio.getState().notify(`Could not download ${media.failed.join(', ')}. Reopen the project to try again.`, 'error');
+  await ready?.();
+  // a save of the user's edits may have started meanwhile
+  if (current) await current.catch(() => {});
+  for (let i = 0; i < 50 && useStudio.getState().saving; i++) await new Promise((r) => setTimeout(r, 40));
+  if (remote.project.version <= syncedVersion(id)) return false;
+
+  const s = useStudio.getState();
+  if (s.doc?.id !== id) return false;
+  s.flushEdits();
+  const mine = useStudio.getState().doc;
+  const theirs = { ...remote.doc, thumb: mine.thumb || remote.project.thumb, updatedAt: remote.project.updatedAt || Date.now() };
+  if (!hasUnsynced()) {
+    s.applyRemote(theirs);
+    synced = { id, doc: theirs };
+    onApply?.(mine, theirs);
+    await storeRemote(remote);
+    return true;
+  }
+  if (synced?.id !== id) {
+    // no common version to compare with (edited offline before this session): the user chooses
+    setStatus({ state: 'conflict', message: 'Your AI assistant changed this project too. Click Sync to choose which version to keep.', progress: null });
+    return false;
+  }
+  const merged = { ...mergeDocs(synced.doc, mine, theirs), thumb: mine.thumb };
+  merged.updatedAt = Math.max(Date.now(), theirs.updatedAt + 1, (s.savedAt || 0) + 1);
+  // the server has `theirs`; what is in the editor is newer and still has to go up
+  writeState(id, { version: remote.project.version, localAt: theirs.updatedAt, syncedAt: Date.now() });
+  for (const [mediaId, key] of Object.entries(remote.media || {})) rememberUploaded(mediaId, key);
+  synced = { id, doc: theirs };
+  conflictIds.delete(id);
+  s.applyRemote(merged, { unsaved: true });
+  onApply?.(mine, merged);
+  syncCurrent({ auto: true });
+  return true;
 }
 
 export async function deleteRemote(id) {

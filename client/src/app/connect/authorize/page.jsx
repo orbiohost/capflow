@@ -11,6 +11,7 @@ export default function AuthorizePage() {
   const [info, setInfo] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(null);
+  const [view, setView] = useState(true);
 
   useEffect(() => setQuery(Object.fromEntries(new URLSearchParams(window.location.search))), []);
   const qs = useMemo(() => (query ? new URLSearchParams(query).toString() : ''), [query]);
@@ -31,7 +32,7 @@ export default function AuthorizePage() {
   const decide = async (decision) => {
     setBusy(decision);
     try {
-      const { redirect } = await api('/api/oauth/authorize', { method: 'POST', body: { ...query, decision } });
+      const { redirect } = await api('/api/oauth/authorize', { method: 'POST', body: { ...query, decision, allow_view: view } });
       window.location.assign(redirect);
     } catch (e) {
       setError(e.message);
@@ -63,6 +64,12 @@ export default function AuthorizePage() {
             <ul className="mt-4 flex flex-col gap-2.5 text-[13.5px]">
               <li className="flex gap-2.5"><Check className="w-4 h-4 mt-0.5 text-ios-green shrink-0" />See your Studio projects, their clips and captions</li>
               {canWrite && <li className="flex gap-2.5"><Check className="w-4 h-4 mt-0.5 text-ios-green shrink-0" />Edit them: arrange and trim clips, add titles, transitions, effects and animation, fix captions</li>}
+              <li>
+                <label className="flex gap-2.5 cursor-pointer">
+                  <input type="checkbox" checked={view} onChange={(e) => setView(e.target.checked)} className="w-4 h-4 mt-0.5 shrink-0 accent-white" />
+                  <span>See the video: pictures of your canvas are sent to {info.client_name}, so it can check its work<span className="block text-[12.5px] text-white/40">Optional. You can change this later.</span></span>
+                </label>
+              </li>
               <li className="flex gap-2.5"><X className="w-4 h-4 mt-0.5 text-white/35 shrink-0" /><span className="text-white/55">Not see your password, billing or other account settings</span></li>
             </ul>
             <p className="mt-4 text-[12.5px] text-white/40 leading-relaxed flex gap-2">

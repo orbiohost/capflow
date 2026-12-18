@@ -12,7 +12,9 @@ import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
 import { CAPTIONS_ID, upgradeCaptions } from '../captions';
 import { captionsFromProject, fetchFramityProject } from '../framity';
 import { startCaptionSync } from '../captionSync';
-import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent, takeRemote } from '../sync';
+import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent } from '../sync';
+import { listenToAgent, takeEdits } from '../agent/link';
+import { AgentChip, AgentCursor } from '../agent/AgentPresence';
 import { syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { cycleKeyframeView, edit, ensureProxies } from '../actions';
@@ -344,31 +346,6 @@ function useLiveSync() {
     // the project's live feed: another device saved, or an AI assistant (MCP connector) edited it
     let es = null;
     let feedId = null;
-    let pending = false;
-    const applyAiEdit = async () => {
-      const s = useStudio.getState();
-      if (!s.doc) return;
-      // editing right now: wait for the save; if those edits were not synced yet, Sync asks which to keep
-      if (s.dirty || s.saving) {
-        pending = true;
-        return;
-      }
-      pending = false;
-      const id = s.doc.id;
-      try {
-        const doc = await takeRemote(id);
-        const now = useStudio.getState();
-        if (!doc || now.doc?.id !== id) return;
-        if (now.dirty) {
-          pending = true;
-          return;
-        }
-        now.applyRemote(doc);
-        now.notify('Your AI assistant changed this project. Ctrl+Z undoes it.');
-      } catch (e) {
-        console.warn('[studio] could not take the assistant\'s change', e);
-      }
-    };
     const parse = (e) => {
       try {
         return JSON.parse(e.data) || {};
@@ -382,15 +359,14 @@ function useLiveSync() {
       feedId = id;
       if (!id || typeof EventSource === 'undefined') return;
       es = new EventSource(`/api/studio/projects/${encodeURIComponent(id)}/events`, { withCredentials: true });
-      es.addEventListener('saved', (e) => (parse(e).source === 'mcp' ? applyAiEdit() : check()));
+      es.addEventListener('saved', (e) => (parse(e).source === 'mcp' ? takeEdits(id) : check()));
       es.addEventListener('export', (e) => window.dispatchEvent(new CustomEvent('studio:export-request', { detail: parse(e).options || {} })));
+      listenToAgent(es, id);
       // signed out (401) or offline: EventSource retries by itself; the minute check covers the gap
     };
     connect(useStudio.getState().doc?.id);
-    const unsubFeed = useStudio.subscribe((st, prev) => {
+    const unsubFeed = useStudio.subscribe((st) => {
       if (st.doc?.id !== feedId) connect(st.doc?.id);
-      // an assistant's change waited for a save: take it now
-      if (pending && !st.dirty && !st.saving && (prev.dirty || prev.saving)) applyAiEdit();
     });
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', check);
@@ -950,6 +926,8 @@ function Workspace() {
         </div>
       )}
       {!phone && <StatusBar />}
+      {(phone || landscape) && <AgentChip floating />}
+      <AgentCursor />
       <Toast />
       <AnchorAligner />
       <LeaveOverlay />
@@ -1165,6 +1143,8 @@ function StatusBar() {
       <PerfStatus />
       <RenderStatus />
       <PageBar />
+      {/* phones show it floating over the picture instead */}
+      <span className="contents ag-in-bar"><AgentChip /></span>
       {/* running jobs (import, proxies, analysis…): they shrink to fit, phones show the first one + a count */}
       <div className="st-tasks flex-1 min-w-0 flex items-center justify-end gap-3 overflow-hidden">
         {tasks.map((task) => (

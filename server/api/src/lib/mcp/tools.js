@@ -15,6 +15,8 @@ import * as ops from '@framity/shared/studio/ops';
 import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { DEFAULT_STYLE } from '@framity/shared';
+import { ask } from './editorLink.js';
+import { activity } from './presence.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
 
 // ---- small helpers ----------------------------------------------------------------------------
@@ -217,6 +219,41 @@ const CLIP_CHANGES = {
 };
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
+const MAX_FRAMES = 12;
+const MAX_BATCH = 100;
+
+/** "$2.clip_id" -> the clip_id the second edit of the batch returned. */
+function fillRefs(value, results) {
+  if (Array.isArray(value)) return value.map((v) => fillRefs(v, results));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fillRefs(v, results)]));
+  const m = typeof value === 'string' ? /^\$(\d{1,3})((?:\.\w+)+)$/.exec(value) : null;
+  if (!m) return value;
+  let out = results[Number(m[1]) - 1];
+  for (const k of m[2].slice(1).split('.')) out = out && Object.hasOwn(out, k) ? out[k] : undefined;
+  if (out === undefined) throw badRequest(`${value} does not match a result of an earlier edit`);
+  return out;
+}
+
+/** A clip without its very long lists (tracking data, brush strokes), so it fits in an answer. */
+function shorten(v) {
+  if (Array.isArray(v)) return v.length > 120 ? { shortened: true, length: v.length, first: v.slice(0, 5).map(shorten) } : v.map(shorten);
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined).map(([k, x]) => [k, shorten(x)]));
+  return typeof v === 'string' && v.length > 4000 ? `${v.slice(0, 4000)}…` : v;
+}
+
+const MAX_IMAGE_CHARS = 950_000; // assistants drop answers of about 1 MB and up
+
+/** Frames drawn by the open editor: what the assistant gets as a picture and as words. */
+async function frames(user, id, { times, size, labels }) {
+  const { project } = await loadProject(user.id, id);
+  const out = await ask(user.id, id, 'frames', { times, size, labels, version: project.version });
+  const data = String(out.image || '');
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > MAX_IMAGE_CHARS || !['image/jpeg', 'image/png'].includes(out.mimeType)) {
+    throw new HttpError(502, 'The editor sent a picture that could not be read. Try again.');
+  }
+  return { version: project.version, ...shorten(out.info || {}), $images: [{ data, mimeType: out.mimeType }] };
+}
+
 export const TOOLS = [
   {
     name: 'list_projects',
@@ -300,14 +337,14 @@ export const TOOLS = [
     description: 'Rename the project or change its canvas: aspect ratio, resolution, frame rate, background colour.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' } }, ['project_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       if (a.name) doc.name = str(a.name, 'name', 200);
       if (a.aspect) doc.settings.aspect = oneOf(a.aspect, Object.keys(ASPECTS), 'aspect');
       if (a.resolution) doc.settings.resolution = oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution');
       if (a.fps) doc.settings.fps = oneOf(Number(a.fps), FRAME_RATES, 'fps');
       if (a.background) doc.settings.background = str(a.background, 'background', 40);
       return { settings: doc.settings, name: doc.name };
-    }),
+    },
   },
   {
     name: 'add_media_clip',
@@ -315,7 +352,7 @@ export const TOOLS = [
     description: 'Add a clip of one of the project\'s media files (video, audio, image, GIF, Lottie). Footage goes on the main video track (magnetic: clips pack together), audio on an audio track. Optionally trim it with source_in / duration.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, media_id: { type: 'string' }, start: { type: 'number', description: 'Timeline seconds (default: the end of the timeline)' }, track_id: { type: 'string' }, source_in: { type: 'number' }, duration: { type: 'number' } }, ['project_id', 'media_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const media = doc.media.find((m) => m.id === a.media_id);
       if (!media) throw notFound(`No media ${a.media_id}. get_project lists the media ids.`);
       const clip = ops.clipFromMedia(media);
@@ -326,7 +363,7 @@ export const TOOLS = [
       const start = a.start !== undefined ? num(a.start, 'start', { min: 0 }) : projectDuration(doc);
       ops.placeClip(doc, clip, { trackId: a.track_id, start });
       return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
-    }),
+    },
   },
   {
     name: 'add_text',
@@ -334,12 +371,12 @@ export const TOOLS = [
     description: 'Add a text clip (title, lower third, label). Placed on a video track above the footage.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase' }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
       applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });
       ops.placeClip(doc, clip, { trackId: a.track_id, start: a.start !== undefined ? num(a.start, 'start', { min: 0 }) : 0 });
       return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
-    }),
+    },
   },
   {
     name: 'update_clip',
@@ -347,12 +384,12 @@ export const TOOLS = [
     description: 'Change a clip\'s position / scale / rotation / opacity, text and its style, volume and fades, colour correction, opacity fades, speed or source in-point. Only the fields given change.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, ...CLIP_CHANGES }, ['project_id', 'clip_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       if (clip.locked) throw badRequest('That clip is locked');
       applyClipChanges(doc, clip, a);
       return { clip_id: clip.id, start: round(clip.start), duration: round(clip.duration) };
-    }),
+    },
   },
   {
     name: 'move_clip',
@@ -360,7 +397,7 @@ export const TOOLS = [
     description: 'Move a clip to a new start time and/or track. On the magnetic main track clips re-order instead of overlapping.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, start: { type: 'number' }, track_id: { type: 'string' } }, ['project_id', 'clip_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       const orig = { [clip.id]: { start: clip.start, trackId: clip.trackId } };
       if (a.track_id) {
@@ -372,7 +409,7 @@ export const TOOLS = [
       if (a.start !== undefined) clip.start = num(a.start, 'start', { min: 0 });
       ops.settleClips(doc, [clip.id], orig);
       return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start) };
-    }),
+    },
   },
   {
     name: 'trim_clip',
@@ -380,11 +417,11 @@ export const TOOLS = [
     description: 'Move a clip\'s start or end edge to a timeline time. ripple: true moves the later clips on the track along.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, edge: { type: 'string', enum: ['start', 'end'] }, time: { type: 'number' }, ripple: { type: 'boolean' } }, ['project_id', 'clip_id', 'edge', 'time']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       ops.trimClip(doc, clip.id, oneOf(a.edge, ['start', 'end'], 'edge'), num(a.time, 'time', { min: 0 }), mediaOfDoc(doc), !!a.ripple);
       return { clip_id: clip.id, start: round(clip.start), duration: round(clip.duration) };
-    }),
+    },
   },
   {
     name: 'split_clips',
@@ -392,11 +429,11 @@ export const TOOLS = [
     description: 'Cut clips in two at a timeline time: the given clips, or every unlocked clip there.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, time: { type: 'number' }, clip_ids: { type: 'array', items: { type: 'string' } } }, ['project_id', 'time']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const before = new Set(doc.clips.map((c) => c.id));
       ops.splitAt(doc, num(a.time, 'time', { min: 0 }), Array.isArray(a.clip_ids) && a.clip_ids.length ? a.clip_ids : undefined);
       return { new_clip_ids: doc.clips.filter((c) => !before.has(c.id)).map((c) => c.id) };
-    }),
+    },
   },
   {
     name: 'delete_clips',
@@ -405,12 +442,12 @@ export const TOOLS = [
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 }, ripple: { type: 'boolean' } }, ['project_id', 'clip_ids']),
     annotations: { destructiveHint: true },
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const ids = (a.clip_ids || []).filter((id) => doc.clips.some((c) => c.id === id));
       if (!ids.length) throw notFound('None of those clips are in the project');
       ops.deleteClips(doc, ids, !!a.ripple);
       return { deleted: ids };
-    }),
+    },
   },
   {
     name: 'duplicate_clips',
@@ -418,11 +455,11 @@ export const TOOLS = [
     description: 'Copy clips; the copies go right after the originals.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, ['project_id', 'clip_ids']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const before = new Set(doc.clips.map((c) => c.id));
       ops.duplicateClips(doc, a.clip_ids || []);
       return { new_clip_ids: doc.clips.filter((c) => !before.has(c.id)).map((c) => c.id) };
-    }),
+    },
   },
   {
     name: 'set_transition',
@@ -430,7 +467,7 @@ export const TOOLS = [
     description: 'Put a transition at a clip\'s start (side "in": with the clip before it) or end (side "out"). type null removes it. list_catalog kind "transitions" has the ids (e.g. dissolve, whipLeft, shakeZoom).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, side: { type: 'string', enum: ['in', 'out'] }, type: { type: ['string', 'null'] }, duration: { type: 'number' }, ease: { type: 'string' }, intensity: { type: 'number', description: '0.05..3, 1 = default' } }, ['project_id', 'clip_id', 'side', 'type']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       clipOf(doc, a.clip_id);
       const type = a.type == null ? null : oneOf(a.type, TRANSITIONS.map((t) => t.id), 'transition');
       const owner = ops.setTransition(doc, a.clip_id, oneOf(a.side, ['in', 'out'], 'side'), type, a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 10 }) : 0.5);
@@ -442,7 +479,7 @@ export const TOOLS = [
       }
       const c = doc.clips.find((x) => x.id === owner);
       return { clip_id: owner, transition_in: c?.transitionIn || null, transition_out: c?.transitionOut || null };
-    }),
+    },
   },
   {
     name: 'transition_all',
@@ -450,11 +487,11 @@ export const TOOLS = [
     description: 'Give every cut between touching footage clips the same transition (type null removes them all).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, type: { type: ['string', 'null'] }, duration: { type: 'number' } }, ['project_id', 'type']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const type = a.type == null ? null : oneOf(a.type, TRANSITIONS.map((t) => t.id), 'transition');
       ops.transitionAll(doc, type, a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 10 }) : 0.5);
       return { cuts: doc.clips.filter((c) => c.transitionIn).length };
-    }),
+    },
   },
   {
     name: 'add_effect',
@@ -462,14 +499,14 @@ export const TOOLS = [
     description: 'Add an effect to a clip (list_catalog kind "effects"). intensity 0..1.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, type: { type: 'string' }, intensity: { type: 'number' } }, ['project_id', 'clip_id', 'type']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       if (clip.kind === 'audio') throw badRequest('Effects need a clip with a picture');
       const fx = { id: uid('fx_'), ...effectDefaults(oneOf(a.type, EFFECTS.map((e) => e.type), 'effect')) };
       if (a.intensity !== undefined) fx.intensity = num(a.intensity, 'intensity', { min: 0, max: 1 });
       (clip.effects ||= []).push(fx);
       return { clip_id: clip.id, effect_id: fx.id };
-    }),
+    },
   },
   {
     name: 'remove_effect',
@@ -478,13 +515,13 @@ export const TOOLS = [
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, effect_id: { type: 'string' } }, ['project_id', 'clip_id', 'effect_id']),
     annotations: { destructiveHint: true },
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       const n = clip.effects?.length || 0;
       clip.effects = (clip.effects || []).filter((e) => e.id !== a.effect_id);
       if (clip.effects.length === n) throw notFound('No such effect on that clip');
       return { clip_id: clip.id };
-    }),
+    },
   },
   {
     name: 'set_filter',
@@ -492,12 +529,12 @@ export const TOOLS = [
     description: 'Apply a filter (colour look) to a clip, or null to remove it. list_catalog kind "filters" has the ids.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, filter: { type: ['string', 'null'] }, intensity: { type: 'number', description: '0..1' } }, ['project_id', 'clip_id', 'filter']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       clip.color.filter = a.filter == null ? null : oneOf(a.filter, FILTERS.map((f) => f.id), 'filter');
       if (a.intensity !== undefined) clip.color.filterIntensity = num(a.intensity, 'intensity', { min: 0, max: 1 });
       return { clip_id: clip.id, filter: clip.color.filter };
-    }),
+    },
   },
   {
     name: 'set_keyframes',
@@ -505,7 +542,7 @@ export const TOOLS = [
     description: `Animate a clip property with keyframes (replaces that property's keyframes; an empty list removes the animation and keeps the value). Properties: ${ANIMATABLE.map((p) => p.key).join(', ')}. time is seconds from the clip start; x / y are frame fractions, scale 1 = fitted, rotation degrees, opacity / volume 0..1, colour -100..100. ease: linear, easeIn, easeOut, easeInOut, hold.`,
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string', enum: ANIMATABLE.map((p) => p.key) }, keyframes: { type: 'array', items: { type: 'object', properties: { time: { type: 'number' }, value: { type: 'number' }, ease: { type: 'string' } }, required: ['time', 'value'] } } }, ['project_id', 'clip_id', 'property', 'keyframes']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const clip = clipOf(doc, a.clip_id);
       const key = oneOf(a.property, ANIMATABLE.map((p) => p.key), 'property');
       const list = Array.isArray(a.keyframes) ? a.keyframes : [];
@@ -521,7 +558,7 @@ export const TOOLS = [
         .sort((x, y) => x.t - y.t)
         .filter((k, i, all) => i === 0 || Math.abs(k.t - all[i - 1].t) > 1e-4);
       return { clip_id: clip.id, property: key, keyframes: clip.keyframes[key].length };
-    }),
+    },
   },
   {
     name: 'add_track',
@@ -529,14 +566,14 @@ export const TOOLS = [
     description: 'Add a video track (on top) or an audio track (at the bottom).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, type: { type: 'string', enum: ['video', 'audio'] }, name: { type: 'string' } }, ['project_id', 'type']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const type = oneOf(a.type, ['video', 'audio'], 'track type');
       const n = doc.tracks.filter((t) => t.type === type).length + 1;
       const track = makeTrack(type, { name: a.name ? str(a.name, 'name', 60) : `${type === 'audio' ? 'Audio' : 'Video'} ${n}` });
       if (type === 'audio') doc.tracks.push(track);
       else doc.tracks.unshift(track);
       return { track_id: track.id };
-    }),
+    },
   },
   {
     name: 'add_marker',
@@ -544,12 +581,12 @@ export const TOOLS = [
     description: 'A timeline marker with a label (e.g. a beat, a section, a note for the user).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, time: { type: 'number' }, label: { type: 'string' }, color: { type: 'string' } }, ['project_id', 'time']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       doc.markers ||= [];
       const marker = { id: uid('mk_'), time: num(a.time, 'time', { min: 0 }), label: a.label ? str(a.label, 'label', 120) : `Marker ${doc.markers.length + 1}`, color: a.color ? str(a.color, 'color', 20) : MARKER_COLORS[doc.markers.length % MARKER_COLORS.length] };
       doc.markers.push(marker);
       return { marker_id: marker.id };
-    }),
+    },
   },
   {
     name: 'update_captions',
@@ -557,7 +594,7 @@ export const TOOLS = [
     description: 'Fix caption text (word timings are spread over the segment), move a segment\'s start / end, delete segments, turn captions on / off, or change where all captions sit and their size. Segment ids come from get_captions.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, delete: { type: 'boolean' } }, required: ['id'] } }, enabled: { type: 'boolean' }, position_x: { type: 'number', description: 'Middle of the caption block, % of the frame width (50 = centre)' }, position_y: { type: 'number', description: 'Middle of the caption block, % of the frame height (0 = top). Stay inside the safe_area of the social guide' }, font_size: { type: 'number', description: 'px on a 1920 px tall frame' } }, ['project_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const cap = doc.captions;
       if (!cap) throw notFound('This project has no captions');
       if (a.enabled !== undefined) cap.enabled = !!a.enabled;
@@ -587,7 +624,7 @@ export const TOOLS = [
         changed++;
       }
       return { changed, segments: cap.segments?.length || 0, enabled: cap.enabled !== false, ...captionPlace(doc) };
-    }),
+    },
   },
   {
     name: 'set_social_guide',
@@ -595,12 +632,12 @@ export const TOOLS = [
     description: 'Show the safe area of an app (Instagram Reels, YouTube Shorts, TikTok…) over the preview in the editor, or null to hide it. 9:16 projects only. It is a guide for editing and never part of the export. To also fix the layout, follow with move_into_safe_area.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, guide: { type: ['string', 'null'], enum: [...GUIDE_IDS, null] } }, ['project_id', 'guide']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const guide = a.guide == null ? null : pickGuide(doc, a.guide);
       const same = (doc.socialGuide || null) === (guide?.id || null);
       doc.socialGuide = guide?.id || null;
       return { social_guide: guide && guideInfo(guide), ...(same ? { unchanged: true } : {}) };
-    }),
+    },
   },
   {
     name: 'check_safe_area',
@@ -631,7 +668,7 @@ export const TOOLS = [
     description: 'Move titles, stickers, small pictures and captions that are outside an app\'s safe area just inside it, and shrink what is too big to fit. What is already inside stays where it is; animated clips move as a whole, and a text that would land on another goes above or below it when there is room. Locked clips are skipped. Check `overlapping` in the answer: texts that now sit on top of each other need a different x / y (update_clip, or update_captions position_y).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, guide: GUIDE_ARG, ids: { type: 'array', items: { type: 'string' }, description: `Only these clip ids ("${CAPTIONS}" for the captions). Default: everything outside` } }, ['project_id']),
-    run: (user, a) => edit(user, a, (doc) => {
+    apply: (doc, a) => {
       const guide = pickGuide(doc, a.guide);
       const only = Array.isArray(a.ids) && a.ids.length ? a.ids : null;
       const before = overlays(doc);
@@ -648,7 +685,7 @@ export const TOOLS = [
         overlapping: collisions(after),
         ...(moved.length ? {} : { unchanged: true }),
       };
-    }),
+    },
   },
   {
     name: 'request_export',
@@ -665,6 +702,105 @@ export const TOOLS = [
       return { requested: true, message: 'The export dialog opened in the user\'s editor; they start the export there.' };
     },
   },
+  {
+    name: 'get_clip',
+    title: 'Read one clip in full',
+    description: 'Every setting of one clip: text style, crop, mask, shape, colour, audio, effects, keyframes, motion graphics and layer settings. get_project only has a summary. Long lists (tracking points, brush strokes) are shortened.',
+    scope: 'read',
+    inputSchema: obj({ ...P, clip_id: { type: 'string' } }, ['project_id', 'clip_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => {
+      const { project, doc } = await loadProject(user.id, projectId(a));
+      const clip = clipOf(doc, a.clip_id);
+      const media = mediaOfDoc(doc)(clip.mediaId);
+      return { clip: shorten(clip), end: round(clipEnd(clip)), ...(media ? { media: { id: media.id, name: media.name, type: media.type, duration: media.duration, width: media.width, height: media.height } } : {}), version: project.version };
+    },
+  },
+  {
+    name: 'get_editor_state',
+    title: 'See where the user is',
+    description: 'What the user has in front of them in the open editor: the playhead time, the selected clips, whether it is playing. Use it when they say "this clip", "here" or "now".',
+    scope: 'read',
+    inputSchema: obj(P, ['project_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => {
+      const id = projectId(a);
+      await loadProject(user.id, id);
+      const s = (await ask(user.id, id, 'state', {}, 6000)).state || {};
+      return { time: round(Number(s.time) || 0), playing: !!s.playing, selected_clip_ids: (Array.isArray(s.selection) ? s.selection : []).slice(0, 200).map(String), mode: s.mode === 'advanced' ? 'advanced' : 'basic' };
+    },
+  },
+  {
+    name: 'get_frame',
+    title: 'See the canvas',
+    description: `A picture of the video at one time, drawn by the user's open editor exactly as it will export, plus a list of what is on screen and where. Look before you place things, and look again after editing to check the result. Default time: where the user's playhead is. labels: true draws each clip's outline and id on the picture.`,
+    scope: 'view',
+    inputSchema: obj({ ...P, time: { type: 'number', description: 'Timeline seconds. Default: the playhead' }, size: { type: 'string', enum: ['normal', 'large'], description: 'large: 1568 px on the long side, for small text. Default normal (1024 px)' }, labels: { type: 'boolean' } }, ['project_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => {
+      const times = a.time === undefined || a.time === null ? null : [num(a.time, 'time', { min: 0 })];
+      return frames(user, projectId(a), { times, size: a.size === 'large' ? 1568 : 1024, labels: !!a.labels });
+    },
+  },
+  {
+    name: 'get_frames',
+    title: 'See several frames',
+    description: `Up to ${MAX_FRAMES} moments in one picture: a grid with the time under each frame, plus what is on screen at each. Use it to check an animation frame by frame (from / to close together), a transition, or the whole video. Give times, or from + to (+ count), or clip_id for the length of one clip. Default: the whole video.`,
+    scope: 'view',
+    inputSchema: obj({ ...P, times: { type: 'array', items: { type: 'number' }, maxItems: MAX_FRAMES }, from: { type: 'number' }, to: { type: 'number' }, count: { type: 'integer', minimum: 2, maximum: MAX_FRAMES, description: 'Default 9' }, clip_id: { type: 'string' }, labels: { type: 'boolean' } }, ['project_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => {
+      const id = projectId(a);
+      let times;
+      if (Array.isArray(a.times) && a.times.length) {
+        if (a.times.length > MAX_FRAMES) throw badRequest(`At most ${MAX_FRAMES} times per call`);
+        times = a.times.map((t) => num(t, 'times', { min: 0 }));
+      } else {
+        const { doc } = await loadProject(user.id, id);
+        const last = 1 / (doc.settings?.fps || 30); // the end itself is past the last frame
+        const clip = a.clip_id ? clipOf(doc, a.clip_id) : null;
+        const from = a.from !== undefined ? num(a.from, 'from', { min: 0 }) : clip ? clip.start : 0;
+        const to = a.to !== undefined ? num(a.to, 'to', { min: from }) : Math.max(from, (clip ? clipEnd(clip) : projectDuration(doc)) - last);
+        const n = Math.round(a.count !== undefined ? num(a.count, 'count', { min: 2, max: MAX_FRAMES }) : 9);
+        times = Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
+      }
+      times = [...new Set(times.map(round))].sort((x, y) => x - y);
+      return frames(user, id, { times, size: 1568, labels: !!a.labels });
+    },
+  },
+  {
+    name: 'batch_edit',
+    title: 'Make several edits at once',
+    description: `Up to ${MAX_BATCH} edits saved together: all of them or, if one fails, none. Prefer this for more than one edit: it is faster and the user undoes it with one Ctrl+Z. Each edit is { tool, args } with the arguments of that tool, without project_id and base_version. A value may point at an earlier edit's result: "$1.clip_id" is the clip made by the first edit, "$2.new_clip_ids.0" the first new clip of the second.`,
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', minItems: 1, maxItems: MAX_BATCH, items: { type: 'object', properties: { tool: { type: 'string' }, args: { type: 'object' } }, required: ['tool', 'args'] } } }, ['project_id', 'edits']),
+    annotations: { destructiveHint: true },
+    apply: (doc, a) => {
+      const edits = Array.isArray(a.edits) ? a.edits : [];
+      if (!edits.length) throw badRequest('edits must list at least one edit');
+      if (edits.length > MAX_BATCH) throw badRequest(`At most ${MAX_BATCH} edits per call`);
+      const results = [];
+      const steps = [];
+      edits.forEach((e, i) => {
+        const tool = TOOLS_BY_NAME.get(e?.tool);
+        const where = `Edit ${i + 1} (${String(e?.tool).slice(0, 40)})`;
+        if (!tool?.apply || tool.name === 'batch_edit') throw badRequest(`${where}: not a tool that can be used in a batch. Nothing was saved.`);
+        try {
+          const args = fillRefs(e.args || {}, results);
+          const out = tool.apply(doc, args) || {};
+          results.push(out);
+          steps.push(activity(tool.name, args, out));
+        } catch (err) {
+          if (!(err instanceof HttpError)) throw err;
+          throw new HttpError(err.status, `${where}: ${String(err.message).replace(/\.$/, '')}. Nothing was saved.`);
+        }
+      });
+      return { results, $steps: steps, ...(results.every((r) => r.unchanged) ? { unchanged: true } : {}) };
+    },
+  },
 ];
+
+// a tool with apply(doc, args) changes the loaded document; on its own it is one save
+for (const t of TOOLS) if (t.apply) t.run = (user, a) => edit(user, a, (doc) => t.apply(doc, a));
 
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
