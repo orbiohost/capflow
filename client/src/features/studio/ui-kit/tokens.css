@@ -27,6 +27,7 @@
   --line: #0c0c0e;            /* gutters / outer edges */
   --line-inner: #2c2c31;      /* dividers inside a panel */
   --line-strong: #45454d;
+  --slider-track: #72727c;    /* slider lines: 3:1 or more on panels, so the line can be seen */
 
   /* ---- text ---- */
   --text: #e2e2e6;            /* 13.2:1 on panels */
@@ -121,6 +122,7 @@
   --line: #a8a8a8;
   --line-inner: #c8c8c8;
   --line-strong: #a4a4a4;
+  --slider-track: #7c7c7c;
   --text: #1f1f1f;
   --text-dim: #505050;
   --text-faint: #646464;      /* 4.8:1 on panels */

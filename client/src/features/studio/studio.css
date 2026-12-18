@@ -375,7 +375,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-tile { border: 1px solid var(--s-line); background: var(--s-raised); border-radius: 9px; padding: 8px; text-align: center; cursor: pointer; transition: border-color .15s, background .15s, transform .15s; user-select: none; }
 .st-tile:hover { border-color: var(--s-line-strong); background: var(--s-hover); }
 .st-tile.active { border-color: var(--s-accent); background: var(--s-accent-soft); box-shadow: 0 0 0 1px var(--s-accent) inset; }
-.st-range { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--s-line); outline: none; }
+.st-range { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; border-radius: 2px; background: var(--slider-track); outline: none; }
 .st-range::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--s-text); cursor: pointer; border: 2px solid var(--s-accent); }
 .st-range::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; background: var(--s-text); border: 2px solid var(--s-accent); }
 .st-num { width: 54px; height: 22px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--s-line); background: var(--s-raised); color: var(--s-text); text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -1279,7 +1279,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-mprev-controls { padding: 10px 14px 6px; }
 .st-mprev-bar { position: relative; height: 22px; cursor: pointer; touch-action: none; }
 .st-mprev-track, .st-mprev-fill, .st-mprev-range { position: absolute; top: 9px; height: 4px; border-radius: 99px; }
-.st-mprev-track { left: 0; right: 0; background: var(--s-line-strong, var(--s-line)); }
+.st-mprev-track { left: 0; right: 0; background: var(--slider-track); }
 .st-mprev-range { background: var(--s-accent-soft); top: 6px; height: 10px; border-radius: 3px; outline: 1px solid var(--s-accent); }
 .st-mprev-fill { left: 0; background: var(--s-accent); }
 .st-mprev-mark { position: absolute; top: 3px; width: 3px; height: 16px; margin-left: -1px; border-radius: 2px; background: var(--s-accent); }
@@ -1684,7 +1684,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 /* ---- fields --------------------------------------------------------------------------------- */
 .studio .st-input, .studio .st-select { border-radius: var(--s-r); background: var(--s-bg); border-color: var(--s-line); }
 .studio .st-input:hover, .studio .st-select:hover { border-color: var(--s-line-strong); }
-.studio .st-range { height: 3px; }
+.studio .st-range { height: 4px; }
 .studio .st-range::-webkit-slider-thumb { width: 12px; height: 12px; border: 0; background: var(--s-text); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35); }
 .studio .st-range::-moz-range-thumb { width: 12px; height: 12px; border: 0; background: var(--s-text); }
 .studio .st-range:hover::-webkit-slider-thumb { background: #fff; }
@@ -1756,5 +1756,5 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 @media (pointer: coarse) {
   .studio .st-step { display: flex; flex: none; width: 30px; height: 30px; margin: 0 -6px; align-items: center; justify-content: center; border-radius: 8px; color: var(--s-dim); }
   .studio .st-step:active { background: var(--s-hover); }
-  .studio .st-range { height: 28px; background: linear-gradient(var(--s-line), var(--s-line)) center / 100% 4px no-repeat; }
+  .studio .st-range { height: 28px; background: linear-gradient(var(--slider-track), var(--slider-track)) center / 100% 4px no-repeat; }
 }

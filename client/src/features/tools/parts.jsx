@@ -122,7 +122,7 @@ export function ClipPicker({ duration, value, onChange, className = '', style })
       {part && (
         <div className="mt-3">
           <div className="relative h-5">
-            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-1.5 rounded-full" style={{ background: 'rgba(255,255,255,0.12)' }} />
+            <div className="absolute left-0 right-0 top-1/2 -translate-y-1/2 h-1.5 rounded-full" style={{ background: 'rgba(255,255,255,0.36)' }} />
             <div
               className="absolute top-1/2 -translate-y-1/2 h-1.5 rounded-full"
               style={{ left: pct(part.start), width: `calc(${pct(part.end)} - ${pct(part.start)})`, background: 'var(--clip-accent, #ff6b35)' }}
