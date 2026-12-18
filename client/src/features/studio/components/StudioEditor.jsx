@@ -17,7 +17,7 @@ import { startCaptionSync } from '../captionSync';
 import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent, takeRemote } from '../sync';
 import { syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
-import { edit, ensureProxies } from '../actions';
+import { cycleKeyframeView, edit, ensureProxies } from '../actions';
 import { getPlayer } from '../engine/player';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
@@ -58,6 +58,7 @@ import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
+import { installLongPress } from '../mobile/longPress';
 import { CurveWindowHost } from './curves/CurveWindow';
 import { useCustomShortcuts } from '../shell/keymap';
 import { useNativeMenu } from '../shell/nativeMenu';
@@ -601,6 +602,8 @@ function Workspace() {
   const sideRef = useRef(null);
   const toolsRef = useRef(null);
   const unlocked = mode === 'mobile' && !!prefs.layoutUnlocked;
+  // touch screens: long-press = right-click, everywhere
+  useEffect(() => installLongPress(), []);
   useEffect(() => {
     // "Reset layout" in the settings menu puts the built-in sizes back
     const reset = () => setMsz({ t: null, w: null, s: null });
@@ -784,6 +787,14 @@ function Workspace() {
     } },
     { label: 'Search tools & actions…', onClick: () => setModal('palette') },
     '-',
+    // keyboard-only on a computer (M, I, O, Alt+K, N): here as taps
+    { label: 'Add marker', onClick: () => edit.addMarker() },
+    { label: 'Mark In at the playhead', onClick: () => edit.markIn() },
+    { label: 'Mark Out at the playhead', onClick: () => edit.markOut() },
+    S().doc?.workArea && { label: 'Clear In / Out', onClick: () => edit.clearInOut() },
+    { label: `Keyframes on the timeline: ${{ off: 'off', selected: 'selected clip', all: 'all clips' }[prefs.kfShow || 'selected'] || 'selected clip'}`, onClick: () => cycleKeyframeView() },
+    { label: prefs.snapping ? '✓  Snapping' : '    Snapping', onClick: () => S().setPref('snapping', !prefs.snapping) },
+    '-',
     { label: `Save project to device (${PROJECT_EXT})…`, onClick: () => setModal('saveFile') },
     { label: 'Open project file…', onClick: () => openProjectFile(router) },
     { label: 'Save & sync now', onClick: () => syncCurrent() },
@@ -808,7 +819,7 @@ function Workspace() {
   }[tool];
 
   return (
-    <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || e.preventDefault()}>
+    <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || !e.nativeEvent.isTrusted || e.preventDefault()}>
       {phone ? null : pro ? (
         <MenuBar router={router} isAdmin={isAdmin}
           onHome={(e) => {

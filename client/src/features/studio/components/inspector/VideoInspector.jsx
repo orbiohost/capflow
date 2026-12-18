@@ -26,6 +26,7 @@ import { fillPlaceholder } from '../../templates';
 import { setFade } from '../Timeline';
 import { Dropdown, InfoTip, NumberBox, transitionOptions } from '../ui';
 import { upd, useLocal } from './common';
+import { perfProfile } from '../../engine/perf';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 
 const S = () => useStudio.getState();
@@ -732,6 +733,7 @@ function SmoothMotionCard({ clip }) {
       {/* icons only; each mode's name shows on hover, and what they do is in the info tip above */}
       <Segmented iconOnly value={mode} onChange={(v) => upd(clip, (c) => (c.interp = v))} options={RETIME_MODES} />
       {mode === 'flow' && !flowOk && <p className="text-[11px]" style={{ color: '#ffb340' }}>Optical flow isn’t available here, so Blending is used instead.</p>}
+      {mode === 'flow' && flowOk && perfProfile().tier === 'low' && <p className="text-[11px]" style={{ color: 'var(--s-faint)' }}>Optical flow is heavy for this device: the preview may stutter. It works best on a computer.</p>}
       <SubLabel info="Slows the clip and turns on optical flow, in one step.">Smooth slow-mo</SubLabel>
       <div className="flex gap-1">
         {SLOWMO.map((v) => (

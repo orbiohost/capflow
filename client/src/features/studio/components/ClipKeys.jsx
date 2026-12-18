@@ -11,7 +11,7 @@
  *   PhoneKeys  phones: ◆ next to Play (keyframe the clip's Motion at the playhead), previous / next
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { ChevronLeft, ChevronRight, Diamond } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
 import { hasAudio, valueAt } from '../model';
 import { useStudio } from '../store';
 import { openEffectControls, playback } from '../actions';
@@ -27,8 +27,8 @@ const NONE = [];
 const near = (a, b) => Math.abs(a - b) < 1e-4;
 const coarse = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
 
-/** Height of the diamond row (px). */
-export const KEY_ROW_H = 11;
+/** Height of the diamond row (px): taller on touch screens, for a finger. */
+export const KEY_ROW_H = coarse() ? 18 : 11;
 const MERGE_PX = 8;
 
 /** The clip's animated properties (mask paths are drawn on the mask, not here). */
@@ -441,6 +441,25 @@ export function PhoneKeys() {
       }
     }, undefined, { clips: [clip.id] });
   };
+  // phones have no F9 / Alt+K: the 〰 button gives the ease of the key here, the curves and the diamond row
+  const easeMenu = (e) => {
+    if (!clip) return;
+    const now = lt();
+    const here = times.find((x) => Math.abs(x - now) < 1 / 60);
+    const st = S();
+    const track = st.doc.tracks.find((tr) => tr.id === clip.trackId);
+    const locked = clip.locked || track?.locked;
+    const r = e.currentTarget.getBoundingClientRect();
+    const rowOn = st.kfOpen[clip.id] ?? ((st.prefs.kfShow || 'selected') !== 'off');
+    openMenu({ preventDefault() {}, stopPropagation() {}, clientX: r.left, clientY: r.bottom + 4 }, [
+      ...(here == null
+        ? [{ label: t('Move the playhead onto a keyframe to ease it'), disabled: true }]
+        : ASSISTS.map(([mode, label]) => ({ label, disabled: locked, onClick: () => easeTimes(clip.id, [here], mode) }))),
+      '-',
+      { label: t('Edit curves…'), disabled: !times.length, onClick: () => openKeyInCurves(clip, here ?? times.find((x) => x > now) ?? times[times.length - 1]) },
+      { label: rowOn ? t('Hide keyframes on the timeline') : t('Show keyframes on the timeline'), onClick: () => st.setKfOpen(clip.id, !rowOn) },
+    ]);
+  };
   const go = (dir) => {
     if (!clip) return;
     const now = lt();
@@ -454,6 +473,8 @@ export function PhoneKeys() {
         <Diamond className="w-4 h-4" fill={on ? 'currentColor' : 'none'} />
       </button>
       <button type="button" className="st-htool" aria-label={t('Next keyframe')} title={t('Next keyframe')} disabled={!hasNext} onClick={() => go(1)}><ChevronRight className="w-4 h-4" /></button>
+      <button type="button" className="st-htool" aria-label={t('Ease and curves')} title={t('Ease, curves and the keyframe row')} disabled={!clip || !times.length} onClick={easeMenu}
+        onContextMenu={(e) => (e.preventDefault(), easeMenu(e))}><Spline className="w-4 h-4" /></button>
     </div>
   );
 }

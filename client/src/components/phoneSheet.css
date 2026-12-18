@@ -1,0 +1,38 @@
+/* Phones: a popover becomes a sheet along the bottom, above the keyboard (phoneSheet.js). */
+.ph-sheet {
+  left: 0 !important; right: 0 !important; top: auto !important;
+  bottom: var(--kb, 0px) !important;
+  width: auto !important;
+  max-height: min(72vh, calc(var(--vvh, 100vh) - 56px)) !important;
+  border-radius: 16px 16px 0 0 !important;
+  border-bottom: 0 !important;
+  padding-bottom: max(10px, env(safe-area-inset-bottom)) !important;
+  overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, .5) !important;
+  animation: ph-sheet-in .16s ease-out;
+}
+.ph-sheet::before {
+  content: ''; display: block; flex: none; width: 40px; height: 4px; margin: 0 auto 6px; border-radius: 99px;
+  background: currentColor; opacity: .25;
+}
+@keyframes ph-sheet-in { from { transform: translateY(24px); opacity: 0; } }
+/* a sheet behind it (the paint sheet under the colour picker) dims a little */
+.ph-scrim { position: fixed; inset: 0; z-index: 999; background: rgba(0, 0, 0, .35); }
+
+/* finger sizes inside the sheets */
+.ph-sheet.st-fontmenu { padding-top: 8px; max-height: min(78vh, calc(var(--vvh, 100vh) - 40px)) !important; height: min(78vh, calc(var(--vvh, 100vh) - 40px)); }
+.ph-sheet .st-fontrow { height: 46px; font-size: 16px; }
+.ph-sheet .st-fontrow-star { width: 40px; height: 40px; }
+.ph-sheet .st-fontmenu-search { min-height: 44px; }
+.ph-sheet .st-fontmenu-search input { font-size: 16px; } /* 16px: Android doesn't zoom in */
+.ph-sheet .st-fontmenu-foot button, .ph-sheet .st-fontmenu-foot a { min-height: 40px; }
+.ph-sheet.st-menu { padding: 8px 8px max(12px, env(safe-area-inset-bottom)) !important; min-width: 0; }
+.ph-sheet.st-menu > button, .ph-sheet.st-menu > div > button { min-height: 44px; font-size: 15px; }
+.ph-sheet.cp, .ph-sheet.uk-paint { padding-left: 16px; padding-right: 16px; }
+.ph-sheet.cp .cp-sv { height: 180px; }
+.ph-sheet.cp .cp-strip { height: 18px; }
+.ph-sheet.cp .cp-knob { width: 24px; height: 24px; }
+.ph-sheet.cp .cp-sw { width: 30px; height: 30px; }
+.ph-sheet.cp input { font-size: 16px; }
+.ph-sheet.uk-paint .uk-paint-mode { min-width: 40px; min-height: 36px; }
+.ph-sheet.cp .cp-strip, .ph-sheet.cp .cp-sv { touch-action: none; }

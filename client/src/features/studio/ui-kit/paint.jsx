@@ -5,7 +5,7 @@
  * and, for gradients, a stop bar (click to add a stop, drag to move, drag off / Delete to remove),
  * the selected stop's colour and position, angle, centre and Reverse.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeftRight, Plus, Trash2 } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
@@ -13,6 +13,7 @@ import { GRADIENT_TYPES, alphaOf, gradientFrom, isGradient, paintColor, sampleRa
 import { paintToCss } from './swatches';
 import { brandGradients, useBrand } from '@/features/brand/store';
 import { ScrubbyNumber } from './fields';
+import { usePhoneSheet } from '@/components/phoneSheet';
 
 const CHECKER = 'repeating-conic-gradient(#808080 0 25%, #b0b0b0 0 50%) 0 0 / 8px 8px';
 const layer = (p) => (isGradient(p) ? paintToCss(p) : `linear-gradient(${p || 'transparent'}, ${p || 'transparent'})`);
@@ -23,13 +24,14 @@ export function PaintButton({ value, onChange, label = 'Fill', allowNone = true,
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
   const none = !value || value === 'transparent';
+  const close = useCallback(() => setOpen(false), []);
   return (
     <>
       <button ref={ref} type="button" className={`uk-swatch uk-swatch-wide uk-paint-btn ${className}`} title={`${label}: ${none ? 'none' : isGradient(value) ? `${value.type} gradient` : value}`}
         aria-label={label} aria-haspopup="dialog" aria-expanded={open} data-none={none || undefined}
         style={{ width, height, background: none ? undefined : `${layer(value)}, ${CHECKER}` }}
         onClick={() => setOpen((o) => !o)} />
-      {open && <PaintPopover anchor={ref.current} value={value} onChange={onChange} allowNone={allowNone} label={label} onClose={() => setOpen(false)} />}
+      {open && <PaintPopover anchor={ref.current} value={value} onChange={onChange} allowNone={allowNone} label={label} onClose={close} />}
     </>
   );
 }
@@ -37,6 +39,7 @@ export function PaintButton({ value, onChange, label = 'Fill', allowNone = true,
 function PaintPopover({ anchor, value, onChange, onClose, allowNone, label }) {
   const box = useRef(null);
   const [pos, setPos] = useState(null);
+  const phone = usePhoneSheet(onClose);
   // remember the last solid colour / gradient so switching modes back and forth loses nothing
   const lastSolid = useRef(isGradient(value) || !value || value === 'transparent' ? null : value);
   const lastGrad = useRef(isGradient(value) ? value : null);
@@ -88,7 +91,7 @@ function PaintPopover({ anchor, value, onChange, onClose, allowNone, label }) {
   };
 
   return createPortal(
-    <div ref={box} className="uk-paint" role="dialog" aria-label={label} style={{ width: W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
+    <div ref={box} className={`uk-paint${phone ? ' ph-sheet' : ''}`} role="dialog" aria-label={label} style={phone ? undefined : { width: W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}
       onKeyDown={(e) => e.stopPropagation()}>
       <div className="uk-paint-modes" role="radiogroup" aria-label="Paint type">
         {modes.map(([m, l]) => (

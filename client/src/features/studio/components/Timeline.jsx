@@ -702,8 +702,9 @@ export function Timeline({ mobile = false } = {}) {
 }
 // true while a finger drags a clip, trim or fade handle: the touch pan stays out of the way
 let touchDragging = false;
-// a long-press on touch screens fires `contextmenu` (Android): inside the timeline that would open
-// the clip menu instead of picking the clip up, so it is ignored for touches (unless we open it ourselves)
+// a long-press on touch screens fires `contextmenu` (Android, and mobile/longPress.js): on a clip that
+// would open the clip menu instead of picking the clip up, so it is ignored there for touches (unless we
+// open it ourselves)
 let lastTouchAt = -1e9;
 let allowTouchMenu = false;
 if (typeof window !== 'undefined') {
@@ -711,6 +712,8 @@ if (typeof window !== 'undefined') {
 }
 const touchMenuGuard = (e) => {
   if (allowTouchMenu || performance.now() - lastTouchAt > 1500) return;
+  // only a clip's body picks up on a long-press: diamonds, markers, in / out and headers get their menu
+  if (!e.target.closest?.('.st-clip') || e.target.closest('.st-keyrow, .clip-kbtns')) return;
   e.preventDefault();
   e.stopPropagation();
 };

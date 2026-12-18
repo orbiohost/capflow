@@ -2,7 +2,7 @@
 
 /* Inspector building blocks shared by the text and video inspectors (CapCut-style cards). */
 import { useEffect, useState } from 'react';
-import { ChevronDown, Plus, RotateCcw } from 'lucide-react';
+import { ChevronDown, Minus, Plus, RotateCcw } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { brandColors, useBrand } from '@/features/brand/store';
 import { valueAt } from '../../model';
@@ -30,7 +30,8 @@ export function Swatches({ value, onChange, compact, gradient }) {
   // brand colours first (up to a row), then the built-in ones
   const brand = brandColors(kits).map((c) => c.hex).filter((c) => !SWATCHES.includes(c)).slice(0, 6);
   const custom = !!current && !SWATCHES.includes(current) && !brand.includes(current);
-  const size = compact ? 20 : 24;
+  // finger-sized on touch screens
+  const size = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 30 : compact ? 20 : 24;
   const dot = (c, label) => {
     const on = current === c;
     return (
@@ -82,10 +83,14 @@ export function Swatches({ value, onChange, compact, gradient }) {
 
 /** Slider row: label, track, value box. */
 export function Row({ label, value, min, max, step = 1, onChange, suffix }) {
+  // touch screens: − / + nudge by one step (a slider is hard to land exactly with a finger)
+  const nudge = (d) => onChange(Math.max(min, Math.min(max, Math.round(Math.round((value + d * step) / step) * step * 1e6) / 1e6)));
   return (
     <div className="flex items-center gap-2.5 min-h-[28px]">
       <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
-      <input type="range" className="st-range flex-1" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => onChange(Number(e.target.value))} />
+      <button type="button" className="st-step" aria-label={`${label}: less`} onClick={() => nudge(-1)}><Minus className="w-3.5 h-3.5" /></button>
+      <input type="range" className="st-range flex-1 min-w-0" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => onChange(Number(e.target.value))} />
+      <button type="button" className="st-step" aria-label={`${label}: more`} onClick={() => nudge(1)}><Plus className="w-3.5 h-3.5" /></button>
       <NumberBox value={Math.round(value * 100) / 100} onChange={onChange} suffix={suffix} width={50} />
     </div>
   );

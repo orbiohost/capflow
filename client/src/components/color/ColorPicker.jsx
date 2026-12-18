@@ -11,11 +11,12 @@
  * Values in and out are CSS colours: '#rrggbb', or 'rgba(r, g, b, a)' when alpha is on and
  * the colour is see-through.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Pipette, Star } from 'lucide-react';
 import { brandColors, normalizeHex, pushRecentColor, recentColors, useBrand } from '@/features/brand/store';
+import { usePhoneSheet } from '../phoneSheet';
 import './color-picker.css';
 
 // ---- colour maths ------------------------------------------------------------------------------
@@ -172,6 +173,10 @@ export function ColorPopover({ anchor, value, onChange, onClose, alpha = false }
     if (changed.current) pushRecentColor(solidHex(last.current));
     onClose();
   };
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // phones: a sheet above the keyboard, closed by back before what is under it
+  const phone = usePhoneSheet(useCallback(() => closeRef.current(), []));
 
   const drag = (el, fn) => (e) => {
     e.preventDefault();
@@ -182,9 +187,11 @@ export function ColorPopover({ anchor, value, onChange, onClose, alpha = false }
     const up = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
   const sv = useRef(null);
   const hueRef = useRef(null);
@@ -224,7 +231,7 @@ export function ColorPopover({ anchor, value, onChange, onClose, alpha = false }
   if (!host) return null;
 
   return createPortal(
-    <div ref={box} className="cp" role="dialog" aria-label="Colour picker" style={{ width: W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}>
+    <div ref={box} className={`cp${phone ? ' ph-sheet' : ''}`} role="dialog" aria-label="Colour picker" style={phone ? undefined : { width: W, left: pos?.left ?? -9999, top: pos?.top ?? -9999 }}>
       <div ref={sv} className="cp-sv" style={{ '--hue': `hsl(${hsv.h} 100% 50%)` }} onPointerDown={onSv}>
         <span
           className="cp-thumb"

@@ -8,7 +8,7 @@
  *
  * onPick(family, addToDoc) — addToDoc(draft) registers the font in the project when it is new.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search, Star, Upload } from 'lucide-react';
 import { FONT_FAMILIES } from '../../engine/catalog';
@@ -16,6 +16,7 @@ import { db } from '../../db';
 import { uid } from '../../model';
 import { useStudio } from '../../store';
 import { pickFiles } from '../ui';
+import { usePhoneSheet } from '@/components/phoneSheet';
 import { brandFonts, useBrand } from '@/features/brand/store';
 import { fetchBrandFontFile, familyFromFile, googleFontCatalog, loadBrandFont, loadGoogleFont } from '@/features/brand/fonts';
 
@@ -44,13 +45,14 @@ export async function fontAdder(font, assets) {
 export function FontPicker({ value, onPick }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
   return (
     <>
       <button ref={ref} type="button" className="st-fontbtn" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((o) => !o)} title="Font">
         <span className="truncate" style={{ fontFamily: value }}>{value}</span>
         <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-60" />
       </button>
-      {open && <FontMenu anchor={ref.current} value={value} onPick={onPick} onClose={() => setOpen(false)} />}
+      {open && <FontMenu anchor={ref.current} value={value} onPick={onPick} onClose={close} />}
     </>
   );
 }
@@ -69,6 +71,8 @@ function FontMenu({ anchor, value, onPick, onClose }) {
   const box = useRef(null);
   const search = useRef(null);
   const list = useRef(null);
+  // phones: a sheet above the keyboard; the search box waits for a tap (no keyboard popping up)
+  const phone = usePhoneSheet(onClose);
 
   useEffect(() => {
     let live = true;
@@ -83,8 +87,8 @@ function FontMenu({ anchor, value, onPick, onClose }) {
 
   useEffect(() => {
     useBrand.getState().load();
-    search.current?.focus();
-  }, []);
+    if (!phone) search.current?.focus();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const brand = brandFonts(kits);
   // make every font in the list show in its own face
   useEffect(() => {
@@ -194,7 +198,7 @@ function FontMenu({ anchor, value, onPick, onClose }) {
 
   const host = anchor?.closest('.studio') || document.body;
   return createPortal(
-    <div ref={box} className="st-fontmenu" role="listbox" aria-label="Fonts" style={pos ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxHeight } : { left: -9999, top: -9999 }}>
+    <div ref={box} className={`st-fontmenu${phone ? ' ph-sheet' : ''}`} role="listbox" aria-label="Fonts" style={phone ? undefined : pos ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxHeight } : { left: -9999, top: -9999 }}>
       <div className="st-fontmenu-search">
         <Search className="w-3.5 h-3.5 shrink-0" />
         <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search fonts" spellCheck={false} onKeyDown={(e) => {

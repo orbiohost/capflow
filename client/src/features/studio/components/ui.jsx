@@ -6,6 +6,7 @@ import { create } from 'zustand';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, HelpCircle, Info, Pencil, Search, X } from 'lucide-react';
 import { TRANSITIONS, TRANSITION_CATEGORIES } from '../engine/catalog';
 import { ColorButton } from '@/components/color/ColorPicker';
+import { usePhoneSheet } from '@/components/phoneSheet';
 
 /** Transition choices for a Dropdown, grouped by pack. */
 export const transitionOptions = () =>
@@ -464,10 +465,15 @@ export function ContextMenuHost() {
 
 function MenuHost() {
   const { menu, close } = useMenu();
+  return menu ? <MenuPanel menu={menu} close={close} /> : null;
+}
+
+function MenuPanel({ menu, close }) {
   const ref = useRef(null);
   const [pos, setPos] = useState(null);
+  // phones: the menu is a sheet along the bottom; back closes it
+  const phone = usePhoneSheet(close);
   useEffect(() => {
-    if (!menu) return;
     const onDown = (e) => !ref.current?.contains(e.target) && close();
     const onKey = (e) => e.key === 'Escape' && close();
     window.addEventListener('mousedown', onDown);
@@ -480,13 +486,12 @@ function MenuHost() {
     };
   }, [menu, close]);
   useEffect(() => {
-    if (!menu || !ref.current) return setPos(null);
+    if (!ref.current) return setPos(null);
     const r = ref.current.getBoundingClientRect();
     setPos({ x: Math.min(menu.x, window.innerWidth - r.width - 8), y: Math.min(menu.y, window.innerHeight - r.height - 8) });
   }, [menu]);
-  if (!menu) return null;
   return (
-    <div ref={ref} className="st-menu" style={{ left: pos?.x ?? menu.x, top: pos?.y ?? menu.y, visibility: pos ? 'visible' : 'hidden' }} role="menu">
+    <div ref={ref} className={`st-menu${phone ? ' ph-sheet' : ''}`} style={phone ? undefined : { left: pos?.x ?? menu.x, top: pos?.y ?? menu.y, visibility: pos ? 'visible' : 'hidden' }} role="menu">
       <MenuItems items={menu.items} close={close} />
     </div>
   );

@@ -1706,3 +1706,11 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio[data-layout='mobile'] .st-tbar { display: flex; }
 .studio[data-layout='mobile'] .st-tbar-zone { flex-shrink: 0; }
 .studio[data-layout='mobile'] .st-tmore { width: 36px; height: 36px; }
+
+/* touch screens: − / + beside inspector sliders, a taller slider hit area, bigger swatches */
+.st-step { display: none; }
+@media (pointer: coarse) {
+  .studio .st-step { display: flex; flex: none; width: 30px; height: 30px; margin: 0 -6px; align-items: center; justify-content: center; border-radius: 8px; color: var(--s-dim); }
+  .studio .st-step:active { background: var(--s-hover); }
+  .studio .st-range { height: 28px; background: linear-gradient(var(--s-line), var(--s-line)) center / 100% 4px no-repeat; }
+}

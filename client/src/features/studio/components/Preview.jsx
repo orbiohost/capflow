@@ -14,6 +14,8 @@ import { fontString } from '../engine/draw';
 import { hasDevanagari } from '../engine/textLayout';
 import { DEFAULT_LIST, LIST_ICONS, listMarkers, listOn, markerWidth } from '../engine/textList';
 import { markEmpty, readLines, writeLines } from './textEditDom';
+import { TEXT_TOOLS_KEEP, TEXT_TOOLS_OPEN, TextTools } from './TextTools';
+import { isPhone } from '@/components/phoneSheet';
 import { isGradient, paintColor } from '../engine/paint';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
@@ -634,8 +636,13 @@ function Interaction({ cssW, cssH }) {
     if (!hitClip) return S().select([target.id], e.shiftKey);
     const track = S().doc.tracks.find((t) => t.id === hitClip?.trackId);
     if (track?.locked || hitClip?.locked) return;
+    // touch: a tap on a text layer that is already selected types into it (double-tap is awkward on phones)
+    const tapEdit = e.pointerType === 'touch' && hitClip.kind === 'text' && hitClip.text && S().selection.length === 1 && S().selection[0] === target.id;
     if (!S().selection.includes(target.id)) S().select([target.id], e.shiftKey);
-    startMove(e, target.id);
+    const t0 = performance.now(), cx = e.clientX, cy = e.clientY;
+    startMove(e, target.id, tapEdit ? (ev) => {
+      if (Math.hypot(ev.clientX - cx, ev.clientY - cy) < 10 && performance.now() - t0 < 450) setTextEdit(target.id);
+    } : undefined);
   };
 
   /** Double-click a text layer: type into it right on the canvas. */
@@ -651,7 +658,7 @@ function Interaction({ cssW, cssH }) {
     setTextEdit(c.id);
   };
 
-  const startMove = (e, id) => {
+  const startMove = (e, id, onUp) => {
     const c0 = S().doc.clips.find((c) => c.id === id);
     const lt = S().time - c0.start;
     const x0 = valueAt(c0, 'x', lt), y0 = valueAt(c0, 'y', lt);
@@ -673,7 +680,7 @@ function Interaction({ cssW, cssH }) {
         ops.setAnimated(d, id, 'x', nx, lt);
         ops.setAnimated(d, id, 'y', ny, lt);
       }, { clips: [id], frame: `move:${id}` });
-    });
+    }, onUp);
   };
 
   /**
@@ -1581,6 +1588,28 @@ function MaskOutline({ e, clip, k }) {
  */
 function TextEditBox({ entry, clip, k, unit, onDone }) {
   const ref = useRef(null);
+  // phones: the text toolbar above the keyboard; using it (or its sheets) keeps the edit open
+  const [phone] = useState(isPhone);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => {
+    if (!phone) return;
+    // the focus may have gone to a sheet (a font row, a slider): a tap anywhere else ends the edit
+    const down = (e) => {
+      if (document.activeElement === ref.current || ref.current?.contains(e.target) || e.target.closest?.(TEXT_TOOLS_KEEP)) return;
+      doneRef.current();
+    };
+    window.addEventListener('pointerdown', down, true);
+    return () => window.removeEventListener('pointerdown', down, true);
+  }, [phone]);
+  const onBlur = () => {
+    if (!phone) return onDone();
+    setTimeout(() => {
+      const a = document.activeElement;
+      if (!ref.current || a === ref.current || a?.closest?.(TEXT_TOOLS_KEEP) || document.querySelector(TEXT_TOOLS_OPEN)) return;
+      doneRef.current();
+    }, 0);
+  };
   const S = useStudio.getState;
   const s = clip.text;
   const scale = Math.abs(entry.sx ?? 1) || 1;
@@ -1607,6 +1636,8 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
     setContent(readLines(el));
   };
   return (
+    <>
+    {phone && <TextTools clip={clip} onDone={onDone} />}
     <div
       ref={ref}
       className="st-text-edit"
@@ -1626,7 +1657,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
       }}
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      onBlur={onDone}
+      onBlur={onBlur}
       onKeyDown={(e) => {
         e.stopPropagation();
         const mod = e.ctrlKey || e.metaKey;
@@ -1643,6 +1674,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
         ...editLayoutVars(s, f, px),
       }}
     />
+    </>
   );
 }
 
