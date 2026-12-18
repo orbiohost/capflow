@@ -9,7 +9,8 @@ import { useStudio } from '../../store';
 import { ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, formatTime, frameSize, projectDuration } from '../../model';
 import { edit } from '../../actions';
 import { Card, Segmented, SubLabel, Swatches, Switch } from './controls';
-import { InfoTip } from '../ui';
+import { Dropdown, InfoTip } from '../ui';
+import { SOCIAL_GUIDES, activeGuide, guideFits, setSocialGuide } from '../../socialGuide';
 
 const S = () => useStudio.getState();
 const ASPECT_INFO = {
@@ -87,6 +88,15 @@ export function ProjectSettings() {
           })}
         </div>
         <div className="text-[11px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{ASPECT_INFO[st.aspect]}</div>
+
+        {guideFits(st) && (
+          <>
+            <SubLabel>Social media guide</SubLabel>
+            <Dropdown value={activeGuide(doc)?.id || 'none'} ariaLabel="Social media guide" onChange={(v) => setSocialGuide(v === 'none' ? null : v)}
+              options={[['none', 'None'], ...SOCIAL_GUIDES.map((g) => [g.id, g.name])]} />
+            {activeGuide(doc) && <div className="text-[11px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{activeGuide(doc).about}. Never in the export.</div>}
+          </>
+        )}
 
         <SubLabel>Resolution</SubLabel>
         <Segmented value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))} options={Object.keys(RESOLUTIONS).map((r) => [r, r])} />

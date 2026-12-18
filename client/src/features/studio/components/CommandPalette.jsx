@@ -9,11 +9,12 @@ import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
   LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
   Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
- Orbit } from 'lucide-react';
+ Orbit, Smartphone } from 'lucide-react';
 import { useStudio } from '../store';
 import { ASPECTS } from '../model';
 import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
+import { SOCIAL_GUIDES, moveInsideGuide, setSocialGuide } from '../socialGuide';
 import { LANGUAGES } from '../i18n';
 import { pickFiles } from './ui';
 import { askConvertCaptions } from './captionConvert';
@@ -61,6 +62,9 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     { group: 'Timeline', label: 'CTI snap to frames on / off', icon: Film, run: () => S().setPref('ctiSnap', !S().prefs.ctiSnap) },
     { group: 'Timeline', label: 'Show time as frames / timecode', icon: Film, run: () => S().setPref('timeUnit', S().prefs.timeUnit === 'frames' ? 'time' : 'frames') },
     ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => (d.settings.aspect = a)) })),
+    ...SOCIAL_GUIDES.map((g) => ({ group: 'Guides', label: `Social media guide: ${g.name}`, icon: Smartphone, run: () => setSocialGuide(g.id) })),
+    { group: 'Guides', label: 'Social media guide: off', icon: Smartphone, run: () => setSocialGuide(null) },
+    { group: 'Guides', label: 'Move text and captions into the safe area', icon: Smartphone, run: moveInsideGuide },
     { group: 'Canvas', label: 'Project settings', icon: Settings2, run: () => (S().select([]), S().setPref('showRight', true)) },
     { group: 'Export', label: 'Export video…', icon: Download, run: () => openModal('export') },
     { group: 'Export', label: 'Save project to device (.framity)…', icon: Download, keys: 'Ctrl+Shift+S', run: () => openModal('saveFile') },

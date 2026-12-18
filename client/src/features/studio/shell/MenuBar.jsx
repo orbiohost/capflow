@@ -14,6 +14,7 @@ import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
 import { MEDIA_ACCEPT } from '../formats';
 import { CAPTIONS_ID } from '../captions';
+import { activeGuide, socialGuideItems } from '../socialGuide';
 import { openMenu, pickFiles } from '../components/ui';
 import { askConvertCaptions } from '../components/captionConvert';
 import { allPanels } from './dock';
@@ -142,6 +143,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: check(prefs.hqPlayback, 'High quality playback'), onClick: () => togglePref('hqPlayback') },
       { label: check(prefs.proxies, 'Proxy playback'), onClick: () => togglePref('proxies') },
       '-',
+      { label: check(activeGuide(S().doc), 'Social media guide'), items: socialGuideItems() },
       { label: check(prefs.safeArea, 'Safe margins'), onClick: () => togglePref('safeArea') },
       { label: check(prefs.grid, 'Grid'), onClick: () => togglePref('grid') },
       { label: check(prefs.transparencyGrid, 'Transparency grid'), onClick: () => togglePref('transparencyGrid') },

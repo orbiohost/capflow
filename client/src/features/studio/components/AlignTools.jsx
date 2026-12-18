@@ -16,6 +16,7 @@ import { create } from 'zustand';
 import { useStudio } from '../store';
 import { VISUAL_KINDS } from '../model';
 import { align, distribute } from '../align';
+import { activeGuide } from '../socialGuide';
 import { toggleAnchorTool } from '../advanced/AnchorAligner';
 import { openMenu } from './ui';
 
@@ -32,14 +33,21 @@ export const ALIGNS = [
 const useAlignTo = create(() => ({ to: 'frame' }));
 const setTo = (to) => useAlignTo.setState({ to });
 
+const TO_LABEL = { frame: 'to the frame', safe: 'to the safe area', selection: 'to each other' };
+const TO_NAME = { frame: 'Frame', safe: 'Safe area', selection: 'Selection' };
+
 /** How many selected clips can be aligned, and what they line up with. */
 export function useAlign() {
   const count = useStudio((s) => {
     const kinds = new Map((s.doc?.clips || []).map((c) => [c.id, c.kind]));
     return s.selection.filter((id) => VISUAL_KINDS.includes(kinds.get(id))).length;
   });
-  const to = useAlignTo((s) => s.to);
-  return { count, to, setTo, target: count > 1 ? to : 'frame' };
+  const guide = useStudio((s) => !!activeGuide(s.doc));
+  const picked = useAlignTo((s) => s.to);
+  // each choice while it means something: 'selection' needs several clips, 'safe' a social media guide
+  const choices = ['frame', guide && 'safe', count > 1 && 'selection'].filter(Boolean);
+  const target = choices.includes(picked) ? picked : 'frame';
+  return { count, to: picked === 'safe' && !guide ? 'frame' : picked, setTo, target, choices };
 }
 
 const Sep = () => <span className="st-hsep" />;
@@ -50,8 +58,9 @@ function Tool({ icon: Icon, label, onClick }) {
 
 /** The buttons in a row: six edges and centres, centre in frame, then spacing and the target when they apply. */
 export function AlignButtons() {
-  const { count, to, target } = useAlign();
-  const toLabel = target === 'selection' ? 'to each other' : 'to the frame';
+  const { count, target, choices } = useAlign();
+  const toLabel = TO_LABEL[target];
+  const centreIn = target === 'safe' ? 'safe' : 'frame';
   return (
     <>
       {ALIGNS.map(([mode, label, icon], i) => (
@@ -61,7 +70,7 @@ export function AlignButtons() {
         </span>
       ))}
       <Sep />
-      <Tool icon={Crosshair} label="Centre in frame" onClick={() => align('center', 'frame')} />
+      <Tool icon={Crosshair} label={centreIn === 'safe' ? 'Centre in the safe area' : 'Centre in frame'} onClick={() => align('center', centreIn)} />
       {count > 2 && (
         <>
           <Sep />
@@ -69,11 +78,11 @@ export function AlignButtons() {
           <Tool icon={AlignVerticalDistributeCenter} label="Distribute vertically (equal gaps)" onClick={() => distribute('v')} />
         </>
       )}
-      {count > 1 && (
+      {choices.length > 1 && (
         <>
           <Sep />
-          <button type="button" className="st-htool !w-auto px-2 text-[11px] font-semibold" title="What to align to: the frame, or the selected clips' own bounds" onClick={() => setTo(to === 'frame' ? 'selection' : 'frame')}>
-            {to === 'frame' ? 'Frame' : 'Selection'}
+          <button type="button" className="st-htool !w-auto shrink-0 whitespace-nowrap px-2 text-[11px] font-semibold" title={`Aligning ${toLabel}. Click to change`} onClick={() => setTo(choices[(choices.indexOf(target) + 1) % choices.length])}>
+            {TO_NAME[target]}
           </button>
         </>
       )}
@@ -82,16 +91,14 @@ export function AlignButtons() {
 }
 
 /** The same choices as a menu, for places with room for one button only. */
-export function openAlignMenu(e, { count, to, target }, extra = []) {
-  const toLabel = target === 'selection' ? 'to each other' : 'to the frame';
+export function openAlignMenu(e, { count, target, choices }, extra = []) {
+  const toLabel = TO_LABEL[target];
+  const centreIn = target === 'safe' ? 'safe' : 'frame';
   const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
   openMenu(e, [
     ...ALIGNS.map(([mode, label]) => ({ label: `${label} ${toLabel}`, onClick: () => align(mode, target) })),
-    { label: 'Centre in frame', onClick: () => align('center', 'frame') },
-    ...(count > 1 ? ['-',
-      { label: check(to === 'frame', 'Align to frame'), onClick: () => setTo('frame') },
-      { label: check(to === 'selection', 'Align to each other'), onClick: () => setTo('selection') },
-    ] : []),
+    { label: centreIn === 'safe' ? 'Centre in the safe area' : 'Centre in frame', onClick: () => align('center', centreIn) },
+    ...(choices.length > 1 ? ['-', ...choices.map((c) => ({ label: check(target === c, `Align ${TO_LABEL[c]}`), onClick: () => setTo(c) }))] : []),
     ...(count > 2 ? ['-',
       { label: 'Distribute horizontally', onClick: () => distribute('h') },
       { label: 'Distribute vertically', onClick: () => distribute('v') },
@@ -137,7 +144,8 @@ export function AlignFloat() {
     return () => ro.disconnect();
   }, []);
   const fold = (v) => useStudio.getState().setPref('alignFolded', v);
-  const narrow = room < FULL_BAR;
+  // three or more clips add the two spacing buttons
+  const narrow = room < FULL_BAR + (state.count > 2 ? 60 : 0);
   const anchorOpen = useStudio((s) => !!s.anchorTool);
   const one = state.count === 1;
   return (

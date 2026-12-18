@@ -13,6 +13,9 @@ import {
 } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
+import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
+import { DEFAULT_STYLE } from '@framity/shared';
+import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
 
 // ---- small helpers ----------------------------------------------------------------------------
 
@@ -44,6 +47,35 @@ const projectId = (args) => {
   return id;
 };
 
+/** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
+const captionPlace = (doc) => {
+  const s = { ...DEFAULT_STYLE, ...doc.captions?.style };
+  return { position_x: s.positionX, position_y: s.positionY, font_size: s.fontSize };
+};
+
+// ---- social media guides ---
+// Safe areas are given both as frame fractions from the top left and as the x / y range a clip's
+// transform uses (offsets from the frame centre), so nothing has to be converted.
+const guideInfo = (g) => {
+  const a = safeRect(g);
+  return {
+    id: g.id,
+    name: g.name,
+    about: g.about,
+    margins_px_1080x1920: g.margins,
+    safe_area: { left: round(a.l), top: round(a.t), right: round(a.r), bottom: round(a.b) },
+    safe_transform: { x_min: round(a.l - 0.5), x_max: round(a.r - 0.5), y_min: round(a.t - 0.5), y_max: round(a.b - 0.5), centre: { x: round((a.l + a.r) / 2 - 0.5), y: round((a.t + a.b) / 2 - 0.5) } },
+    source: GUIDE_BASIS[g.basis],
+  };
+};
+/** The guide asked for, else the project's, else the one that suits every app. */
+const pickGuide = (doc, id) => {
+  if (!guideFits(doc.settings)) throw badRequest(`Social media guides are for 9:16 videos and this project is ${doc.settings.aspect}. Ask the user whether to switch it (update_project aspect "9:16").`);
+  return guideById(id == null ? activeGuide(doc)?.id || 'all' : oneOf(id, GUIDE_IDS, 'social media guide'));
+};
+const boxInfo = (b) => ({ left: round(b.l), top: round(b.t), right: round(b.r), bottom: round(b.b) });
+const GUIDE_ARG = { type: 'string', enum: GUIDE_IDS, description: "Default: the project's own guide, or \"all\" (safe on Reels, Shorts and TikTok alike)" };
+
 /** A short, readable description of a project for the assistant (ids to act on, no bulk data). */
 function describe(doc, version) {
   const media = mediaOfDoc(doc);
@@ -53,6 +85,7 @@ function describe(doc, version) {
     version,
     name: doc.name,
     settings: doc.settings,
+    social_guide: activeGuide(doc)?.id || null,
     duration: round(projectDuration(doc)),
     tracks: doc.tracks.map((t, i) => ({
       id: t.id,
@@ -82,7 +115,7 @@ function describe(doc, version) {
     })),
     media: doc.media.map((m) => ({ id: m.id, name: m.name, type: m.type, duration: m.duration ? round(m.duration) : undefined, width: m.width, height: m.height })),
     markers: (doc.markers || []).map((m) => ({ id: m.id, time: m.time, label: m.label })),
-    captions: { enabled: doc.captions?.enabled !== false, segments: doc.captions?.segments?.length || 0, preset: doc.captions?.presetId },
+    captions: { enabled: doc.captions?.enabled !== false, segments: doc.captions?.segments?.length || 0, preset: doc.captions?.presetId, ...(doc.captions?.segments?.length ? captionPlace(doc) : {}) },
   };
 }
 
@@ -100,6 +133,8 @@ async function edit(user, args, fn) {
       throw new HttpError(409, `The project changed since version ${args.base_version} (now ${project.version}). Call get_project again before editing.`);
     }
     const result = fn(doc);
+    // nothing to change: no new version, and nothing for open editors to reload
+    if (result?.unchanged) return { ...result, project_id: id, version: project.version };
     doc.updatedAt = Date.now();
     try {
       const saved = await saveProject(user.id, id, doc, { baseVersion: project.version, source: 'mcp' });
@@ -210,9 +245,9 @@ export const TOOLS = [
   {
     name: 'list_catalog',
     title: 'List effects, transitions, filters…',
-    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, fonts. Use the ids with set_transition, add_effect, set_filter and add_text.',
+    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others). Use the ids with set_transition, add_effect, set_filter, add_text and set_social_guide.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'fonts'] } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'fonts', 'social_guides'] } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
@@ -221,7 +256,8 @@ export const TOOLS = [
         case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name })) };
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v) };
         case 'fonts': return { fonts: FONT_FAMILIES };
-        default: throw badRequest('kind must be transitions, effects, filters, text_animations or fonts');
+        case 'social_guides': return { for_aspect: '9:16', social_guides: SOCIAL_GUIDES.map(guideInfo) };
+        default: throw badRequest('kind must be transitions, effects, filters, text_animations, fonts or social_guides');
       }
     },
   },
@@ -243,14 +279,17 @@ export const TOOLS = [
     title: 'Create a project',
     description: 'A new, empty Studio project. Media is added by the user in the editor (or taken from their Storage there); this connector arranges and edits it.',
     scope: 'write',
-    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES } }),
+    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
     run: async (user, a) => {
+      const guide = a.social_guide ? oneOf(a.social_guide, GUIDE_IDS, 'social media guide') : null;
+      if (guide && a.aspect && a.aspect !== '9:16') throw badRequest('Social media guides are for 9:16 videos');
       const doc = newProject({
         name: a.name ? str(a.name, 'name', 200) : 'Untitled project',
-        aspect: a.aspect ? oneOf(a.aspect, Object.keys(ASPECTS), 'aspect') : '16:9',
+        aspect: a.aspect ? oneOf(a.aspect, Object.keys(ASPECTS), 'aspect') : guide ? '9:16' : '16:9',
         resolution: a.resolution ? oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution') : '1080p',
         fps: a.fps ? oneOf(Number(a.fps), FRAME_RATES, 'fps') : 30,
       });
+      if (guide) doc.socialGuide = guide;
       const saved = await saveProject(user.id, doc.id, doc, { source: 'mcp' });
       return { project_id: doc.id, version: saved.version, open_url: `/studio/${doc.id}` };
     },
@@ -515,13 +554,18 @@ export const TOOLS = [
   {
     name: 'update_captions',
     title: 'Edit captions',
-    description: 'Fix caption text (word timings are spread over the segment), move a segment\'s start / end, delete segments, or turn captions on / off. Segment ids come from get_captions.',
+    description: 'Fix caption text (word timings are spread over the segment), move a segment\'s start / end, delete segments, turn captions on / off, or change where all captions sit and their size. Segment ids come from get_captions.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, delete: { type: 'boolean' } }, required: ['id'] } }, enabled: { type: 'boolean' } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, delete: { type: 'boolean' } }, required: ['id'] } }, enabled: { type: 'boolean' }, position_x: { type: 'number', description: 'Middle of the caption block, % of the frame width (50 = centre)' }, position_y: { type: 'number', description: 'Middle of the caption block, % of the frame height (0 = top). Stay inside the safe_area of the social guide' }, font_size: { type: 'number', description: 'px on a 1920 px tall frame' } }, ['project_id']),
     run: (user, a) => edit(user, a, (doc) => {
       const cap = doc.captions;
       if (!cap) throw notFound('This project has no captions');
       if (a.enabled !== undefined) cap.enabled = !!a.enabled;
+      const place = {};
+      if (a.position_x !== undefined) place.positionX = num(a.position_x, 'position_x', { min: 0, max: 100 });
+      if (a.position_y !== undefined) place.positionY = num(a.position_y, 'position_y', { min: 0, max: 100 });
+      if (a.font_size !== undefined) place.fontSize = num(a.font_size, 'font_size', { min: 12, max: 400 });
+      if (Object.keys(place).length) cap.style = { ...DEFAULT_STYLE, ...cap.style, ...place };
       let changed = 0;
       for (const e of Array.isArray(a.edits) ? a.edits : []) {
         const i = (cap.segments || []).findIndex((s) => String(s.id) === String(e.id));
@@ -542,7 +586,68 @@ export const TOOLS = [
         }
         changed++;
       }
-      return { changed, segments: cap.segments?.length || 0, enabled: cap.enabled !== false };
+      return { changed, segments: cap.segments?.length || 0, enabled: cap.enabled !== false, ...captionPlace(doc) };
+    }),
+  },
+  {
+    name: 'set_social_guide',
+    title: 'Show a social media guide',
+    description: 'Show the safe area of an app (Instagram Reels, YouTube Shorts, TikTok…) over the preview in the editor, or null to hide it. 9:16 projects only. It is a guide for editing and never part of the export. To also fix the layout, follow with move_into_safe_area.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, guide: { type: ['string', 'null'], enum: [...GUIDE_IDS, null] } }, ['project_id', 'guide']),
+    run: (user, a) => edit(user, a, (doc) => {
+      const guide = a.guide == null ? null : pickGuide(doc, a.guide);
+      const same = (doc.socialGuide || null) === (guide?.id || null);
+      doc.socialGuide = guide?.id || null;
+      return { social_guide: guide && guideInfo(guide), ...(same ? { unchanged: true } : {}) };
+    }),
+  },
+  {
+    name: 'check_safe_area',
+    title: 'Check the safe area',
+    description: 'Which titles, stickers, small pictures and captions are covered by an app\'s own buttons and text (outside its safe area), and which texts sit on top of each other. Use it when the user asks whether a video is ready for Reels, Shorts, TikTok… Footage that fills the frame is meant to run under the buttons and is not listed. Text sizes are estimates.',
+    scope: 'read',
+    inputSchema: obj({ ...P, guide: GUIDE_ARG }, ['project_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => {
+      const { project, doc } = await loadProject(user.id, projectId(a));
+      const guide = pickGuide(doc, a.guide);
+      const rect = safeRect(guide);
+      const { items, unchecked } = overlays(doc);
+      const outside = items.filter((i) => outsideSides(i.box, rect).length);
+      return {
+        guide: guideInfo(guide),
+        checked: items.length,
+        outside: outside.map((i) => ({ id: i.id, kind: i.kind, name: String(i.name).slice(0, 60), sides: outsideSides(i.box, rect), box: boxInfo(i.box), ...(i.fixed ? { cannot_move: i.fixed } : {}) })),
+        overlapping: collisions(items),
+        not_checked: unchecked.map((i) => ({ id: i.id, kind: i.kind, name: String(i.name).slice(0, 60) })),
+        version: project.version,
+      };
+    },
+  },
+  {
+    name: 'move_into_safe_area',
+    title: 'Move into the safe area',
+    description: 'Move titles, stickers, small pictures and captions that are outside an app\'s safe area just inside it, and shrink what is too big to fit. What is already inside stays where it is; animated clips move as a whole, and a text that would land on another goes above or below it when there is room. Locked clips are skipped. Check `overlapping` in the answer: texts that now sit on top of each other need a different x / y (update_clip, or update_captions position_y).',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, guide: GUIDE_ARG, ids: { type: 'array', items: { type: 'string' }, description: `Only these clip ids ("${CAPTIONS}" for the captions). Default: everything outside` } }, ['project_id']),
+    run: (user, a) => edit(user, a, (doc) => {
+      const guide = pickGuide(doc, a.guide);
+      const only = Array.isArray(a.ids) && a.ids.length ? a.ids : null;
+      const before = overlays(doc);
+      const known = [...before.items, ...before.unchecked].map((i) => i.id);
+      const missing = only?.find((id) => !known.includes(id));
+      if (missing) throw notFound(`${missing} is not a title, sticker, small picture or the captions of this project`);
+      const { moved, skipped } = moveInside(doc, before.items, safeRect(guide), only);
+      const after = overlays(doc).items;
+      return {
+        guide: guide.id,
+        moved: moved.map((m) => ({ ...m, box: boxInfo(after.find((i) => i.id === m.id).box) })),
+        skipped,
+        not_checked: before.unchecked.filter((i) => !only || only.includes(i.id)).map((i) => i.id),
+        overlapping: collisions(after),
+        ...(moved.length ? {} : { unchanged: true }),
+      };
     }),
   },
   {

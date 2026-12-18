@@ -13,6 +13,7 @@ import { useStudio } from '../store';
 import { clipEnd, formatTime, frameSize } from '../model';
 import { align, distribute } from '../align';
 import { ALIGNS, useAlign } from '../components/AlignTools';
+import { activeGuide } from '../socialGuide';
 import { playback } from '../actions';
 import { compAt, toCompTime } from '../advanced/comp';
 // the trackers are loaded when one is first used: they are large and most edits never need them
@@ -96,6 +97,7 @@ export function InfoPanel() {
 export function AlignPanel() {
   const { path } = useComp();
   const { count, to, setTo, target } = useAlign();
+  const guide = useStudio((s) => !!activeGuide(s.doc));
   const off = !count || path.length > 0;
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const frame = advanced ? 'Composition' : 'Frame';
@@ -104,11 +106,11 @@ export function AlignPanel() {
     <div className="ae-panel">
       <div className="ae-prow">
         <span className="ae-plbl">Align {what} to</span>
-        <SegmentedControl size="sm" value={to} onChange={setTo} options={[{ value: 'frame', label: frame }, { value: 'selection', label: 'Selection' }]} />
+        <SegmentedControl size="sm" value={to} onChange={setTo} options={[{ value: 'frame', label: frame }, ...(guide ? [{ value: 'safe', label: 'Safe area' }] : []), { value: 'selection', label: 'Selection' }]} />
       </div>
       <div className="ae-btnrow" role="group" aria-label="Align">
         {ALIGNS.map(([mode, label, Icon]) => <IconButton key={mode} icon={Icon} label={label} disabled={off} onClick={() => align(mode, target)} />)}
-        <IconButton icon={Crosshair} label={`Centre in ${frame.toLowerCase()}`} disabled={off} onClick={() => align('center', 'frame')} />
+        <IconButton icon={Crosshair} label={target === 'safe' ? 'Centre in safe area' : `Centre in ${frame.toLowerCase()}`} disabled={off} onClick={() => align('center', target === 'safe' ? 'safe' : 'frame')} />
       </div>
       <div className="ae-plbl">Distribute {what}</div>
       <div className="ae-btnrow" role="group" aria-label="Distribute">

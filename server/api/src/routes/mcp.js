@@ -21,6 +21,7 @@ const INSTRUCTIONS = [
   'Start with list_projects, then get_project for the tracks, clip ids and media ids. Times are in seconds.',
   'Every edit is saved as a new version and appears in the user\'s open editor within a second.',
   'Media files are added by the user in the editor; you can arrange, trim, title, animate and grade what is there.',
+  'When the user names an app (Instagram Reels or Stories, YouTube Shorts, TikTok, Facebook Reels, Snapchat, Pinterest) or asks about safe margins, safe zones or text hidden by buttons: show its guide with set_social_guide, see what is covered with check_safe_area, and fix it with move_into_safe_area. Keep new titles inside the guide\'s safe_transform range. With no app named, the guide "all" suits every vertical app. These need a 9:16 project: ask before changing the aspect ratio.',
   'Pass base_version from get_project when you edit after a pause, so a change the user made meanwhile is never overwritten.',
 ].join(' ');
 

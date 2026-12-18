@@ -7,6 +7,7 @@
  * clips get a keyframe there, as when a clip is dragged on the preview.
  *
  *   one clip            aligns to the frame
+ *                       (or to the social media guide's safe area: `to: 'safe'`)
  *   several clips       aligns to the frame, or to the selection's own bounds (`to: 'selection'`)
  *   three or more       can also be distributed evenly
  */
@@ -15,11 +16,12 @@ import * as ops from './ops';
 import { valueAt } from './model';
 import { getPlayer } from './engine/player';
 import { CAPTIONS_ID } from './captions';
+import { activeGuide, safeRect } from '@framity/shared/studio/guides';
 
 const S = () => useStudio.getState();
 
 /** Axis-aligned bounds of a layout entry, in frame pixels. */
-function boundsOf(e) {
+export function boundsOf(e) {
   const pts = [[e.x0, e.y0], [e.x1, e.y0], [e.x1, e.y1], [e.x0, e.y1]];
   const cos = Math.cos(e.rot || 0), sin = Math.sin(e.rot || 0);
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
@@ -77,13 +79,16 @@ function nothingToAlign(missing) {
 
 /**
  * mode: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' | 'center'
- * to:   'frame' (default) | 'selection' (several clips: line them up with each other)
+ * to:   'frame' (default) | 'selection' (several clips: line them up with each other) |
+ *       'safe' (the free area of the project's social media guide)
  */
 export function align(mode, to = 'frame') {
   const { items, W, H, missing } = selectedBoxes();
   if (!items.length) return nothingToAlign(missing);
   const useSel = to === 'selection' && items.length > 1;
-  const ref = useSel
+  const guide = to === 'safe' && activeGuide(S().doc);
+  const safe = guide && safeRect(guide);
+  const ref = safe ? { l: safe.l * W, t: safe.t * H, r: safe.r * W, b: safe.b * H } : useSel
     ? items.reduce((a, { box }) => ({ l: Math.min(a.l, box.l), t: Math.min(a.t, box.t), r: Math.max(a.r, box.r), b: Math.max(a.b, box.b) }), { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity })
     : { l: 0, t: 0, r: W, b: H };
   const rcx = (ref.l + ref.r) / 2, rcy = (ref.t + ref.b) / 2;

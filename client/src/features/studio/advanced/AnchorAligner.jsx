@@ -17,7 +17,7 @@ import { SPOTS, anchorBounds, anchorTarget, anchorToSpot, onSpot, setAnchor } fr
 const S = useStudio.getState;
 
 /** Re-render once the viewer has drawn: the bounds come from the last frame, one step behind an edit. */
-function useDrawn() {
+export function useDrawn() {
   const [, bump] = useState(0);
   useEffect(() => {
     let raf = 0;

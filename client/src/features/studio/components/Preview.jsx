@@ -27,6 +27,8 @@ import { describePerf } from '../engine/perf';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
 import { AlignFloat } from './AlignTools';
+import { SocialGuide } from './SocialGuide';
+import { activeGuide, socialGuideItems } from '../socialGuide';
 import { CAPTIONS_ID } from '../captions';
 
 const S = useStudio.getState;
@@ -263,7 +265,8 @@ export function Preview() {
           <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
           <ViewerBadges />
           {prefs.grid && <GridGuide />}
-          {prefs.safeArea && <SafeGuide aspect={settings.aspect} />}
+          {prefs.safeArea && <SafeGuide />}
+          <SocialGuide />
           <Interaction cssW={box.w} cssH={box.h} />
           {showInfo && info && (
             <div className="st-info" aria-live="off">
@@ -390,19 +393,12 @@ function GridGuide() {
   );
 }
 
-function SafeGuide({ aspect }) {
-  const vertical = aspect === '9:16';
+/** Broadcast margins, for any shape of frame. What apps cover is SocialGuide's job. */
+function SafeGuide() {
   return (
     <div className="absolute inset-0 pointer-events-none">
       <div className="absolute border border-dashed" style={{ inset: '5%', borderColor: 'rgba(255,214,10,0.7)' }} title="Action safe" />
       <div className="absolute border border-dashed" style={{ inset: '10%', borderColor: 'rgba(100,210,255,0.7)' }} title="Title safe" />
-      {vertical && (
-        // where Reels / TikTok / Shorts put their own buttons and captions
-        <>
-          <div className="absolute left-0 right-0 bottom-0" style={{ height: '18%', background: 'rgba(255,69,58,0.13)' }} />
-          <div className="absolute right-0" style={{ top: '45%', bottom: '18%', width: '14%', background: 'rgba(255,69,58,0.13)' }} />
-        </>
-      )}
     </div>
   );
 }
@@ -2011,10 +2007,12 @@ function Transport({ fitScale }) {
     ].map(([v, l]) => ({ label: `${(prefs.previewFps ?? 'smooth') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('previewFps', v) })),
   ];
   const qualityMenu = (e) => openMenu(e, qualityItems);
-  const guidesOn = cropMode || prefs.safeArea || prefs.grid || prefs.transparencyGrid || (prefs.channel && prefs.channel !== 'rgb');
+  const social = useStudio((s) => activeGuide(s.doc));
+  const guidesOn = cropMode || !!social || prefs.safeArea || prefs.grid || prefs.transparencyGrid || (prefs.channel && prefs.channel !== 'rgb');
   const guideItems = [
     { label: `${cropMode ? '✓  ' : '    '}${t('Crop')} on canvas`, onClick: () => S().setCropMode(!cropMode) },
     { label: `${prefs.safeArea ? '✓  ' : '    '}${t('Safe area')}`, onClick: () => S().setPref('safeArea', !prefs.safeArea) },
+    { label: `${social ? '✓  ' : '    '}Social media guide${social ? `: ${social.name}` : ''}`, items: socialGuideItems() },
     { label: `${prefs.grid ? '✓  ' : '    '}${t('Grid')}`, onClick: () => S().setPref('grid', !prefs.grid) },
     prefs.editorMode === 'advanced' && { label: `${prefs.pixelInfo ? '✓  ' : '    '}Pixel info (position and colour under the pointer)`, onClick: () => S().setPref('pixelInfo', !prefs.pixelInfo) },
     '-',
