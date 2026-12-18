@@ -6,7 +6,7 @@
 import { useStudio } from '../store';
 import { allPanels, normalize } from './dock';
 import { PANELS } from './panels';
-import { PRESETS_VERSION, PRESET_INFO, defaultPreset, presetsFor } from './layouts';
+import { PRESETS_VERSION, PRESET_INFO, defaultPreset, isStalePreset, presetsFor } from './layouts';
 
 const S = () => useStudio.getState();
 
@@ -20,7 +20,7 @@ export function currentLayout(mode) {
   const saved = S().prefs.dock?.[mode];
   // a built-in preset arranged by an older build: start again from the new preset (it may hold
   // panels the old one didn't). The user's own saved workspaces are never replaced.
-  const stale = saved && presetsFor(mode)[saved.name] && saved.v !== PRESETS_VERSION;
+  const stale = saved && presetsFor(mode)[saved.name] && isStalePreset(saved.name, saved.v);
   const tree = stale ? null : clean(saved?.tree);
   if (tree && allPanels(tree).includes('program') && allPanels(tree).includes('timeline')) return { name: saved.name, tree };
   const name = stale ? saved.name : defaultPreset(mode);

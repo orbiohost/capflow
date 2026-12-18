@@ -418,6 +418,9 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-menu button:disabled { opacity: .4; }
 /* its own width, not what is left beside the parent: it is measured before it flips to the left */
 .st-menu.st-submenu { position: absolute; z-index: 1001; width: max-content; max-width: min(360px, calc(100vw - 16px)); }
+/* phones: a submenu opens under its row, inside the sheet (beside it would be off the screen) */
+.ph-sheet .st-menu.st-submenu { position: static; width: auto; max-width: none; margin: 2px 0 6px 12px; box-shadow: none; visibility: visible !important; }
+.ph-sheet .st-menu.st-submenu button { min-height: 44px; font-size: 15px; }
 .st-menu button.st-menu-open { background: var(--s-accent-soft); }
 .st-menu hr { border: 0; border-top: 1px solid var(--s-line); margin: 4px 0; }
 .st-menu kbd, .st-kbd { font-family: inherit; font-size: 11px; color: var(--s-faint); }
@@ -822,7 +825,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 
 /* in-app dialogs (rename, new folder, confirm, choose a version) */
 .st-dialog-bg { position: fixed; inset: 0; z-index: 1300; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0, 0, 0, 0.6); animation: st-fade .15s ease-out; }
-.st-dialog { width: 100%; max-width: 400px; padding: 18px; border-radius: 14px; background: var(--s-panel); border: 1px solid var(--s-line); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); animation: st-dialog-in .18s cubic-bezier(.2, .8, .2, 1); }
+.st-dialog { width: 100%; max-width: 400px; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 18px; border-radius: 14px; background: var(--s-panel); border: 1px solid var(--s-line); box-shadow: 0 24px 70px rgba(0, 0, 0, 0.55); animation: st-dialog-in .18s cubic-bezier(.2, .8, .2, 1); }
 @keyframes st-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
 .st-dialog-icon { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; color: var(--s-accent-text); background: var(--s-accent-soft); }
 .st-dialog-icon.danger { color: var(--s-danger); background: rgba(255, 69, 58, 0.14); }

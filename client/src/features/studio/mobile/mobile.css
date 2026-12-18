@@ -44,7 +44,8 @@
 
 /* ---- sheets ---- */
 .studio .m-scrim { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45); animation: st-fade .18s ease-out; }
-.studio .m-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom);
+/* above the on-screen keyboard (--kb / --vvh: components/phoneSheet.js) */
+.studio .m-sheet { position: fixed; left: 0; right: 0; bottom: var(--kb, 0px); max-height: calc(var(--vvh, 100vh) - 8px); z-index: 61; display: flex; flex-direction: column; padding-bottom: env(safe-area-inset-bottom);
   background: var(--s-panel); border-top: 1px solid var(--s-line); border-radius: 16px 16px 0 0; box-shadow: 0 -14px 40px rgba(0, 0, 0, .45);
   transition: height .24s cubic-bezier(.2, .8, .2, 1); animation: m-sheet-in .24s cubic-bezier(.2, .8, .2, 1); outline: none; }
 .studio .m-sheet[data-dragging] { transition: none; }
@@ -55,6 +56,9 @@
 .studio .m-sheet-head { display: flex; align-items: center; gap: 4px; height: 48px; padding: 0 4px 0 16px; }
 .studio .m-sheet-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 700; color: var(--s-text, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .studio .m-sheet-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* the panel fills the sheet and scrolls inside it (without min-height: 0 it grows past the bottom and can't be scrolled) */
+.studio .m-sheet-body > * { flex: 1; min-height: 0; }
+.studio .m-sheet-body .st-scroll { overscroll-behavior: contain; }
 .studio .m-sheet-progress { position: absolute; top: 0; left: 0; height: 2px; background: var(--s-accent); border-radius: 2px; transition: width .3s; }
 /* controls inside sheets get phone-sized */
 .studio .m-sheet .st-btn { min-height: 36px; }

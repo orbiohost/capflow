@@ -8,6 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { watchViewport } from '@/components/phoneSheet';
 import { haptic, onBack } from './back';
 
 export const SNAPS = { peek: 0.34, half: 0.52, full: 0.92 };
@@ -20,6 +21,8 @@ export function Sheet({ title, onClose, children, initial = 'half', actions, pro
   const vh = () => (typeof window === 'undefined' ? 800 : window.innerHeight);
 
   useEffect(() => onBack(onClose), [onClose]);
+  // typing in the sheet: it sits above the keyboard, so its last options can still be reached
+  useEffect(() => watchViewport(), []);
   // reopening with another tool keeps the size the user chose; a new `initial` only applies on mount
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true });

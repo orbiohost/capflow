@@ -15,14 +15,14 @@ const editBottom = (left = ['project', 'effects', 'libraries'], leftSize = 0.27)
     group(['meters'], { bare: true, fixed: 58 }),
   ], [leftSize, 0, 1 - leftSize, 0]);
 
-// vertical video: the viewer takes the full height on the right, everything else sits beside it
+// vertical video: the viewer takes the full height on the left, everything else sits beside it
 const tallViewer = (left, right) => () => row([
+  group(['program']),
   col([
     row([group(left), group(right)], [0.5, 0.5]),
     row([group(['tools'], { bare: true, fixed: 34 }), group(['timeline'])], [0, 1]),
   ], [0.56, 0.44]),
-  group(['program']),
-], [0.68, 0.32]);
+], [0.32, 0.68]);
 
 export const BASIC_PRESETS = {
   'Vertical Video': tallViewer(['project', 'libraries', 'effects', 'text'], ['properties', 'color', 'align', 'effectControls']),
@@ -131,8 +131,11 @@ export const PRESET_INFO = {
   },
 };
 
-// bump when a built-in preset changes, so layouts saved from the old one are rebuilt once
-export const PRESETS_VERSION = 2;
+// When a built-in preset changes: bump this and note the new number for that preset below, so
+// layouts saved from the old one are rebuilt once and the other presets keep the user's changes.
+export const PRESETS_VERSION = 3;
+const CHANGED_IN = { 'Vertical Video': 3, 'Vertical Captions': 3 };
+export const isStalePreset = (name, v) => (v || 0) < (CHANGED_IN[name] || 2);
 
 export const presetsFor = (mode) => (mode === 'advanced' ? ADVANCED_PRESETS : BASIC_PRESETS);
 export const defaultPreset = (mode) => (mode === 'advanced' ? 'Default' : 'Editing');

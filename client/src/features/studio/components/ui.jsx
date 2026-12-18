@@ -564,6 +564,8 @@ function SubMenu({ item, open, onOpen, close }) {
   useLayoutEffect(() => {
     if (!open || !row.current || !panel.current) return setSide(null);
     const r = row.current.getBoundingClientRect();
+    // phones: it opens under its row in the sheet (studio.css), so bring it into view
+    if (panel.current.closest('.ph-sheet')) panel.current.scrollIntoView({ block: 'nearest' });
     const p = panel.current.getBoundingClientRect();
     // flip to the left when there's no room on the right, and keep it on screen vertically
     const left = r.right + p.width + 8 > window.innerWidth ? -p.width - 4 : r.width + 4;
