@@ -300,6 +300,51 @@ export function duplicateClips(doc, ids) {
   return pasteClips(doc, clips, end);
 }
 
+/**
+ * Alt + drag: copies of `ids` stay exactly where the clips are (same track, same time), so the
+ * drag goes on moving the originals and the copies are what is left behind. Groups are copied as
+ * new groups. The copies overlap the originals until `settleClips` / `liftAbove` sorts that out.
+ * Returns the copies' ids.
+ */
+export function cloneInPlace(doc, ids) {
+  const groupMap = {};
+  const out = [];
+  for (const id of ids) {
+    const src = byId(doc, id);
+    if (!src) continue;
+    const clip = structuredClone(src);
+    clip.id = uid('c_');
+    if (clip.groupId) clip.groupId = groupMap[clip.groupId] ||= uid('g_');
+    // just before the original in the list, so it draws under it on the same track
+    doc.clips.splice(doc.clips.indexOf(src), 0, clip);
+    out.push(clip.id);
+  }
+  return out;
+}
+
+/**
+ * Put each clip on the nearest free track above its own (a new track right above it if none is
+ * free), keeping its time. Used after cloneInPlace on the canvas: the dragged layer draws on top.
+ */
+export function liftAbove(doc, ids) {
+  const clips = ids.map((id) => byId(doc, id)).filter(Boolean).sort((a, b) => doc.tracks.findIndex((t) => t.id === a.trackId) - doc.tracks.findIndex((t) => t.id === b.trackId));
+  for (const clip of clips) {
+    const from = doc.tracks.findIndex((t) => t.id === clip.trackId);
+    const track = doc.tracks[from];
+    if (!track) continue;
+    const type = track.type;
+    let target = null;
+    for (let i = from - 1; i >= 0; i--) {
+      const t = doc.tracks[i];
+      if (t.type === type && !t.main && !t.locked && !overlaps(doc, t.id, clip.start, clipEnd(clip), ids)) {
+        target = t;
+        break;
+      }
+    }
+    clip.trackId = (target || addTrack(doc, type, from)).id;
+  }
+}
+
 export function groupClips(doc, ids) {
   if (ids.length < 2) return;
   const g = uid('g_');

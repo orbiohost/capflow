@@ -530,6 +530,22 @@ function Interaction({ cssW, cssH }) {
   const [, setDrawn] = useState(0);
   const ref = useRef(null);
   const [draft, setDraft] = useState(null);
+  // the selection box being dragged on the empty frame (canvas px)
+  const [marq, setMarq] = useState(null);
+  // Alt held: a drag copies the layer (the cursor says so)
+  const [altDown, setAltDown] = useState(false);
+  useEffect(() => {
+    const on = (e) => setAltDown(e.altKey);
+    const off = () => setAltDown(false);
+    window.addEventListener('keydown', on);
+    window.addEventListener('keyup', on);
+    window.addEventListener('blur', off);
+    return () => {
+      window.removeEventListener('keydown', on);
+      window.removeEventListener('keyup', on);
+      window.removeEventListener('blur', off);
+    };
+  }, []);
   // the path being drawn with the pen tool, in canvas pixels
   const [pen, setPen] = useState(null);
   // the paint stroke being drawn (canvas px) for live feedback
@@ -626,7 +642,7 @@ function Interaction({ cssW, cssH }) {
     }
     // topmost first (layout is in draw order)
     const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
-    if (!target) return S().select([]);
+    if (!target) return startMarquee(e, px, py);
     if (target.id === CAPTIONS_ID) {
       S().select([CAPTIONS_ID]);
       return startCaptionMove(e);
@@ -645,6 +661,51 @@ function Interaction({ cssW, cssH }) {
     } : undefined);
   };
 
+  /** Drag on an empty part of the frame: a box that selects the layers it touches (Shift adds). */
+  const startMarquee = (e, px, py) => {
+    if (e.pointerType === 'touch') return S().select([]);
+    const before = e.shiftKey ? S().selection : [];
+    let box = null;
+    const d = S().doc;
+    const pick = (b) => layout.entries.filter((x) => {
+      if (x.id === CAPTIONS_ID) return false;
+      const c = d.clips.find((cc) => cc.id === x.id);
+      if (!c || c.locked || d.tracks.find((t) => t.id === c.trackId)?.locked) return false;
+      const pts = corners(x);
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      return Math.max(...xs) >= b.x0 && Math.min(...xs) <= b.x1 && Math.max(...ys) >= b.y0 && Math.min(...ys) <= b.y1;
+    }).map((x) => x.id);
+    e.preventDefault();
+    const move = (ev) => {
+      const [qx, qy] = toCanvas(ev);
+      if (!box && Math.hypot(qx - px, qy - py) * k < 4) return;
+      box = { x0: Math.min(px, qx), y0: Math.min(py, qy), x1: Math.max(px, qx), y1: Math.max(py, qy) };
+      setMarq(box);
+      S().select([...new Set([...before, ...pick(box)])]);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setMarq(null);
+      if (!box && !e.shiftKey) S().select([]);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  /** What a drag on `id` moves: the selection (with groups) when `id` is in it, else `id`'s group. */
+  const moveSetFor = (id) => {
+    const d = S().doc;
+    const shown = new Set(layout.entries.map((x) => x.id));
+    const base = S().selection.includes(id) ? S().selection : [id];
+    const ids = [...new Set(base.flatMap((x) => ops.linkedOf(d, x)))];
+    return ids.filter((x) => {
+      const c = d.clips.find((cc) => cc.id === x);
+      if (!c || c.locked || !shown.has(x)) return false;
+      return !d.tracks.find((t) => t.id === c.trackId)?.locked;
+    });
+  };
+
   /** Double-click a text layer: type into it right on the canvas. */
   const onOverlayDoubleClick = (e) => {
     if (tool) return;
@@ -659,28 +720,66 @@ function Interaction({ cssW, cssH }) {
   };
 
   const startMove = (e, id, onUp) => {
-    const c0 = S().doc.clips.find((c) => c.id === id);
-    const lt = S().time - c0.start;
-    const x0 = valueAt(c0, 'x', lt), y0 = valueAt(c0, 'y', lt);
+    let ids = moveSetFor(id);
+    if (!ids.includes(id)) ids = [id];
+    const t = S().time;
+    const start = Object.fromEntries(ids.map((cid) => {
+      const c0 = S().doc.clips.find((c) => c.id === cid);
+      const lt = t - c0.start;
+      // a layer with a parent (Advanced mode) moves in its parent's space
+      const inv = c0.parentId ? invert(parentMatrix(S().doc.clips, c0, t, layout.w, layout.h)) : null;
+      return [cid, { lt, x: valueAt(c0, 'x', lt), y: valueAt(c0, 'y', lt), inv }];
+    }));
+    // the selection's box (canvas px), for snapping a group by its centre
+    const boxes = layout.entries.filter((x) => ids.includes(x.id)).map(corners);
+    const pts = boxes.flat();
+    const box = pts.length ? { cx: (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, cy: (Math.min(...pts.map((p) => p[1])) + Math.max(...pts.map((p) => p[1]))) / 2 } : null;
     const [sx, sy] = toCanvas(e);
-    // a layer with a parent (Advanced mode) moves in its parent's space
-    const inv = c0.parentId ? invert(parentMatrix(S().doc.clips, c0, S().time, layout.w, layout.h)) : null;
+    // Alt + drag (Select tool): leave a copy behind and move the layers (decided at pointer-down)
+    const copy = e.altKey && !tool;
+    let copied = false;
+    // Windows: letting go of Alt would focus the window / browser menu
+    const noAltMenu = (ev) => ev.key === 'Alt' && ev.preventDefault();
+    if (copy) window.addEventListener('keyup', noAltMenu, true);
     drag(e, (ev) => {
       const [px, py] = toCanvas(ev);
       let dx = px - sx, dy = py - sy;
-      if (inv) [dx, dy] = [inv[0] * dx + inv[2] * dy, inv[1] * dx + inv[3] * dy];
-      let nx = x0 + dx / layout.w;
-      let ny = y0 + dy / layout.h;
-      // snap to centre lines (the Snapping toggle; Ctrl inverts it for this drag)
-      if (!!S().prefs.snapping !== !!(ev.ctrlKey || ev.metaKey)) {
-        if (Math.abs(nx) < 0.01) nx = 0;
-        if (Math.abs(ny) < 0.01) ny = 0;
+      // Shift: only along the axis moved most
+      if (ev.shiftKey) Math.abs(dx) >= Math.abs(dy) ? (dy = 0) : (dx = 0);
+      const snapOn = !!S().prefs.snapping !== !!(ev.ctrlKey || ev.metaKey);
+      if (copy && !copied) {
+        copied = true;
+        S().mutate((d) => {
+          ops.cloneInPlace(d, ids);
+          ops.liftAbove(d, ids);
+        });
+      }
+      if (ids.length > 1 && snapOn && box) {
+        // snap the group's centre to the frame's centre lines
+        if (Math.abs(box.cx + dx - layout.w / 2) < layout.w * 0.01) dx = layout.w / 2 - box.cx;
+        if (Math.abs(box.cy + dy - layout.h / 2) < layout.h * 0.01) dy = layout.h / 2 - box.cy;
       }
       S().mutate((d) => {
-        ops.setAnimated(d, id, 'x', nx, lt);
-        ops.setAnimated(d, id, 'y', ny, lt);
-      }, { clips: [id], frame: `move:${id}` });
-    }, onUp);
+        for (const cid of ids) {
+          const o = start[cid];
+          let [ex, ey] = [dx, dy];
+          if (o.inv) [ex, ey] = [o.inv[0] * dx + o.inv[2] * dy, o.inv[1] * dx + o.inv[3] * dy];
+          let nx = o.x + ex / layout.w;
+          let ny = o.y + ey / layout.h;
+          // one layer: snap to the centre lines (the Snapping toggle; Ctrl inverts it for this drag)
+          if (ids.length === 1 && snapOn) {
+            if (Math.abs(nx) < 0.01) nx = 0;
+            if (Math.abs(ny) < 0.01) ny = 0;
+          }
+          ops.setAnimated(d, cid, 'x', nx, o.lt);
+          ops.setAnimated(d, cid, 'y', ny, o.lt);
+        }
+      }, { clips: ids, frame: 'move:canvas' });
+    }, (ev, started) => {
+      if (copy) setTimeout(() => window.removeEventListener('keyup', noAltMenu, true), 400);
+      if (copied) S().notify(`Duplicated ${ids.length > 1 ? `${ids.length} layers` : 'the layer'}`);
+      onUp?.(ev, started);
+    });
   };
 
   /**
@@ -1279,7 +1378,7 @@ function Interaction({ cssW, cssH }) {
     <div
       ref={ref}
       className="absolute inset-0"
-      style={{ cursor: tool?.type === 'pen' ? PEN_CURSOR : tool ? 'crosshair' : 'default', touchAction: 'none' }}
+      style={{ cursor: tool?.type === 'pen' ? PEN_CURSOR : tool ? 'crosshair' : altDown && selection.length ? 'copy' : 'default', touchAction: 'none' }}
       onPointerDown={onBackgroundDown}
       onDoubleClick={onOverlayDoubleClick}
       onPointerMove={tool?.type === 'pen' ? (e) => {
@@ -1292,6 +1391,14 @@ function Interaction({ cssW, cssH }) {
         {sel.map(({ e, pts }) => (
           <polygon key={e.id} points={pts.map((p) => p.join(',')).join(' ')} fill="none" stroke={cropMode && isMedia ? '#ffd60a' : 'var(--accent)'} strokeWidth="1.5" />
         ))}
+        {sel.length > 1 && (() => {
+          // one dashed box round a multi-selection: it moves as one
+          const pts = sel.flatMap((x) => x.pts);
+          const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+          const x0 = Math.min(...xs), y0 = Math.min(...ys);
+          return <rect x={x0 - 4} y={y0 - 4} width={Math.max(...xs) - x0 + 8} height={Math.max(...ys) - y0 + 8} fill="none" stroke="var(--accent)" strokeWidth="1" strokeDasharray="5 4" opacity="0.8" />;
+        })()}
+        {marq && <rect x={marq.x0 * k} y={marq.y0 * k} width={(marq.x1 - marq.x0) * k} height={(marq.y1 - marq.y0) * k} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />}
         {draft && <rect x={Math.min(draft.a[0], draft.b[0]) * k} y={Math.min(draft.a[1], draft.b[1]) * k} width={Math.abs(draft.b[0] - draft.a[0]) * k} height={Math.abs(draft.b[1] - draft.a[1]) * k} fill="var(--accent-soft)" stroke="var(--accent)" strokeDasharray="4 3" />}
         {clip && clip.mask?.type && !['none', 'brush', 'path'].includes(clip.mask.type) && primary && <MaskOutline e={primary} clip={clip} k={k} />}
         {editing && (() => {
