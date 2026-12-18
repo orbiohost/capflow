@@ -6,13 +6,13 @@
  */
 import { useEffect, useState } from 'react';
 import {
-  AlignCenter, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalJustifyStart, AlignHorizontalSpaceAround, AlignLeft, AlignRight,
-  AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, AlignVerticalSpaceAround, Bold, CaseUpper, ChevronFirst, ChevronLast,
+  AlignCenter, AlignHorizontalSpaceAround, AlignLeft, AlignRight, AlignVerticalSpaceAround, Bold, CaseUpper, ChevronFirst, ChevronLast, Crosshair,
   Italic, Pause, Play, Repeat, StepBack, StepForward, Zap,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { clipEnd, formatTime, frameSize } from '../model';
 import { align, distribute } from '../align';
+import { ALIGNS, useAlign } from '../components/AlignTools';
 import { playback } from '../actions';
 import { compAt, toCompTime } from '../advanced/comp';
 // the trackers are loaded when one is first used: they are large and most edits never need them
@@ -92,32 +92,31 @@ export function InfoPanel() {
 
 // ---- Align -----------------------------------------------------------------------------------
 
-const ALIGNS = [
-  ['left', 'Align left edges', AlignHorizontalJustifyStart], ['hcenter', 'Align horizontal centres', AlignHorizontalJustifyCenter], ['right', 'Align right edges', AlignHorizontalJustifyEnd],
-  ['top', 'Align top edges', AlignVerticalJustifyStart], ['vcenter', 'Align vertical centres', AlignVerticalJustifyCenter], ['bottom', 'Align bottom edges', AlignVerticalJustifyEnd],
-];
-
+/** Both editor modes: the Align tab beside Properties (Basic) or Character (Advanced). */
 export function AlignPanel() {
-  const { path, layers } = useComp();
-  const [to, setTo] = useState('frame');
-  const visual = layers.filter((c) => c.kind !== 'audio');
-  const off = !visual.length || path.length > 0;
+  const { path } = useComp();
+  const { count, to, setTo, target } = useAlign();
+  const off = !count || path.length > 0;
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
+  const frame = advanced ? 'Composition' : 'Frame';
+  const what = advanced ? 'layers' : 'clips';
   return (
     <div className="ae-panel">
       <div className="ae-prow">
-        <span className="ae-plbl">Align layers to</span>
-        <SegmentedControl size="sm" value={to} onChange={setTo} options={[{ value: 'frame', label: 'Composition' }, { value: 'selection', label: 'Selection' }]} />
+        <span className="ae-plbl">Align {what} to</span>
+        <SegmentedControl size="sm" value={to} onChange={setTo} options={[{ value: 'frame', label: frame }, { value: 'selection', label: 'Selection' }]} />
       </div>
       <div className="ae-btnrow" role="group" aria-label="Align">
-        {ALIGNS.map(([mode, label, Icon]) => <IconButton key={mode} icon={Icon} label={label} disabled={off} onClick={() => align(mode, to)} />)}
+        {ALIGNS.map(([mode, label, Icon]) => <IconButton key={mode} icon={Icon} label={label} disabled={off} onClick={() => align(mode, target)} />)}
+        <IconButton icon={Crosshair} label={`Centre in ${frame.toLowerCase()}`} disabled={off} onClick={() => align('center', 'frame')} />
       </div>
-      <div className="ae-plbl">Distribute layers</div>
+      <div className="ae-plbl">Distribute {what}</div>
       <div className="ae-btnrow" role="group" aria-label="Distribute">
-        <IconButton icon={AlignHorizontalSpaceAround} label="Distribute horizontally (equal gaps, 3 or more layers)" disabled={off || visual.length < 3} onClick={() => distribute('h')} />
-        <IconButton icon={AlignVerticalSpaceAround} label="Distribute vertically (equal gaps, 3 or more layers)" disabled={off || visual.length < 3} onClick={() => distribute('v')} />
+        <IconButton icon={AlignHorizontalSpaceAround} label={`Distribute horizontally (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('h')} />
+        <IconButton icon={AlignVerticalSpaceAround} label={`Distribute vertically (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('v')} />
       </div>
       {path.length > 0 ? <Note>Align works in the project composition. Go back to it to align layers.</Note>
-        : !visual.length ? <Note>Select one or more layers. One layer aligns to the composition.</Note> : null}
+        : !count ? <Note>Select one or more {what}. A single one aligns to the {frame.toLowerCase()}.</Note> : null}
     </div>
   );
 }

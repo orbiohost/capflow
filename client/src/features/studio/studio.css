@@ -1290,17 +1290,16 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio[data-layout='mobile'] .st-mprev .st-mprev-stage { flex: 1 1 0; height: auto; min-height: 0; }
 .studio[data-layout='mobile'] .st-mprev-row > div:last-child .st-btn { height: 32px; padding: 0 12px; }
 
-/* align bar (header, while visual clips are selected) ---------------------------------------- */
+/* align: one button in the tablet header, a floating bar at the foot of the desktop viewer ---- */
 .st-align { animation: st-fade .15s ease-out; }
-.st-align-menu { display: none; }
-.studio[data-layout='tablet'] .st-align-full, .studio[data-layout='mobile'] .st-align-full { display: none; }
-.studio[data-layout='tablet'] .st-align-menu, .studio[data-layout='mobile'] .st-align-menu { display: inline-flex; }
 .st-align-menu { border: 1px solid var(--s-line); border-radius: 8px; }
-/* make room on mid-size screens: the search box shrinks to its icon while the align bar is shown */
-@media (max-width: 1599px) {
-  .st-header:has(.st-align-full) .st-hsearch { width: 34px !important; padding: 0; justify-content: center; }
-  .st-header:has(.st-align-full) .st-hsearch > span, .st-header:has(.st-align-full) .st-hsearch > kbd { display: none; }
-}
+/* a zero-height row between the viewer and the transport, so the bar neither scrolls nor zooms with the frame */
+.st-alignfloat { position: relative; height: 0; z-index: 20; pointer-events: none; }
+.studio:not([data-layout='desktop']) .st-alignfloat { display: none; }
+.st-alignfloat-bar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 8px; background: var(--s-panel); border: 1px solid var(--s-line-strong, var(--s-line)); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); pointer-events: auto; animation: st-fade .15s ease-out; }
+.st-alignfloat-bar .st-hsep { height: 16px; margin: 0 2px; flex-shrink: 0; }
+.studio .st-alignfloat-bar .st-htool { width: 28px; height: 26px; }
+.studio .st-alignfloat-bar .st-htool.st-menu-btn { width: auto; }
 
 /* phone landscape: one view at a time in the right column (timeline | tool | clip settings), switched
    by the rail on the outer edge. The status bar only appears while something is running. */

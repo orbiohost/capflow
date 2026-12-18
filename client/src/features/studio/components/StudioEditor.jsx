@@ -5,8 +5,6 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
-  AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
-  AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter, Crosshair,
   Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
@@ -25,8 +23,8 @@ import { ContextMenuHost, Resizer, Btn, askConfirm, openMenu, pickFiles } from '
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
-import { VISUAL_KINDS, upgradeTracks } from '../model';
-import { align, distribute } from '../align';
+import { upgradeTracks } from '../model';
+import { AlignMenuButton } from './AlignTools';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
 import { CompTimeline } from '../advanced/LazyCompTimeline';
@@ -1091,7 +1089,7 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
             <LayoutToggle on={prefs.showRight} onClick={() => toggle('showRight')} title="Inspector"><PanelRight className="w-3.5 h-3.5" /></LayoutToggle>
           </div>
         </div>
-        <AlignBar />
+        <AlignMenuButton />
       </div>
 
       {/* right: cloud sync + settings + export */}
@@ -1113,79 +1111,6 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
         <Btn variant="primary" onClick={onExport} data-tour="export" className="st-export !h-7 !px-3.5"><Download className="w-4 h-4" /><span className="st-export-label">{t('Export')}</span></Btn>
       </div>
     </header>
-  );
-}
-
-const ALIGNS = [
-  ['left', 'Align left', AlignStartVertical],
-  ['hcenter', 'Align centre (horizontal)', AlignCenterVertical],
-  ['right', 'Align right', AlignEndVertical],
-  ['top', 'Align top', AlignStartHorizontal],
-  ['vcenter', 'Align middle (vertical)', AlignCenterHorizontal],
-  ['bottom', 'Align bottom', AlignEndHorizontal],
-];
-
-/**
- * Align bar: shows in the header while text, stickers, images, video or other visual clips are
- * selected. One clip lines up with the frame; several can line up with the frame or with each other,
- * and three or more can be spaced evenly. Desktop gets the icons, tablets and phones one menu.
- */
-function AlignBar() {
-  const doc = useStudio((s) => s.doc);
-  const selection = useStudio((s) => s.selection);
-  const [to, setTo] = useState('frame');
-  const visual = selection.filter((id) => {
-    const c = doc.clips.find((x) => x.id === id);
-    return c && VISUAL_KINDS.includes(c.kind);
-  });
-  if (!visual.length) return null;
-  const many = visual.length > 1;
-  const target = many ? to : 'frame';
-  const toLabel = target === 'selection' ? 'to each other' : 'to the frame';
-  const menu = (e) =>
-    openMenu(e, [
-      ...ALIGNS.map(([mode, label]) => ({ label: `${label} ${toLabel}`, onClick: () => align(mode, target) })),
-      { label: 'Centre in frame', onClick: () => align('center', 'frame') },
-      ...(many ? ['-',
-        { label: `${to === 'frame' ? '✓  ' : '    '}Align to frame`, onClick: () => setTo('frame') },
-        { label: `${to === 'selection' ? '✓  ' : '    '}Align to each other`, onClick: () => setTo('selection') },
-      ] : []),
-      ...(visual.length > 2 ? ['-',
-        { label: 'Distribute horizontally', onClick: () => distribute('h') },
-        { label: 'Distribute vertically', onClick: () => distribute('v') },
-      ] : []),
-    ]);
-  return (
-    <>
-      <div className="st-htools st-align st-align-full" role="toolbar" aria-label="Align">
-        {ALIGNS.map(([mode, label, Icon], i) => (
-          <span key={mode} className="contents">
-            {i === 3 && <span className="st-hsep" />}
-            <button type="button" className="st-htool" title={`${label} ${toLabel}`} aria-label={label} onClick={() => align(mode, target)}><Icon className="w-4 h-4" /></button>
-          </span>
-        ))}
-        <span className="st-hsep" />
-        <button type="button" className="st-htool" title="Centre in frame" aria-label="Centre in frame" onClick={() => align('center', 'frame')}><Crosshair className="w-4 h-4" /></button>
-        {visual.length > 2 && (
-          <>
-            <span className="st-hsep" />
-            <button type="button" className="st-htool" title="Distribute horizontally (equal gaps)" aria-label="Distribute horizontally" onClick={() => distribute('h')}><AlignHorizontalDistributeCenter className="w-4 h-4" /></button>
-            <button type="button" className="st-htool" title="Distribute vertically (equal gaps)" aria-label="Distribute vertically" onClick={() => distribute('v')}><AlignVerticalDistributeCenter className="w-4 h-4" /></button>
-          </>
-        )}
-        {many && (
-          <>
-            <span className="st-hsep" />
-            <button type="button" className="st-htool !w-auto px-2 text-[11px] font-semibold" title="What to align to: the frame, or the selected clips' own bounds" onClick={() => setTo(to === 'frame' ? 'selection' : 'frame')}>
-              {to === 'frame' ? 'Frame' : 'Selection'}
-            </button>
-          </>
-        )}
-      </div>
-      <button type="button" className="st-htool st-align st-align-menu" title="Align" aria-label="Align" onClick={menu}>
-        <AlignCenterVertical className="w-4 h-4" />
-      </button>
-    </>
   );
 }
 

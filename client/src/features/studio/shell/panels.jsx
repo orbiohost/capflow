@@ -105,10 +105,10 @@ export const PANELS = {
   meters: { title: 'Audio meters', render: () => <AudioMeters /> },
   history: { title: 'History', render: () => <div className="dk-scroll"><HistoryPanel /></div>, near: ['project', 'effects'] },
   markers: { title: 'Markers', render: () => <MarkersPanel />, near: ['project', 'effects'] },
-  // After Effects' small panels (Advanced workspace)
+  // After Effects' small panels (Advanced workspace; Align and Preview are in Basic too)
   info: { title: 'Info', render: () => <InfoPanel />, near: ['preview', 'effects'], modes: ['advanced'] },
   preview: { title: 'Preview', render: () => <PreviewPanel />, near: ['info', 'effects'] },
-  align: { title: 'Align', render: () => <AlignPanel />, near: ['character', 'effects'], modes: ['advanced'] },
+  align: { title: 'Align', render: () => <AlignPanel />, near: ['character', 'properties', 'effects'] },
   character: { title: 'Character', render: () => <CharacterPanel />, near: ['paragraph', 'effects'], modes: ['advanced'] },
   paragraph: { title: 'Paragraph', render: () => <ParagraphPanel />, near: ['character', 'effects'], modes: ['advanced'] },
   tracker: { title: 'Tracker', render: () => <TrackerPanel />, near: ['align', 'effects'], modes: ['advanced'] },

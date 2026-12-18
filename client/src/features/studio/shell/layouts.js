@@ -16,7 +16,7 @@ const editBottom = (left = ['project', 'effects', 'libraries'], leftSize = 0.27)
 
 export const BASIC_PRESETS = {
   Editing: () => col([
-    row([group(['source', 'effectControls', 'audioClip', 'text']), group(['program']), group(['properties', 'color'])], [0.3, 0.45, 0.25]),
+    row([group(['source', 'effectControls', 'audioClip', 'text']), group(['program']), group(['properties', 'color', 'align'])], [0.3, 0.45, 0.25]),
     editBottom(),
   ], [0.56, 0.44]),
   Assembly: () => row([
@@ -39,7 +39,7 @@ export const BASIC_PRESETS = {
     editBottom(['project', 'effects']),
   ], [0.5, 0.5]),
   'Captions & Graphics': () => col([
-    row([group(['text']), group(['program']), group(['properties', 'libraries'])], [0.3, 0.44, 0.26]),
+    row([group(['text']), group(['program']), group(['properties', 'align', 'libraries'])], [0.3, 0.44, 0.26]),
     editBottom(['project', 'effects', 'motion']),
   ], [0.58, 0.42]),
   Creator: () => col([

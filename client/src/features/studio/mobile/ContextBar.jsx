@@ -7,11 +7,12 @@
  * the clip kind has is shown.
  */
 import {
-  AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Rewind, Scissors, Shapes, SlidersHorizontal,
+  AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Rewind, Scissors, Shapes, SlidersHorizontal,
   Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { edit } from '../actions';
+import { openAlignMenu, useAlign } from '../components/AlignTools';
 import { inspectorTabs } from '../components/inspector/Inspector';
 import { haptic } from './back';
 
@@ -19,6 +20,7 @@ const S = () => useStudio.getState();
 
 export function ContextBar({ clip, openInspector }) {
   const cropMode = useStudio((s) => s.cropMode);
+  const alignState = useAlign();
   const tabs = inspectorTabs(clip).map(([id]) => id);
   const has = (tab) => tabs.includes(tab);
   const tab = (id) => () => openInspector(id);
@@ -44,6 +46,7 @@ export function ContextBar({ clip, openInspector }) {
     has('color') && ['adjust', 'Adjust', Blend, tab('color')],
     media && ['mask', 'Mask', BoxSelect, controls('mask')],
     visual && has('video') && ['transform', media ? 'Opacity' : 'Transform', Move, tab('video')],
+    alignState.count > 0 && ['align', 'Align', AlignCenterVertical, (e) => openAlignMenu(e, alignState)],
     media && ['crop', 'Crop', Crop, () => S().setCropMode(!S().cropMode)],
     k === 'video' && ['reverse', clip.reverse ? 'Forward' : 'Reverse', Rewind, () => S().commit((d) => {
       const c = d.clips.find((x) => x.id === clip.id);

@@ -25,6 +25,7 @@ import { Player, getPlayer } from '../engine/player';
 import { describePerf } from '../engine/perf';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
+import { AlignFloat } from './AlignTools';
 import { CAPTIONS_ID } from '../captions';
 
 const S = useStudio.getState;
@@ -272,6 +273,7 @@ export function Preview() {
         </div>
         <CompBanner />
       </div>
+      <AlignFloat />
       <Transport fitScale={box.fit} />
     </div>
   );
