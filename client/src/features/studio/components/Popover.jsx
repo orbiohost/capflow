@@ -1,0 +1,71 @@
+'use client';
+
+/*
+ * A popover anchored to a button, for big content (the effects library) that the context menu was
+ * never meant for. Fixed size, so it doesn't jump while its content loads; it opens below the
+ * anchor or flips above it, and stays on screen. Closes on Escape or a pointer-down outside it
+ * (not when the window loses focus, nor on hover previews inside it). Phones: a bottom sheet.
+ */
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { usePhoneSheet } from '@/components/phoneSheet';
+
+export function Popover({ anchor, onClose, width = 440, height = 520, className = '', label, children }) {
+  const box = useRef(null);
+  const [pos, setPos] = useState(null);
+  const phone = usePhoneSheet(onClose);
+
+  useLayoutEffect(() => {
+    if (phone) return;
+    const place = () => {
+      const r = anchor?.getBoundingClientRect?.() || { left: window.innerWidth / 2, right: window.innerWidth / 2, top: window.innerHeight / 2, bottom: window.innerHeight / 2, width: 0 };
+      const w = Math.min(width, window.innerWidth - 16);
+      const h = Math.min(height, window.innerHeight - 16);
+      const below = r.bottom + 6 + h <= window.innerHeight - 8;
+      const above = r.top - 6 - h >= 8;
+      const top = below ? r.bottom + 6 : above ? r.top - 6 - h : Math.max(8, window.innerHeight - 8 - h);
+      // centred on the anchor, kept on screen
+      const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8));
+      setPos({ left, top, width: w, height: h });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [anchor, width, height, phone]);
+
+  useEffect(() => {
+    const onDown = (e) => {
+      if (box.current?.contains(e.target) || anchor?.contains?.(e.target)) return;
+      // a dialog the popover opened (a name prompt) is not "outside"
+      if (e.target.closest?.('.st-dialog, [role="dialog"]')) return;
+      onClose();
+    };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      // Escape in a search box with text clears it first (the box handles that)
+      if (e.target instanceof HTMLInputElement && e.target.value && box.current?.contains(e.target)) return;
+      e.stopPropagation();
+      onClose();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [anchor, onClose]);
+
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div
+      ref={box}
+      role="dialog"
+      aria-label={label}
+      className={`st-popover${phone ? ' ph-sheet' : ''} ${className}`}
+      style={phone ? undefined : { left: pos?.left ?? -9999, top: pos?.top ?? -9999, width: pos?.width ?? width, height: pos?.height ?? height, visibility: pos ? 'visible' : 'hidden' }}
+    >
+      {children}
+    </div>,
+    document.body,
+  );
+}

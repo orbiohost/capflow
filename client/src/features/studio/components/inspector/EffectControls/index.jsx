@@ -8,12 +8,15 @@
  * Used by the Effect Controls panel (Basic and Advanced) and, on phones and tablets, inside the
  * Inspector sheet.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
 import { useStudio } from '../../../store';
 import { baseValue, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
-import { effectDefaults } from '../../../engine/catalog';
+import { EFFECTS, effectDefaults } from '../../../engine/catalog';
+import { Popover } from '../../Popover';
+
+const EFFECT_NAME = Object.fromEntries(EFFECTS.map((e) => [e.type, e.name]));
 import { GFX_BY_TYPE } from '../../../engine/gfx/effects';
 import { askConfirm, openMenu } from '../../ui';
 import { SegmentedControl } from '../../../ui-kit';
@@ -61,6 +64,10 @@ export function EffectControls({ clip, onBack }) {
   const lanesPref = useStudio((s) => s.prefs.ecLanes || 'auto');
   const linked = useStudio((s) => s.prefs.kfLinked ?? true);
   const [filter, setFilter] = useState('all');
+  // the "+ Add effect" button the popover hangs from (null: closed)
+  const [adding, setAdding] = useState(null);
+  const closeAdding = useCallback(() => setAdding(null), []);
+  useEffect(() => setAdding(null), [clip.id]);
   const [rootRef, width] = useWidth(320);
   const lanesOn = lanesPref === 'on' || (lanesPref === 'auto' && width >= LANES_MIN_WIDTH);
   const tv = useTimeView(clip, fps);
@@ -285,8 +292,14 @@ export function EffectControls({ clip, onBack }) {
 
         {filter === 'all' && (clip.kind !== 'audio' || advanced) && (
           <div className="ec-add">
-            <button type="button" className="st-btn sm" onClick={(e) => addMenu(e, clip)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
+            <button type="button" className="st-btn sm" aria-expanded={!!adding} onClick={(e) => setAdding(adding ? null : e.currentTarget)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
           </div>
+        )}
+        {adding && (
+          <Popover anchor={adding} onClose={closeAdding} label={t('Add effect')}>
+            <AppliedStrip clip={clip} />
+            <EffectsLibrary popover ids={[clip.id]} onClose={closeAdding} />
+          </Popover>
         )}
       </div>
 
@@ -490,7 +503,18 @@ function sectionMenu(e, clip, sec, t) {
   openMenu(e, items);
 }
 
-/** "+ Add effect": the effects library in a popover, for this clip. */
-function addMenu(e, clip) {
-  openMenu(e, [{ render: (close) => <EffectsLibrary popover ids={[clip.id]} onClose={close} /> }]);
+/** The top of the "+ Add effect" popover: what this clip already has (click one to open it). */
+function AppliedStrip({ clip }) {
+  const t = useT();
+  const names = [
+    ...(clip.effects || []).map((fx) => [fx.id, EFFECT_NAME[fx.type] || fx.type]),
+    ...(clip.gfx || []).map((fx) => [fx.id, GFX_BY_TYPE[fx.type]?.name || fx.type]),
+  ];
+  if (!names.length) return null;
+  return (
+    <div className="ec-applied">
+      <span className="ec-applied-label">{t('On this clip')}</span>
+      {names.map(([id, name]) => <span key={id} className="ec-applied-chip"><Check className="w-3 h-3" />{name}</span>)}
+    </div>
+  );
 }

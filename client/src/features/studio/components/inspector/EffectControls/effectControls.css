@@ -117,3 +117,9 @@
 
 /* phones: the panel lives in the Inspector sheet */
 .studio[data-layout='mobile'] .ec-left { grid-template-columns: 32px minmax(64px, 32%) minmax(0, 1fr) auto 32px; }
+
+/* "+ Add effect" popover: what the clip already has */
+.ec-applied { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 7px 10px; border-bottom: 1px solid var(--line-inner, var(--s-line)); font-size: 11px; }
+.ec-applied-label { color: var(--text-faint, var(--s-faint)); margin-right: 2px; }
+.ec-applied-chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 999px; color: var(--text, var(--s-text)); background: var(--accent-soft, var(--s-accent-soft)); }
+.ec-applied-chip svg { color: var(--accent-text, var(--s-accent)); }

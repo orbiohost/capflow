@@ -20,7 +20,17 @@ import { BUILT_IN_PRESETS, applyPreset } from '../../advanced/presets';
 const S = () => useStudio.getState();
 
 /** Advanced effects that Basic lists too (the friendly few). */
-export const BASIC_GFX = ['gaussianBlur', 'dropShadow', 'sharpen', 'mosaic', 'linearWipe', 'gradientMap'];
+export const BASIC_GFX = [
+  'gaussianBlur', 'dropShadow', 'sharpen', 'mosaic', 'linearWipe', 'gradientMap',
+  // creator effects (engine/gfx/effects.js)
+  'stroke', 'longShadow', 'letterbox', 'lightLeak', 'scanlines', 'lensDistortion', 'multiScreen', 'autoZoom', 'handheld',
+  // from Advanced: colour, distortion and wipes people reach for
+  'brightnessContrast', 'exposure', 'hueSaturation', 'vibrance', 'tint', 'blackWhite', 'threshold',
+  'turbulentDisplace', 'echo', 'offset', 'cornerPin', 'radialWipe', 'venetianBlinds', 'fill', 'gradientRamp',
+];
+
+/** Friendlier names for a few Advanced effects in the Basic list. */
+const BASIC_NAMES = { turbulentDisplace: 'Heat Wave', echo: 'Trails (Echo)', fill: 'Colour Overlay', offset: 'Scroll / Offset', threshold: 'Black & White Cut' };
 
 /**
  * Effects that exist in both systems under the same name: Basic shows the simple one
@@ -39,7 +49,7 @@ export function libraryItems(advanced, { withOverlays = true, presets = [] } = {
   const hiddenBasic = new Set(advanced ? DOUBLES.map(([b]) => b) : []);
   const out = EFFECTS.filter((e) => !hiddenBasic.has(e.type)).map((e) => ({ key: `effect:${e.type}`, kind: 'effect', id: e.type, name: e.name, cat: e.group, hot: !!e.hot }));
   const gfx = advanced ? GFX : BASIC_GFX.map((t) => GFX_BY_TYPE[t]).filter(Boolean);
-  for (const d of gfx) out.push({ key: `gfx:${d.type}`, kind: 'gfx', id: d.type, name: d.name, cat: GFX_CAT[d.group] || 'Stylize', audio: !!d.audio, pro: !advanced });
+  for (const d of gfx) out.push({ key: `gfx:${d.type}`, kind: 'gfx', id: d.type, name: (!advanced && BASIC_NAMES[d.type]) || d.name, cat: d.cat || GFX_CAT[d.group] || 'Stylize', hot: !!d.hot, audio: !!d.audio, pro: !advanced });
   for (const f of FILTERS) out.push({ key: `filter:${f.id}`, kind: 'filter', id: f.id, name: f.name, cat: 'Filters' });
   if (withOverlays) for (const o of OVERLAYS) out.push({ key: `overlay:${o.id}`, kind: 'overlay', id: o.id, name: o.name, cat: 'Overlays', blend: o.blend });
   if (advanced) for (const p of [...presets.map((x) => ({ ...x, mine: true })), ...BUILT_IN_PRESETS]) out.push({ key: `preset:${p.name}`, kind: 'preset', id: p.name, name: p.name, cat: 'Presets', preset: p, mine: !!p.mine });

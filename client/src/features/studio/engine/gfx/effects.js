@@ -727,6 +727,127 @@ void main() {
     type: 'posterizeTime', name: 'Posterize Time', group: 'Time', time: true,
     params: [num('fps', 'Frame Rate', 8, 0.5, 60, 0.1)],
   },
+  // ---- Creator effects (Basic lists them too; `cat` is their chip in the effects library) ----
+  {
+    // an outline round the layer's shape: cut-outs, stickers, logos, text
+    type: 'stroke', name: 'Stroke / Outline', group: 'Perspective', cat: 'Stylize', hot: true,
+    params: [col('color', 'Color', '#ffffff'), num('size', 'Size', 8, 0, 200, 0.5), pct('opacity', 'Opacity', 100), chk('only', 'Outline Only')],
+    passes: [{ fs: shader(`uniform vec3 u_color; uniform float u_size, u_opacity, u_only;
+void main() {
+  vec2 p = pxOf();
+  vec4 c = texture(u_tex, v_uv);
+  float r = u_size * u_unit;
+  float a = c.a;
+  if (r >= 0.5) {
+    for (int i = 0; i < 24; i++) {
+      float t = float(i) / 24.0 * 2.0 * PI;
+      vec2 d = vec2(cos(t), sin(t));
+      a = max(a, at(u_tex, p + d * r).a);
+      a = max(a, at(u_tex, p + d * r * 0.55).a);
+    }
+  }
+  float s = a * u_opacity / 100.0;
+  vec4 st = vec4(u_color * s, s);
+  o = u_only > 0.5 ? st * (1.0 - c.a) : c + st * (1.0 - c.a);
+}`) }],
+  },
+  {
+    type: 'longShadow', name: 'Long Shadow', group: 'Perspective', cat: 'Stylize',
+    params: [col('color', 'Shadow Color', '#000000'), pct('opacity', 'Opacity', 45), ang('direction', 'Direction', 135), num('length', 'Length', 140, 0, 1500, 0.5), pct('fade', 'Fade', 80)],
+    passes: [{ fs: shader(`uniform vec3 u_color; uniform float u_opacity, u_direction, u_length, u_fade;
+void main() {
+  vec2 p = pxOf();
+  vec4 c = texture(u_tex, v_uv);
+  float a = radians(u_direction);
+  vec2 d = vec2(sin(a), -cos(a));
+  float L = u_length * u_unit;
+  float s = 0.0;
+  for (int i = 1; i <= 48; i++) {
+    float k = float(i) / 48.0;
+    s = max(s, at(u_tex, p - d * L * k).a * (1.0 - k * u_fade / 100.0));
+  }
+  s *= u_opacity / 100.0;
+  o = c + vec4(u_color * s, s) * (1.0 - c.a);
+}`) }],
+  },
+  {
+    // letterbox / pillarbox bars; animate Amount for bars that slide in
+    type: 'letterbox', name: 'Cinematic Bars', group: 'Generate', cat: 'Stylize', hot: true,
+    params: [sel('ratio', 'Aspect', [[2.39, '2.39:1 Scope'], [2, '2:1'], [1.85, '1.85:1'], [1.33, '4:3'], [1, '1:1'], [0.5625, '9:16']]), pct('amount', 'Amount', 100), col('color', 'Bar Color', '#000000')],
+    passes: [{ fs: shader(`uniform float u_ratio, u_amount; uniform vec3 u_color;
+void main() {
+  vec4 c = texture(u_tex, v_uv);
+  vec2 p = pxOf();
+  float fr = u_res.x / u_res.y, k = u_amount / 100.0;
+  bool bar = false;
+  if (u_ratio >= fr) { float bh = (u_res.y - u_res.x / u_ratio) * 0.5 * k; bar = p.y < bh || p.y > u_res.y - bh; }
+  else { float bw = (u_res.x - u_res.y * u_ratio) * 0.5 * k; bar = p.x < bw || p.x > u_res.x - bw; }
+  o = bar ? vec4(u_color, 1.0) : c;
+}`) }],
+  },
+  {
+    // warm light leaking in from an edge, drifting (screen blend)
+    type: 'lightLeak', name: 'Light Leak', group: 'Generate', cat: 'Light', hot: true,
+    params: [col('color1', 'Color 1', '#ff7a18'), col('color2', 'Color 2', '#ffd36e'), pct('intensity', 'Intensity', 70), num('speed', 'Speed', 1, 0, 10, 0.05), num('seed', 'Variation', 1, 0, 100, 1)],
+    ...colorFx('uniform vec3 u_color1, u_color2; uniform float u_intensity, u_speed, u_seed;', `vec2 uv = v_uv;
+  float t = u_time * u_speed * 0.2 + u_seed * 7.13;
+  float n = fbm(uv * vec2(2.0, 1.4) + vec2(t, -t * 0.7), 4.0, t);
+  float side = max(smoothstep(0.6, 0.0, uv.x + 0.15 * sin(t)), 0.8 * smoothstep(0.55, 1.0, uv.y + 0.1 * cos(t * 1.3)));
+  float k = clamp(n * 1.7 - 0.55 + side * 0.6, 0.0, 1.0) * side * u_intensity / 100.0;
+  vec3 leak = mix(u_color1, u_color2, smoothstep(0.3, 0.8, n));
+  c.rgb = 1.0 - (1.0 - c.rgb) * (1.0 - leak * k);`),
+  },
+  {
+    type: 'scanlines', name: 'Scan Lines', group: 'Noise & Grain', cat: 'Retro',
+    params: [num('count', 'Lines', 270, 20, 1200, 1), pct('intensity', 'Intensity', 35), num('speed', 'Roll Speed', 1, 0, 20, 0.05)],
+    ...colorFx('uniform float u_count, u_intensity, u_speed;', `float y = pxOf().y / max(1e-3, u_unit);
+  float l = 0.5 + 0.5 * sin(y / max(1.0, 1080.0 / u_count) * PI * 2.0 + u_time * u_speed * 6.0);
+  c.rgb *= 1.0 - u_intensity / 100.0 * l * 0.6;
+  float roll = fract(v_uv.y + u_time * u_speed * 0.1);
+  c.rgb += smoothstep(0.97, 1.0, roll) * 0.1 * u_intensity / 100.0;`),
+  },
+  {
+    // barrel (positive) / pincushion (negative), like a wide or long lens
+    type: 'lensDistortion', name: 'Lens Distortion', group: 'Distort',
+    params: [num('amount', 'Curvature', 30, -100, 100, 0.5), num('zoom', 'Zoom (%)', 100, 50, 300, 0.5)],
+    ...warpFx('uniform float u_amount, u_zoom;', `vec2 c = u_res * 0.5;
+  float R = 0.5 * length(u_res);
+  vec2 d = (p - c) / R;
+  q = c + d * (1.0 + u_amount / 100.0 * dot(d, d)) * R / max(0.01, u_zoom / 100.0);`),
+  },
+  {
+    type: 'multiScreen', name: 'Multi-Screen', group: 'Stylize',
+    params: [sel('tiles', 'Grid', [[2, '2 × 2'], [3, '3 × 3'], [4, '4 × 4']]), chk('mirror', 'Mirror Neighbours')],
+    ...warpFx('uniform float u_tiles, u_mirror;', `float n = max(1.0, u_tiles);
+  vec2 cell = u_res / n;
+  vec2 i = floor(p / cell);
+  vec2 f = mod(p, cell) / cell;
+  if (u_mirror > 0.5) f = mix(f, 1.0 - f, mod(i, 2.0));
+  q = f * u_res;`),
+  },
+  {
+    // a slow push in (or pull out) from the clip's start, eased: Ken Burns without keyframes
+    type: 'autoZoom', name: 'Auto Zoom', group: 'Distort', cat: 'Motion', hot: true,
+    params: [num('amount', 'Zoom (%)', 20, 0, 300, 0.5), num('duration', 'Over (seconds)', 4, 0.1, 60, 0.05), sel('direction', 'Direction', [[0, 'Zoom in'], [1, 'Zoom out']]), pt('center', 'Center')],
+    ...warpFx('uniform float u_amount, u_duration, u_direction, u_centerX, u_centerY;', `float k = smoothstep(0.0, 1.0, clamp(u_time / max(0.05, u_duration), 0.0, 1.0));
+  if (u_direction > 0.5) k = 1.0 - k;
+  float s = 1.0 + u_amount / 100.0 * k;
+  vec2 c = vec2(u_centerX, u_centerY) * u_unit;
+  q = c + (p - c) / s;`),
+  },
+  {
+    // smooth random handheld drift (Shake in the Basic list is the hard, punchy one)
+    type: 'handheld', name: 'Handheld Camera', group: 'Distort', cat: 'Motion', hot: true,
+    params: [num('amount', 'Amount', 14, 0, 300, 0.5), num('speed', 'Speed', 1, 0, 10, 0.05), num('rotation', 'Rotation (°)', 1, 0, 20, 0.05), num('zoom', 'Zoom (%)', 6, 0, 50, 0.1), num('seed', 'Random Seed', 1, 0, 9999, 1)],
+    ...warpFx('uniform float u_amount, u_speed, u_rotation, u_zoom, u_seed;', `float t = u_time * u_speed;
+  vec2 off = vec2(fbm(vec2(t, u_seed), 3.0, 0.0) - 0.5, fbm(vec2(u_seed + 5.0, t), 3.0, 0.0) - 0.5) * 2.0 * u_amount * u_unit;
+  float rot = radians((fbm(vec2(t * 0.7, u_seed + 11.0), 3.0, 0.0) - 0.5) * 2.0 * u_rotation);
+  vec2 c = u_res * 0.5;
+  vec2 d = (p - c) / (1.0 + u_zoom / 100.0);
+  d = vec2(d.x * cos(rot) - d.y * sin(rot), d.x * sin(rot) + d.y * cos(rot));
+  q = c + d + off;`),
+  },
+
   // ---- Audio (Web Audio nodes in engine/audio.js; settings are not keyframed) ----
   { type: 'bassTreble', name: 'Bass & Treble', group: 'Audio', audio: true, params: [aval('bass', 'Bass (dB)', 0, -24, 24), aval('treble', 'Treble (dB)', 0, -24, 24)] },
   { type: 'highLowPass', name: 'High-Low Pass', group: 'Audio', audio: true, params: [sel('mode', 'Filter Options', [[0, 'High Pass'], [1, 'Low Pass']]), aval('cutoff', 'Cut Off Frequency (Hz)', 2000, 20, 20000, 10)] },
