@@ -602,7 +602,14 @@ export function setRamp(doc, id, ramp) {
 
 /** Remove time ranges [start, end) (timeline seconds) from every clip, closing the gaps. */
 export function cutRanges(doc, ranges) {
-  const sorted = [...ranges].sort((a, b) => b[0] - a[0]);
+  // ranges that touch are one range: cutting the second on its own would take out what moved there
+  const joined = [];
+  for (const [a, b] of [...ranges].sort((x, y) => x[0] - y[0])) {
+    const last = joined[joined.length - 1];
+    if (last && a <= last[1] + 1e-3) last[1] = Math.max(last[1], b);
+    else joined.push([a, b]);
+  }
+  const sorted = joined.reverse();
   for (const [a, b] of sorted) {
     if (b - a < 0.02) continue;
     splitAt(doc, a);

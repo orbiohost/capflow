@@ -17,6 +17,8 @@ framity.get(id, key, time?)            framity.keyframe(id, key, time, value, ea
 framity.clearKeyframes(id, key)        framity.expression(id, prop, code | null)
 framity.addEffect(id, type, params)    framity.effects()   framity.parent(id, parentId)
 framity.duplicate(id)  framity.remove(id)  framity.select(ids)  framity.time(t?)
+framity.media()  framity.addMedia(mediaId, { start, duration, source, transform })
+framity.words()  framity.split(time, ids?)
 framity.data(name)  framity.render({ format, size })  framity.notify(text)
 Every call returns a promise: use await. Times are seconds in this composition.`;
 

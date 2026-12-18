@@ -10,6 +10,10 @@
 //   POST   /api/studio/media/complete      { token, parts } stitches a multipart upload
 //   POST   /api/studio/media/abort         { token } gives a multipart upload up
 //   POST   /api/studio/media/finish        { token } once the file is in S3
+//   GET    /api/studio/projects/:id/checkpoints         saved states to go back to (lib/checkpoints.js)
+//   POST   /api/studio/projects/:id/checkpoints         { name } save the project as it is on the server
+//   GET    /api/studio/projects/:id/checkpoints/:cid    its document + where its media files are
+//   DELETE /api/studio/projects/:id/checkpoints/:cid
 //   GET    /api/studio/projects/:id/events        live changes and the AI assistant's activity (SSE)
 //   POST   /api/studio/projects/:id/agent/replies/:requestId   the editor's answer to an assistant's request
 //   POST   /api/studio/projects/:id/agent/pause   { paused } the "Pause AI" button
@@ -28,10 +32,11 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
+import { deleteCheckpoint, deleteCheckpoints, listCheckpoints, readCheckpoint, saveCheckpoint } from '../lib/checkpoints.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
 import { answerRequest, isPaused, setPaused } from '../lib/mcp/editorLink.js';
-import { SUMMARY_FIELDS, cleanId, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
+import { SUMMARY_FIELDS, cleanId, loadProject, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
 
 const router = Router();
 
@@ -124,11 +129,32 @@ router.post('/projects/:id/agent/pause', (req, res) => {
   res.json({ paused: isPaused(req.user.id, clientId) });
 });
 
+router.get('/projects/:id/checkpoints', async (req, res) => {
+  res.json({ checkpoints: await listCheckpoints(req.user.id, cleanId(req.params.id)) });
+});
+
+router.post('/projects/:id/checkpoints', rateLimit({ name: 'checkpoints', limit: 60, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }), async (req, res) => {
+  const { project } = await loadProject(req.user.id, cleanId(req.params.id));
+  res.json({ checkpoint: await saveCheckpoint(project, typeof req.body?.name === 'string' ? req.body.name : '', 'user') });
+});
+
+router.get('/projects/:id/checkpoints/:cid', async (req, res) => {
+  const { checkpoint, doc } = await readCheckpoint(req.user.id, cleanId(req.params.id), cleanId(req.params.cid));
+  const media = await prisma.studioMedia.findMany({ where: { userId: req.user.id, mediaId: { in: (doc.media || []).map((m) => m.id) } }, select: { mediaId: true, key: true } });
+  res.json({ checkpoint, doc, media: Object.fromEntries(media.map((m) => [m.mediaId, m.key])) });
+});
+
+router.delete('/projects/:id/checkpoints/:cid', async (req, res) => {
+  await deleteCheckpoint(req.user.id, cleanId(req.params.id), cleanId(req.params.cid));
+  res.json({ ok: true });
+});
+
 router.delete('/projects/:id', async (req, res) => {
   const clientId = cleanId(req.params.id);
   const media = await prisma.studioMedia.findMany({ where: { userId: req.user.id, projectId: clientId }, select: { key: true } });
   await prisma.studioMedia.deleteMany({ where: { userId: req.user.id, projectId: clientId } });
   await prisma.studioProject.deleteMany({ where: { userId: req.user.id, clientId } });
+  await deleteCheckpoints(req.user.id, clientId);
   const folderKeys = await removeStudioFolder(req.user.id, clientId);
   // files shared with Storage or a caption project stay while those still use them
   await deleteUnusedKeys([...media.map((m) => m.key), ...folderKeys]);

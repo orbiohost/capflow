@@ -1,6 +1,7 @@
 // Load, change, save: how every MCP tool changes a project.
 import { HttpError } from '../errors.js';
 import { loadProject, openEditors, saveProject } from '../studioProjects.js';
+import { beforeAssistantEdit } from '../checkpoints.js';
 import { projectId } from './helpers.js';
 
 /**
@@ -19,6 +20,8 @@ export async function edit(user, args, fn, { attempts = 3 } = {}) {
     const result = fn(doc);
     // nothing to change: no new version, and nothing for open editors to reload
     if (result?.unchanged) return { ...result, project_id: id, version: project.version };
+    // a way back, before the first edit of this round; editing goes on if it can't be made
+    if (attempt === 1) await beforeAssistantEdit(project).catch((err) => console.warn('mcp: no checkpoint made', id, err.message));
     doc.updatedAt = Date.now();
     try {
       const saved = await saveProject(user.id, id, doc, { baseVersion: project.version, source: 'mcp' });

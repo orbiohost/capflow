@@ -14,7 +14,9 @@ import { useStudio } from '../store';
 import * as ops from '../ops';
 import { baseValue, frameSize, setBaseValue, valueAt } from '../model';
 import { GFX_BY_TYPE } from '../engine/gfx/effects';
-import { addEffect, compAt, layersOf, mutateComp, newLayer, setExpression, setParent, toCompTime, toProjectTime } from './comp';
+import { timelineWords } from '@framity/shared/studio/transcript';
+import { addEffect, compAt, layersOf, mutateComp, newLayer, run, setExpression, setParent, toCompTime, toProjectTime } from './comp';
+import { placeOnTop } from '@framity/shared/studio/layers';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 
 const S = useStudio.getState;
@@ -54,7 +56,7 @@ onmessage = async (e) => {
 };`;
 
 // the iframe only starts the worker and passes messages both ways
-const FRAME = `<!doctype html><meta charset="utf-8"><script>
+const frameHtml = (policy) => `<!doctype html><meta charset="utf-8">${policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : ''}<script>
 const w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(WORKER)}], { type: 'text/javascript' })));
 w.onmessage = (e) => parent.postMessage(e.data, '*');
 w.onerror = (e) => parent.postMessage({ type: 'fail', text: e.message || 'Script error', line: e.lineno ? e.lineno - 2 : null }, '*');
@@ -78,16 +80,34 @@ function patch(c, props) {
   if (typeof c.duration === 'number') c.duration = Math.max(1 / 60, c.duration);
 }
 
-/** The calls a script can make, working on the composition at `path`. */
-export function makeApi(path) {
+/** The open project, changed as the script goes: one undo step, taken on the first change. */
+function openProject(path) {
   let changed = false;
-  const comp = () => compAt(S().doc, path);
-  const mutate = (fn) => {
-    // one undo step for the whole run, taken on the first change
-    if (!changed) S().checkpoint();
-    changed = true;
-    return mutateComp(path, fn);
+  return {
+    get doc() {
+      return S().doc;
+    },
+    get time() {
+      return S().time;
+    },
+    mutate(fn) {
+      if (!changed) S().checkpoint();
+      changed = true;
+      return mutateComp(path, fn);
+    },
   };
+}
+
+/** A copy nobody sees until the script is done (an AI assistant's script: all of it or nothing). */
+export function privateCopy(doc, time) {
+  const draft = structuredClone(doc);
+  return { doc: draft, time, hidden: true, mutate: (fn) => run(draft, [], fn) };
+}
+
+/** The calls a script can make, working on the composition at `path` of `host`. */
+export function makeApi(path, host = openProject(path)) {
+  const comp = () => compAt(host.doc, path);
+  const mutate = (fn) => host.mutate(fn);
   const need = (id) => {
     const c = comp().clips.find((x) => x.id === id);
     if (!c) throw new Error(`No layer with id "${id}" in this composition`);
@@ -98,15 +118,15 @@ export function makeApi(path) {
     const v = baseValue(c, key);
     if (typeof v !== 'number' && !Array.isArray(v)) throw new Error(`"${key}" isn't a property that takes a number`);
   };
-  const { width: W, height: H } = frameSize(S().doc.settings);
+  const { width: W, height: H } = frameSize(host.doc.settings);
 
   const api = {
     comp() {
       const c = comp();
-      const d = S().doc;
+      const d = host.doc;
       return {
         name: c.chain[c.chain.length - 1].name, width: W, height: H, fps: d.settings.fps || 30,
-        duration: c.duration, time: toCompTime(c, S().time), workArea: c.root ? d.workArea : null,
+        duration: c.duration, time: toCompTime(c, host.time), workArea: c.root ? d.workArea : null,
         layers: layersOf(c).map((l) => ({ id: l.clip.id, index: l.index, name: l.clip.name || l.clip.kind, kind: l.clip.kind, start: l.clip.start, duration: l.clip.duration, parentId: l.clip.parentId || null })),
       };
     },
@@ -147,7 +167,7 @@ export function makeApi(path) {
       if (time != null) return api.keyframe(id, key, time, value);
       mutate((cd) => {
         const x = cd.clips.find((y) => y.id === id);
-        if (x.keyframes?.[key]?.length) ops.setAnimated(cd, id, key, value, toCompTime(comp(), S().time) - x.start);
+        if (x.keyframes?.[key]?.length) ops.setAnimated(cd, id, key, value, toCompTime(comp(), host.time) - x.start);
         else setBaseValue(x, key, value);
       });
       return true;
@@ -155,7 +175,7 @@ export function makeApi(path) {
     get(id, key, time) {
       const c = need(id);
       knownKey(c, key);
-      const t = time == null ? toCompTime(comp(), S().time) : time;
+      const t = time == null ? toCompTime(comp(), host.time) : time;
       return plain(valueAt(c, key, t - c.start));
     },
     keyframe(id, key, time, value, ease = 'linear') {
@@ -206,7 +226,7 @@ export function makeApi(path) {
     parent(id, parentId) {
       need(id);
       if (parentId) need(parentId);
-      const ok = mutate((cd) => setParent(cd, id, parentId || null, toCompTime(comp(), S().time), W, H));
+      const ok = mutate((cd) => setParent(cd, id, parentId || null, toCompTime(comp(), host.time), W, H));
       if (!ok) throw new Error("That parent would make a loop");
       return true;
     },
@@ -215,15 +235,43 @@ export function makeApi(path) {
       return true;
     },
     time(t) {
-      if (t == null) return toCompTime(comp(), S().time);
+      if (t == null) return toCompTime(comp(), host.time);
       S().setPlaying(false);
       S().scrubTo(toProjectTime(comp(), Math.max(0, t)));
       return true;
     },
     data(name) {
-      const src = (S().doc.dataSources || []).find((d) => d.name === name || d.name.replace(/\.[^.]+$/, '') === name);
+      const src = (host.doc.dataSources || []).find((d) => d.name === name || d.name.replace(/\.[^.]+$/, '') === name);
       if (!src) throw new Error(`No data file named "${name}"`);
       return plain(src.rows);
+    },
+    /** Every word said, in this timeline's seconds (captions must have been made). */
+    words() {
+      if (!comp().root) throw new Error('words() works on the main timeline, not inside a composition');
+      return timelineWords(host.doc).map((w) => ({ word: w.word, start: w.start, end: w.end }));
+    },
+    /** The files of the project. */
+    media: () => host.doc.media.map((x) => ({ id: x.id, name: x.name, type: x.type, duration: x.duration, width: x.width, height: x.height })),
+    /** Put a media file on the timeline as a layer on top. `source` = where in the file to start. */
+    addMedia(mediaId, { source = 0, ...props } = {}) {
+      const file = host.doc.media.find((x) => x.id === mediaId);
+      if (!file) throw new Error(`No media "${mediaId}". media() lists the files`);
+      return mutate((cd) => {
+        const clip = ops.clipFromMedia(file, { in: Math.max(0, Number(source) || 0) });
+        patch(clip, props);
+        if (file.duration && file.type !== 'image') clip.duration = Math.max(1 / 60, Math.min(clip.duration, file.duration - clip.in));
+        if (file.type === 'audio') return ops.placeClip(cd, clip, { start: clip.start }).id;
+        return placeOnTop(cd, clip);
+      });
+    },
+    /** Cut layers in two at `time` (all of them when no ids are given). Returns the new layers' ids. */
+    split(time, ids) {
+      if (typeof time !== 'number') throw new Error('split(time, ids?) takes the time in seconds');
+      return mutate((cd) => {
+        const had = new Set(cd.clips.map((x) => x.id));
+        ops.splitAt(cd, time, ids ? [ids].flat() : undefined);
+        return cd.clips.filter((x) => !had.has(x.id)).map((x) => x.id);
+      });
     },
     effects: () => Object.values(GFX_BY_TYPE).map((d) => ({ type: d.type, name: d.name, group: d.group, params: d.params.map((p) => p.key) })),
     notify(text) {
@@ -236,6 +284,11 @@ export function makeApi(path) {
       return true;
     },
   };
+  // nothing that touches what the user sees or starts a render while the copy is worked on
+  if (host.hidden) {
+    api.time = () => toCompTime(comp(), host.time);
+    for (const k of ['select', 'notify', 'render']) delete api[k];
+  }
   return api;
 }
 
@@ -250,14 +303,20 @@ export async function callApi(api, method, args) {
   }
 }
 
-/** Run a script. hooks: { log(level, text), done(text), fail(text, line) }. Returns stop(). */
-export function runScript(code, hooks) {
-  const api = makeApi(S().compPath);
+// an assistant's script may have been talked into something by a web page it read: no network at all
+const NO_NETWORK = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:";
+
+/**
+ * Run a script. hooks: { log(level, text), done(text), fail(text, line) }. Returns stop().
+ * host: privateCopy() to work on a copy, without network and with a shorter `limit` (ms).
+ */
+export function runScript(code, hooks, { host, limit = 120_000 } = {}) {
+  const api = makeApi(host ? [] : S().compPath, host);
   let finished = false;
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
   frame.style.display = 'none';
-  frame.srcdoc = FRAME;
+  frame.srcdoc = frameHtml(host ? NO_NETWORK : '');
   let timer = null;
   const stop = (why) => {
     if (finished) return;
@@ -285,7 +344,7 @@ export function runScript(code, hooks) {
   };
   window.addEventListener('message', onMessage);
   document.body.appendChild(frame);
-  timer = setTimeout(() => stop('Stopped after 2 minutes'), 120000);
+  timer = setTimeout(() => stop(`Stopped after ${Math.round(limit / 1000)} seconds`), limit);
   return () => stop('Stopped');
 }
 

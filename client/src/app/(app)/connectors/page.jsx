@@ -22,6 +22,9 @@ const CAN = [
   'Apply transitions, effects, colour looks and keyframes',
   'Draw its own shapes, curves and icons, animated graphics and travel maps',
   'Work in layers: masks, mattes, 3D, cameras, expressions and 60+ layer effects',
+  'Cut by what is said: filler words, pauses, repeated takes',
+  'Review the whole video for mistakes, and run scripts for bigger jobs',
+  'Save checkpoints to go back to, one before its first edit',
   'Edit captions, add tracks and markers',
   'Open the Export dialog in your editor',
 ];

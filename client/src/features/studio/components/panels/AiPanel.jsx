@@ -8,12 +8,13 @@ import { clipEnd, frameSize, makeClip, newProject, uid, valueAt } from '../../mo
 import * as ops from '../../ops';
 import { edit, runTask, selectedClip } from '../../actions';
 import { getAudioBuffer, getImage } from '../../media';
-import { detectBeats, detectSilence } from '../../engine/audio';
+import { detectBeats } from '../../engine/audio';
 import { analyzeShake, autoColor, detectScenes, loadSegmenter, scoreHighlights, trackFaces, trackObject } from '../../engine/ai';
 import { getPlayer } from '../../engine/player';
 import { db } from '../../db';
 import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';
+import { silentRanges } from '../../engine/silence';
 import { useT } from '../../i18n';
 import { Btn, InfoTip, Slider } from '../ui';
 
@@ -94,18 +95,7 @@ export function AiPanel({ openTab }) {
       : S().doc.clips.filter((c) => S().doc.tracks.find((x) => x.id === c.trackId)?.main && c.kind === 'video');
     if (!clips.length) return S().notify('Select clips with speech (or put them on the main track)', 'error');
     runTask(t('Remove silence'), async (progress) => {
-      const ranges = [];
-      for (const [i, clip] of clips.entries()) {
-        if (clip.reverse || clip.ramp) continue;
-        const buf = await getAudioBuffer(clip.mediaId);
-        if (!buf) continue;
-        const [a, b] = srcRange(clip);
-        for (const [s0, s1] of detectSilence(buf, silenceDb, silenceMin)) {
-          const lo = Math.max(a, s0), hi = Math.min(b, s1);
-          if (hi - lo > 0.1) ranges.push([timelineAt(clip, lo), timelineAt(clip, hi)]);
-        }
-        progress((i + 1) / clips.length);
-      }
+      const ranges = await silentRanges(clips, { db: silenceDb, min: silenceMin, onProgress: progress });
       if (!ranges.length) return S().notify('No silent parts found at this threshold');
       const total = ranges.reduce((acc, [x, y]) => acc + y - x, 0);
       S().commit((d) => ops.cutRanges(d, ranges));

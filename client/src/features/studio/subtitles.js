@@ -69,4 +69,4 @@ export async function transcribeBlob(blob, name, { language = 'auto', writing = 
 }
 
 /** Default filler words (editable in the panel; real words like "like" are left out on purpose). */
-export const FILLER_WORDS = ['um', 'umm', 'uh', 'uhh', 'erm', 'er', 'hmm', 'mm', 'ah', 'ahh', 'uh-huh'];
+export { FILLER_WORDS } from '@framity/shared/studio/transcript';

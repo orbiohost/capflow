@@ -547,6 +547,13 @@ async function downloadMissingMedia(doc, media, onProgress) {
   return result;
 }
 
+/** Get the files of `doc` this device doesn't have. Returns the names of those that can't be had. */
+export async function fetchMissing(doc, media) {
+  const r = await downloadMissingMedia(doc, media || {});
+  for (const [mediaId, key] of Object.entries(media || {})) rememberUploaded(mediaId, key);
+  return [...r.failed, ...r.unavailable];
+}
+
 /** Stream a response into `sink`, reporting the bytes held so far. */
 async function readInto(res, sink, onGot) {
   if (!res.body) {

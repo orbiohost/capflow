@@ -3,11 +3,13 @@
  * History panel: every undo step, oldest first, named by what changed ("Added Title", "Color:
  * Clip 2", "Moved 3 clips"…). Click a step to go back (or forward) to it: that is undo / redo
  * repeated, so nothing is lost until you make a new edit from an earlier step.
+ * Above them: checkpoints, saved states kept in the account (Checkpoints.jsx).
  * Names come from comparing each snapshot with the one before (cached per snapshot).
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { History } from 'lucide-react';
 import { useStudio } from '../store';
+import { Checkpoints } from './Checkpoints';
 
 const S = useStudio.getState;
 const names = new WeakMap(); // snapshot -> its step name
@@ -67,6 +69,15 @@ function describe(a, b) {
 }
 
 export function HistoryPanel() {
+  return (
+    <>
+      <Checkpoints />
+      <Steps />
+    </>
+  );
+}
+
+function Steps() {
   const past = useStudio((s) => s.past);
   const doc = useStudio((s) => s.doc);
   const future = useStudio((s) => s.future);

@@ -22,6 +22,7 @@ import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, mediaOfDoc, num, obj, 
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
+import { workTools } from './workTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
 const captionPlace = (doc) => {
@@ -126,11 +127,17 @@ const MAX_IMAGE_CHARS = 950_000; // assistants drop answers of about 1 MB and up
 async function frames(user, id, { times, size, labels }) {
   const { project } = await loadProject(user.id, id);
   const out = await ask(user.id, id, 'frames', { times, size, labels, version: project.version });
+  const seen = asPicture(out);
+  return { version: project.version, ...seen.info, $images: seen.images };
+}
+
+/** A picture an editor sent, checked: { images, info }. */
+function asPicture(out) {
   const data = String(out.image || '');
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > MAX_IMAGE_CHARS || !['image/jpeg', 'image/png'].includes(out.mimeType)) {
     throw new HttpError(502, 'The editor sent a picture that could not be read. Try again.');
   }
-  return { version: project.version, ...shorten(out.info || {}), $images: [{ data, mimeType: out.mimeType }] };
+  return { images: [{ data, mimeType: out.mimeType }], info: shorten(out.info || {}) };
 }
 
 export const TOOLS = [
@@ -607,6 +614,7 @@ export const TOOLS = [
     },
   },
   ...LAYER_TOOLS,
+  ...workTools(asPicture),
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

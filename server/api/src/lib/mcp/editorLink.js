@@ -40,12 +40,13 @@ function request(userId, projectId, kind, payload, { timeout, all = false, grace
     const timer = setTimeout(finish, timeout);
     requests.set(id, {
       key: key(userId, projectId),
+      claimed: false,
       take(answer) {
         got++;
         // an editor that failed still counts, but a good answer goes first
         if (answer?.error) answers.push(answer);
         else answers.unshift(answer);
-        if (got >= editors || (!all && !answer?.error)) return finish();
+        if (got >= editors || this.claimed || (!all && !answer?.error)) return finish();
         if (all) graceTimer ??= setTimeout(finish, grace);
       },
     });
@@ -57,6 +58,8 @@ function request(userId, projectId, kind, payload, { timeout, all = false, grace
 export function answerRequest(userId, projectId, requestId, answer) {
   const r = requests.get(requestId);
   if (!r || r.key !== key(userId, projectId)) return false;
+  // work that one editor does for all of them: the first to ask gets it
+  if (answer?.claim) return r.claimed ? false : (r.claimed = true);
   r.take(answer);
   return true;
 }

@@ -20,7 +20,10 @@
  * move with it. This is also exactly the transcript the server stores.
  */
 import { DEFAULT_STYLE, findTemplate, groupingOptions, regroupSegments, withoutFraming } from '@framity/shared';
-import { clipEnd } from './model';
+import { TRANSCRIPT_KEYS, hasAnyCaptions, mediaClips, throughClip, timelineWords } from '@framity/shared/studio/transcript';
+
+// what is said and when: shared with the API
+export { hasAnyCaptions, timelineSegments, transcriptOf, transcripts } from '@framity/shared/studio/transcript';
 
 export const CAPTIONS_ID = '__captions';
 
@@ -29,21 +32,6 @@ export function emptyCaptions() {
 }
 
 export const captionStyle = (style) => ({ ...DEFAULT_STYLE, ...withoutFraming(style || {}) });
-
-const TRANSCRIPT_KEYS = ['mediaId', 'segments', 'language', 'engine', 'capflowProjectId'];
-
-/** Every transcript in the project: the one being edited first, then the others. */
-export function transcripts(cap) {
-  if (!cap) return [];
-  const main = Object.fromEntries(TRANSCRIPT_KEYS.map((k) => [k, cap[k]]));
-  return [main, ...(cap.others || [])].filter((t) => t.segments?.length);
-}
-
-/** True when the project has any caption words at all. */
-export const hasAnyCaptions = (cap) => transcripts(cap).length > 0;
-
-/** The transcript of a media item (or null). */
-export const transcriptOf = (cap, mediaId) => transcripts(cap).find((t) => t.mediaId === mediaId) || null;
 
 /**
  * Make `mediaId`'s transcript the one being edited (the current one moves to `others`).
@@ -69,64 +57,6 @@ export function removeTranscript(cap, mediaId) {
   return { ...cap, others: (cap.others || []).filter((t) => t.mediaId !== mediaId) };
 }
 
-/** Clips that play the caption media, with their nesting offset (compound clips included). */
-function mediaClips(clips, mediaId, offset = 0, out = []) {
-  for (const c of clips) {
-    if (c.kind === 'compound' && c.nested) mediaClips(c.nested.clips, mediaId, offset + c.start - c.in, out);
-    else if (c.mediaId === mediaId && (c.kind === 'video' || c.kind === 'audio') && !c.freeze) out.push({ clip: c, offset });
-  }
-  return out;
-}
-
-/** Source time -> timeline time through one clip (null when the clip doesn't show it). */
-function throughClip(clip, offset, src) {
-  const len = clip.duration * clip.speed;
-  if (clip.ramp) return null;
-  if (clip.reverse) {
-    if (src < clip.in || src > clip.in + len) return null;
-    return offset + clip.start + (clip.in + len - src) / clip.speed;
-  }
-  if (src < clip.in - 1e-3 || src > clip.in + len + 1e-3) return null;
-  return offset + clip.start + (src - clip.in) / clip.speed;
-}
-
-/** All words on the timeline, in timeline time (from every transcript). */
-function timelineWords(doc) {
-  const words = [];
-  const tracks = new Map(doc.tracks.map((t) => [t.id, t]));
-  // a detached audio clip repeats its video's words at the same time: keep one copy
-  const seen = new Set();
-  for (const tr of transcripts(doc.captions)) {
-    if (!tr.mediaId) {
-      for (const s of tr.segments) for (const w of s.words || []) words.push({ ...w });
-      continue;
-    }
-    collectWords(doc, tr, tracks, seen, words);
-  }
-  return words.sort((x, y) => x.start - y.start);
-}
-
-function collectWords(doc, tr, tracks, seen, words) {
-  const clips = mediaClips(doc.clips, tr.mediaId);
-  for (const { clip, offset } of clips) {
-    const track = tracks.get(clip.trackId);
-    if (track?.hidden && track.type !== 'audio') continue;
-    const end = offset + clipEnd(clip);
-    for (const s of tr.segments) {
-      for (const w of s.words || []) {
-        const a = throughClip(clip, offset, w.start);
-        if (a === null || a >= end - 0.01) continue;
-        const b0 = throughClip(clip, offset, w.end);
-        const b = Math.min(end, b0 ?? end);
-        const key = `${Math.round(a * 100)}:${w.word}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        words.push({ ...w, start: Math.min(a, b), end: Math.max(a, b) });
-      }
-    }
-  }
-}
-
 let memo = { captions: null, clips: null, tracks: null, result: null };
 
 /**
@@ -144,37 +74,6 @@ export function timelineCaptions(doc) {
     : [];
   memo = { captions: cap, clips: doc.clips, tracks: doc.tracks, result };
   return result;
-}
-
-/** Transcript segments in timeline time (for subtitle files and the timeline lane). */
-export function timelineSegments(doc) {
-  const out = [];
-  for (const tr of transcripts(doc.captions)) {
-    if (!tr.mediaId) out.push(...tr.segments);
-    else mapSegments(doc, tr, out);
-  }
-  return out.sort((a, b) => a.start - b.start);
-}
-
-function mapSegments(doc, tr, out) {
-  // each transcript line, mapped through every clip that shows it
-  const clips = mediaClips(doc.clips, tr.mediaId);
-  for (const s of tr.segments) {
-    for (const { clip, offset } of clips) {
-      const end = offset + clipEnd(clip);
-      const mapped = [];
-      for (const w of s.words || []) {
-        const a = throughClip(clip, offset, w.start);
-        if (a === null || a >= end - 0.01) continue;
-        const b = Math.min(end, throughClip(clip, offset, w.end) ?? end);
-        mapped.push({ ...w, start: Math.min(a, b), end: Math.max(a, b) });
-      }
-      if (mapped.length) {
-        mapped.sort((x, y) => x.start - y.start);
-        out.push({ id: `${s.id}@${clip.id}`, sourceId: s.id, mediaId: tr.mediaId, start: mapped[0].start, end: mapped[mapped.length - 1].end, text: mapped.map((w) => w.word).join(' '), words: mapped });
-      }
-    }
-  }
 }
 
 /** Timeline time where source time `src` of the caption media is shown (first match), or null. */

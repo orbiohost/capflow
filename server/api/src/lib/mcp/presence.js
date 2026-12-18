@@ -45,6 +45,15 @@ const LABELS = {
   add_layer_effect: 'Adding an effect',
   update_layer_effect: 'Changing an effect',
   set_expression: 'Writing an expression',
+  get_transcript: 'Reading what is said',
+  cut_ranges: 'Cutting parts out',
+  remove_words: 'Cutting words out',
+  remove_silence: 'Cutting the pauses',
+  review_video: 'Reviewing the video',
+  run_script: 'Running a script',
+  save_checkpoint: 'Saving a checkpoint',
+  list_checkpoints: 'Looking at the checkpoints',
+  restore_checkpoint: 'Going back to a checkpoint',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
 };
@@ -57,6 +66,9 @@ const short = (s, n = 40) => {
 export function labelFor(tool, args = {}) {
   if (tool === 'add_text' && args.text) return `Adding "${short(args.text)}"`;
   if ((tool === 'add_media' || tool === 'get_upload_link') && typeof args.name === 'string' && args.name) return `Uploading "${short(args.name, 28)}"`;
+  if (tool === 'run_script' && typeof args.label === 'string' && args.label) return short(args.label, 36);
+  if (args.preview && tool === 'remove_words') return 'Looking for words to cut';
+  if (args.preview && tool === 'remove_silence') return 'Looking for pauses';
   if (tool === 'set_transition' && args.type == null) return 'Removing a transition';
   if (tool === 'set_filter' && args.filter == null) return 'Removing a colour look';
   if (tool === 'set_keyframes' && typeof args.property === 'string') return `Animating ${short(args.property, 24)}`;

@@ -45,6 +45,7 @@ model User {
   folders        Folder[]
   studioProjects StudioProject[]
   studioMedia    StudioMedia[]
+  checkpoints    StudioCheckpoint[]
   brandKits      BrandKit[]
   brandAssets    BrandAsset[]
   studioLibrary  StudioLibrary?
@@ -317,6 +318,22 @@ model StudioProject {
 
   @@unique([userId, clientId])
   @@index([userId])
+}
+
+// A saved state of a Studio project to go back to (lib/checkpoints.js).
+model StudioCheckpoint {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String // StudioProject.clientId
+  name      String
+  by        String // "user" | "ai" (an assistant, on purpose) | "auto" (before an assistant's first edit)
+  clipCount Int      @default(0)
+  version   Int // the project's version it was made from
+  doc       Bytes // the document, gzipped
+  createdAt DateTime @default(now())
+
+  @@index([userId, projectId, createdAt])
 }
 
 // A media file of a synced Studio project (video, audio, image, font...), stored in S3 at

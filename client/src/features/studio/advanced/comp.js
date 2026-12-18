@@ -82,7 +82,8 @@ function compDoc(doc, comp) {
   };
 }
 
-function run(draft, path, fn) {
+/** Change the composition at `path` of a document you own (a draft). */
+export function run(draft, path, fn) {
   const comp = compAt(draft, path);
   const cd = compDoc(draft, comp);
   const result = fn(cd, comp, draft);

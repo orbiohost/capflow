@@ -68,6 +68,17 @@ export function takeEdits(id) {
 }
 
 // ---- requests ------------------------------------------------------------------------------------
+// heavy work, or work that must happen once: only one of the open editors does it
+const ONE_EDITOR = new Set(['script', 'review', 'silences']);
+
+/** The project as the assistant last saw it, with its last edit in it. */
+async function current(id, e) {
+  if ((e.version || 0) > syncedVersion(id)) await takeEdits(id);
+  S().flushEdits();
+  if (S().doc?.id !== id) throw new Error('The project was closed');
+  return S().doc;
+}
+
 const ANSWERS = {
   state: () => {
     const s = S();
@@ -80,12 +91,27 @@ const ANSWERS = {
   },
   frames: async (id, e) => {
     // the assistant's last edit may still be on its way here: the picture must show it
-    if ((e.version || 0) > syncedVersion(id)) await takeEdits(id);
-    S().flushEdits();
+    const doc = await current(id, e);
     const { captureFrames } = await import('./capture');
-    const s = S();
-    if (s.doc?.id !== id) throw new Error('The project was closed');
-    return captureFrames(s.doc, { times: Array.isArray(e.times) && e.times.length ? e.times : [s.time], size: e.size, labels: e.labels });
+    return captureFrames(doc, { times: Array.isArray(e.times) && e.times.length ? e.times : [S().time], size: e.size, labels: e.labels });
+  },
+  review: async (id, e) => {
+    const doc = await current(id, e);
+    const { review } = await import('./review');
+    return review(doc, e);
+  },
+  silences: async (id, e) => {
+    const doc = await current(id, e);
+    const { silentRanges, speechClips } = await import('../engine/silence');
+    const clips = e.clips?.length ? doc.clips.filter((c) => e.clips.includes(c.id)) : speechClips(doc);
+    return { ranges: await silentRanges(clips, { db: e.db, min: e.min, pad: e.pad }), clips: clips.length };
+  },
+  script: async (id, e) => {
+    await current(id, e);
+    const { runAssistantScript } = await import('./script');
+    const out = await runAssistantScript(e.code, { id, ready: () => handsOff(5000) });
+    if (!out.failed && hasUnsynced()) await syncCurrent({ auto: true });
+    return { ...out, version: syncedVersion(id), unsaved: hasUnsynced() };
   },
 };
 
@@ -93,6 +119,13 @@ const agentUrl = (id, rest) => `/api/studio/projects/${encodeURIComponent(id)}/a
 
 async function answer(id, e) {
   if (!ANSWERS[e.kind] || S().doc?.id !== id) return;
+  const url = agentUrl(id, `replies/${encodeURIComponent(e.id)}`);
+  if (ONE_EDITOR.has(e.kind)) {
+    // a tab in front goes first: browsers slow down the ones behind
+    if (document.hidden) await new Promise((r) => setTimeout(r, 400));
+    const mine = await api(url, { method: 'POST', body: { claim: true } }).catch(() => null);
+    if (!mine?.ok) return;
+  }
   let body;
   try {
     body = await ANSWERS[e.kind](id, e);
@@ -100,7 +133,7 @@ async function answer(id, e) {
     console.warn(`[studio] the assistant's request "${e.kind}" failed`, err);
     body = { error: err?.message || 'failed' };
   }
-  await api(agentUrl(id, `replies/${encodeURIComponent(e.id)}`), { method: 'POST', body }).catch(() => {});
+  await api(url, { method: 'POST', body }).catch(() => {});
 }
 
 // ---- pause ---------------------------------------------------------------------------------------
