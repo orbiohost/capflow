@@ -50,6 +50,7 @@ To update after pulling new code, run `./deploy/deploy.sh` again.
 | `api` | `server/api/Dockerfile` | REST API (Express + Prisma). Not published on the host. Runs as non-root, health check at `/api/health`, deletes expired uploads every hour. |
 | `client` | `client/Dockerfile` | The UI. Standalone Next.js image with no secrets and no database access. |
 | `worker` | `server/worker/Dockerfile` | Sends audio to the Modal GPU engines for transcription, renders with FFmpeg + libass. Scale with `--scale worker=N`. |
+| `renderer` | `server/renderer/Dockerfile` | A Chromium that opens a project for an AI assistant while the user's editor is closed: pictures, scripts, reviews, previews. No `.env`, no secrets, not published; its browsers can only reach that one project. |
 | `setup` | `server/api/Dockerfile` (`setup` target) | One-off: pushes the Prisma schema and seeds the built-in presets. `deploy.sh` runs it. |
 | `nginx`, `certbot` | official images | HTTPS. Only run when `COMPOSE_PROFILES="https"` is set in `.env` (`init-ssl.sh` sets it). |
 
@@ -155,6 +156,8 @@ docker compose up -d --scale worker=3
 ```
 
 To make it permanent, add this under `worker:` in `server/docker-compose.yml`: `deploy: { replicas: 3 }`. Every worker needs ~3.5 GB of RAM (see section 1).
+
+**AI assistants with the editor closed:** the `renderer` needs about 50 MB when idle and 0.5 to 1 GB per open project, and gives way to the site when the CPU is busy. `RENDERER_SESSIONS` (2) and `RENDERER_MEMORY` (2g) in `.env` set how much it may take; on a 4 GB server use `1` and `1g`. A preview video takes about 3 seconds per second of video on one core. `RENDERER_URL=""` turns it off.
 
 **Crash safety:**
 - When a worker is stopped (deploy, restart, scale down), it hands its current job back to the queue.

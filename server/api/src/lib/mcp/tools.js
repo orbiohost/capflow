@@ -123,7 +123,7 @@ function shorten(v) {
 
 const MAX_IMAGE_CHARS = 950_000; // assistants drop answers of about 1 MB and up
 
-/** Frames drawn by the open editor: what the assistant gets as a picture and as words. */
+/** Frames drawn by the user's editor or the one on the server: what the assistant gets as a picture and as words. */
 async function frames(user, id, { times, size, labels }) {
   const { project } = await loadProject(user.id, id);
   const out = await ask(user.id, id, 'frames', { times, size, labels, version: project.version });
@@ -578,9 +578,9 @@ export const TOOLS = [
   {
     name: 'get_frame',
     title: 'See the canvas',
-    description: `A picture of the video at one time, drawn by the user's open editor exactly as it will export, plus a list of what is on screen and where. Look before you place things, and look again after editing to check the result. Default time: where the user's playhead is. labels: true draws each clip's outline and id on the picture.`,
+    description: `A picture of the video at one time, drawn exactly as it will export, plus a list of what is on screen and where. Look before you place things, and look again after editing to check the result. Default time: where the user's playhead is (0 when their editor is closed). labels: true draws each clip's outline and id on the picture.`,
     scope: 'view',
-    inputSchema: obj({ ...P, time: { type: 'number', description: 'Timeline seconds. Default: the playhead' }, size: { type: 'string', enum: ['normal', 'large'], description: 'large: 1568 px on the long side, for small text. Default normal (1024 px)' }, labels: { type: 'boolean' } }, ['project_id']),
+    inputSchema: obj({ ...P, time: { type: 'number', description: 'Timeline seconds. Default: the playhead, or 0 when the editor is closed' }, size: { type: 'string', enum: ['normal', 'large'], description: 'large: 1568 px on the long side, for small text. Default normal (1024 px)' }, labels: { type: 'boolean' } }, ['project_id']),
     annotations: { readOnlyHint: true },
     run: async (user, a) => {
       const times = a.time === undefined || a.time === null ? null : [num(a.time, 'time', { min: 0 })];

@@ -84,7 +84,7 @@ jobs:
       - name: Syntax-check the API and shared code
         working-directory: server
         run: |
-          find api shared -name '*.js' -not -path '*/node_modules/*' -print0 \
+          find api shared renderer -name '*.js' -not -path '*/node_modules/*' -print0 \
             | xargs -0 -n1 node --check
       - uses: actions/setup-python@v5
         with:

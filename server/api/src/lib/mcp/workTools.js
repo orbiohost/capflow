@@ -10,6 +10,8 @@ import { activeGuide, guideById, guideFits, outsideSides, safeRect } from '@fram
 import { FILLER_WORDS, cutOut, findWords, hasAnyCaptions, timelineSegments } from '@framity/shared/studio/transcript';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
+import { MAX_SECONDS, about, findPreview, startPreview } from './previews.js';
+import { PREVIEW_URI } from './previewApp.js';
 import { BASE, P, clipOf, num, obj, projectId, round, str } from './helpers.js';
 import { collisions, overlays } from './safeArea.js';
 
@@ -79,7 +81,8 @@ function problemsOf(doc, from, to) {
 }
 
 /** What the pictures and the sound add to the list. */
-function problemsSeen({ frames, sound, missing }, list) {
+function problemsSeen({ frames, sound, missing, notShown }, list) {
+  if (notShown.length) list.unshift({ problem: 'not_shown', names: notShown.slice(0, 20), detail: 'These videos could not be drawn here (often HEVC from an iPhone), so the pictures are incomplete and empty pictures may be wrong. The video itself is fine: for a full review the project has to be open in the user\'s editor' });
   for (const f of frames) {
     const known = list.some((p) => p.problem === 'empty_picture' && f.time >= p.start && f.time < p.end);
     if (f.one_flat_colour && !known) list.push({ problem: 'one_flat_colour', start: f.time, detail: 'The whole picture is one colour here' });
@@ -111,7 +114,9 @@ function moments(doc, from, to) {
   return [...new Set(times.map((t) => Math.max(0, round(t))))];
 }
 
-const SCRIPT_HELP = `Change the project with JavaScript, for what would take very many calls: staggered or calculated animation, grids, text that follows the words said, patterns. It runs in the user's open editor, in a sandbox without internet, for up to 18 seconds. All of it is applied as one undo step or, if it fails, none. Use await; console.log and a returned value come back to you. Times are timeline seconds.
+const PREVIEW_WAIT_MS = 20_000; // then the answer says it is still being made
+
+const SCRIPT_HELP = `Change the project with JavaScript, for what would take very many calls: staggered or calculated animation, grids, text that follows the words said, patterns. It runs in a sandbox without internet, for up to 18 seconds. All of it is applied as one undo step or, if it fails, none. Use await; console.log and a returned value come back to you. Times are timeline seconds.
 framity.comp() -> { width, height, fps, duration, time, layers: [{ id, index, name, kind, start, duration, parentId }] }
 framity.layer(id) -> all its settings; framity.media() -> files; framity.words() -> [{ word, start, end }] from the captions
 framity.addLayer(kind, props) -> id. kind: text, color, shape, null, adjustment, camera, light. props: name, start, duration, text: { content, font, weight, size, color, align… }, shape: { type, fill, stroke, w, h }, transform: { x, y, scale, rotation, opacity } (x, y: -0.5..0.5 from the centre), fill, blend, hidden
@@ -180,7 +185,7 @@ export const workTools = (asPicture) => [
   {
     name: 'remove_silence',
     title: 'Cut the pauses',
-    description: 'Find the quiet pauses in the footage and cut them out of the whole video. Needs the project open in the editor (it listens to the sound there). Default: the clips on the main track. preview: true only lists them. min_pause: how long a pause must be (default 0.6 s); keep: how much of it stays on each side (default 0.12 s); threshold_db: what counts as quiet (default -38; nearer 0 cuts more).',
+    description: 'Find the quiet pauses in the footage and cut them out of the whole video. Default: the clips on the main track. preview: true only lists them. min_pause: how long a pause must be (default 0.6 s); keep: how much of it stays on each side (default 0.12 s); threshold_db: what counts as quiet (default -38; nearer 0 cuts more).',
     scope: 'write',
     inputSchema: obj({ ...P, clip_ids: { type: 'array', items: { type: 'string' } }, min_pause: { type: 'number' }, keep: { type: 'number' }, threshold_db: { type: 'number' }, preview: { type: 'boolean' } }, ['project_id']),
     annotations: { destructiveHint: true },
@@ -208,7 +213,7 @@ export const workTools = (asPicture) => [
   {
     name: 'review_video',
     title: 'Review the whole video',
-    description: "Check the video before you say it is done: a grid of pictures from start to end, the loudness, and a list of likely problems (empty picture, text too short to read or cut off, texts on top of each other, outside the app's safe area, flicker clips, silent stretches, sound that clips, missing files). Needs the project open in the editor. Fix what is really wrong, then review again. Not everything listed is a mistake: an empty picture may be a planned pause.",
+    description: "Check the video before you say it is done: a grid of pictures from start to end, the loudness, and a list of likely problems (empty picture, text too short to read or cut off, texts on top of each other, outside the app's safe area, flicker clips, silent stretches, sound that clips, missing files). Fix what is really wrong, then review again. Not everything listed is a mistake: an empty picture may be a planned pause.",
     scope: 'view',
     inputSchema: obj({ ...P, ...PART }, ['project_id']),
     annotations: { readOnlyHint: true },
@@ -226,7 +231,7 @@ export const workTools = (asPicture) => [
         version: project.version,
         duration: round(projectDuration(doc)),
         ...(a.from !== undefined || a.to !== undefined ? { reviewed: { from: round(from), to: round(to) } } : {}),
-        problems: problemsSeen({ frames, sound, missing: info.missing_files || [] }, list).slice(0, 80),
+        problems: problemsSeen({ frames, sound, missing: info.missing_files || [], notShown: info.not_shown || [] }, list).slice(0, 80),
         ...(overlapping.length ? { texts_on_top_of_each_other: overlapping } : {}),
         sound,
         captions: !hasAnyCaptions(doc.captions) ? 'none' : doc.captions.enabled === false ? 'made, but hidden' : 'on',
@@ -236,6 +241,37 @@ export const workTools = (asPicture) => [
         $images: images,
       };
     },
+  },
+  {
+    name: 'preview_video',
+    title: 'Show a preview',
+    description: `Make a small video of the project (or of from / to, at most ${MAX_SECONDS} s) for the user to play: some apps show it in the chat, for others give the user the preview_url. Use it when they want to see the result, and after a round of edits. It is marked as a preview and kept for a day; the finished file comes from Export in the editor. status "rendering" means it is still being made: the player in the chat shows it when it is done, otherwise look with get_preview. To look at the video yourself use get_frames or review_video.`,
+    scope: 'view',
+    inputSchema: obj({ ...P, ...PART }, ['project_id']),
+    annotations: { readOnlyHint: true },
+    meta: { ui: { resourceUri: PREVIEW_URI } },
+    run: async (user, a) => {
+      const id = projectId(a);
+      const { project, doc } = await loadProject(user.id, id);
+      const length = projectDuration(doc);
+      const { from, to } = part(doc, a);
+      if (to - from < 0.1) throw badRequest('The video is empty: there is nothing to play yet');
+      const end = Math.min(to, from + MAX_SECONDS);
+      const { preview, done } = startPreview(user.id, { projectId: id, name: project.name, version: project.version, from, to: end });
+      let timer;
+      await Promise.race([done, new Promise((r) => (timer = setTimeout(r, PREVIEW_WAIT_MS)))]).finally(() => clearTimeout(timer));
+      if (preview.status === 'failed') throw new HttpError(422, `The preview could not be made: ${preview.error}`);
+      return { ...about(preview), video_duration: round(length), ...(end < to ? { note: `Only the first ${MAX_SECONDS} s: call it again with from: ${round(end)} for the rest` } : {}) };
+    },
+  },
+  {
+    name: 'get_preview',
+    title: 'Look for a preview',
+    description: 'Whether a preview started with preview_video is ready, and its preview_url. Wait some seconds between calls.',
+    scope: 'view',
+    inputSchema: obj({ ...P, preview_id: { type: 'string' } }, ['project_id', 'preview_id']),
+    annotations: { readOnlyHint: true },
+    run: async (user, a) => about(findPreview(user.id, a.preview_id)),
   },
   {
     name: 'run_script',
@@ -249,7 +285,7 @@ export const workTools = (asPicture) => [
       if (typeof a.code !== 'string' || !a.code.trim()) throw badRequest('code must be JavaScript');
       if (a.code.length > MAX_CODE) throw badRequest(`The script is over ${MAX_CODE} characters`);
       const { project } = await loadProject(user.id, id);
-      if (openEditors(user.id, id)) await beforeAssistantEdit(project).catch((err) => console.warn('mcp: no checkpoint made', id, err.message));
+      await beforeAssistantEdit(project).catch((err) => console.warn('mcp: no checkpoint made', id, err.message));
       const r = await ask(user.id, id, 'script', { code: a.code, version: project.version }, 50_000);
       const log = (Array.isArray(r.logs) ? r.logs : []).map(String);
       if (r.failed) {
@@ -263,7 +299,7 @@ export const workTools = (asPicture) => [
         log,
         ...(r.nothing_changed ? { nothing_changed: true } : { new_clip_ids: ids(r.added), changed_clip_ids: ids(r.changed), removed_clip_ids: ids(r.removed) }),
         version: Number(r.version) || undefined,
-        live: true,
+        live: openEditors(user.id, id) > 0,
         ...(r.unsaved ? { note: 'It is in the editor but not saved to the account yet. Call get_project before you edit again.' } : {}),
       };
     },

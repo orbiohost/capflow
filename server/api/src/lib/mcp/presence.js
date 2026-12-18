@@ -50,6 +50,8 @@ const LABELS = {
   remove_words: 'Cutting words out',
   remove_silence: 'Cutting the pauses',
   review_video: 'Reviewing the video',
+  preview_video: 'Making a preview',
+  get_preview: 'Looking at the preview',
   run_script: 'Running a script',
   save_checkpoint: 'Saving a checkpoint',
   list_checkpoints: 'Looking at the checkpoints',

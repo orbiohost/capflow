@@ -17,6 +17,9 @@
 //   GET    /api/studio/projects/:id/events        live changes and the AI assistant's activity (SSE)
 //   POST   /api/studio/projects/:id/agent/replies/:requestId   the editor's answer to an assistant's request
 //   POST   /api/studio/projects/:id/agent/pause   { paused } the "Pause AI" button
+//   PUT    /api/studio/projects/:id/agent/previews/:previewId   a preview video the editor rendered for an assistant
+//   POST   /api/studio/projects/:id/agent/previews/:previewId   { progress } how far it is
+//   POST   /api/studio/projects/:id/agent/hidden   { error } the server's own editor could not open the project
 //
 // Every save also updates the project's Storage folder (lib/storage.js), so the media library
 // shows up in the dashboard's Storage.
@@ -35,6 +38,8 @@ import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } fro
 import { deleteCheckpoint, deleteCheckpoints, listCheckpoints, readCheckpoint, saveCheckpoint } from '../lib/checkpoints.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
+import { hiddenFailed } from '../lib/mcp/hidden.js';
+import { dropPreviews, previewProgress, receivePreview } from '../lib/mcp/previews.js';
 import { answerRequest, isPaused, setPaused } from '../lib/mcp/editorLink.js';
 import { SUMMARY_FIELDS, cleanId, loadProject, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
 
@@ -85,7 +90,7 @@ router.put('/projects/:id', async (req, res) => {
   const clientId = cleanId(req.params.id);
   const { doc, baseVersion, force } = req.body ?? {};
   try {
-    res.json(await saveProject(req.user.id, clientId, doc, { baseVersion, force, source: 'editor' }));
+    res.json(await saveProject(req.user.id, clientId, doc, { baseVersion, force, source: req.renderer ? 'mcp' : 'editor' }));
   } catch (err) {
     if (err.status === 409 && err.details) return res.status(409).json({ error: err.message, ...err.details });
     throw err;
@@ -106,8 +111,13 @@ router.get('/projects/:id/events', (req, res) => {
   });
   res.flushHeaders?.();
   res.write('retry: 5000\n\n');
-  const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
-  const off = onProjectEvent(req.user.id, clientId, send);
+  const isHidden = !!req.renderer;
+  const send = (event) => {
+    // an assistant's request is for the user's editors or for the one on the server, never both
+    if (event.type === 'request' && !!event.hidden !== isHidden) return;
+    res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  };
+  const off = onProjectEvent(req.user.id, clientId, send, { isHidden });
   send({ type: 'agent-paused', paused: isPaused(req.user.id, clientId) });
   // a comment every 25 s keeps proxies from closing an idle stream
   const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
@@ -121,6 +131,21 @@ router.get('/projects/:id/events', (req, res) => {
 router.post('/projects/:id/agent/replies/:requestId', (req, res) => {
   const ok = answerRequest(req.user.id, cleanId(req.params.id), String(req.params.requestId), req.body && typeof req.body === 'object' ? req.body : {});
   res.json({ ok }); // false: another tab was faster, or it took too long
+});
+
+router.put('/projects/:id/agent/previews/:previewId', async (req, res) => {
+  await receivePreview(req.user.id, cleanId(req.params.id), req.params.previewId, req);
+  res.json({ ok: true });
+});
+
+router.post('/projects/:id/agent/previews/:previewId', (req, res) => {
+  previewProgress(req.user.id, cleanId(req.params.id), req.params.previewId, req.body?.progress);
+  res.json({ ok: true });
+});
+
+router.post('/projects/:id/agent/hidden', (req, res) => {
+  if (req.renderer) hiddenFailed(req.user.id, cleanId(req.params.id), req.body?.error);
+  res.json({ ok: true });
 });
 
 router.post('/projects/:id/agent/pause', (req, res) => {
@@ -155,6 +180,7 @@ router.delete('/projects/:id', async (req, res) => {
   await prisma.studioMedia.deleteMany({ where: { userId: req.user.id, projectId: clientId } });
   await prisma.studioProject.deleteMany({ where: { userId: req.user.id, clientId } });
   await deleteCheckpoints(req.user.id, clientId);
+  dropPreviews(req.user.id, clientId);
   const folderKeys = await removeStudioFolder(req.user.id, clientId);
   // files shared with Storage or a caption project stay while those still use them
   await deleteUnusedKeys([...media.map((m) => m.key), ...folderKeys]);

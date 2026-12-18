@@ -69,7 +69,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -106,11 +106,20 @@ const ANSWERS = {
     const clips = e.clips?.length ? doc.clips.filter((c) => e.clips.includes(c.id)) : speechClips(doc);
     return { ranges: await silentRanges(clips, { db: e.db, min: e.min, pad: e.pad }), clips: clips.length };
   },
+  preview: async (id, e) => {
+    const doc = await current(id, e);
+    const { makePreview } = await import('./preview');
+    return makePreview(id, doc, e);
+  },
   script: async (id, e) => {
     await current(id, e);
     const { runAssistantScript } = await import('./script');
     const out = await runAssistantScript(e.code, { id, ready: () => handsOff(5000) });
-    if (!out.failed && hasUnsynced()) await syncCurrent({ auto: true });
+    // somebody else may save in the same moment: take that in, then save again
+    for (let i = 0; i < 3 && !out.failed && hasUnsynced(); i++) {
+      if (i) await takeEdits(id);
+      await syncCurrent({ auto: true });
+    }
     return { ...out, version: syncedVersion(id), unsaved: hasUnsynced() };
   },
 };

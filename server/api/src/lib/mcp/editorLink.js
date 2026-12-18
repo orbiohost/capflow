@@ -2,7 +2,8 @@
 // goes to the editor over the project's change feed (studioProjects.js) and, where an answer is
 // needed, comes back with POST /api/studio/projects/:id/agent/replies/:requestId.
 //
-//   ask()           wants something only the editor can do: draw frames, say where the playhead is
+//   ask()           wants something only the editor can do: draw frames, say where the playhead is.
+//                   With no editor open (or a tab that sleeps), one opens on the server (hidden.js)
 //   syncEditors()   the user's latest edits are saved to the account before the assistant reads or
 //                   edits, so it never works on an old copy
 //   announce()      shows the assistant in the editor (its cursor and what it is doing)
@@ -11,7 +12,8 @@
 // Kept in memory, like the feed: the API runs as one instance.
 import crypto from 'crypto';
 import { HttpError } from '../errors.js';
-import { emitProjectEvent, openEditors } from '../studioProjects.js';
+import { emitProjectEvent, hiddenEditors, onHiddenGone, openEditors } from '../studioProjects.js';
+import { hasRenderer, openHidden } from './hidden.js';
 
 const key = (userId, projectId) => `${userId}:${projectId}`;
 const requests = new Map(); // requestId -> { key, take(answer) }
@@ -21,10 +23,10 @@ const paused = new Set();
 /**
  * Ask the open editors. all: false resolves with the first good answer; all: true waits for every
  * editor, but no longer than `grace` ms after the first one. Resolves to the list of answers
- * (empty when nobody answered in time).
+ * (empty when nobody answered in time). hidden: ask the editor on the server, not the user's.
  */
-function request(userId, projectId, kind, payload, { timeout, all = false, grace = 700 }) {
-  const editors = openEditors(userId, projectId);
+function request(userId, projectId, kind, payload, { timeout, all = false, grace = 700, hidden = false }) {
+  const editors = (hidden ? hiddenEditors : openEditors)(userId, projectId);
   if (!editors) return Promise.resolve([]);
   const id = crypto.randomUUID();
   return new Promise((resolve) => {
@@ -34,10 +36,12 @@ function request(userId, projectId, kind, payload, { timeout, all = false, grace
     const finish = () => {
       clearTimeout(timer);
       clearTimeout(graceTimer);
+      stopWatching?.();
       requests.delete(id);
       resolve(answers);
     };
     const timer = setTimeout(finish, timeout);
+    const stopWatching = hidden ? onHiddenGone(userId, projectId, finish) : null; // it stopped: nobody will answer
     requests.set(id, {
       key: key(userId, projectId),
       claimed: false,
@@ -50,7 +54,7 @@ function request(userId, projectId, kind, payload, { timeout, all = false, grace
         if (all) graceTimer ??= setTimeout(finish, grace);
       },
     });
-    emitProjectEvent(userId, projectId, { type: 'request', id, kind, ...payload });
+    emitProjectEvent(userId, projectId, { type: 'request', id, kind, ...payload, ...(hidden ? { hidden } : {}) });
   });
 }
 
@@ -66,11 +70,26 @@ export function answerRequest(userId, projectId, requestId, answer) {
 
 /** Something only an open editor can do. Throws with words for the assistant when it can't. */
 export async function ask(userId, projectId, kind, payload = {}, timeout = 25_000) {
-  if (!openEditors(userId, projectId)) {
+  const open = openEditors(userId, projectId) > 0;
+  const onServer = hasRenderer() && kind !== 'state'; // where the user is, only their own editor knows
+  if (!open && !onServer) {
     throw new HttpError(409, `This needs the project open in the editor (it runs on the user's device). Ask the user to open /studio/${projectId} and try again.`);
   }
-  const [answer] = await request(userId, projectId, kind, payload, { timeout });
-  if (!answer) throw new HttpError(504, 'The editor is open but did not answer in time. Its tab may be asleep: ask the user to bring it to the front, then try again.');
+  // a tab in the background may be asleep: find out before giving it the work
+  const awake = open && (!onServer || (await request(userId, projectId, 'state', {}, { timeout: 4000 })).length > 0);
+  let answer;
+  if (awake) {
+    [answer] = await request(userId, projectId, kind, payload, { timeout });
+    if (!answer) throw new HttpError(504, 'The editor is open but did not answer in time. Its tab may be asleep: ask the user to bring it to the front, then try again.');
+  } else {
+    const release = await openHidden(userId, projectId, timeout);
+    try {
+      [answer] = await request(userId, projectId, kind, payload, { timeout, hidden: true });
+    } finally {
+      release();
+    }
+    if (!answer) throw new HttpError(504, `This took too long on Framity's server, or needed more memory than it has. Ask for less at once, or ask the user to open /studio/${projectId}.`);
+  }
   if (answer.error) throw new HttpError(422, `The editor could not do this: ${String(answer.error).slice(0, 300)}`);
   return answer;
 }

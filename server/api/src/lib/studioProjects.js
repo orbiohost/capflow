@@ -52,18 +52,35 @@ function capflowIdsOf(doc) {
 const feed = new EventEmitter();
 feed.setMaxListeners(0);
 const channel = (userId, clientId) => `${userId}:${clientId}`;
+const hidden = new Map(); // channel -> editors opened on the server for an AI assistant (lib/mcp/hidden.js)
 
 /** fn(event) for changes to one project: { type: 'saved', version, source } | { type: 'export', options }. */
-export function onProjectEvent(userId, clientId, fn) {
+export function onProjectEvent(userId, clientId, fn, { isHidden = false } = {}) {
   const key = channel(userId, clientId);
   feed.on(key, fn);
+  if (isHidden) hidden.set(key, (hidden.get(key) || 0) + 1);
+  return () => {
+    feed.off(key, fn);
+    if (!isHidden) return;
+    const left = hidden.get(key) - 1;
+    if (left > 0) hidden.set(key, left);
+    else hidden.delete(key);
+    feed.emit(`${key}:hidden-gone`);
+  };
+}
+/** fn() once, when the hidden editor of a project goes away. Returns a function to stop waiting. */
+export function onHiddenGone(userId, clientId, fn) {
+  const key = `${channel(userId, clientId)}:hidden-gone`;
+  feed.once(key, fn);
   return () => feed.off(key, fn);
 }
 export function emitProjectEvent(userId, clientId, event) {
   feed.emit(channel(userId, clientId), event);
 }
-/** How many editors have this project open on this API instance. */
-export const openEditors = (userId, clientId) => feed.listenerCount(channel(userId, clientId));
+/** How many editors the user has this project open in, on this API instance. */
+export const openEditors = (userId, clientId) => feed.listenerCount(channel(userId, clientId)) - hiddenEditors(userId, clientId);
+/** The ones open on the server for an AI assistant: the user doesn't see these. */
+export const hiddenEditors = (userId, clientId) => hidden.get(channel(userId, clientId)) || 0;
 
 export async function loadProject(userId, clientId) {
   const project = await prisma.studioProject.findUnique({ where: { userId_clientId: { userId, clientId } } });

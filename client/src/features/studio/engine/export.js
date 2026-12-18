@@ -240,8 +240,11 @@ export async function exportProject(docIn, opts, onProgress, signal) {
       onProgress?.(0.01, 'Mixing audio');
       mix = await renderMix(doc, from, to);
       check();
-      const audioCodec = isWebm ? 'opus' : 'aac';
-      if (await canEncodeAudio(audioCodec)) {
+      // Chrome on Linux has no AAC encoder: Opus in an MP4 plays in current browsers, silence never helps
+      const audioCodecs = isWebm ? ['opus'] : fmt.id === 'mp4' ? ['aac', 'opus'] : ['aac'];
+      let audioCodec = null;
+      for (const c of audioCodecs) if (!audioCodec && (await canEncodeAudio(c))) audioCodec = c;
+      if (audioCodec) {
         audio = new AudioBufferSource({ codec: audioCodec, bitrate: (opts.audioKbps || 192) * 1000 });
         output.addAudioTrack(audio);
       }

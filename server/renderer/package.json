@@ -1,0 +1,5 @@
+{
+  "name": "framity-renderer",
+  "private": true,
+  "type": "module"
+}

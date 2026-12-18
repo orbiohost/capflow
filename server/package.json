@@ -15,6 +15,7 @@
     "start": "node api/src/index.js",
     "worker": "node worker/start.js",
     "importer": "node importer/start.js",
+    "renderer": "node renderer/renderer.js",
     "postinstall": "prisma generate",
     "db:push": "node api/scripts/prisma.js db push",
     "db:studio": "node api/scripts/prisma.js studio",

@@ -23,6 +23,27 @@ export function flattenVideoClips(clips, offset = 0, out = [], path = '') {
   return out;
 }
 
+const playable = new Map(); // media id -> can this browser decode it (a file never changes)
+async function canPlay(mediaId, blob) {
+  if (!blob) return false;
+  if (!playable.has(mediaId)) {
+    const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+    playable.set(mediaId, await input.getPrimaryVideoTrack().then((t) => !!t && t.canDecode()).catch(() => false));
+    input.dispose?.();
+  }
+  return playable.get(mediaId);
+}
+
+/** Names of the video files used that this browser can't show (HEVC on some computers), or doesn't have. */
+export async function unplayableVideos(doc) {
+  const out = [];
+  for (const id of new Set(flattenVideoClips(doc.clips).map(({ clip }) => clip.mediaId))) {
+    const media = doc.media.find((m) => m.id === id);
+    if (media && !(await canPlay(id, await getBlob(id)))) out.push(media.name);
+  }
+  return out;
+}
+
 // seek a hair past the frame's start: an exact boundary can round down to the previous frame
 const EPS = 0.001;
 
@@ -470,7 +491,9 @@ export class PreviewFrames {
  * known up front, so each clip gets one in-order decode stream.
  */
 export class ExportFrames {
-  constructor() {
+  /** lenient: leave out files that are missing or can't be decoded here, instead of failing. */
+  constructor({ lenient = false } = {}) {
+    this.lenient = lenient;
     this.streams = new Map(); // key -> { clip, iter, indices, times, pos, canvas, mode, pair }
     this.inputs = [];
     this.current = new Map(); // clip -> canvas (or frame pair) for this frame
@@ -497,6 +520,7 @@ export class ExportFrames {
       });
       if (!indices.length) continue;
       const blob = await getBlob(clip.mediaId);
+      if (this.lenient && !(await canPlay(clip.mediaId, blob))) continue;
       const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
       this.inputs.push(input);
       const track = await input.getPrimaryVideoTrack();

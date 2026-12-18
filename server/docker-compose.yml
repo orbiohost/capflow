@@ -1,7 +1,7 @@
 # Framity in Docker. Run every command from this folder (server/). See deploy/README.md.
 #
 #   ./deploy/deploy.sh                       first install / update (build, init DB, start)
-#   docker compose up -d                     client + api + worker + importer
+#   docker compose up -d                     client + api + worker + importer + renderer
 #   docker compose up -d --scale worker=3    more parallel jobs
 #   COMPOSE_PROFILES=https (in .env)         also run nginx + certbot on 80/443
 #
@@ -24,6 +24,8 @@ services:
       AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
       APP_URL: ${APP_URL:-http://localhost:3000}
       PORT: 4000
+      # opens projects for AI assistants while the editor is closed. RENDERER_URL= in .env turns it off
+      RENDERER_URL: ${RENDERER_URL-http://renderer:8787}
     # not published on the host: only the client and nginx talk to it
     expose:
       - "4000"
@@ -80,6 +82,28 @@ services:
       IMPORTER_DOWNLOADS: ${IMPORTER_DOWNLOADS:-2}
     # running downloads go back to the queue before it stops
     stop_grace_period: 30s
+    restart: unless-stopped
+
+  # A browser for AI assistants (Connectors): shows, scripts and previews a project while the user's
+  # editor is closed. Gets no .env: it has no secrets, only a pass for one project at a time.
+  # Takes next to no memory until an assistant needs it, then 0.5 to 1 GB per project.
+  renderer:
+    build:
+      context: .
+      dockerfile: renderer/Dockerfile
+    image: framity-renderer:latest
+    environment:
+      API_URL: http://api:4000
+      CLIENT_URL: http://client:3000
+      RENDERER_SESSIONS: ${RENDERER_SESSIONS:-2}
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 1024
+    # over this only its own browsers are stopped, not the site
+    mem_limit: ${RENDERER_MEMORY:-2g}
+    # when the server is busy, the site goes first
+    cpu_shares: 256
     restart: unless-stopped
 
   # One-off: push the Prisma schema and seed the built-in presets.

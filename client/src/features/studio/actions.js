@@ -9,6 +9,7 @@ import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } fro
 import { isLowEnd } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { db } from './db';
+import { isHidden } from './agent/hidden';
 import { encodeWav } from './engine/audio';
 import { downloadBlob, exportFrame } from './engine/export';
 import { fillPlaceholder } from './templates';
@@ -456,6 +457,7 @@ export async function ensureProxies() {
 let finishing = null;
 /** Complete the media an AI assistant added (see inspectMedia), once its files are on this device. */
 export function finishMedia() {
+  if (isHidden()) return Promise.resolve(); // a person's device does this: it knows what it can play
   finishing ||= (async () => {
     const seen = new Set();
     for (;;) {

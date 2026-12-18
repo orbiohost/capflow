@@ -9,7 +9,7 @@ import { clipEnd, frameSize, projectDuration, valueAt } from '../model';
 import { segmentFrame } from '../engine/ai';
 import { Compositor } from '../engine/compositor';
 import { lutResolver, prepare } from '../engine/export';
-import { ExportFrames } from '../engine/frames';
+import { ExportFrames, unplayableVideos } from '../engine/frames';
 import { createFx } from '../engine/gl';
 import { boundsOf } from './bounds';
 
@@ -59,7 +59,7 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
   const canvas = makeCanvas(full.width, full.height);
   const ctx = canvas.getContext('2d');
   if (!fx || fx.lost) fx = createFx();
-  const frames = new ExportFrames();
+  const frames = new ExportFrames({ lenient: true });
   const seen = [];
   try {
     await frames.init(doc, times, Math.max(full.width, full.height));
@@ -87,9 +87,11 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
   } finally {
     frames.destroy();
   }
+  const notShown = await unplayableVideos(doc);
   return {
     ...(await encode(sheet)),
     info: {
+      ...(notShown.length ? { not_shown: notShown, not_shown_why: 'These videos are in a format the browser that drew this can not play (often HEVC from an iPhone), so they are missing from the picture. The video itself is fine. When the editor is closed, ask the user to open the project to see them.' } : {}),
       canvas: { width: full.width, height: full.height, aspect: doc.settings.aspect },
       video_duration: round(projectDuration(doc)),
       note: 'left, top, right, bottom are % of the frame (0, 0 = top left). on_screen is listed from front to back.',

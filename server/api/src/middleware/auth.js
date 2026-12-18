@@ -1,5 +1,6 @@
 import { prisma } from '../db.js';
 import { HttpError } from '../lib/errors.js';
+import { readTicket } from '../lib/mcp/hidden.js';
 import { enforceExpiry } from '../lib/plans.js';
 import { endSession, readSession } from '../lib/session.js';
 
@@ -15,19 +16,26 @@ const fields = {
   sessionVersion: true,
 };
 
-// Puts the signed-in user (or null) on req.user. Never rejects.
+// Puts the signed-in user (or null) on req.user. Only a renderer ticket used for something it isn't
+// for is refused here.
 export async function loadUser(req, res, next) {
   req.user = null;
-  const session = readSession(req);
+  // the browser on the server that has one project open for an AI assistant (lib/mcp/hidden.js)
+  const ticket = readTicket(req);
+  const session = ticket || readSession(req);
   if (!session) return next();
 
   const user = await prisma.user.findUnique({ where: { id: session.userId }, select: fields });
   // deleted, suspended, or signed out everywhere after the cookie was issued
   if (!user || user.status === 'suspended' || session.version !== (user.sessionVersion || 0)) {
-    endSession(res);
+    if (!ticket) endSession(res);
     return next();
   }
   user.plan = await enforceExpiry(user);
+  if (ticket) {
+    user.role = 'user'; // never an admin's view of other people's files
+    req.renderer = ticket;
+  }
   req.user = user;
   next();
 }

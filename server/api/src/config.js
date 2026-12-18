@@ -57,6 +57,10 @@ export const config = {
     region: required('AWS_REGION'),
     endpoint: env.S3_ENDPOINT || undefined,
   },
+  // the service that opens projects for AI assistants while the editor is closed (server/renderer);
+  // empty = assistants need the editor open for pictures, scripts and previews
+  rendererUrl: (env.RENDERER_URL || '').replace(/\/+$/, ''),
+  rendererMaxMb: int('RENDERER_MAX_MB', 1500),
   fontsDir: path.join(SERVER_DIR, 'assets', 'fonts'),
 
   // optional server-wide ceiling on top of the plans' limits; 0 = none (plans decide)

@@ -24,6 +24,15 @@ module.exports = {
       env: { NODE_ENV: 'production', PORT: 3000 },
     },
     {
+      // for AI assistants while the editor is closed; needs Chromium, and
+      // RENDERER_URL="http://localhost:8787" in .env
+      name: 'framity-renderer',
+      cwd: serverDir,
+      script: 'renderer/renderer.js',
+      instances: 1,
+      env: { NODE_ENV: 'production' },
+    },
+    {
       name: 'framity-worker',
       cwd: serverDir,
       script: 'worker/venv/bin/python', // 'worker/venv/Scripts/python.exe' on Windows
