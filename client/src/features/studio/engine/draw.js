@@ -5,6 +5,7 @@ import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
 import { clusters, fontEpoch, fusedOutlines, hasDevanagari, traceRounded } from './textLayout';
+import { drawListMarker, listKey, listMarkers, listOn, markerWidth } from './textList';
 import { TEXT_UNIT_ANIMS } from './catalog';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
 import { drawShakeTransition, isShakeTransition } from './transitionsShake';
@@ -126,20 +127,62 @@ const NO_PAD = { top: 0, right: 0, bottom: 0, left: 0 };
 // Devanagari: letter spacing breaks the top line (shirorekha), and a background box needs room
 // for the marks above and below (ि ी ै ू), so it gets a line height of at least 1.3
 const spacingOf = (s, dev) => (dev ? 0 : s.letterSpacing || 0);
+// word spacing is fine for Hindi: spaces sit between words, the top line isn't broken
+const wordSpacingOf = (s) => s.wordSpacing || 0;
+/** Letter and word spacing on ctx (canvas does both natively; older browsers just skip them). */
+function setSpacing(ctx, s, dev, px) {
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev) * px}px`;
+  if ('wordSpacing' in ctx) ctx.wordSpacing = `${wordSpacingOf(s) * px}px`;
+}
+function resetSpacing(ctx) {
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  if ('wordSpacing' in ctx) ctx.wordSpacing = '0px';
+}
+/** Everything besides the text, font and size that changes a layout, as part of a cache key. */
+const spacingKey = (s, dev) => [spacingOf(s, dev), wordSpacingOf(s), s.paraSpacing || 0, s.indent || 0, listKey(s)].join(',');
 const lineHeightOf = (s, dev) => {
   const lh = s.lineHeight || 1.15;
   return dev && s.background ? Math.max(lh, 1.3) : lh;
 };
 
 /**
- * Word-wrap `content` to `maxW` pixels with the font already set on ctx. Hard line breaks are
- * kept. With `breakWords` a single word wider than the box is split across lines, between
- * whole letters (grapheme clusters), never inside one.
+ * Per paragraph (each hard line) at font size `size`: its list marker and the room held before
+ * its first line and before its wrapped lines (px). Without a list, `indent` pushes the first
+ * line of each paragraph in; in a list every item gets the same room, so the texts line up.
  */
-function wrapText(ctx, content, maxW, breakWords) {
+function paraInfo(ctx, s, paras, size, px) {
+  const list = listOn(s) ? s.list : null;
+  if (!list) {
+    const indent = Math.max(0, s.indent || 0) * px;
+    return paras.map((p) => ({ first: p.trim() ? indent : 0, rest: 0, marker: null }));
+  }
+  const markers = listMarkers(list, paras);
+  const ms = size * Math.max(0.2, list.size ?? 1);
+  const keep = ctx.font;
+  ctx.font = fontString(s, ms);
+  const mw = Math.max(0, ...markers.map((m) => markerWidth(ctx, m, ms)));
+  ctx.font = keep;
+  const off = Math.max(0, list.indent || 0) * px;
+  const room = off + mw + Math.max(0, list.gap ?? 16) * px;
+  return markers.map((m) => (m ? { first: room, rest: list.hanging === false ? off : room, marker: { ...m, size: ms, off } } : { first: 0, rest: 0, marker: null }));
+}
+
+/**
+ * Word-wrap `content` to `maxW` pixels with the font already set on ctx, less each line's room
+ * from `info` (paraInfo). Hard line breaks are kept. With `breakWords` a single word wider than
+ * the box is split across lines, between whole letters (grapheme clusters), never inside one.
+ * Returns rows: [{ text, pi: paragraph, first: whether it starts its paragraph }].
+ */
+function wrapText(ctx, content, maxW, breakWords, info) {
   const out = [];
-  const fits = (str) => ctx.measureText(str).width <= maxW;
-  for (const para of content.split('\n')) {
+  content.split('\n').forEach((para, pi) => {
+    let first = true;
+    const room = () => Math.max(1, maxW - (first ? info[pi].first : info[pi].rest));
+    const fits = (str) => ctx.measureText(str).width <= room();
+    const push = (text) => {
+      out.push({ text, pi, first });
+      first = false;
+    };
     let line = '';
     for (const word of para.split(' ')) {
       const cand = line ? `${line} ${word}` : word;
@@ -147,22 +190,43 @@ function wrapText(ctx, content, maxW, breakWords) {
         line = cand;
         continue;
       }
-      if (line) out.push(line);
+      if (line) push(line);
       line = word;
       if (breakWords && !fits(word)) {
         let piece = '';
         for (const ch of clusters(word)) {
           if (piece && !fits(piece + ch)) {
-            out.push(piece);
+            push(piece);
             piece = ch;
           } else piece += ch;
         }
         line = piece;
       }
     }
-    out.push(line);
-  }
+    push(line);
+  });
   return out;
+}
+
+/**
+ * Lines from rows: their text, widths, the room before each (leads), list markers, and where
+ * each line's top is (ys: paragraph spacing goes between paragraphs).
+ */
+function placeRows(ctx, s, rows, info, size, px, dev) {
+  const lineH = size * lineHeightOf(s, dev);
+  const gap = Math.max(0, s.paraSpacing || 0) * px;
+  const lines = rows.map((r) => r.text);
+  const widths = lines.map((l) => ctx.measureText(l).width);
+  const leads = rows.map((r) => (r.first ? info[r.pi].first : info[r.pi].rest));
+  const markers = rows.map((r) => (r.first ? info[r.pi].marker : null));
+  const ys = [];
+  let y = 0;
+  rows.forEach((r, i) => {
+    if (i > 0 && r.first) y += gap;
+    ys.push(y);
+    y += lineH;
+  });
+  return { lines, widths, leads, markers, ys, lineH, blockH: y };
 }
 
 // shrink-to-fit runs a small search every frame otherwise; the answer only changes when the text does
@@ -170,15 +234,16 @@ const fitCache = new Map();
 
 /** Largest font size (px, at most maxSize) whose wrapped words fit inside innerW x innerH. */
 function fitSize(ctx, s, content, maxSize, innerW, innerH, px, dev) {
-  const key = [content, s.font, s.weight, s.italic, spacingOf(s, dev), s.lineHeight, s.background ? 1 : 0, maxSize, innerW, innerH, px, fontEpoch()].join('|');
+  const key = [content, s.font, s.weight, s.italic, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, maxSize, innerW, innerH, px, fontEpoch()].join('|');
   const hit = fitCache.get(key);
   if (hit) return hit;
-  const lh = lineHeightOf(s, dev);
+  const paras = content.split('\n');
   const fits = (size) => {
     ctx.font = fontString(s, size);
-    const lines = wrapText(ctx, content, innerW, false);
-    if (lines.length * size * lh > innerH + 0.5) return false;
-    return lines.every((l) => ctx.measureText(l).width <= innerW + 0.5);
+    const info = paraInfo(ctx, s, paras, size, px);
+    const P = placeRows(ctx, s, wrapText(ctx, content, innerW, false, info), info, size, px, dev);
+    if (P.blockH > innerH + 0.5) return false;
+    return P.widths.every((w, i) => w + P.leads[i] <= innerW + 0.5);
   };
   let size = maxSize;
   if (!fits(maxSize)) {
@@ -199,13 +264,13 @@ function fitSize(ctx, s, content, maxSize, innerW, innerH, px, dev) {
 function freeLayout(ctx, s, content, px, dev) {
   const size = s.size * px;
   ctx.font = fontString(s, size);
-  const lines = content.split('\n');
-  const widths = lines.map((l) => ctx.measureText(l).width);
-  const lineH = size * lineHeightOf(s, dev);
-  const w = Math.max(1, ...widths);
-  const h = lineH * lines.length;
+  const paras = content.split('\n');
+  const info = paraInfo(ctx, s, paras, size, px);
+  const P = placeRows(ctx, s, paras.map((text, pi) => ({ text, pi, first: true })), info, size, px, dev);
+  const w = Math.max(1, ...P.widths.map((x, i) => x + P.leads[i]));
+  const h = P.blockH;
   const pad = s.background ? bgPads(s) : NO_PAD;
-  return { size, lines, widths, lineH, areaW: w, areaH: h, blockH: h, pad, box: { w: w + (pad.left + pad.right) * px, h: h + (pad.top + pad.bottom) * px } };
+  return { size, ...P, areaW: w, areaH: h, pad, box: { w: w + (pad.left + pad.right) * px, h: h + (pad.top + pad.bottom) * px } };
 }
 
 /**
@@ -221,16 +286,15 @@ function boxLayout(ctx, s, content, px, dev) {
   const fit = s.boxFit || 'shrink';
   const size = fit === 'shrink' ? fitSize(ctx, s, content, s.size * px, innerW, innerH, px, dev) : s.size * px;
   ctx.font = fontString(s, size);
-  const lines = wrapText(ctx, content, innerW, true);
-  const widths = lines.map((l) => ctx.measureText(l).width);
-  const lineH = size * lineHeightOf(s, dev);
-  const blockH = lineH * lines.length;
+  const info = paraInfo(ctx, s, content.split('\n'), size, px);
+  const P = placeRows(ctx, s, wrapText(ctx, content, innerW, true, info), info, size, px, dev);
+  const { blockH } = P;
   let boxH = bh * px;
   if (fit === 'height') {
     innerH = blockH;
     boxH = blockH + (pad.top + pad.bottom) * px;
   }
-  return { size, lines, widths, lineH, areaW: innerW, areaH: innerH, blockH, pad, box: { w: bw * px, h: boxH }, clip: fit === 'none' };
+  return { size, ...P, areaW: innerW, areaH: innerH, pad, box: { w: bw * px, h: boxH }, clip: fit === 'none' };
 }
 
 /*
@@ -240,7 +304,7 @@ function boxLayout(ctx, s, content, px, dev) {
 const layoutCache = new Map();
 function layoutText(ctx, s, content, px, dev) {
   const key = [
-    content, s.font, s.weight, s.italic, s.size, spacingOf(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
+    content, s.font, s.weight, s.italic, s.size, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
     s.bgPad ? `${s.bgPad.top},${s.bgPad.right},${s.bgPad.bottom},${s.bgPad.left}` : '', s.box ? 1 : 0, s.boxW, s.boxH, s.boxFit, px, fontEpoch(),
   ].join('|');
   let L = layoutCache.get(key);
@@ -288,7 +352,7 @@ export function measureTextClip(s) {
   const ctx = document.createElement('canvas').getContext('2d');
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
   const dev = hasDevanagari(content);
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev)}px`;
+  setSpacing(ctx, s, dev, 1);
   return freeLayout(ctx, { ...s, box: false }, content, 1, dev).box;
 }
 
@@ -301,14 +365,14 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
   const dev = hasDevanagari(content);
   const st = textAnimState(s.anim, t, dur, s.size * px);
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev) * px}px`;
+  setSpacing(ctx, s, dev, px);
   const L = layoutText(ctx, s, content, px, dev);
-  const { size, lines, widths, lineH, pad, box } = L;
+  const { size, lines, lineH, pad, box } = L;
   ctx.font = fontString(s, size); // the fit search may have left another size set
   const w = L.areaW;
   const h = L.blockH;
   if (st.alpha <= 0.001) {
-    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    resetSpacing(ctx);
     return box;
   }
 
@@ -343,9 +407,12 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   // a gradient fill / stroke spans the whole block of lines, not each glyph
   const area = { x: -w / 2, y: top, w, h };
   const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
+  // where line li's text starts (after its indent / list marker), and where the line's top is
+  const X = (li, extra = 0) => lineXOf(L.widths[li] + L.leads[li], extra) + L.leads[li];
+  const Y = (li) => top + L.ys[li];
   if (s.background && (bgMode !== 'block' || bgAnim)) {
     const blockRect = { x: -box.w / 2 - shiftX, y: -box.h / 2 - shiftY, w: box.w, h: box.h };
-    drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect });
+    drawTextBackground(ctx, s, L, { px, top, X, Y, t, st, blockRect });
   }
 
   // After Effects style text animators (Animation tab > Advanced): a transform per letter
@@ -353,13 +420,47 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   const revealing = st.reveal < 1 || st.erase < 1;
   if (!st.perChar && !per && !revealing) {
     ctx.textAlign = 'left';
-    lines.forEach((line, li) => paintGlyphs(ctx, s, line, lineXOf(widths[li], 0), top + lineH * (li + 0.5), px, area));
+    drawMarkers(ctx, s, L, { X, Y, px, area, image: opts.markerImage });
+    lines.forEach((line, li) => paintGlyphs(ctx, s, line, X(li), Y(li) + lineH / 2, px, area));
   } else {
-    drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast: !!opts.fast });
+    drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast: !!opts.fast, image: opts.markerImage });
   }
   ctx.restore();
-  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+  resetSpacing(ctx);
   return box;
+}
+
+/**
+ * The list markers (text.list) of the lines that have one. `look(li)`: how line li shows this
+ * frame ({ alpha, dx, dy }) or null while it is hidden; without it every marker shows as is.
+ */
+function drawMarkers(ctx, s, L, { X, Y, px, area, image, look }) {
+  if (!L.markers?.some(Boolean)) return;
+  const color = s.list?.color || s.color;
+  const ms = { ...s, color };
+  const paint = area && isGradient(color) ? canvasPaint(ctx, color, area.x, area.y, area.w, area.h) : paintColor(color, '#ffffff');
+  L.markers.forEach((m, li) => {
+    if (!m) return;
+    const lk = look ? look(li) : { alpha: 1, dx: 0, dy: 0 };
+    if (!lk || lk.alpha <= 0.001) return;
+    const x = X(li) - L.leads[li] + m.off + (lk.dx || 0);
+    const y = Y(li) + L.lineH / 2 + (lk.dy || 0);
+    ctx.save();
+    ctx.globalAlpha *= lk.alpha;
+    if (m.kind === 'text') {
+      ctx.font = fontString(s, m.size);
+      paintGlyphs(ctx, ms, m.text, x, y, px, area);
+    } else {
+      if (s.shadow) {
+        ctx.shadowColor = s.shadowColor;
+        ctx.shadowBlur = s.shadowBlur * px;
+        ctx.shadowOffsetY = 3 * px;
+      }
+      drawListMarker(ctx, m, x, y, m.size, paint, m.kind === 'image' ? image : null);
+    }
+    ctx.restore();
+  });
+  ctx.font = fontString(s, L.size);
 }
 
 // ---- text backgrounds ----------------------------------------------------------------------------
@@ -381,7 +482,7 @@ function addRound(p, x, y, w, h, r) {
  * shift). `grow(i, n)`: how much of piece i is shown (0..1), or null. `visible`: per line, how many
  * of its letters are shown (Follow text), or null.
  */
-function bgPieces(ctx, s, L, { px, top, lineXOf, grow, visible }) {
+function bgPieces(ctx, s, L, { px, X, Y, grow, visible }) {
   const mode = s.bgMode;
   const pad = bgPads(s);
   const P = { top: pad.top * px, right: pad.right * px, bottom: pad.bottom * px, left: pad.left * px };
@@ -389,27 +490,30 @@ function bgPieces(ctx, s, L, { px, top, lineXOf, grow, visible }) {
   const n = L.lines.length;
   const units = mode === 'words' || visible ? lineUnits(ctx, L) : null;
   // a line's text extent, cut down to its shown letters
+  // (a line's extent includes the room for its indent / list marker)
   const lineW = (li) => {
-    if (!visible) return L.widths[li];
+    const lead = L.leads[li];
+    if (!visible) return L.widths[li] + lead;
     const u = units[li], k = visible[li];
     if (k <= 0) return 0;
-    if (k >= u.cl.length) return L.widths[li];
-    return u.xs[k - 1].x + u.xs[k - 1].w;
+    if (k >= u.cl.length) return L.widths[li] + lead;
+    return lead + u.xs[k - 1].x + u.xs[k - 1].w;
   };
   const anchor = (x, w, k) => (s.align === 'left' ? x : s.align === 'right' ? x + w * (1 - k) : x + (w * (1 - k)) / 2);
   const lines = L.lines.map((_, li) => {
-    const full = L.widths[li], x = lineXOf(full, 0);
+    const x = X(li) - L.leads[li];
     // typed text is drawn from the start of its full line, so the shown part starts there too
     let w = lineW(li), lx = x;
     const k = grow ? grow(li, n) : 1;
     if (k < 1) { lx = anchor(lx, w, k); w *= k; }
-    return { x: lx, w, top: top + L.lineH * li, bottom: top + L.lineH * (li + 1) };
+    return { x: lx, w, top: Y(li), bottom: Y(li) + L.lineH };
   });
   // vertical extent of a bar on line li: the padding outside the block, half the gap between lines
   const barTop = (li) => (li === 0 ? lines[li].top - P.top : lines[li].top + gap / 2);
   const barBottom = (li) => (li === n - 1 ? lines[li].bottom + P.bottom : lines[li].bottom - gap / 2);
   const rects = [];
-  if (mode === 'fit') return { outlines: fusedOutlines(lines, P, (s.bgRadius ?? 12) * px), lines };
+  // fit: the shape runs on through paragraph spacing (each line reaches down to the next)
+  if (mode === 'fit') return { outlines: fusedOutlines(lines.map((q, li) => (li < n - 1 && lines[li + 1].w > 0 ? { ...q, bottom: lines[li + 1].top } : q)), P, (s.bgRadius ?? 12) * px), lines };
   if (mode === 'bars') {
     lines.forEach((q, li) => q.w > 0 && rects.push({ x: q.x - P.left, y: barTop(li), w: q.w + P.left + P.right, h: barBottom(li) - barTop(li) }));
   } else if (mode === 'underline') {
@@ -419,7 +523,7 @@ function bgPieces(ctx, s, L, { px, top, lineXOf, grow, visible }) {
     let wordNo = 0;
     const total = L.wordTotal || 1;
     units.forEach((u, li) => {
-      const x0 = lineXOf(L.widths[li], 0);
+      const x0 = X(li);
       const limit = visible ? visible[li] : u.cl.length;
       let i = 0;
       while (i < limit) {
@@ -474,7 +578,7 @@ function bgShape(ctx, s, L, opts) {
  * Draw the text background for every mode but a still Block (drawn the old way). The shape is
  * cached with the layout; while bgAnim plays it is built for each frame.
  */
-function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
+function drawTextBackground(ctx, s, L, { px, top, X, Y, t, st, blockRect }) {
   const anim = s.bgAnim && s.bgAnim !== 'none' ? s.bgAnim : null;
   const D = Math.max(0.05, s.anim?.inDuration ?? 0.5);
   const STAGGER = 0.06;
@@ -490,7 +594,7 @@ function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
       const w = blockRect.w * k, x = s.align === 'left' ? blockRect.x : s.align === 'right' ? blockRect.x + blockRect.w - w : blockRect.x + (blockRect.w - w) / 2;
       shape = { path: new Path2D(), bounds: { ...blockRect, x, w } };
       addRound(shape.path, x, blockRect.y, w, blockRect.h, s.bgRadius * px);
-    } else shape = bgShape(ctx, s, L, { px, top, lineXOf, grow });
+    } else shape = bgShape(ctx, s, L, { px, X, Y, grow });
   } else if (anim === 'follow' && st.reveal < 1) {
     // typewriter: the box grows with the letters shown
     const units = lineUnits(ctx, L);
@@ -504,7 +608,7 @@ function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
       ci += u.cl.length;
       return k;
     });
-    shape = bgShape(ctx, { ...s, bgMode: s.bgMode || 'block' }, L, { px, top, lineXOf, visible });
+    shape = bgShape(ctx, { ...s, bgMode: s.bgMode || 'block' }, L, { px, X, Y, visible });
   } else {
     if (playing && anim === 'fade') alpha = easeOut(clamp01(t / D));
     if (playing && anim === 'pop') scale = Math.max(0, backOut(clamp01(t / D)));
@@ -516,7 +620,7 @@ function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
       L.bg ||= new Map();
       shape = L.bg.get(key);
       if (shape === undefined) {
-        shape = bgShape(ctx, s, L, { px, top, lineXOf });
+        shape = bgShape(ctx, s, L, { px, X, Y });
         L.bg.set(key, shape);
       }
     }
@@ -540,7 +644,7 @@ function drawTextBackground(ctx, s, L, { px, top, lineXOf, t, st, blockRect }) {
  * Text that moves or appears letter by letter (or word by word). Every index here counts
  * grapheme clusters, the same units the animators use, so per[i] is always the letter drawn.
  */
-function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast }) {
+function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image }) {
   const units = lineUnits(ctx, L);
   const { lines, lineH, size } = L;
   const anim = s.anim || {};
@@ -556,12 +660,18 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
   // typewriter alone: the visible part of each line is ONE string, so the font shapes it
   if (!st.perChar && !per) {
     let ci = 0;
-    lines.forEach((line, li) => {
+    const counts = lines.map((line, li) => {
       const u = units[li];
       let n = 0;
       while (n < u.cl.length && shown(ci + n, u.wd[n], li)) n++;
-      if (n > 0) paintGlyphs(ctx, s, n === u.cl.length ? line : u.cl.slice(0, n).join(''), lineXOf(L.widths[li], 0), top + lineH * (li + 0.5), px, area);
       ci += u.cl.length;
+      return n;
+    });
+    // a line's marker appears with its first letter
+    drawMarkers(ctx, s, L, { X, Y, px, area, image, look: (li) => (counts[li] > 0 || !units[li].cl.length ? { alpha: 1 } : null) });
+    lines.forEach((line, li) => {
+      const n = counts[li];
+      if (n > 0) paintGlyphs(ctx, s, n === units[li].cl.length ? line : units[li].cl.slice(0, n).join(''), X(li), Y(li) + lineH / 2, px, area);
     });
     return;
   }
@@ -584,7 +694,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
   let ci = 0;
   lines.forEach((line, li) => {
     const u = units[li];
-    const y = top + lineH * (li + 0.5);
+    const y = Y(li) + lineH / 2;
     const linePieces = [];
     let tracked = 0;
     for (let g = 0; g < u.cl.length; g++) {
@@ -600,7 +710,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
       linePieces.push({ text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
       if (per) tracked += (per[c]?.tracking || 0) * px;
     }
-    const x0 = lineXOf(L.widths[li], tracked);
+    const x0 = X(li, tracked);
     for (const p of linePieces) {
       p.x += x0;
       if (!shown(p.ci, p.wi, p.li)) break;
@@ -686,6 +796,14 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, top, area, lineXOf, fast
     } else paintGlyphs(ctx, ss, p.text, p.x, p.y + dy, px, area, mode);
     ctx.restore();
   };
+  // a line's marker moves and fades with the first piece of its line
+  drawMarkers(ctx, s, L, {
+    X, Y, px, area, image,
+    look: (li) => {
+      const l = looks.find((x) => x.p.li === li);
+      return l ? { alpha: l.alpha, dx: l.dx, dy: l.dy } : null;
+    },
+  });
   // with an outline: every outline first, then every fill, so no outline covers its neighbour
   if (s.strokeWidth > 0) {
     for (const l of looks) paintPiece(l, 'stroke');

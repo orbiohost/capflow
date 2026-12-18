@@ -3,7 +3,7 @@
 /*
  * Text clip inspector, laid out like a mobile-first editor (CapCut style):
  *   Text tab       text box, one-click style presets, font, size + B / I / AA / alignment,
- *                  colour swatches, then Stroke / Shadow / Background / Spacing as switchable cards
+ *                  colour swatches, then Stroke / Shadow / Background / Spacing / Bullets as switchable cards
  *   Animation tab  In / Out / Loop as tiles; picking one previews it on the canvas
  */
 import { useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import { Dropdown, InfoTip, KeyframeNav, openMenu } from '../ui';
 import { brandTexts, useBrand } from '@/features/brand/store';
 import { FontPicker } from './FontPicker';
 import { TextAnimators } from './TextAnimators';
+import { ListCard, MoreSpacing } from './TextList';
 import { Card, IconToggle, Row, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
@@ -292,8 +293,10 @@ export function TextStyleTab({ clip }) {
         </Card>
         <Card title="Spacing" defaultOpen={false}>
           <LetterSpacing s={s} set={set} />
+          <MoreSpacing s={s} set={set} />
           <Row label="Lines" value={s.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => set('lineHeight', v)} />
         </Card>
+        <ListCard s={s} set={set} />
       </div>
     </div>
   );

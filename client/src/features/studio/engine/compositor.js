@@ -796,7 +796,7 @@ export class Compositor {
         const content = clip.expr?.text ? exprText(clip, lt) : null;
         const tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
         // preview on a slow device skips the per-letter blur (export always draws it)
-        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low' });
+        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low', markerImage: tx.list?.type === 'image' ? assetImage(tx.list.mediaId) : null });
       }
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);

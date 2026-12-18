@@ -32,6 +32,7 @@ export function textCss(t, u) {
     ...(isGradient(t.color) && !t.background ? { backgroundImage: paintToCss(t.color), WebkitBackgroundClip: 'text', backgroundClip: 'text', WebkitTextFillColor: 'transparent' } : {}),
     // Hindi: letter spacing breaks the top line, so it is not used (same as the renderer)
     letterSpacing: t.letterSpacing && !hasDevanagari(t.content) ? u(t.letterSpacing) : undefined,
+    wordSpacing: t.wordSpacing ? u(t.wordSpacing) : undefined,
     lineHeight: t.lineHeight || 1.15,
     textAlign: t.align || 'center',
     textTransform: t.uppercase ? 'uppercase' : undefined,

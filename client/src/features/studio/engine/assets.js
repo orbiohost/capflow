@@ -84,6 +84,8 @@ export function ensureAssets(doc, onChange) {
     if (c.kind === 'lottie') jobs.push(load(lotties, c.mediaId, loadLottie, onChange));
     if (c.bgFill?.type === 'image' && c.bgFill.mediaId) jobs.push(load(images, c.bgFill.mediaId, getImage, onChange));
     if (c.kind === 'text') {
+      // a picture as the list marker
+      if (c.text.list?.type === 'image' && c.text.list.mediaId) jobs.push(load(images, c.text.list.mediaId, getImage, onChange));
       const style = `${c.text.italic ? 'italic ' : ''}${c.text.weight || 700} 40px`;
       const content = c.text.content || '';
       addFont(`${style} "${c.text.font}"`, content);

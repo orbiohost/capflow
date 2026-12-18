@@ -12,7 +12,9 @@ import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDurati
 import { invert, parentMatrix } from '../engine/layerMath';
 import { fontString } from '../engine/draw';
 import { hasDevanagari } from '../engine/textLayout';
-import { isGradient } from '../engine/paint';
+import { DEFAULT_LIST, LIST_ICONS, listMarkers, listOn, markerWidth } from '../engine/textList';
+import { markEmpty, readLines, writeLines } from './textEditDom';
+import { isGradient, paintColor } from '../engine/paint';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
@@ -1572,50 +1574,110 @@ function MaskOutline({ e, clip, k }) {
  * and alignment, turned with it. Each keystroke updates the layer (one undo step for the whole
  * edit). Esc, Ctrl+Enter or clicking elsewhere finishes; Enter makes a new line.
  */
+/**
+ * Typing into a text layer on the canvas: a contenteditable box with one <div> per line, so the
+ * paragraph spacing, first-line indent and list markers (text.list) show while typing, laid out
+ * from the same numbers the renderer uses.
+ */
 function TextEditBox({ entry, clip, k, unit, onDone }) {
   const ref = useRef(null);
   const S = useStudio.getState;
   const s = clip.text;
   const scale = Math.abs(entry.sx ?? 1) || 1;
-  const px = Math.max(6, s.size * unit * scale * k);
+  const f = unit * scale * k; // design units -> px in this box
+  const px = Math.max(6, s.size * f);
   const w = Math.max(40, Math.abs(entry.x1 - entry.x0) * scale * k);
   const h = Math.max(px * (s.lineHeight || 1.15), Math.abs(entry.y1 - entry.y0) * Math.abs(entry.sy ?? 1) * k);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
+    writeLines(el, s.content);
+    try { document.execCommand('defaultParagraphSeparator', false, 'div'); } catch { /* old browsers */ }
     el.focus();
-    el.select();
-  }, []);
+    getSelection()?.selectAllChildren(el);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setContent = (v) => S().commit((d) => {
     const c = d.clips.find((x) => x.id === clip.id);
     if (c?.text) c.text.content = v;
   }, `${clip.id}:content`);
+  const onInput = () => {
+    const el = ref.current;
+    if (!el) return;
+    markEmpty(el);
+    setContent(readLines(el));
+  };
   return (
-    <textarea
+    <div
       ref={ref}
       className="st-text-edit"
+      role="textbox"
+      aria-multiline="true"
       aria-label="Edit text"
+      contentEditable
+      suppressContentEditableWarning
       spellCheck={false}
-      value={s.content}
-      onChange={(e) => setContent(e.target.value)}
+      data-list={listOn(s) || undefined}
+      data-hang={(listOn(s) && s.list.hanging !== false && (s.align || 'center') === 'left') || undefined}
+      onInput={onInput}
+      onPaste={(e) => {
+        // plain text only (no fonts, colours or pictures from the clipboard)
+        e.preventDefault();
+        document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
       onBlur={onDone}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        const mod = e.ctrlKey || e.metaKey;
+        if (e.key === 'Escape' || (e.key === 'Enter' && mod)) {
           e.preventDefault();
           onDone();
-        }
+        } else if (mod && ['KeyB', 'KeyI', 'KeyU'].includes(e.code)) e.preventDefault(); // no rich text
       }}
       style={{
-        left: entry.cx * k, top: entry.cy * k, width: w + px * 0.6, height: h + px * 0.3,
+        left: entry.cx * k, top: entry.cy * k, width: w + px * 0.6, minHeight: h + px * 0.3,
         transform: `translate(-50%, -50%) rotate(${entry.rot || 0}rad)`,
-        font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${hasDevanagari(s.content) ? 0 : (s.letterSpacing || 0) * unit * scale * k}px`,
-        textAlign: s.align || 'center', textTransform: s.uppercase ? 'uppercase' : 'none', color: s.color,
+        font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${hasDevanagari(s.content) ? 0 : (s.letterSpacing || 0) * f}px`, wordSpacing: `${(s.wordSpacing || 0) * f}px`,
+        textAlign: s.align || 'center', textTransform: s.uppercase ? 'uppercase' : 'none', color: paintColor(s.color, '#ffffff'),
+        ...editLayoutVars(s, f, px),
       }}
     />
   );
+}
+
+let measureCtx = null;
+/** CSS variables for the editor's paragraph spacing, indent and list markers (shell.css). */
+function editLayoutVars(s, f, px) {
+  const vars = { '--ps': `${Math.max(0, s.paraSpacing || 0) * f}px`, '--ind': `${listOn(s) ? 0 : Math.max(0, s.indent || 0) * f}px` };
+  if (!listOn(s)) return vars;
+  const list = { ...DEFAULT_LIST, ...s.list };
+  const ms = px * Math.max(0.2, list.size ?? 1);
+  const markers = listMarkers(list, (s.uppercase ? s.content.toUpperCase() : s.content).split('\n'));
+  measureCtx ||= document.createElement('canvas').getContext('2d');
+  measureCtx.font = fontString(s, ms);
+  const mw = Math.max(0, ...markers.map((m) => markerWidth(measureCtx, m, ms)));
+  const off = Math.max(0, list.indent || 0) * f;
+  const color = paintColor(list.color || s.color, '#ffffff');
+  const fmt = { '1.': 'counter(item) "."', '1)': 'counter(item) ")"', 'a.': 'counter(item, lower-alpha) "."', 'A.': 'counter(item, upper-alpha) "."', 'i.': 'counter(item, lower-roman) "."', 'I.': 'counter(item, upper-roman) "."' };
+  let mk = '""', img = 'none';
+  if (list.type === 'bullet') mk = JSON.stringify(list.marker || '•');
+  else if (list.type === 'number') mk = fmt[list.format] || fmt['1.'];
+  else if (list.type === 'icon') {
+    const ic = LIST_ICONS[list.icon] || LIST_ICONS.check;
+    const paint = ic.fill ? `fill="${color}" fill-rule="evenodd"` : `fill="none" stroke="${color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"`;
+    img = `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${ic.d}" ${paint}/></svg>`)}")`;
+  } else if (list.type === 'image') {
+    const m = useStudio.getState().doc?.media.find((x) => x.id === list.mediaId);
+    img = m?.thumb ? `url("${m.thumb}")` : 'none';
+    if (!m?.thumb) mk = '"•"';
+  }
+  return {
+    ...vars,
+    '--room': `${off + mw + Math.max(0, list.gap ?? 16) * f}px`, '--moff': `${off}px`, '--msize': `${ms}px`, '--mbox': `${ms * 0.72}px`,
+    '--lhpx': `${px * (s.lineHeight || 1.15)}px`, '--mcolor': color, '--mk': mk, '--mimg': img,
+    counterReset: `item ${Math.max(0, Math.round(list.start ?? 1) - 1)}`,
+  };
 }
 
 function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {

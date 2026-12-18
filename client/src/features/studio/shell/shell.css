@@ -220,3 +220,17 @@
 .studio .dk-tab-x { flex-shrink: 0; }
 .studio .dk-tabs > .uk-icon-btn, .studio .dk-tabs > .uk-tip-anchor { flex-shrink: 0; }
 .studio .dk-tab[aria-selected='true'] { flex-shrink: 0; }
+
+/* the canvas text editor's lines: paragraph spacing, first-line indent and list markers, from
+   the CSS variables Preview's TextEditBox sets (same numbers as the renderer) */
+.studio .st-text-edit > div { text-indent: var(--ind, 0px); }
+.studio .st-text-edit > div:not(:last-child) { margin-bottom: var(--ps, 0px); }
+.studio .st-text-edit[data-list] > div:not([data-empty]) { counter-increment: item; }
+.studio .st-text-edit[data-list] > div:not([data-empty])::before {
+  content: var(--mk); display: inline-block; box-sizing: border-box; width: var(--room); padding-left: var(--moff);
+  height: var(--lhpx); line-height: var(--lhpx); vertical-align: top; overflow: visible;
+  font-size: var(--msize); color: var(--mcolor); text-indent: 0; text-align: left; white-space: nowrap;
+  background: var(--mimg, none) no-repeat; background-size: var(--mbox) var(--mbox); background-position: var(--moff) center;
+}
+/* hanging: wrapped lines line up with the text, not with the marker */
+.studio .st-text-edit[data-hang] > div:not([data-empty]) { padding-left: var(--room); text-indent: calc(-1 * var(--room)); }

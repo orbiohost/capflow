@@ -79,6 +79,10 @@ export const DEFAULT_TEXT = {
   // the Devanagari font for Hindi letters when `font` has none (null: Noto Sans Devanagari, as before)
   hiFont: null,
   letterSpacing: 0, lineHeight: 1.15, align: 'center', uppercase: false,
+  // wordSpacing: extra px at each space; paraSpacing: extra space after each line break (Enter); indent:
+  // the first line of each paragraph pushed in; list: bullets / numbers / icons before each line
+  // (client engine/textList.js), null for none
+  wordSpacing: 0, paraSpacing: 0, indent: 0, list: null,
   // text box: words wrap inside boxW x boxH (design units); boxFit 'shrink' | 'height' | 'none'
   box: false, boxW: 800, boxH: 300, boxFit: 'shrink', vAlign: 'middle',
   // After Effects style text animators (engine/textAnimator.js), used when `advanced` is on
