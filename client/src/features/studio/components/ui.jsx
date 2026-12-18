@@ -660,17 +660,14 @@ function DialogHost() {
   const [error, setError] = useState(null);
   const inputRef = useRef(null);
   const okRef = useRef(null);
+  const selectRef = useRef(false);
 
   useEffect(() => {
     if (!dialog) return;
     setText(dialog.value || '');
     setError(null);
-    requestAnimationFrame(() => {
-      if (dialog.kind === 'text') {
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      } else okRef.current?.focus();
-    });
+    selectRef.current = dialog.kind === 'text';
+    requestAnimationFrame(() => (dialog.kind === 'text' ? inputRef : okRef).current?.focus());
     const onKey = (e) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -681,6 +678,14 @@ function DialogHost() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [dialog, close]);
+
+  // select the suggested name once it is in the field, so typing replaces it
+  useLayoutEffect(() => {
+    if (!selectRef.current || !inputRef.current || text !== (dialog?.value || '')) return;
+    selectRef.current = false;
+    inputRef.current.focus();
+    inputRef.current.select();
+  }, [dialog, text]);
 
   if (!dialog) return null;
   const cancel = () => close(dialog.kind === 'confirm' ? false : null);

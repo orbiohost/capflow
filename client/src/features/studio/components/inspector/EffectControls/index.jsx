@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import { baseValue, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
@@ -32,6 +32,7 @@ import { deleteAt, openKeyframePopover } from './keyframeUi';
 import { PropRow, StaticRow } from './rows';
 import { MaskSection } from './MaskSection';
 import './effectControls.css';
+import { findClip, projectTimeOf } from '../../../scope';
 
 const S = useStudio.getState;
 const NONE = {};
@@ -115,7 +116,7 @@ export function EffectControls({ clip, onBack }) {
   const togglePick = (rowId, time) => setPicked((ps) => (ps.some((p) => p.row === rowId && same(p.t, time)) ? ps.filter((p) => !(p.row === rowId && same(p.t, time))) : [...ps, { row: rowId, t: time }]));
   const openPopover = (row, time, el) => {
     setPicked([{ row: row.id, t: time }]);
-    S().scrubTo(clip.start + time);
+    S().scrubTo(projectTimeOf(clip, time));
     openKeyframePopover(el, { clipId: clip.id, row, t: time, onEditCurve: (ct) => S().openCurves(clip.id, row.id, ct) });
   };
 
@@ -227,7 +228,7 @@ export function EffectControls({ clip, onBack }) {
       if (moved) return;
       const r = lane.getBoundingClientRect();
       const [a, b] = tv.range;
-      S().scrubTo(clip.start + Math.max(0, Math.min(clip.duration, a + ((ev.clientX - r.left) / r.width) * (b - a))));
+      S().scrubTo(projectTimeOf(clip, Math.max(0, Math.min(clip.duration, a + ((ev.clientX - r.left) / r.width) * (b - a)))));
       if (!base.length) setPicked([]);
     };
     window.addEventListener('pointermove', move);
@@ -383,7 +384,7 @@ function SpeedLink({ clip, lanesOn }) {
 
 /* ---- section actions -------------------------------------------------------------------------- */
 
-const commitClip = (clip, fn) => S().commit((d) => fn(d, d.clips.find((c) => c.id === clip.id)), undefined, { clips: [clip.id] });
+const commitClip = (clip, fn) => S().commit((d) => fn(d, findClip(d, clip.id)), undefined, { clips: [clip.id] });
 
 function switchSection(clip, sec, on) {
   commitClip(clip, (d, c) => {

@@ -12,7 +12,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Copy, ClipboardPaste, RotateCcw, Upload, Wand2, Sparkles, ChevronRight, Pipette, Eye } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { DEFAULT_COLOR, uid } from '../../model';
 import { edit } from '../../actions';
 import { FILTERS } from '../../engine/catalog';
@@ -24,6 +24,7 @@ import { useT } from '../../i18n';
 import { Btn, InfoTip, Section, Select, Slider, Toggle, pickFiles } from '../ui';
 import { Prop, upd } from './common';
 import { Scopes } from '../Scopes';
+import { findClip } from '../../scope';
 
 const BANDS = [['Red', '#ff3b30'], ['Orange', '#ff9500'], ['Yellow', '#ffcc00'], ['Green', '#34c759'], ['Aqua', '#30b0c7'], ['Blue', '#007aff'], ['Purple', '#af52de'], ['Magenta', '#ff2d92']];
 const FLAT = [[0, 0.5], [1, 0.5]];
@@ -111,7 +112,7 @@ export function ColorTab({ clip, local, noScopes }) {
       const lut = { id: uid('lut_'), name: file.name.replace(/\.cube$/i, ''), ...parseCube(await file.text()) };
       useStudio.getState().commit((d) => {
         d.luts = [...(d.luts || []), lut];
-        const c = d.clips.find((x) => x.id === clip.id);
+        const c = findClip(d, clip.id);
         c.color.lutId = lut.id;
         c.color.lutIntensity = 1;
       });

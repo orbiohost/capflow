@@ -2,13 +2,16 @@
 
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Check, Diamond, Spline } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, formatTime, sourceTimeAt } from '../../model';
 import * as ops from '../../ops';
 import { edit, editTextOnCanvas, openEffectControls } from '../../actions';
 import { PEAKS_PER_SECOND } from '../../media';
 import { EFFECTS, TRANSITIONS, transitionWindow } from '../../engine/catalog';
 import { openMenu } from '../ui';
+import { compUses } from '@framity/shared/studio/comps';
+import { limbOf } from '@framity/shared/studio/rig';
+import { pickRig, rigMenu } from '../../drawing';
 import { thumbAt, useDrawWindow, usePeaks, useThumbs } from '../timeline-media';
 import { KeyMark, KeyRow, KEY_ROW_H, ValueLine, animatedKeys, lineChoices } from '../ClipKeys';
 import { GFX_BY_TYPE } from '../../engine/gfx/effects';
@@ -72,9 +75,14 @@ function clipMenu(e, clip) {
     '-',
     sel.length > 1 && { label: 'Group', shortcut: 'Ctrl+G', onClick: edit.group },
     clip.groupId && { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', onClick: edit.ungroup },
-    { label: sel.length > 1 ? 'Make compound clip' : 'Make compound clip from this clip', onClick: edit.compound },
-    clip.kind === 'compound' && { label: 'Open compound clip', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
-    clip.kind === 'compound' && { label: 'Break apart compound clip', onClick: edit.breakCompound },
+    { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: edit.precompose },
+    clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
+    S().selection.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },
+    ...(limbOf(S().doc, clip.id) ? [{ label: 'Limb', items: rigMenu(clip.id) }] : []),
+    clip.kind === 'compound' && { label: 'Make independent (a separate copy)', disabled: compUses(S().doc, clip.compId) < 2, onClick: () => edit.duplicateComp(clip.compId, clip.id) },
+    clip.kind === 'compound' && { label: 'Show in Media', onClick: () => S().showPanel('media') },
+    clip.kind === 'compound' && { label: 'Break apart pre-comp', onClick: edit.breakCompound },
+    { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => edit.renameClip(clip.id) },
     clip.hidden && { label: 'Show layer (hidden in Advanced mode)', onClick: () => edit.updateClip(clip.id, (c) => (c.hidden = false)) },
     clip.kind === 'video' && !clip.audioDetached && { label: 'Detach audio', onClick: edit.detachAudio },
     clip.kind === 'video' && { label: 'Freeze frame at playhead', onClick: edit.freezeFrame },

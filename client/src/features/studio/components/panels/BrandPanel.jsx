@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ExternalLink, Loader2, Palette, Plus, Replace } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { makeClip } from '../../model';
 import * as ops from '../../ops';
 import { addClip, addMedia, importFiles } from '../../actions';

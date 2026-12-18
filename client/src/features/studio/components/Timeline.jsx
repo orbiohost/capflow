@@ -1,14 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useStudio, mediaResolver, ZOOM_MAX, ZOOM_MIN } from '../store';
+import { useOpenStudio as useStudio, mediaResolver, ZOOM_MAX, ZOOM_MIN } from '../store';
 import { clipEnd, clipsOnTrack, fitsTrack, sourceLength, timelineEnd, formatTime, projectDuration } from '../model';
 import * as ops from '../ops';
-import { addMedia, dropOnClip, importFiles, openEffectControls } from '../actions';
+import { addMedia, dropOnClip, edit, importFiles, openEffectControls } from '../actions';
 import { useT } from '../i18n';
 import { applyItem, itemByKey } from './effects/library';
 import { haptic } from '../../platform';
-import { HEADER_W, setFade, MEDIA_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME } from './timeline/shared';
+import { HEADER_W, setFade, MEDIA_MIME, COMP_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME } from './timeline/shared';
+import { CompBar } from './CompBar';
 import { TimelineToolbar, AddTrackButton } from './timeline/Toolbar';
 import { CaptionLane, NO_CLIPS, useTrackClips, TrackRow } from './timeline/Tracks';
 import { snapCti, Ruler, InOutShade, Playhead } from './timeline/Ruler';
@@ -143,6 +144,15 @@ export function Timeline({ mobile = false } = {}) {
       if (!st.playing && st.zoom === prev.zoom && performance.now() - lastUser < 250) return;
       follow();
     });
+    // after a swipe the time may have snapped to a frame or stopped at an end: move the tracks to it
+    let settle = 0;
+    const settleSoon = () => {
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        lastUser = 0;
+        follow();
+      }, 120);
+    };
     let pinch = null;
     const dist = (e) => Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
     // one-finger pan, locked to the axis the swipe starts on (sideways scrubs, up/down scrolls the
@@ -163,6 +173,7 @@ export function Timeline({ mobile = false } = {}) {
         else el.scrollTop += v * dt;
         v *= Math.pow(0.994, dt);
         fling = Math.abs(v) > 0.02 && !touchDragging ? requestAnimationFrame(step) : 0;
+        if (!fling) settleSoon();
       };
       fling = requestAnimationFrame(step);
     };
@@ -206,6 +217,7 @@ export function Timeline({ mobile = false } = {}) {
       if (e.touches.length) return;
       // a finger that stopped before lifting doesn't fling
       if (pan?.axis && !touchDragging && performance.now() - pan.at < 80 && Math.abs(pan.v) > 0.1) flingOn(pan.axis, pan.v);
+      else if (pan?.axis === 'x') settleSoon();
       pan = null;
     };
     follow();
@@ -216,6 +228,7 @@ export function Timeline({ mobile = false } = {}) {
     el.addEventListener('touchcancel', onTouchEnd);
     return () => {
       stopFling();
+      clearTimeout(settle);
       unsub();
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('touchstart', onTouchStart);
@@ -603,11 +616,11 @@ export function Timeline({ mobile = false } = {}) {
   };
   const onDragOver = (e) => {
     const types = [...e.dataTransfer.types];
-    if (![MEDIA_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME, 'Files'].some((x) => types.includes(x))) return;
+    if (![MEDIA_MIME, COMP_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME, 'Files'].some((x) => types.includes(x))) return;
     e.preventDefault();
     const row = e.target.closest?.('[data-track-id]');
     const trackId = row?.dataset.trackId;
-    const placing = types.includes(MEDIA_MIME) || types.includes('Files');
+    const placing = types.includes(MEDIA_MIME) || types.includes(COMP_MIME) || types.includes('Files');
     // an effect or filter: the clip it would land on lights up
     if (types.includes(EFFECT_MIME) || types.includes(FILTER_MIME)) {
       const el = e.target.closest?.('.st-clip') || null;
@@ -631,6 +644,7 @@ export function Timeline({ mobile = false } = {}) {
     const clipId = clipEl?.dataset.clipId;
     const trackId = row?.dataset.trackId;
     const mediaId = e.dataTransfer.getData(MEDIA_MIME);
+    const compId = e.dataTransfer.getData(COMP_MIME);
     const transition = e.dataTransfer.getData(TRANSITION_MIME);
     const effect = e.dataTransfer.getData(EFFECT_MIME);
     const filter = e.dataTransfer.getData(FILTER_MIME);
@@ -645,6 +659,10 @@ export function Timeline({ mobile = false } = {}) {
         const newId = s.commit((d) => ops.addTrack(d, type).id);
         addMedia(media, { start: snap(time, snapTargets([])).value, trackId: newId });
       } else addMedia(media, { start: landing, trackId });
+    } else if (compId) {
+      const video = s.doc.tracks.find((x) => x.id === trackId)?.type === 'video';
+      if (e.target.closest?.('[data-new-track]')) edit.addComp(compId, { start: snap(time, snapTargets([])).value, trackId: s.commit((d) => ops.addTrack(d, 'video').id) });
+      else edit.addComp(compId, { start: landing, trackId: video ? trackId : undefined });
     } else if (transition) {
       const target = clipId && s.doc.clips.find((c) => c.id === clipId);
       const dur = s.prefs.defaultTransition?.duration || 0.5;
@@ -693,6 +711,11 @@ export function Timeline({ mobile = false } = {}) {
   return (
     <div className="flex flex-col h-full min-h-0" data-tour="timeline">
       <TimelineToolbar fit={fit} mobile={mobile} />
+      <CompBar />
+      <div className="flex-1 min-h-0 relative flex flex-col">
+      {/* phones: the playhead is fixed to the view (CapCut style) and the tracks slide under it, so
+          it never drifts while scrubbing, snapping to frames or reaching either end */}
+      {mobile && <FixedPlayhead />}
       <div
         ref={scrollRef}
         className="flex-1 min-h-0 overflow-auto st-scroll relative"
@@ -728,9 +751,10 @@ export function Timeline({ mobile = false } = {}) {
           {marquee && <div className="absolute z-30 pointer-events-none" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h, border: '1px solid var(--s-accent)', background: 'var(--s-accent-soft)' }} />}
           {dropHint && <div className="absolute top-0 bottom-0 w-0.5 pointer-events-none z-30" style={{ left: HEADER_W + dropHint.time * zoom, background: 'var(--s-accent)' }} />}
           <InOutShade zoom={zoom} />
-          <Playhead scrollRef={scrollRef} mobile={mobile} />
+          {!mobile && <Playhead scrollRef={scrollRef} mobile={mobile} />}
         </div>
         {fadeTip && <div className="fixed z-[60] pointer-events-none st-badge !text-[11px] !px-2 !py-1" style={{ left: fadeTip.x + 12, top: fadeTip.y - 28 }}>{fadeTip.text}</div>}
+      </div>
       </div>
     </div>
   );
@@ -775,3 +799,12 @@ const touchMenuGuard = (e) => {
   e.preventDefault();
   e.stopPropagation();
 };
+
+/** Phones: the playhead line, fixed where time is read (the lanes' left edge, past the track headers). */
+function FixedPlayhead() {
+  return (
+    <div className="st-fixed-cti" style={{ left: HEADER_W }} aria-hidden>
+      <span className="st-fixed-cti-head" />
+    </div>
+  );
+}

@@ -6,7 +6,7 @@
  * Panel bodies are the editor's existing components; the new ones live in this folder.
  */
 import { useState } from 'react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { CAPTIONS_ID } from '../captions';
 import { Preview } from '../components/Preview';
 import { Timeline } from '../components/Timeline';

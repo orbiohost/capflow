@@ -7,10 +7,10 @@
  * the clip kind has is shown.
  */
 import {
-  AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Rewind, Scissors, Shapes, SlidersHorizontal,
+  AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Pencil, Rewind, Scissors, Shapes, SlidersHorizontal,
   Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
 } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { edit } from '../actions';
 import { openAlignMenu, useAlign } from '../components/AlignTools';
 import { inspectorTabs } from '../components/inspector/Inspector';
@@ -34,6 +34,7 @@ export function ContextBar({ clip, openInspector }) {
   const media = ['video', 'image', 'gif', 'compound', 'lottie'].includes(k);
 
   const items = [
+    k === 'compound' && ['open', 'Open', Layers, () => edit.openCompound(clip.id)],
     ['edit', 'Edit', SlidersHorizontal, tab(tabs[0])],
     ['split', 'Split', Scissors, () => (edit.split(), haptic(12))],
     has('text') && ['text', 'Text', Type, tab('text')],
@@ -55,7 +56,8 @@ export function ContextBar({ clip, openInspector }) {
     k === 'video' && ['freeze', 'Freeze', Snowflake, edit.freezeFrame],
     k === 'video' && ['extract', 'Extract audio', AudioLines, edit.detachAudio],
     ['duplicate', 'Duplicate', Copy, edit.duplicate],
-    k === 'compound' && ['open', 'Open', Layers, () => edit.openCompound(clip.id)],
+    k === 'compound' && ['rename', 'Rename', Pencil, () => edit.renameClip(clip.id)],
+    k !== 'compound' && visual && ['precompose', 'Pre-comp', Layers, edit.precompose],
     ['delete', 'Delete', Trash2, () => (edit.delete(), haptic(12))],
   ].filter(Boolean);
 

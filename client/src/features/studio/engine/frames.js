@@ -15,10 +15,10 @@ import { decoderOptionsFor, perfProfile } from './perf';
 import { FrameStream, composePair, createRetimer, getRetimer, needsStream, retimeMode } from './retime';
 
 /** Every video clip in the document, including those inside compound clips (with timeline offsets). */
-export function flattenVideoClips(clips, offset = 0, out = [], path = '') {
+export function flattenVideoClips(clips, offset = 0, out = [], path = '', from = -Infinity, to = Infinity) {
   for (const c of clips) {
-    if (c.kind === 'video') out.push({ clip: c, offset, key: path + c.id });
-    if (c.kind === 'compound' && c.nested) flattenVideoClips(c.nested.clips, offset + c.start - c.in, out, `${path}${c.id}/`);
+    if (c.kind === 'video') out.push({ clip: c, offset, key: path + c.id, from, to }); // from..to: when its pre-comp is on screen
+    if (c.kind === 'compound' && c.nested) flattenVideoClips(c.nested.clips, offset + c.start - c.in, out, `${path}${c.id}/`, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
   }
   return out;
 }
@@ -345,7 +345,8 @@ export class PreviewFrames {
     if (!this.sizeCheckAt) this.dropSmall();
     const items = flattenVideoClips(doc.clips);
     const wanted = new Set();
-    for (const { clip, offset, key } of items) {
+    for (const { clip, offset, key, from, to } of items) {
+      if (t < from - 2 || t > to + 3.5) continue;
       const start = clip.start + offset;
       const end = clipEnd(clip) + offset;
       const lead = clip.transitionIn?.duration || 0;
@@ -503,7 +504,7 @@ export class ExportFrames {
   /** frameTimes: output frame times (seconds). maxSize: longest side we ever need. */
   async init(doc, frameTimes, maxSize) {
     const items = flattenVideoClips(doc.clips);
-    for (const { clip, offset, key } of items) {
+    for (const { clip, offset, key, from, to } of items) {
       const start = clip.start + offset;
       const lead = clip.transitionIn?.duration || 0;
       const media = doc.media.find((m) => m.id === clip.mediaId);
@@ -512,7 +513,7 @@ export class ExportFrames {
       const times = [];
       frameTimes.forEach((ft, i) => {
         // transitions need a little of the clip before its start / after its end
-        if (ft >= start - lead && ft < clipEnd(clip) + offset + 3.5) {
+        if (ft >= start - lead && ft < clipEnd(clip) + offset + 3.5 && ft >= from - 2 && ft < to + 3.5) {
           const local = Math.max(-clip.in, ft - start);
           indices.push(i);
           times.push(Math.max(0, Math.min(media.duration - 0.001, sourceTimeAt(clip, Math.min(local, clip.duration + 3.5)) + EPS)));

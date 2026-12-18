@@ -42,7 +42,7 @@ export async function renderTimeline(player, { play = true } = {}) {
   const S = useStudio.getState;
   if (isBuilding() && !isAutoBuilding()) return cancelRamPreview();
   const s = S();
-  if (!s.doc || (s.prefs.editorMode === 'advanced' && s.compPath.length)) return s.notify?.('Rendering works on the project composition. Go back to it to render.');
+  if (!s.doc || s.compPath.length) return s.notify?.('Rendering works on the project composition. Go back to it to render.');
   const [range] = rangesFor(s, 'region');
   if (!range) return s.notify?.('Nothing to render yet: add a clip to the timeline.');
   const size = cacheSize(player, cacheSettings().resolution);
@@ -93,7 +93,7 @@ export function startAutoCache(player) {
     if (!s.doc || s.playing || isBuilding()) return; // stopping playback / the manual build ending pokes again
     if (typeof document !== 'undefined' && document.hidden) return;
     // the cache holds the project composition only
-    if (s.prefs.editorMode === 'advanced' && s.compPath.length) return;
+    if (s.compPath.length) return;
     const cs = cacheSettings();
     if (cs.mode === 'off' || (cs.mode === 'auto' && !timelineLoad(s.doc).heavy)) return;
     const size = cacheSize(player, cs.resolution);

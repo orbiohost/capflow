@@ -3,21 +3,9 @@
  * Pure: no store, no DOM (store.js uses it; it can be tested on its own).
  */
 
-/** Deep equality for plain document data (objects, arrays, numbers, strings, booleans, null). */
-export function deepEqual(a, b) {
-  if (a === b) return true;
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return a !== a && b !== b; // NaN
-  if (Array.isArray(a)) {
-    if (!Array.isArray(b) || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false;
-    return true;
-  }
-  if (Array.isArray(b)) return false;
-  const ka = Object.keys(a);
-  if (ka.length !== Object.keys(b).length) return false;
-  for (const k of ka) if (!(k in b) || !deepEqual(a[k], b[k])) return false;
-  return true;
-}
+import { deepEqual } from '@framity/shared/studio/comps';
+
+export { deepEqual };
 
 /** `next` with every item that equals the old one (same id) replaced by the old reference. */
 function shareList(prev, next) {
@@ -33,7 +21,8 @@ function shareList(prev, next) {
     }
     same = false;
     // a changed composition: its unchanged layers keep their references too
-    if (old?.nested?.clips && x?.nested?.clips) x.nested.clips = shareList(old.nested.clips, x.nested.clips);
+    // (every copy of a composition in a draft is one object: share its list once)
+    if (old?.nested?.clips && x?.nested?.clips && x.nested !== old.nested) x.nested.clips = shareList(old.nested.clips, x.nested.clips);
     return x;
   });
   return same ? prev : out;
@@ -46,7 +35,7 @@ function shareList(prev, next) {
  */
 export function shareRefs(prev, next) {
   if (!prev || !next || prev === next) return next;
-  for (const k of ['clips', 'tracks', 'media', 'markers']) next[k] = shareList(prev[k], next[k]);
+  for (const k of ['clips', 'tracks', 'media', 'markers', 'comps']) next[k] = shareList(prev[k], next[k]);
   const a = prev.captions, b = next.captions;
   if (a && b && a !== b) {
     if (deepEqual(a, b)) next.captions = a;
@@ -65,6 +54,10 @@ export function shareRefs(prev, next) {
  */
 export function partialDraft(doc, ids) {
   const want = new Set(ids);
+  // a clip inside a compound clip / pre-comp: only a full copy keeps the old document untouched
+  let found = 0;
+  for (const c of doc.clips) if (want.has(c.id)) found++;
+  if (found < want.size) return null;
   return { ...doc, clips: doc.clips.map((c) => (want.has(c.id) ? structuredClone(c) : c)) };
 }
 

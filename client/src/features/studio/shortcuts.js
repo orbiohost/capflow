@@ -2,10 +2,11 @@ import { useEffect } from 'react';
 import { cycleKeyframeView, edit, importFiles, playback } from './actions';
 import { pickFiles } from './components/ui';
 import { MEDIA_ACCEPT } from './formats';
-import { useStudio } from './store';
+import { useOpenStudio as useStudio } from './store';
 import { syncCurrent } from './sync';
 import { renderTimeline } from './engine/autoCache';
 import { getPlayer } from './engine/player';
+import { pickPencil } from './drawing';
 import { toggleAnchorTool } from './advanced/AnchorAligner';
 import { pickPen, pickSelect, pickShape, pickViewTool } from './shell/aeTools';
 
@@ -96,7 +97,8 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
         action = {
           KeyZ: e.shiftKey ? edit.redo : edit.undo,
           KeyY: edit.redo,
-          KeyC: edit.copy,
+          // Ctrl+Shift+C: pre-compose, as in Advanced mode (After Effects)
+          KeyC: e.shiftKey ? (basic ? edit.precompose : null) : edit.copy,
           KeyX: edit.cut,
           KeyV: edit.paste,
           KeyD: edit.duplicate,
@@ -110,6 +112,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
         action = {
           ArrowLeft: () => edit.nudge(-1 / fps),
           ArrowRight: () => edit.nudge(1 / fps),
+          ArrowUp: basic ? edit.closeCompound : null,
           KeyI: () => edit.clearInOut('in'),
           KeyO: () => edit.clearInOut('out'),
           KeyX: () => edit.clearInOut('both'),
@@ -160,6 +163,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
             KeyY: () => s.setTlTool('slip'),
             KeyH: () => s.setTlTool('hand'),
           } : {}),
+          ...(!basic && e.shiftKey ? { KeyG: pickPencil } : {}),
           // After Effects toolbar letters (Advanced mode; the layer timeline keeps P S R T A U E...)
           ...(!basic && !e.shiftKey ? {
             KeyV: pickSelect,
@@ -180,7 +184,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
           KeyR: () => s.setPref('ripple', !s.prefs.ripple),
           KeyF: onFullscreen,
           Backslash: () => s.setPref('loop', !s.prefs.loop),
-          Escape: () => (s.viewTool || s.canvasTool?.type === 'shapeDraw' ? pickSelect() : s.tlTool !== 'select' ? s.setTlTool('select') : s.select([])),
+          Escape: () => (s.viewTool || ['shapeDraw', 'pencil', 'rig'].includes(s.canvasTool?.type) ? pickSelect() : s.tlTool !== 'select' ? s.setTlTool('select') : basic && !s.selection.length && s.compPath.length ? edit.closeCompound() : s.select([])),
           Slash: e.shiftKey ? onHelp : null,
         }[e.code];
         if (e.key === '?') action = onHelp;

@@ -3,7 +3,7 @@
  * operators, expressions, masks, new cameras and lights. Used by the editor (advanced/comp.js) and
  * by the API (the MCP connector), so both edit projects the same way.
  */
-import { clipEnd, valueAt } from './model.js';
+import { SHAPE_OPERATORS, clipEnd, shapeOperatorOf, valueAt } from './model.js';
 import { IDENTITY, apply, decompose, invert, makesCycle, mul, parentMatrix } from './layerMath.js';
 import * as ops from './ops.js';
 
@@ -122,17 +122,16 @@ export function addControl(cd, id, type) {
   c.controls.push({ id: Math.random().toString(36).slice(2, 8), type, name, value: structuredClone(def[2]) });
 }
 
-/** Turn a shape layer's Trim Paths ('trim') or Repeater ('repeat') on or off. */
+/** Turn one of a shape layer's operators (SHAPE_OPERATORS: 'trim', 'repeat', 'zigzag'…) on or off. */
 export function setShapeOp(cd, id, op, on) {
   const c = byId(cd, id);
   if (!c?.shape) return;
   c.shape[op] = on;
   if (!on) {
-    const prefix = op === 'trim' ? 'shape.trim' : 'shape.rep';
-    for (const k of Object.keys(c.keyframes || {})) if (k.startsWith(prefix)) delete c.keyframes[k];
+    for (const k of Object.keys(c.keyframes || {})) if (k.startsWith('shape.') && shapeOperatorOf(k)?.id === op) delete c.keyframes[k];
   }
-  // Trim Paths is mostly used on a stroke: give a fill-only shape one
-  if (op === 'trim' && on && !(c.shape.strokeWidth > 0)) {
+  // these show on an outline: give a fill-only shape one
+  if (on && SHAPE_OPERATORS.find((o) => o.id === op)?.stroke && !(c.shape.strokeWidth > 0)) {
     c.shape.strokeWidth = 12;
     c.shape.stroke = c.shape.fill && c.shape.fill !== 'transparent' ? c.shape.fill : '#ffffff';
     c.shape.fill = 'transparent';

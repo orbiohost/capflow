@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { addClip } from '../../actions';
 import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields } from '../../engine/motion';
 import { PLACES, findPlace, onMapData } from '../../engine/mapData';

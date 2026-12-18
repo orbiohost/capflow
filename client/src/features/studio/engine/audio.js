@@ -10,22 +10,25 @@ import { clipEnd, rateAt, sourceTimeAt, valueAt } from '../model';
 
 const processedCache = new Map(); // key -> AudioBuffer
 
-/** Every clip that makes sound, including inside compound clips (with timeline offsets). */
-export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = [], bus = null) {
+/**
+ * Every clip that makes sound, including inside pre-comps: { clip, offset, from, to, media, bus }.
+ * from..to is the part of the timeline its pre-comp plays (a split or trimmed one shows only some).
+ */
+export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = [], bus = null, from = 0, to = Infinity) {
   const solo = tracks.some((t) => t.solo);
   for (const c of clips) {
     const track = tracks.find((t) => t.id === c.trackId);
     if (!track || track.muted || (solo && !track.solo)) continue;
     if (c.kind === 'compound' && c.nested) {
       // a compound's sound goes through the mixer channel of the track it sits on
-      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId);
+      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
       continue;
     }
-    if (c.freeze || !c.mediaId) continue;
+    if (c.freeze || !c.mediaId || offset + c.start >= to || offset + clipEnd(c) <= from) continue;
     const media = doc.media.find((m) => m.id === c.mediaId);
     if (!media?.hasAudio) continue;
     if (c.kind !== 'audio' && !(c.kind === 'video' && !c.audioDetached)) continue;
-    out.push({ clip: c, offset, media, bus: bus ?? c.trackId });
+    out.push({ clip: c, offset, from, to, media, bus: bus ?? c.trackId });
   }
   return out;
 }
@@ -303,13 +306,13 @@ export async function duckingCurve(doc, items, depth = 0.25) {
   const end = Math.max(...items.map((i) => clipEnd(i.clip) + i.offset), 0);
   const n = Math.ceil(end / ENV_HOP) + 1;
   const active = new Float32Array(n);
-  for (const { clip, offset } of voices) {
+  for (const { clip, offset, from, to } of voices) {
     const buf = await getAudioBuffer(clip.mediaId);
     if (!buf) continue;
     if (!envCache.has(clip.mediaId)) envCache.set(clip.mediaId, envelope(buf, ENV_HOP / 2));
     const env = envCache.get(clip.mediaId);
     const start = clip.start + offset;
-    for (let i = Math.floor(start / ENV_HOP); i < Math.min(n, Math.ceil((start + clip.duration) / ENV_HOP)); i++) {
+    for (let i = Math.floor(Math.max(from, start) / ENV_HOP); i < Math.min(n, Math.ceil(Math.min(to, start + clip.duration) / ENV_HOP)); i++) {
       const src = sourceTimeAt(clip, i * ENV_HOP - start);
       const v = env[Math.floor(src / (ENV_HOP / 2))] || 0;
       if (v * clip.audio.volume > 0.02) active[i] = 1;
@@ -340,10 +343,10 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination, busFo
   }
   const duck = await duckingCurve(doc, items);
   const started = [];
-  for (const { clip, offset, bus: busId } of items) {
+  for (const { clip, offset, bus: busId, from: shownFrom, to: shownTo } of items) {
     const start = clip.start + offset;
     const end = start + clip.duration;
-    if (end <= from || start >= to) continue;
+    if (Math.min(end, shownTo) <= from || Math.max(start, shownFrom) >= to) continue;
     let buffer = await getAudioBuffer(clip.mediaId);
     if (!buffer) continue;
     const pitch = (clip.audio.pitch || 0) + (VOICE_PITCH[clip.audio.voice] || 0);
@@ -355,8 +358,8 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination, busFo
     // time remapping drives the rate the way a speed ramp does
     const curved = clip.ramp || clip.keyframes?.remap?.length;
 
-    const playFrom = Math.max(from, start);
-    const playTo = Math.min(to, end);
+    const playFrom = Math.max(from, start, shownFrom);
+    const playTo = Math.min(to, end, shownTo);
     const local0 = playFrom - start;
     const srcT = sourceTimeAt(clip, local0);
     const offsetInBuffer = rev ? buffer.duration - srcT : srcT;

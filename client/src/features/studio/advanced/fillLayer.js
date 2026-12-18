@@ -63,7 +63,7 @@ export async function contentAwareFill(clipId, maskId, { method = 'object', from
   if (!clip || clip.kind !== 'video' || !mask) return S().notify('Draw a mask around the object on a video layer first', 'error');
   const media = st.doc.media.find((m) => m.id === clip.mediaId);
   const fps = st.doc.settings.fps || 30;
-  const wa = comp.root && st.doc.workArea?.end > st.doc.workArea?.start ? st.doc.workArea : null;
+  const wa = comp.holder.workArea?.end > comp.holder.workArea?.start ? comp.holder.workArea : null;
   const a = from ?? (wa ? Math.max(0, wa.start - clip.start) : 0);
   const b = to ?? (wa ? Math.min(clip.duration, wa.end - clip.start) : clip.duration);
   if (!(b > a)) return S().notify('The work area doesn’t cover this layer', 'error');

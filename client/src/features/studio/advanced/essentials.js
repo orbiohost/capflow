@@ -108,8 +108,12 @@ export function remapIds(nested) {
   const clips = nested.clips.map((c) => {
     const n = { ...c, id: map.get(c.id), trackId: swap(c.trackId), parentId: swap(c.parentId) };
     if (c.matte) n.matte = { ...c.matte, id: swap(c.matte.id) };
+    if (c.ik) n.ik = { ...c.ik, target: swap(c.ik.target) };
     if (c.gfx) n.gfx = c.gfx.map((e) => ({ ...e, params: Object.fromEntries(Object.entries(e.params || {}).map(([k, v]) => [k, typeof v === 'string' ? swap(v) : v])) }));
-    if (c.nested) n.nested = remapIds(c.nested);
+    if (c.nested) {
+      n.nested = remapIds(c.nested);
+      delete n.compId; // its layers have new ids, so it is a composition of its own
+    }
     return n;
   });
   const essentials = (nested.essentials || []).map((e) => ({ ...e, layerId: swap(e.layerId) }));
@@ -134,6 +138,7 @@ export function templateFrom(clip, name) {
 /** A fresh compound clip from a template, ready to place. */
 export function clipFromTemplate(tpl) {
   const c = structuredClone(tpl.clip);
+  delete c.compId;
   return { ...c, id: uid('c_'), trackId: null, start: 0, nested: remapIds(c.nested), essentialValues: {} };
 }
 

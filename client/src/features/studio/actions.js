@@ -2,7 +2,7 @@
  * Editor commands. Keyboard shortcuts, menus and panels all go through these, so behaviour is
  * the same wherever a command is triggered from.
  */
-import { useStudio, mediaResolver, workRange } from './store';
+import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, workRange } from './store';
 import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
 import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
@@ -14,10 +14,14 @@ import { encodeWav } from './engine/audio';
 import { downloadBlob, exportFrame } from './engine/export';
 import { fillPlaceholder } from './templates';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
+import { findClip, localTime } from './scope';
+import { askConfirm, askText } from './components/ui';
+import { setParent } from '@framity/shared/studio/layers';
+import { compAt, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
 
 const S = () => useStudio.getState();
 const sel = () => S().selection;
-const localT = (clip) => S().time - clip.start;
+const localT = (clip) => localTime(clip);
 /** Every clip start and end on the timeline, sorted. */
 const editPoints = () => {
   const doc = S().doc;
@@ -174,11 +178,87 @@ export const edit = {
   selectAll: () => S().select(S().doc.clips.map((c) => c.id)),
   group: () => sel().length > 1 && S().commit((d) => ops.groupClips(d, sel())),
   ungroup: () => S().commit((d) => ops.ungroupClips(d, sel())),
-  compound: () => {
-    const ids = withGroups(sel());
-    if (!ids.length) return S().notify('Select one or more clips to make a compound clip');
-    const id = S().commit((d) => ops.makeCompound(d, ids));
+  /**
+   * Pre-compose (Premiere: nest): the selected clips move into a composition of their own, which
+   * takes their place as one clip. The same command, dialog and result in Basic and Advanced
+   * mode; the composition is in the Media panel from then on.
+   */
+  precompose: async () => {
+    const ids = withGroups(sel()).filter((id) => S().doc.clips.some((c) => c.id === id));
+    if (!ids.length) return S().notify('Select the clips to pre-compose');
+    const name = await askText({ title: 'Pre-compose', label: 'New composition name', value: freeCompName(S().doc), confirmLabel: 'Pre-compose' });
+    if (!name) return;
+    const { width, height } = frameSize(S().doc.settings);
+    const id = S().commit((d) => {
+      // layers left outside let go of parents and mattes that move in, without jumping
+      for (const c of d.clips) {
+        if (ids.includes(c.id)) continue;
+        if (ids.includes(c.parentId)) setParent(d, c.id, null, S().time, width, height);
+        if (c.matte && ids.includes(c.matte.id)) c.matte = null;
+      }
+      return ops.makeCompound(d, ids, name);
+    });
     S().select(id ? [id] : []);
+  },
+  /** Rename a clip of the open timeline. A pre-comp's name is its composition's: every use follows. */
+  renameClip: async (id = S().selection[S().selection.length - 1]) => {
+    const c = findClip(S().doc, id);
+    if (!c) return;
+    if (c.kind === 'compound') return edit.renameComp(c.compId);
+    const name = await askText({ title: 'Rename', label: 'Name', value: c.name || '', confirmLabel: 'Rename' });
+    if (name) S().commit((d) => (findClip(d, id).name = name));
+  },
+  renameComp: async (compId) => {
+    const e = compOf(S().doc, compId);
+    if (!e) return;
+    const name = await askText({
+      title: 'Rename pre-comp', label: 'Composition name', value: e.name, confirmLabel: 'Rename',
+      validate: (v) => (S().doc.comps.some((x) => x.id !== compId && x.name === v) ? 'Another composition has that name' : null),
+    });
+    if (name) useProject.getState().commit((d) => renameComp(d, compId, name));
+  },
+  /** A new, empty composition, opened. */
+  newComp: async () => {
+    const name = await askText({ title: 'New composition', label: 'Composition name', value: freeCompName(S().doc, 'Comp'), confirmLabel: 'Create' });
+    if (!name) return;
+    const id = useProject.getState().commit((d) => newComp(d, { name }));
+    S().setCompPath([id]);
+  },
+  /** Open a composition from the library, on its own. */
+  openComp: (compId) => S().setCompPath([compId]),
+  /** A separate copy. With a clip id, that clip plays the copy from now on ("make independent"). */
+  duplicateComp: (compId, clipId = null) => {
+    const id = S().commit((d) => duplicateComp(d, compId, clipId ? d.clips.find((c) => c.id === clipId) : null));
+    const e = compOf(S().doc, id);
+    if (e) S().notify(clipId ? `This clip now has its own composition: “${e.name}”` : `Made “${e.name}”, a separate copy`);
+    return id;
+  },
+  deleteComp: async (compId) => {
+    const e = compOf(S().doc, compId);
+    if (!e) return;
+    const n = compUses(S().doc, compId);
+    if (n && !(await askConfirm({ title: `Delete “${e.name}”?`, message: `${n} clip${n === 1 ? ' uses' : 's use'} this composition and will be deleted too.`, confirmLabel: 'Delete', danger: true }))) return;
+    useProject.getState().commit((d) => deleteComp(d, compId));
+  },
+  /** Put a composition on the open timeline (opts: { start, trackId }). */
+  addComp: (compId, opts = {}) => {
+    const e = compOf(S().doc, compId);
+    if (!e) return null;
+    const open = compAt(S().doc, S().compPath);
+    if (open.chain.some((x) => x.compId && compHolds(S().doc, compId, x.compId))) {
+      S().notify(`“${e.name}” can’t go inside itself`, 'error');
+      return null;
+    }
+    const clip = makeClip('compound', { compId, name: e.name, duration: compDuration(e.nested), nested: structuredClone(e.nested) });
+    const start = opts.start ?? S().time;
+    const id = S().commit((d) => {
+      // over what is on the main track, like a title; on it when it is empty or asked for
+      const main = d.tracks.find((t) => t.main);
+      const over = !opts.trackId && main && d.clips.some((c) => c.trackId === main.id);
+      return ops.placeClip(d, clip, { start, trackId: over ? ops.trackWithRoom(d, 'video', start, start + clip.duration).id : opts.trackId }).id;
+    });
+    S().select([id]);
+    return id;
   },
   // ---- In / Out points (the project's work area: one range for Basic and Advanced mode) ----
   markIn: (t = S().time) => {
@@ -230,16 +310,8 @@ export const edit = {
     S().setTime(w.start);
     S().select([]);
   },
-  /** Open a compound clip's composition; from Basic mode the comp editor opens and Back returns. */
-  openCompound: (id) => {
-    const st = S();
-    const advanced = st.prefs.editorMode === 'advanced';
-    if (!advanced) {
-      useStudio.setState({ compReturn: { mode: st.prefs.editorMode, selection: [id] } });
-      st.setPref('editorMode', 'advanced');
-    }
-    st.setCompPath([...(advanced ? st.compPath : []), id]);
-  },
+  /** Open a pre-comp of the open timeline, in the editor you are in (Basic or Advanced). */
+  openCompound: (id) => S().setCompPath([...S().compPath, id]),
   /** Leave the open composition for the one that holds it. */
   closeCompound: () => {
     const p = S().compPath;
@@ -306,7 +378,7 @@ export const edit = {
    * takes the clip can't touch anything else, so only that clip is copied (fast on big projects).
    */
   updateClip: (id, fn, key) => S().commit((d) => {
-    const c = d.clips.find((x) => x.id === id);
+    const c = findClip(d, id);
     if (c) fn(c, d);
   }, key, fn.length < 2 ? { clips: [id] } : undefined),
   setProp: (clip, key, value) => S().commit((d) => ops.setAnimated(d, clip.id, key, value, localT(clip)), `${clip.id}:${key}`, { clips: [clip.id] }),
@@ -362,7 +434,7 @@ export function openEffectControls(clipId, section, key, t = null) {
 
 export const selectedClip = () => {
   const s = S();
-  return s.doc?.clips.find((c) => c.id === s.selection[0]) || null;
+  return findClip(s.doc, s.selection[0]);
 };
 
 // ---- media ----------------------------------------------------------------------------------
@@ -596,7 +668,7 @@ export { mediaResolver };
 
 // dev-only handle for the browser console and smoke tests
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
-  window.__studioActions = { edit, playback, importFiles, addMedia, addAudioBuffer, addClip, addClips, saveFrame, runTask, store: useStudio };
+  window.__studioActions = { edit, playback, importFiles, addMedia, addAudioBuffer, addClip, addClips, saveFrame, runTask, store: useProject };
   import('./ops').then((m) => (window.__studioOps = m));
   import('./engine/export').then((m) => (window.__studioExport = m));
   import('./engine/ai').then((m) => (window.__studioAi = m));

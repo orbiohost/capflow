@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import { AudioLines, FlipHorizontal2, FlipVertical2, SlidersHorizontal, Upload } from 'lucide-react';
-import { useStudio } from '../../store';
-import { ASPECTS, FRAME_RATES, RESOLUTIONS, SPEED_RAMPS, clipEnd, uid } from '../../model';
+import { useOpenStudio as useStudio } from '../../store';
+import { ASPECTS, FRAME_RATES, RESOLUTIONS, SHAPE_OPERATORS, SPEED_RAMPS, clipEnd, uid } from '../../model';
 import * as ops from '../../ops';
 import { edit, mediaResolver, openEffectControls, runTask } from '../../actions';
 import { BLEND_MODES, OVERLAYS, SHAPES, SOCIAL, STICKER_ANIMS, TRANSITIONS, VOICE_EFFECTS } from '../../engine/catalog';
@@ -24,6 +24,11 @@ import { ProjectSettings } from './ProjectInspector';
 import { MotionTab } from './MotionInspector';
 import { EffectControls } from './EffectControls';
 import { EssentialControls } from '../../advanced/EssentialControls';
+import { findClip } from '../../scope';
+import { paintShape, strokeOf } from '../../drawing';
+import { setShapeOp } from '@framity/shared/studio/layers';
+import { SHAPE_OP_PROPS } from '../../advanced/layerProps';
+import { Card, KRow } from './controls';
 
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
 
@@ -98,7 +103,7 @@ function CaptionGradient() {
 
 function ClipOrProjectInspector() {
   const t = useT();
-  const clip = useStudio((s) => s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]) || null);
+  const clip = useStudio((s) => findClip(s.doc, s.selection[s.selection.length - 1]) || null);
   const count = useStudio((s) => s.selection.length);
   const [tab, setTab] = useState('video');
   // a reel template's empty sound slot: nothing to transform, only a sound to choose
@@ -243,6 +248,33 @@ function PaintRow({ label, value, onChange, allowNone = true }) {
   );
 }
 
+// slider ranges of the shape operators' settings, in shown units
+const OP_RANGE = {
+  roRadius: [0, 400], zzSize: [0, 150], zzRidges: [1, 30], zzSmooth: [0, 1], puAmount: [-100, 100], twAngle: [-360, 360], wiSize: [0, 150], wiDetail: [0.2, 12, 0.1], wiSpeed: [0, 15, 0.1], ofAmount: [-150, 150],
+  daLength: [0, 200], daGap: [0, 200], daOffset: [-400, 400], taStart: [0, 100], taEnd: [0, 100], trimStart: [0, 100], trimEnd: [0, 100], trimOffset: [-100, 100],
+  repCopies: [1, 40], repX: [-600, 600], repY: [-600, 600], repRot: [-180, 180], repScale: [10, 200], repOpacity: [0, 100],
+};
+const OP_PERCENT = /^(puAmount|ta(Start|End)|trim\w+|rep(Scale|Opacity))$/;
+
+/** The shape operators (zig zag, twist, dashes…): the same ones as in the Advanced timeline's Add menu. */
+function ShapeOperators({ clip }) {
+  const local = useLocal(clip);
+  return (
+    <div className="mt-2">
+      {SHAPE_OPERATORS.map((o) => (
+        <Card key={o.id} title={o.label} enabled={!!clip.shape[o.id]} onToggle={(on) => useStudio.getState().commit((d) => setShapeOp(d, clip.id, o.id, on))}>
+          {SHAPE_OP_PROPS[o.id].flatMap((p) => p.keys).map((k) => {
+            const key = k.slice(6);
+            const [min, max, step] = OP_RANGE[key];
+            const label = { repX: 'Offset X', repY: 'Offset Y' }[key] || SHAPE_OP_PROPS[o.id].find((p) => p.keys.includes(k)).label.split(' · ')[1].split(' (')[0];
+            return <KRow key={k} clip={clip} k={k} label={label} min={min} max={max} step={step} scale={OP_PERCENT.test(key) ? 100 : 1} suffix={OP_PERCENT.test(key) ? '%' : /Angle|Rot/.test(key) ? '°' : undefined} local={local} />;
+          })}
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 function ElementTab({ clip }) {
   if (clip.kind === 'shape') {
     const sh = clip.shape;
@@ -250,10 +282,8 @@ function ElementTab({ clip }) {
     const isPath = sh.type === 'path';
     const isDrawing = sh.type === 'vector'; // made from SVG: a custom shape or icon with several parts
     const recolour = (key) => (v) => upd(clip, (c) => {
-      c.shape[key] = v;
-      if (key === 'stroke' && !c.shape.strokeWidth) c.shape.strokeWidth = 4;
-      // one colour for a drawing whose parts have their own
-      for (const p of c.shape.parts || []) if (p[key] && p[key] !== 'transparent') delete p[key];
+      paintShape(c.shape, { [key]: v });
+      if (key === 'stroke' && !strokeOf(c.shape)) c.shape.strokeWidth = 4;
     }, `shape.${key}`);
     const ownColour = (key) => (sh.parts || []).find((p) => p[key] && p[key] !== 'transparent')?.[key];
     return (
@@ -279,10 +309,11 @@ function ElementTab({ clip }) {
         )}
         {/* picking an outline colour shows the outline */}
         <PaintRow label="Outline" value={ownColour('stroke') || sh.stroke || '#ffffff'} allowNone={false} onChange={recolour('stroke')} />
-        <Slider label="Outline width" value={sh.strokeWidth || 0} min={0} max={40} step={1} onChange={(v) => set('strokeWidth', v)} />
+        <Slider label="Outline width" value={strokeOf(sh)} min={0} max={40} step={1} onChange={(v) => upd(clip, (c) => paintShape(c.shape, { strokeWidth: v }), 'shape.strokeWidth')} />
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />
         <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+        <ShapeOperators clip={clip} />
       </Section>
     );
   }

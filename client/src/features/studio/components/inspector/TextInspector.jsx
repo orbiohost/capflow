@@ -8,19 +8,19 @@
  */
 import { useRef, useState } from 'react';
 import * as ops from '../../ops';
-import { valueAt } from '../../model';
+import { TEXT_PATHS, TEXT_PATH_KEYS, valueAt } from '../../model';
 import { BLEND_MODES } from '../../engine/catalog';
 import {
   Activity, BookmarkPlus, AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Bold, CaseUpper, ChevronDown,
   Droplets, Italic, Keyboard, MoveVertical, Rainbow, Repeat, RotateCw, Sparkles, Type, Vibrate, Waves, Wind, Zap, ZoomIn, ZoomOut,
 } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { Dropdown, InfoTip, KeyframeNav, openMenu } from '../ui';
 import { brandTexts, useBrand } from '@/features/brand/store';
 import { FontPicker } from './FontPicker';
 import { TextAnimators } from './TextAnimators';
 import { ListCard, MoreSpacing } from './TextList';
-import { Card, IconToggle, Row, Swatches } from './controls';
+import { Card, IconToggle, KRow, Row, Segmented, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
@@ -28,6 +28,7 @@ import { bgPads, measureTextClip } from '../../engine/draw';
 import { devanagariMatch, hasDevanagari } from '../../engine/textLayout';
 import { TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNIT_ANIMS } from '../../engine/catalog';
 import { useT } from '../../i18n';
+import { localTime } from '../../scope';
 
 const S = () => useStudio.getState();
 
@@ -120,10 +121,10 @@ function TextBox({ clip, s, set }) {
  */
 function OpacityBlend({ clip }) {
   const time = useStudio((st) => st.time);
-  const local = time - clip.start;
+  const local = localTime(clip, time);
   const opacity = Math.round(valueAt(clip, 'opacity', local) * 100);
   const setOpacity = (v) =>
-    updText(clip, (c, d) => ops.setAnimated(d, c.id, 'opacity', Math.max(0, Math.min(100, v)) / 100, S().time - c.start), 'opacity');
+    updText(clip, (c, d) => ops.setAnimated(d, c.id, 'opacity', Math.max(0, Math.min(100, v)) / 100, localTime(c)), 'opacity');
   const blend = clip.blend || 'normal';
   return (
     <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
@@ -310,8 +311,27 @@ export function TextStyleTab({ clip }) {
           <Row label="Lines" value={s.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => set('lineHeight', v)} />
         </Card>
         <ListCard s={s} set={set} />
+        <PathCard clip={clip} s={s} set={set} />
       </div>
     </div>
+  );
+}
+
+const PATH_ROWS = {
+  pathBend: ['Bend', -360, 360, '°'], pathRadius: ['Radius', -800, 800], pathHeight: ['Height', -300, 300], pathLength: ['Length', 80, 3000],
+};
+/** Text along a curve. Every setting has a keyframe diamond: animate Offset to run words round a circle. */
+function PathCard({ clip, s, set }) {
+  const on = !!TEXT_PATH_KEYS[s.path];
+  return (
+    <Card title="Text on a path" enabled={on} onToggle={(v) => set('path', v ? 'arc' : 'none')}
+      info="Bends the line of text along an arc, a circle or a wave. Animate Offset to make words run along it. Letter-by-letter animations don’t play on a path; typewriter does.">
+      <Segmented value={s.path} onChange={(v) => set('path', v)} options={TEXT_PATHS.filter(([v]) => v !== 'none')} />
+      {(TEXT_PATH_KEYS[s.path] || []).map((k) => {
+        const [label, min, max, suffix] = PATH_ROWS[k] || (s.path === 'wave' ? ['Offset', -1500, 1500] : ['Offset', -360, 360, '°']);
+        return <KRow key={k} clip={clip} k={`text.${k}`} label={label} min={min} max={max} suffix={suffix} local={localTime(clip)} />;
+      })}
+    </Card>
   );
 }
 

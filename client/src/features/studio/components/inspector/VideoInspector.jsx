@@ -13,7 +13,7 @@ import {
   ArrowDown, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, Crop, Expand, Film, FlipHorizontal2, FlipVertical2, Gauge, Image as ImageIcon, Layers, Maximize,
   Minimize, Palette, Plus, RotateCcw, RotateCw, Snowflake, Spline, StretchHorizontal, Trash2, Wand2, ZoomIn, ZoomOut,
 } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import {
   CURVE_KINDS, CURVE_PRESETS, DEFAULT_TRANSFORM, MAX_RAMP_SPEED, MIN_RAMP_SPEED, clipEnd, curveHandles, curveSegment, formatTime, isCurveV2,
   rampAt, rampPoints, rateAt, sourceLength, toCurveV2, valueAt,
@@ -30,6 +30,7 @@ import { perfProfile } from '../../engine/perf';
 import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
 import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
+import { findClip, localTime } from '../../scope';
 
 const S = () => useStudio.getState();
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
@@ -349,7 +350,7 @@ function SpeedCurveEditor({ clip, points, raw, onChange, selected, setSelected }
   const [width, setWidth] = useState(280);
   const [hover, setHover] = useState(null);
   const [tip, setTip] = useState(null);
-  const local = useStudio((s) => Math.max(0, Math.min(clip.duration, s.time - clip.start)));
+  const local = useStudio((s) => Math.max(0, Math.min(clip.duration, localTime(clip, s.time))));
   const ids = useId().replace(/:/g, '');
   const H = 196, PL = 34, PR = 12, PT = 12, PB = 22;
   const gw = Math.max(40, width - PL - PR), gh = H - PT - PB;
@@ -733,7 +734,7 @@ function SmoothMotionCard({ clip }) {
   const smooth = (v) => {
     const resolver = mediaResolver();
     S().commit((d) => {
-      const c = d.clips.find((x) => x.id === clip.id);
+      const c = findClip(d, clip.id);
       if (!c) return;
       c.interp = 'flow';
       if (c.ramp) ops.setRamp(d, clip.id, null);

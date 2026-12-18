@@ -6,7 +6,7 @@ import { useState } from 'react';
  * mosaic areas (these were the Inspector's Mask tab).
  */
 import { BoxSelect, Brush, Eraser, PenTool, Pipette, ScanFace, Trash2 } from 'lucide-react';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import { DEFAULT_MASK, uid } from '../../../model';
 import { runTask } from '../../../actions';
 import { loadSegmenter, segmenterReady, trackFaces } from '../../../engine/ai';

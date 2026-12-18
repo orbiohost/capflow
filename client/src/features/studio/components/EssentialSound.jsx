@@ -10,7 +10,7 @@
  */
 import { useState } from 'react';
 import { MessageSquareText, Music2, Zap, Trees, Gauge, Loader2, X } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { CAPTIONS_ID } from '../captions';
 import { LOUDNESS_TARGETS, clipLoudness } from '../engine/loudness';
 import { Btn, Section, Slider, Toggle, Select } from './ui';

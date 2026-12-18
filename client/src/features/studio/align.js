@@ -11,7 +11,7 @@
  *   several clips       aligns to the frame, or to the selection's own bounds (`to: 'selection'`)
  *   three or more       can also be distributed evenly
  */
-import { useStudio } from './store';
+import { useOpenStudio as useStudio } from './store';
 import * as ops from './ops';
 import { valueAt } from './model';
 import { getPlayer } from './engine/player';

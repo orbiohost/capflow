@@ -2,16 +2,18 @@
 
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, LayoutGrid, Link2, List, Loader2,
+  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, Layers2, LayoutGrid, Link2, List, Loader2,
   MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
 } from 'lucide-react';
 import { MediaPreview } from './MediaPreview';
+import { CompRow, CompTile, compItems } from './Compositions';
 import { StorageImportDialog } from './StorageImport';
 import { LinkImportDialog } from './LinkImport';
 import { useAuth } from '@/components/AuthProvider';
 import { useStudio } from '../../store';
 import { formatTime } from '../../model';
-import { addMedia, generateProxy, importFiles, queueProxy } from '../../actions';
+import { addMedia, edit, generateProxy, importFiles, queueProxy } from '../../actions';
+import { eachClipList } from '@framity/shared/studio/comps';
 import { formatBytes, invalidateMedia, wantsProxy } from '../../media';
 import { forgetAsset } from '../../engine/assets';
 import { useT } from '../../i18n';
@@ -62,6 +64,7 @@ const TYPES = [
   ['image', 'Images', ImageIcon],
   ['gif', 'GIF', ImagePlay],
   ['lottie', 'Lottie animations', Sparkles],
+  ['comp', 'Compositions', Layers2],
 ];
 const TYPE_ICON = { video: Film, audio: FileAudio, image: ImageIcon, gif: ImagePlay, lottie: Sparkles };
 const TYPE_NAME = { video: 'Video', audio: 'Audio', image: 'Image', gif: 'GIF', lottie: 'Lottie' };
@@ -116,6 +119,7 @@ export function MediaPanel() {
   const folders = useStudio((s) => s.doc.folders || []);
   // the project itself is the top folder, named as it is named
   const projectName = useStudio((s) => s.doc.name || 'Project');
+  const comps = useStudio((s) => s.doc.comps);
   const clips = useStudio((s) => s.doc.clips);
   const proxiesOn = useStudio((s) => !!s.prefs.proxies);
   const [query, setQuery] = useState('');
@@ -140,22 +144,29 @@ export function MediaPanel() {
     } catch {}
   };
 
-  // how many clips on the timeline use each item (Premiere's usage count)
+  // how many clips use each item (Premiere's usage count), compositions included
   const usage = useMemo(() => {
     const n = {};
-    for (const c of clips) if (c.mediaId) n[c.mediaId] = (n[c.mediaId] || 0) + 1;
+    const lists = new Set();
+    eachClipList({ clips, comps }, (list) => {
+      if (lists.has(list)) return; // every use of a composition holds the same clips
+      lists.add(list);
+      for (const c of list) for (const id of [c.mediaId, c.compId]) if (id) n[id] = (n[id] || 0) + 1;
+    });
     return n;
-  }, [clips]);
+  }, [clips, comps]);
+  // compositions sit among the media, as in After Effects' Project panel
+  const everything = useMemo(() => [...compItems(comps), ...media], [comps, media]);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out = media.filter((m) => (folder === '*' || (m.folder || '') === folder) && (type === 'all' || m.type === type) && (!q || m.name.toLowerCase().includes(q)));
+    const out = everything.filter((m) => (folder === '*' || (m.folder || '') === folder) && (type === 'all' || m.type === type) && (!q || m.name.toLowerCase().includes(q)));
     const by = { name: (a, b) => a.name.localeCompare(b.name), date: (a, b) => b.createdAt - a.createdAt, duration: (a, b) => (b.duration || 0) - (a.duration || 0), size: (a, b) => b.size - a.size }[sort];
     return out.sort(by);
-  }, [media, query, sort, folder, type]);
+  }, [everything, query, sort, folder, type]);
 
   const totalSize = useMemo(() => list.reduce((n, m) => n + (m.size || 0), 0), [list]);
-  const countOf = (k) => (k === 'all' ? media.length : media.filter((m) => m.type === k).length);
+  const countOf = (k) => (k === 'all' ? everything.length : everything.filter((m) => m.type === k).length);
 
   const doImport = async (files) => {
     if (files.length) await importFiles(files, folder === '*' ? '' : folder);
@@ -210,11 +221,14 @@ export function MediaPanel() {
       ...folders.map((f) => ({ label: `Move to: ${f}`, onClick: () => S().commit((d) => (d.media.find((x) => x.id === m.id).folder = f)) })),
       '-',
       { label: t('Delete'), onClick: async () => {
-        const used = S().doc.clips.some((c) => c.mediaId === m.id);
-        if (used && !(await askConfirm({ title: `Delete "${m.name}"?`, message: 'It is used on the timeline: its clips are deleted too.', confirmLabel: 'Delete', danger: true }))) return;
+        let used = false;
+        eachClipList(S().doc, (l) => (used ||= l.some((c) => c.mediaId === m.id)));
+        if (used && !(await askConfirm({ title: `Delete "${m.name}"?`, message: 'It is used in this project: its clips are deleted too.', confirmLabel: 'Delete', danger: true }))) return;
         S().commit((d) => {
           d.media = d.media.filter((x) => x.id !== m.id);
-          d.clips = d.clips.filter((c) => c.mediaId !== m.id);
+          eachClipList(d, (l, holder) => {
+            if (l.some((c) => c.mediaId === m.id)) holder.clips = l.filter((c) => c.mediaId !== m.id);
+          });
         });
         invalidateMedia(m.id);
         forgetAsset(m.id);
@@ -307,6 +321,9 @@ export function MediaPanel() {
             <button type="button" aria-pressed={view === 'grid'} title="Thumbnails" aria-label="Thumbnail view" onClick={() => setView('grid')}><LayoutGrid className="w-3.5 h-3.5" /></button>
             <button type="button" aria-pressed={view === 'list'} title="List with details" aria-label="List view" onClick={() => setView('list')}><List className="w-3.5 h-3.5" /></button>
           </div>
+          <button type="button" className="st-media-chip !px-0 w-[28px] justify-center" onClick={edit.newComp} title="New composition" aria-label="New composition">
+            <Layers2 className="w-3.5 h-3.5" />
+          </button>
           <button type="button" className="st-media-chip !px-0 w-[28px] justify-center" onClick={newFolder} title={t('New folder')} aria-label={t('New folder')}>
             <FolderPlus className="w-3.5 h-3.5" />
           </button>
@@ -317,7 +334,7 @@ export function MediaPanel() {
       <div className="flex-1 min-h-0 st-scroll p-2">
         <ImportProgress />
         {list.length === 0 && (
-          media.length ? (
+          everything.length ? (
             <p className="st-label text-center mt-8">Nothing matches.</p>
           ) : (
             <button type="button" className="st-media-empty" onClick={pickImport}>
@@ -334,6 +351,7 @@ export function MediaPanel() {
         {view === 'grid' ? (
           <div className="grid grid-cols-2 gap-2">
             {list.map((m) => {
+              if (m.comp) return <CompTile key={m.id} item={m} uses={usage[m.id]} />;
               const Icon = TYPE_ICON[m.type] || ImageIcon;
               return (
                 <div key={m.id} className="st-media-tile group" {...itemProps(m)}>
@@ -366,6 +384,7 @@ export function MediaPanel() {
           list.length > 0 && (
             <div className="st-media-list">
               {list.map((m) => {
+                if (m.comp) return <CompRow key={m.id} item={m} uses={usage[m.id]} />;
                 const Icon = TYPE_ICON[m.type] || ImageIcon;
                 return (
                   <div key={m.id} className="st-media-row group" {...itemProps(m)}>
@@ -406,7 +425,7 @@ export function MediaPanel() {
       </div>
 
       {/* footer */}
-      {media.length > 0 && (
+      {everything.length > 0 && (
         <div className="st-media-foot">
           <span>{list.length} {list.length === 1 ? 'item' : 'items'}</span>
           <span>{formatBytes(totalSize)}</span>
@@ -417,7 +436,7 @@ export function MediaPanel() {
       {fromStorage && <StorageImportDialog into={folder === '*' ? '' : folder} onClose={() => setFromStorage(false)} />}
 
       {previewItem && (
-        <MediaPreview media={previewItem} list={list} onPick={(x) => setPreviewId(x.id)} onClose={() => setPreviewId(null)} />
+        <MediaPreview media={previewItem} list={list.filter((x) => !x.comp)} onPick={(x) => setPreviewId(x.id)} onClose={() => setPreviewId(null)} />
       )}
 
       {over && (

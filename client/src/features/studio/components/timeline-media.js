@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getPeaks, onMediaArrived } from '../media';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 
 const THUMB_H = 48;
 const cache = new Map(); // mediaId -> { times, frames, done }

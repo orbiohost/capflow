@@ -199,12 +199,13 @@ export function invalidateEdit(prev, next) {
     state.doc = next;
     return false;
   }
-  // layers that follow a changed layer (parenting) or use it as a track matte change with it
+  // layers that follow a changed layer (parenting, a limb's controller) or use it as a track matte change with it
+  const limbs = [...after.values()].filter((c) => c.ik && c.parentId);
   for (let grew = true; grew; ) {
     grew = false;
     for (const c of after.values()) {
       if (dirty.has(c.id)) continue;
-      if ((c.parentId && dirty.has(c.parentId)) || (c.matte?.id && dirty.has(c.matte.id))) dirty.add(c.id), (grew = true);
+      if ((c.ik && dirty.has(c.ik.target)) || limbs.some((l) => l.parentId === c.id && dirty.has(l.id)) || (c.parentId && dirty.has(c.parentId)) || (c.matte?.id && dirty.has(c.matte.id))) dirty.add(c.id), (grew = true);
     }
   }
   const fps = next.settings.fps || 30;

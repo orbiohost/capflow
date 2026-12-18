@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, makeClip, projectDuration } from '../../model';
 import * as ops from '../../ops';
 import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask, selectedClip } from '../../actions';

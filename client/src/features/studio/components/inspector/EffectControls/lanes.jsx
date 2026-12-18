@@ -8,11 +8,12 @@
  * popover, Shift / Ctrl-click to pick several, drag empty space to box-select.
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import { upd } from '../common';
 import { KeyframeIcon, useWidth } from '../keyframes/KeyframeIcon';
 import { sideKind } from '../keyframes/ease';
 import { rowTimes } from './sections';
+import { localTime, projectTimeOf } from '../../../scope';
 
 const S = useStudio.getState;
 export const same = (a, b) => Math.abs(a - b) < 1 / 240;
@@ -122,7 +123,7 @@ export function Ruler({ clip, local, range, fps }) {
   const label = (t) => (inFrames ? `${Math.round(t * fps)}f` : step < 1 ? `${t.toFixed(step < 0.5 ? 2 : 1)}s` : `${Math.round(t)}s`);
   const scrub = (e) => {
     const r = ref.current.getBoundingClientRect();
-    const go = (ev) => S().scrubTo(clip.start + Math.max(0, Math.min(clip.duration, a + ((ev.clientX - r.left) / r.width) * span)));
+    const go = (ev) => S().scrubTo(projectTimeOf(clip, Math.max(0, Math.min(clip.duration, a + ((ev.clientX - r.left) / r.width) * span))));
     go(e);
     const up = () => {
       window.removeEventListener('pointermove', go);
@@ -222,7 +223,7 @@ export function Lane({ clip, row, range, fps, local, linked, picked, onPick, onO
       let t = v0 + ((ev.clientX - r.left) / r.width) * span;
       if (!ev.altKey) {
         const px = (tt) => ((tt - v0) / span) * r.width;
-        const targets = [S().time - clip.start, ...snaps.filter((s) => !same(s, t0))];
+        const targets = [localTime(clip), ...snaps.filter((s) => !same(s, t0))];
         const hit = targets.find((s) => Math.abs(px(s) - px(t)) < 6);
         t = hit ?? Math.round(t * fps) / fps;
       }
@@ -244,7 +245,7 @@ export function Lane({ clip, row, range, fps, local, linked, picked, onPick, onO
       window.removeEventListener('pointerup', up);
       if (!moved) return onOpen(t0, el);
       S().endGesture();
-      S().scrubTo(clip.start + cur);
+      S().scrubTo(projectTimeOf(clip, cur));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

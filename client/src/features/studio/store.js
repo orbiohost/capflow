@@ -3,6 +3,8 @@ import { db } from './db';
 import { compactTrack, timelineEnd } from './model';
 import { perfProfile } from './engine/perf';
 import { partialDraft, shareRefs, timingOf } from './docRefs';
+import { findClipDeep } from '@framity/shared/studio/ops';
+import { carryTime, compAt, compDraft, compDuration, compView, linkComps } from '@framity/shared/studio/comps';
 
 const COALESCE_MS = 700;
 // undo steps kept in memory: fewer on slow devices (each step can hold a whole document)
@@ -74,15 +76,26 @@ export const useStudio = create((set, get) => ({
   // the viewer's navigation tool (After Effects toolbar): null | 'hand' (drag pans) | 'zoom' (click zooms in, Alt out)
   viewTool: null,
   cropMode: false,
-  // Advanced mode: the composition open in the layer timeline, as a path of compound clip ids ([] = the project)
+  /*
+   * The composition open in the editor, in Basic and Advanced mode alike: clip ids of its uses from
+   * the project down, or first a library id when it was opened from the Media panel ([] = the project).
+   * `time` is then that composition's own time. Everything that edits "the timeline" goes through
+   * useOpenStudio (below), so it works on whichever composition is open.
+   */
   compPath: [],
-  // set when a compound clip was opened from Basic mode: leaving the comp goes back there
-  compReturn: null, // { mode, selection }
-  setCompPath: (compPath) => {
-    const st = get();
-    const back = !compPath.length ? st.compReturn : null;
-    set({ compPath, selection: back?.selection || [], activeMask: null, compReturn: compPath.length ? st.compReturn : null });
-    if (back && st.prefs.editorMode !== back.mode) st.setPref('editorMode', back.mode);
+  setCompPath: (path) => {
+    get().flushEdits();
+    const { doc, compPath: from, time, playing } = get();
+    const to = doc ? compAt(doc, path).path : path;
+    if (to.join('/') === from.join('/')) return;
+    if (playing) get().setPlaying(false);
+    // going back up selects the clip that was open, so it is clear where you came out
+    const up = to.length < from.length && to.every((id, i) => id === from[i]);
+    const left = up && compAt(doc, from).chain[to.length + 1]?.clip;
+    set({
+      compPath: to, time: doc ? carryTime(doc, time, from, to) : 0,
+      selection: left ? [left.id] : [], selectedMarkerId: null, activeMask: null, canvasTool: null, cropMode: false, kfPick: null, trackPick: null,
+    });
   },
   // the timeline's keyframe diamonds: the picked ones { clipId, times: [clip-local seconds] } or null
   kfPick: null,
@@ -93,7 +106,7 @@ export const useStudio = create((set, get) => ({
   // the Curve window: { clipId, path (composition path), row: row id to show, t: keyframe to pick, n } or null
   curves: null,
   openCurves: (clipId, row = null, t = null, path = null) => set((s) => ({
-    curves: { clipId, row, t, path: path ?? (s.prefs.editorMode === 'advanced' ? s.compPath : []), n: (s.curves?.n || 0) + 1 },
+    curves: { clipId, row, t, path: path ?? s.compPath, n: (s.curves?.n || 0) + 1 },
   })),
   closeCurves: () => set({ curves: null }),
   // the value line drawn over one clip ("Show on clip"): { clipId, prop } or null
@@ -221,7 +234,7 @@ export const useStudio = create((set, get) => ({
     else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => (held = [], set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], compReturn: null, curves: null, kfOpen: {} })),
+  load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),
   unload: () => (held = [], set({ doc: null, past: [], future: [], selection: [] })),
   /**
    * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening
@@ -229,7 +242,7 @@ export const useStudio = create((set, get) => ({
    * (unsaved: true when it was merged with edits of the user that still have to be saved).
    */
   applyRemote: (doc, { unsaved = false } = {}) => set((s) => ({
-    doc,
+    doc: linkComps(doc, s.doc),
     past: s.doc ? [...s.past.slice(-maxHistory() + 1), s.doc] : s.past,
     future: [],
     dirty: unsaved,
@@ -239,6 +252,7 @@ export const useStudio = create((set, get) => ({
   })),
   /** Put a whole other version of the document in place, as one undo step. */
   restore: (doc) => {
+    linkComps(doc);
     set((s) => ({ doc, past: [...s.past.slice(-maxHistory() + 1), s.doc], future: [], dirty: true, lastCommit: null }));
     get().pruneSelection();
   },
@@ -274,9 +288,11 @@ export const useStudio = create((set, get) => ({
     const doc = get().doc;
     if (!doc) return undefined;
     const ids = opts?.clips;
-    let draft = ids?.length ? partialDraft(doc, ids) : structuredClone(doc);
+    const partial = ids?.length ? partialDraft(doc, ids) : null;
+    const draft = partial || structuredClone(doc);
     const result = fn(draft);
-    if (!ids?.length) shareRefs(doc, draft);
+    if (!partial) shareRefs(doc, draft);
+    linkComps(draft, doc);
     set({ doc: draft, dirty: true });
     return result;
   },
@@ -295,8 +311,8 @@ export const useStudio = create((set, get) => ({
     const merge = coalesce && lastCommit?.key === coalesce && (gesture > 0 || now - lastCommit.at < COALESCE_MS);
     const ids = opts?.clips;
     let draft, result;
-    if (ids?.length) {
-      draft = partialDraft(doc, ids);
+    if (ids?.length) draft = partialDraft(doc, ids);
+    if (draft) {
       const before = draft.settings?.magnetic ? timingOf(draft, ids) : '';
       result = fn(draft);
       // the edit moved or resized a clip on a magnetic timeline: other clips follow, so copy everything
@@ -309,6 +325,7 @@ export const useStudio = create((set, get) => ({
       if (draft.settings?.magnetic) for (const t of draft.tracks) if (t.main) compactTrack(draft, t.id);
       shareRefs(doc, draft);
     }
+    linkComps(draft, doc);
     set({
       doc: draft,
       past: merge ? past : [...past.slice(-maxHistory() + 1), doc],
@@ -347,12 +364,13 @@ export const useStudio = create((set, get) => ({
     const ids = new Set();
     const walk = (clips) => clips.forEach((c) => (ids.add(c.id), c.nested && walk(c.nested.clips)));
     walk(get().doc.clips);
+    for (const e of get().doc.comps || []) walk(e.nested.clips);
     set((s) => ({ selection: s.selection.filter((id) => ids.has(id)) }));
   },
 
   setTime: (t) => {
     // anywhere on the timeline, also past the last clip (the preview is black there)
-    const end = get().doc ? timelineEnd(get().doc) : 0;
+    const end = openEnd(get());
     set({ time: Math.max(0, Math.min(end, t)) });
   },
   setPlaying: (playing) => {
@@ -406,6 +424,46 @@ export const useStudio = create((set, get) => ({
   },
 }));
 
+/** How far the playhead can go on the open timeline. */
+function openEnd(s) {
+  if (!s.doc) return 0;
+  return s.compPath.length ? compDuration(compAt(s.doc, s.compPath).holder) + 30 : timelineEnd(s.doc);
+}
+
+// ---- the open composition ------------------------------------------------------------------------
+
+/**
+ * The store as the open composition sees it: `doc` has that composition's tracks, clips, markers
+ * and work area (the project's media, settings… as they are), and commit / mutate hand edits a
+ * draft of the same shape. With the project itself open this is the store, untouched.
+ */
+let lastOpen = { from: null, to: null };
+export function openScope(s) {
+  if (!s.doc || !s.compPath.length) return s;
+  if (lastOpen.from === s) return lastOpen.to;
+  const doc = compView(s.doc, s.compPath);
+  if (doc === s.doc) return s;
+  // `clips` can't be copied on their own here: the draft is always a whole one
+  const opts = (o) => (o?.frame ? { frame: o.frame } : undefined);
+  const on = (fn) => (d) => {
+    const comp = compAt(d, s.compPath);
+    return fn(comp.root ? d : compDraft(d, comp.holder));
+  };
+  const to = { ...s, doc, commit: (fn, key, o) => s.commit(on(fn), key, opts(o)), mutate: (fn, o) => s.mutate(on(fn), opts(o)) };
+  lastOpen = { from: s, to };
+  return to;
+}
+
+/**
+ * useStudio for everything that reads or edits "the timeline in front of the user". Panels import
+ * it as useStudio; code about the whole project (saving, export, sync) keeps the plain one.
+ */
+export const useOpenStudio = Object.assign((sel, eq) => useStudio((s) => sel(openScope(s)), eq), {
+  getState: () => openScope(useStudio.getState()),
+  setState: useStudio.setState,
+  subscribe: (fn) => useStudio.subscribe((s, prev) => fn(openScope(s), openScope(prev))),
+});
+
 /** Hold an edit until the next frame; a newer edit with the same key replaces it. */
 function hold(key, run) {
   const i = held.findIndex((h) => h.key === key);
@@ -421,7 +479,10 @@ function hold(key, run) {
 // the timeline got shorter (clips deleted or trimmed): keep the playhead on it
 useStudio.subscribe((st, prev) => {
   if (st.doc === prev.doc || !st.doc) return;
-  const end = timelineEnd(st.doc);
+  // the open composition went away (undo, deleted, an assistant's edit): the nearest one still there
+  const { path } = compAt(st.doc, st.compPath);
+  if (path.length !== st.compPath.length) return useStudio.setState({ compPath: path, time: carryTime(prev.doc || st.doc, st.time, prev.compPath, path), selection: [] });
+  const end = openEnd(st);
   if (st.time > end) useStudio.setState({ time: end });
 });
 
@@ -458,10 +519,18 @@ export const mediaResolver = () => {
  * Basic mode plays the whole timeline unless Loop is on, then it loops In → Out.
  */
 export function workRange(s = useStudio.getState()) {
-  const w = s.doc?.workArea;
+  const w = openScope(s).doc?.workArea;
   if (!w || !(w.end > w.start)) return null;
   if (s.prefs.editorMode !== 'advanced' && !s.prefs.loop) return null;
   return w;
 }
 
-export const selectedClips = (s) => (s.doc ? s.selection.map((id) => s.doc.clips.find((c) => c.id === id)).filter(Boolean) : []);
+/** Library id of the composition on screen, or null for the project. */
+export function openCompId(s) {
+  if (!s.doc || !s.compPath.length) return null;
+  const { chain } = compAt(s.doc, s.compPath);
+  return chain[chain.length - 1].compId || null;
+}
+
+// pre-comp layers too (Advanced mode, inside a composition)
+export const selectedClips = (s) => (s.doc ? s.selection.map((id) => findClipDeep(s.doc, id)).filter(Boolean) : []);

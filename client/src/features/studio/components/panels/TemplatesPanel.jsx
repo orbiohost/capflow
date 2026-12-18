@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { LayoutTemplate, Save, Trash2 } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { db } from '../../db';
 import { PROJECT_TEMPLATES, fillPlaceholder, instantiate, isAudioSlot, placeholdersOf, projectToTemplate } from '../../templates';
 import { projectFromTemplate, reelTemplatesApi } from '@/features/reelTemplates/api';

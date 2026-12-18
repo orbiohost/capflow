@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Bookmark, Copy, Download, Plus, Trash2 } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { edit, playback } from '../actions';
 import { MARKER_COLORS, formatTime } from '../model';
 import { downloadBlob } from '../engine/export';

@@ -9,6 +9,7 @@ import { frameSize } from '../model';
 import { commitComp, compAt, ensurePuppet, newLayer, toCompTime } from '../advanced/comp';
 import { toggleAnchorTool } from '../advanced/AnchorAligner';
 import { editTextOnCanvas } from '../actions';
+import { paintShape } from '../drawing';
 
 const S = useStudio.getState;
 
@@ -38,6 +39,7 @@ export function activeTool(st) {
   if (!t) return 'select';
   if (t.type === 'shapeDraw') return 'shape';
   if (t.type === 'pen' && t.mode === 'shape') return 'pen';
+  if (t.type === 'pencil' || t.type === 'rig') return t.type;
   if (t.type === 'camera3d') return 'camera';
   if (t.type === 'paint') return t.brush?.tool === 'eraser' ? 'eraser' : t.brush?.tool === 'clone' ? 'clone' : 'brush';
   if (t.type === 'puppet') return 'puppet';
@@ -91,16 +93,15 @@ export function addTextLayer() {
   const id = commitComp(st.compPath, (cd, c, d) => newLayer(cd, c, 'text', d.workArea, { W, H }));
   if (!id) return;
   st.select([id]);
-  // in the project composition: type the words straight away
-  if (!st.compPath.length) editTextOnCanvas(id);
+  // type the words straight away
+  editTextOnCanvas(id);
 }
 
-/** Brush / Eraser / Clone stamp on the selected layer (in the project composition). */
+/** Brush / Eraser / Clone stamp on the selected layer. */
 export function pickPaint(tool = 'brush') {
   const st = S();
   const cur = st.canvasTool;
   if (cur?.type === 'paint') return st.setCanvasTool({ ...cur, brush: { ...cur.brush, tool } });
-  if (st.compPath.length) return st.notify('Paint in the project composition. Go back to it to paint a layer.', 'error');
   const clip = selectedLayers().find((c) => c.kind !== 'audio');
   if (!clip) return st.notify('Select the layer to paint on first.', 'error');
   if (st.time < clip.start) st.scrubTo(clip.start);
@@ -111,7 +112,6 @@ export function pickPaint(tool = 'brush') {
 export function pickPuppet() {
   const st = S();
   if (st.canvasTool?.type === 'puppet') return st.setCanvasTool(null);
-  if (st.compPath.length) return st.notify('Puppet pins are placed in the project composition. Go back to it to pin a layer.', 'error');
   const clip = selectedLayers().find((c) => c.kind !== 'audio');
   if (!clip) return st.notify('Select the layer to pin first.', 'error');
   const effectId = commitComp(st.compPath, (cd) => ensurePuppet(cd, clip.id));
@@ -133,7 +133,7 @@ export function setShapePaint(changes, key) {
   commitComp(S().compPath, (cd) => {
     for (const id of ids) {
       const c = cd.clips.find((x) => x.id === id);
-      if (c?.shape) Object.assign(c.shape, changes);
+      if (c?.shape) paintShape(c.shape, changes);
     }
   }, key ? `ae-shape:${ids.join(',')}:${key}` : undefined);
 }

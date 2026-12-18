@@ -5,7 +5,7 @@
  * control per exposed property. Values belong to this use of the comp (clip.essentialValues).
  */
 import { RotateCcw } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
 import { essentialDefault, essentialsOf } from './essentials';
 import { Scrub, propsFor, units } from './layerProps';

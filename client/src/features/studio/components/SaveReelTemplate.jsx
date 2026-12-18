@@ -5,6 +5,7 @@ import { Camera, ImageUp, Loader2 } from 'lucide-react';
 import { adminApi } from '@/features/admin/api';
 import { useStudio } from '../store';
 import { pushProject } from '../sync';
+import { usedMediaIds } from '../advanced/reduce';
 import { SWAPPABLE, captureCover, coverFromFile, defaultChoice, templateDoc } from '../reelTemplateSave';
 import { Btn, Modal } from './ui';
 
@@ -29,7 +30,8 @@ export function SaveReelTemplateDialog({ onClose }) {
   const [error, setError] = useState(null);
   const fileRef = useRef(null);
 
-  const used = (id) => doc.clips.some((c) => c.mediaId === id || c.nested?.clips?.some((n) => n.mediaId === id));
+  const usedIds = useMemo(() => usedMediaIds(doc), [doc]);
+  const used = (id) => usedIds.has(id);
 
   const save = async () => {
     setError(null);

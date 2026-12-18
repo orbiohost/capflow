@@ -13,7 +13,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
 import { hasAudio, valueAt } from '../model';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { openEffectControls, playback } from '../actions';
 import { useT } from '../i18n';
 import { openMenu } from './ui';

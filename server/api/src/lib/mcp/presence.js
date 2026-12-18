@@ -56,6 +56,12 @@ const LABELS = {
   save_checkpoint: 'Saving a checkpoint',
   list_checkpoints: 'Looking at the checkpoints',
   restore_checkpoint: 'Going back to a checkpoint',
+  make_composition: 'Making a composition',
+  place_composition: 'Adding a composition',
+  rename_composition: 'Renaming a composition',
+  add_character: 'Adding a character',
+  rig_limb: 'Rigging a limb',
+  set_limb: 'Changing a limb',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
 };

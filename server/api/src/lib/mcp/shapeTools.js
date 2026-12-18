@@ -5,6 +5,7 @@
 // the project's size. Assistants give width / height as fractions of the frame, like x and y.
 import { badRequest } from '../errors.js';
 import { clipEnd, ease, frameSize, makeClip } from '@framity/shared/studio/model';
+import { setShapeOp } from '@framity/shared/studio/layers';
 import { SHAPES, STICKER_ANIMS } from '@framity/shared/studio/catalog';
 import { SvgError, boundsOf, flatten, intoBox, parsePath, parseSvg } from '@framity/shared/studio/svg';
 import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, easeOf, editableClip, num, obj, oneOf, paint, placeLayer, round, str } from './helpers.js';
@@ -97,6 +98,18 @@ function geometry(doc, a, old) {
   return { shape, transform, ignored: read.ignored };
 }
 
+/** Shape operators: what a setting is called here -> [its key on the shape, min, max]. Sizes in px of a 1080 px tall frame. */
+const OPERATORS = {
+  round: { radius: ['roRadius', 0, 2000] },
+  zigzag: { size: ['zzSize', -1000, 1000], ridges: ['zzRidges', 1, 60], smooth: ['zzSmooth', 0, 1] },
+  pucker: { amount: ['puAmount', -2, 2] },
+  twist: { angle: ['twAngle', -3600, 3600] },
+  wiggle: { size: ['wiSize', 0, 1000], detail: ['wiDetail', 0.1, 50], speed: ['wiSpeed', 0, 50] },
+  offset: { amount: ['ofAmount', -1000, 1000] },
+  dash: { length: ['daLength', 0, 2000], gap: ['daGap', 0, 2000], offset: ['daOffset', -10000, 10000] },
+  taper: { start: ['taStart', 0, 1], end: ['taEnd', 0, 1] },
+};
+
 /** Colours, outline, animation, draw-on and repeat, for a new shape or one that changes. */
 function styleShape(doc, clip, a) {
   const s = clip.shape;
@@ -138,6 +151,20 @@ function styleShape(doc, clip, a) {
       });
     }
   }
+  for (const [id, given] of Object.entries(a.operators || {})) {
+    const def = Object.hasOwn(OPERATORS, id) && OPERATORS[id];
+    if (!def) throw badRequest(`operators: "${id}" is not one of ${Object.keys(OPERATORS).join(', ')}`);
+    // switching one on gives a shape without an outline one where the operator needs it
+    setShapeOp({ clips: [clip] }, clip.id, id, given !== null && given !== false);
+    if (!given || given === true) continue;
+    for (const [k, v] of Object.entries(given)) {
+      const set = Object.hasOwn(def, k) && def[k];
+      if (!set) throw badRequest(`operators.${id}: "${k}" is not one of ${Object.keys(def).join(', ')}`);
+      const [key, min, max] = set;
+      s[key] = typeof v === 'boolean' ? Number(v) : num(v, `operators.${id}.${k}`, { min, max });
+      delete clip.keyframes[`shape.${key}`];
+    }
+  }
   if (a.draw_on !== undefined) {
     for (const k of ['shape.trimStart', 'shape.trimEnd', 'shape.trimOffset']) delete clip.keyframes[k];
     Object.assign(s, { trim: false, fillIn: false, trimStart: 0, trimEnd: 1, trimOffset: 0 });
@@ -172,6 +199,7 @@ const SHAPE_ARGS = {
   stroke_width: { type: 'number', description: 'Outline width in px of a 1080 px tall frame; 0 = none' },
   draw_on: { type: ['object', 'null'], description: `The outline draws itself, then the fill fades in. null = off. ease: ${EASE_HELP}`, properties: { duration: { type: 'number', description: 'Seconds, default 1' }, delay: { type: 'number' }, ease: {}, out_duration: { type: 'number', description: 'Also wipe the line away over the last seconds of the clip' } } },
   repeat: { type: ['object', 'null'], description: 'Copies, each offset from the one before: copies, x / y (fractions of the frame), rotation (degrees), scale, opacity (of the last copy). null = off. E.g. 12 copies turned 30° make a flower or a clock face', properties: { copies: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, rotation: { type: 'number' }, scale: { type: 'number' }, opacity: { type: 'number' } } },
+  operators: { type: 'object', description: 'After Effects style shape operators, by name; null switches one off, true switches it on with its defaults. round { radius }, zigzag { size, ridges (per side), smooth }, pucker { amount -2..2: below 0 puckers, above 0 bloats }, twist { angle }, wiggle { size, detail, speed (per second) } = a hand-drawn wobble, offset { amount } grows (or shrinks) the outline, dash { length, gap, offset } (length 0 = dots), taper { start, end: 0..1 of the line }. Sizes in px of a 1080 px tall frame. Each setting can be keyframed with set_keyframes: ' + Object.values(OPERATORS).flatMap((o) => Object.values(o).map(([k]) => `shape.${k}`)).join(', '), properties: Object.fromEntries(Object.keys(OPERATORS).map((id) => [id, { type: ['object', 'boolean', 'null'] }])) },
   animation: { type: 'string', enum: STICKER_ANIMS.map(([id]) => id), description: 'A simple looping motion' },
   name: { type: 'string' },
   transform: CLIP_CHANGES.transform,

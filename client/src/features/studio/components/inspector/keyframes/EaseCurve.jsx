@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { ease as easeAt } from '../../../model';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import { BASICS, FAMILIES, curveOf, fmtCurve, isPhysics, normalizeCurve, parseCurve, sameEase, samplePoints, speedProfile } from './ease';
 import { useWidth } from './KeyframeIcon';
 

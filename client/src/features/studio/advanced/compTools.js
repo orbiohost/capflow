@@ -44,19 +44,16 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
   };
 
   // ---- Essential Graphics: this comp's exposed properties live on the compound clip that holds it
-  const owner = comp.root ? null : comp.chain[comp.chain.length - 1].clip;
-  const ownerPath = path.slice(0, -1);
+  const last = comp.chain[comp.chain.length - 1];
+  const owner = comp.root ? null : last.clip || { kind: 'compound', name: last.name, duration: comp.duration, in: 0, nested: comp.holder };
   const expose = (layer, type, key, label) => {
-    commitComp(ownerPath, (cd) => {
-      const o = cd.clips.find((x) => x.id === owner.id);
-      if (o?.nested) addEssential(o.nested, layer, type, key, label);
-    });
+    commitComp(path, (cd, c) => void addEssential(c.holder, layer, type, key, label));
     S().notify(`Added “${label}” to Essential Graphics. Select this comp's layer in its parent to set it.`);
   };
   const editEssentials = (fn) =>
-    commitComp(ownerPath, (cd) => {
-      const o = cd.clips.find((x) => x.id === owner.id);
-      if (o?.nested?.essentials) fn(o.nested.essentials, o);
+    commitComp(path, (cd, c) => {
+      const use = c.chain[c.chain.length - 1].clip;
+      if (c.holder.essentials) fn(c.holder.essentials, use || {});
     });
   const essentialsMenu = () => {
     const list = essentialsOf(owner);
@@ -132,7 +129,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
     const label = others.length <= 1 ? others[0]?.key ?? value : await askChoice({ title: 'Bar chart', message: 'Which column names the bars?', options: others.map((c) => ({ value: c.key, label: c.key })) });
     if (!label) return;
     if (src.rows.length > 40 && !(await askConfirm({ title: 'Bar chart', message: `${src.rows.length} rows make ${src.rows.length * 3} layers. Continue?`, confirmLabel: 'Make chart' }))) return;
-    const ids = commitComp(path, (cd, c, d) => buildBarChart(cd, c, src, label, value, W, H, comp.root ? d.workArea : null));
+    const ids = commitComp(path, (cd, c, d) => buildBarChart(cd, c, src, label, value, W, H, c.holder.workArea));
     if (ids?.length) S().select(ids);
     S().notify(`Bar chart from ${src.name}: edit the file (Data → Replace) and the chart follows`);
   };

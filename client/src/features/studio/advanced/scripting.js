@@ -126,7 +126,7 @@ export function makeApi(path, host = openProject(path)) {
       const d = host.doc;
       return {
         name: c.chain[c.chain.length - 1].name, width: W, height: H, fps: d.settings.fps || 30,
-        duration: c.duration, time: toCompTime(c, host.time), workArea: c.root ? d.workArea : null,
+        duration: c.duration, time: toCompTime(c, host.time), workArea: c.holder.workArea || null,
         layers: layersOf(c).map((l) => ({ id: l.clip.id, index: l.index, name: l.clip.name || l.clip.kind, kind: l.clip.kind, start: l.clip.start, duration: l.clip.duration, parentId: l.clip.parentId || null })),
       };
     },

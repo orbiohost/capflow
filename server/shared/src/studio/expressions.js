@@ -410,7 +410,7 @@ const lazyBag = (getters) => {
 // ---- units ---------------------------------------------------------------------------------
 /** The property a key belongs to (Position X and Y are one property, as in After Effects). */
 export const exprProp = (key) => (key === 'x' || key === 'y' ? 'position' : key === 'ax' || key === 'ay' ? 'anchor' : key === 'shape.w' || key === 'shape.h' ? 'shape.size' : key);
-const PCT = (k) => k === 'opacity' || k === 'volume' || k.startsWith('fx.') || k.startsWith('shape.trim') || k === 'shape.repScale' || k === 'shape.repOpacity';
+const PCT = (k) => k === 'opacity' || k === 'volume' || k.startsWith('fx.') || k.startsWith('shape.trim') || k === 'shape.repScale' || k === 'shape.repOpacity' || k === 'shape.puAmount' || k === 'shape.taStart' || k === 'shape.taEnd';
 
 function present(clip, prop, t) {
   const { W, H } = scope;

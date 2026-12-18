@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, Circle, Mic, Monitor, MonitorPlay, Pause, Play, Square, Video, VideoOff } from 'lucide-react';
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from 'mediabunny';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { addMedia, importFiles } from '../../actions';
 import * as ops from '../../ops';
 import { useT } from '../../i18n';

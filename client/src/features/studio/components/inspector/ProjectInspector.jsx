@@ -5,7 +5,7 @@ import { Flag, HardDrive, Loader2, MousePointerClick, Plus, Trash2 } from 'lucid
 import { useEffect, useState } from 'react';
 import { maintain, mediaIdsOf, migrate, storageReport } from '../../db';
 import { formatBytes } from '../../media';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, formatTime, frameSize, projectDuration } from '../../model';
 import { edit } from '../../actions';
 import { Card, Segmented, SubLabel, Swatches, Switch } from './controls';

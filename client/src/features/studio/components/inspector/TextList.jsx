@@ -5,7 +5,7 @@
  * engine/textList.js). Every Enter in the text starts a new item.
  */
 import { ImagePlus } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { importFiles } from '../../actions';
 import { pickFiles } from '../ui';
 import { useT } from '../../i18n';

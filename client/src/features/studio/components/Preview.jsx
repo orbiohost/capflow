@@ -3,13 +3,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
-  PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
+  Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
 } from 'lucide-react';
 import { PhoneKeys } from './ClipKeys';
 import { create } from 'zustand';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
+import { limbOf } from '@framity/shared/studio/rig';
 import { anchorToSpot, entryBounds, hasAnchor, snapSpot, writeAnchor } from '../advanced/anchor';
 import { capShift, fontString } from '../engine/draw';
 import { hasDevanagari } from '../engine/textLayout';
@@ -26,10 +27,13 @@ import { Player, getPlayer } from '../engine/player';
 import { describePerf } from '../engine/perf';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
-import { AlignFloat } from './AlignTools';
+import { AlignViewerButton } from './AlignTools';
+import { CanvasToolBar } from './CanvasToolBar';
+import { addPencilLine, addRigJoint, currentDrawing, usePencil } from '../drawing';
 import { SocialGuide } from './SocialGuide';
 import { activeGuide, socialGuideItems } from '../socialGuide';
 import { CAPTIONS_ID } from '../captions';
+import { findClip, holderOf, isNestedClip, localTime, trackOfClip } from '../scope';
 
 const S = useStudio.getState;
 // wheel zoom limits (scale of the project frame); the canvas never renders above the project size
@@ -253,6 +257,7 @@ export function Preview() {
   return (
     <div ref={wrapRef} className="flex flex-col h-full min-h-0" style={{ background: 'var(--s-panel)' }} data-tour="preview">
       <ViewerTabs />
+      <CanvasToolBar />
       <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}
         data-zoomed={zoom !== 'fit' || undefined}
         data-view-tool={viewTool || undefined}
@@ -275,9 +280,7 @@ export function Preview() {
             </div>
           )}
         </div>
-        <CompBanner />
       </div>
-      <AlignFloat />
       <Transport fitScale={box.fit} />
     </div>
   );
@@ -315,27 +318,35 @@ function ViewerBadges() {
   );
 }
 
-/** Inside a compound clip / pre-comp (Advanced mode): which comp the viewer shows, and the way out. */
-/** Compositions opened in the viewer this session (paths of compound clip ids; [] = the project). */
+/** Compositions opened in the viewer this session (paths; [] = the project). */
 const useOpenComps = create(() => ({ paths: [[]] }));
 const pathKey = (p) => p.join('/');
 
 /**
- * Advanced mode: a tab per composition opened in the viewer (After Effects' Composition panel
- * tabs). Click to switch; pre-comp tabs close with their ×. The project composition stays.
+ * A tab per composition opened in the viewer (After Effects' Composition panel tabs), above the
+ * picture so nothing covers it. Click to switch; compositions close with their ×, the project stays.
+ * The open one is always the tab that is lit, which is how you tell you are inside a pre-comp.
  */
 function ViewerTabs() {
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const path = useStudio((s) => s.compPath);
   const doc = useStudio((s) => s.doc);
   const paths = useOpenComps((s) => s.paths);
+  const idAt = (p) => {
+    const { chain } = compAt(S().doc, p);
+    return chain[chain.length - 1].compId || null;
+  };
   useEffect(() => {
-    if (!advanced) return;
-    useOpenComps.setState((st) => (st.paths.some((p) => pathKey(p) === pathKey(path)) ? st : { paths: [...st.paths, path] }));
-  }, [advanced, path]);
-  if (!advanced || !doc) return null;
+    // one tab per composition, whichever clip it was opened from
+    const id = idAt(path);
+    useOpenComps.setState((st) => {
+      const i = st.paths.findIndex((p) => idAt(p) === id);
+      if (i < 0) return { paths: [...st.paths, path] };
+      return pathKey(st.paths[i]) === pathKey(path) ? st : { paths: st.paths.map((p, k) => (k === i ? path : p)) };
+    });
+  }, [path]);
+  if (!doc || isPhone()) return null; // phones have the bar over the timeline
   // drop comps that no longer exist (a pre-comp deleted or undone)
-  const tabs = paths.filter((p) => compAt(doc, p).chain.length === p.length + 1);
+  const tabs = paths.filter((p) => compAt(doc, p).path.length === p.length);
   if (tabs.length < 2) return null;
   const cur = pathKey(path);
   const close = (e, p) => {
@@ -346,32 +357,18 @@ function ViewerTabs() {
   return (
     <div className="ae-vtabs" role="tablist" aria-label="Open compositions">
       {tabs.map((p) => {
-        const c = compAt(doc, p);
-        const name = c.chain[c.chain.length - 1].name || 'Composition';
+        const { chain } = compAt(doc, p);
+        const name = chain[chain.length - 1].name || 'Composition';
         const on = pathKey(p) === cur;
         return (
-          <div key={pathKey(p)} role="tab" aria-selected={on} tabIndex={0} className="ae-vtab" title={c.chain.map((x) => x.name).join(' › ')}
+          <div key={pathKey(p)} role="tab" aria-selected={on} tabIndex={0} className="ae-vtab" title={chain.map((x) => x.name).join(' › ')}
             onClick={() => S().setCompPath(p)} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && S().setCompPath(p)}>
+            {p.length > 0 && <Layers2 className="w-3 h-3 shrink-0 opacity-70" />}
             <span className="truncate">{name}</span>
             {p.length > 0 && <button type="button" className="ae-vtab-x" aria-label={`Close ${name}`} onClick={(e) => close(e, p)}>×</button>}
           </div>
         );
       })}
-    </div>
-  );
-}
-
-function CompBanner() {
-  const path = useStudio((s) => (s.prefs.editorMode === 'advanced' ? s.compPath : null));
-  const doc = useStudio((s) => s.doc);
-  if (!path?.length || !doc) return null;
-  const comp = compAt(doc, path);
-  if (comp.root) return null;
-  const name = comp.chain[comp.chain.length - 1].name;
-  return (
-    <div className="ae-comp-banner" onPointerDown={(e) => e.stopPropagation()}>
-      <span>Editing <b>{name}</b> only</span>
-      <button type="button" onClick={() => S().setCompPath(path.slice(0, -1))} title="Back (Esc / Alt+↑)">← Back</button>
     </div>
   );
 }
@@ -593,11 +590,11 @@ function Interaction({ cssW, cssH }) {
   };
   const selected = layout.entries.filter((e) => selection.includes(e.id));
   const primary = selected[selected.length - 1];
-  const clip = primary && doc.clips.find((c) => c.id === primary.id);
+  const clip = primary && findClip(doc, primary.id);
   // 3D track points move with the camera: redraw them whenever the viewer draws a frame
   const hasTrack = !!clip?.track3d?.points?.length;
   useEffect(() => (hasTrack ? getPlayer()?.subscribe(() => setDrawn((n) => (n + 1) % 1e6)) : undefined), [hasTrack]);
-  const local = () => S().time - (clip?.start || 0);
+  const local = () => (clip ? localTime(clip) : S().time);
 
   const drag = (e, onMove, onUp) => {
     e.preventDefault();
@@ -647,10 +644,10 @@ function Interaction({ cssW, cssH }) {
       S().select([CAPTIONS_ID]);
       return startCaptionMove(e);
     }
-    const hitClip = S().doc.clips.find((c) => c.id === target.id);
+    const hitClip = findClip(S().doc, target.id);
     // a layer inside a pre-comp (Advanced mode): select it, edit it in the layer timeline
     if (!hitClip) return S().select([target.id], e.shiftKey);
-    const track = S().doc.tracks.find((t) => t.id === hitClip?.trackId);
+    const track = trackOfClip(S().doc, hitClip);
     if (track?.locked || hitClip?.locked) return;
     // touch: a tap on a text layer that is already selected types into it (double-tap is awkward on phones)
     const tapEdit = e.pointerType === 'touch' && hitClip.kind === 'text' && hitClip.text && S().selection.length === 1 && S().selection[0] === target.id;
@@ -669,7 +666,7 @@ function Interaction({ cssW, cssH }) {
     const d = S().doc;
     const pick = (b) => layout.entries.filter((x) => {
       if (x.id === CAPTIONS_ID) return false;
-      const c = d.clips.find((cc) => cc.id === x.id);
+      const c = findClip(d, x.id);
       if (!c || c.locked || d.tracks.find((t) => t.id === c.trackId)?.locked) return false;
       const pts = corners(x);
       const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
@@ -700,7 +697,7 @@ function Interaction({ cssW, cssH }) {
     const base = S().selection.includes(id) ? S().selection : [id];
     const ids = [...new Set(base.flatMap((x) => ops.linkedOf(d, x)))];
     return ids.filter((x) => {
-      const c = d.clips.find((cc) => cc.id === x);
+      const c = findClip(d, x);
       if (!c || c.locked || !shown.has(x)) return false;
       return !d.tracks.find((t) => t.id === c.trackId)?.locked;
     });
@@ -711,7 +708,7 @@ function Interaction({ cssW, cssH }) {
     if (tool) return;
     const [px, py] = toCanvas(e);
     const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
-    const c = target && S().doc.clips.find((x) => x.id === target.id);
+    const c = target && findClip(S().doc, target.id);
     const track = c && S().doc.tracks.find((t) => t.id === c.trackId);
     if (c?.kind !== 'text' || !c.text || c.locked || track?.locked) return;
     e.preventDefault();
@@ -724,10 +721,10 @@ function Interaction({ cssW, cssH }) {
     if (!ids.includes(id)) ids = [id];
     const t = S().time;
     const start = Object.fromEntries(ids.map((cid) => {
-      const c0 = S().doc.clips.find((c) => c.id === cid);
-      const lt = t - c0.start;
+      const c0 = findClip(S().doc, cid);
+      const lt = localTime(c0, t);
       // a layer with a parent (Advanced mode) moves in its parent's space
-      const inv = c0.parentId ? invert(parentMatrix(S().doc.clips, c0, t, layout.w, layout.h)) : null;
+      const inv = c0.parentId ? invert(parentMatrix(holderOf(S().doc, c0.id).clips, c0, localTime(c0, t) + c0.start, layout.w, layout.h)) : null;
       return [cid, { lt, x: valueAt(c0, 'x', lt), y: valueAt(c0, 'y', lt), inv }];
     }));
     // the selection's box (canvas px), for snapping a group by its centre
@@ -736,7 +733,7 @@ function Interaction({ cssW, cssH }) {
     const box = pts.length ? { cx: (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, cy: (Math.min(...pts.map((p) => p[1])) + Math.max(...pts.map((p) => p[1]))) / 2 } : null;
     const [sx, sy] = toCanvas(e);
     // Alt + drag (Select tool): leave a copy behind and move the layers (decided at pointer-down)
-    const copy = e.altKey && !tool;
+    const copy = e.altKey && !tool && !isNestedClip(S().doc, id);
     let copied = false;
     // Windows: letting go of Alt would focus the window / browser menu
     const noAltMenu = (ev) => ev.key === 'Alt' && ev.preventDefault();
@@ -812,12 +809,12 @@ function Interaction({ cssW, cssH }) {
     let cam = find(d);
     if (!cam) {
       // no camera yet: make one where the default view is, then move that
-      commitComp([], (cd, comp, dd) => newLayer(cd, comp, 'camera', dd.workArea, { W: PW, H: PH }));
+      commitComp(S().compPath, (cd, comp, dd) => newLayer(cd, comp, 'camera', dd.workArea, { W: PW, H: PH }));
       cam = find(S().doc);
       if (!cam) return;
       S().notify('Added a camera layer for the camera tools');
     }
-    const lt = Math.max(0, Math.min(cam.duration, t - cam.start));
+    const lt = Math.max(0, Math.min(cam.duration, localTime(cam, t)));
     const pos0 = [PW / 2 + valueAt(cam, 'x', lt) * PW, PH / 2 + valueAt(cam, 'y', lt) * PH, valueAt(cam, 'z', lt)];
     const poi0 = [valueAt(cam, 'cam.poiX', lt) || PW / 2, valueAt(cam, 'cam.poiY', lt) || PH / 2, valueAt(cam, 'cam.poiZ', lt)];
     const rot0 = [valueAt(cam, 'rx', lt), valueAt(cam, 'ry', lt)];
@@ -876,11 +873,11 @@ function Interaction({ cssW, cssH }) {
   const PW = frameSize(doc.settings).width;
   const toProj = (v) => (v * PW) / layout.w;
   const puppetCtx = () => {
-    const c = S().doc.clips.find((x) => x.id === tool?.clipId);
+    const c = findClip(S().doc, tool?.clipId);
     const fx = c?.gfx?.find((g) => g.id === tool?.effectId);
     const entry = layout.entries.find((x) => x.id === tool?.clipId);
     if (!c || !fx || !entry) return null;
-    const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+    const lt = Math.max(0, Math.min(c.duration, localTime(c)));
     const values = { ...fx.params };
     for (const k of Object.keys(values)) if (typeof values[k] === 'number') values[k] = valueAt(c, `gfx.${fx.id}.${k}`, lt);
     const space = pathSpace('layer', entry, c);
@@ -932,7 +929,7 @@ function Interaction({ cssW, cssH }) {
   // ---- Paint: brush / eraser / clone stamp strokes, in the layer's own space ----
   const paintDown = (e, px, py) => {
     const target = layout.entries.find((x) => x.id === tool.clipId);
-    const c = S().doc.clips.find((x) => x.id === tool.clipId);
+    const c = findClip(S().doc, tool.clipId);
     if (!target || !c) return S().notify('Move the playhead over the layer to paint on it', 'error');
     const sp = pathSpace('layer', target, c);
     const b = tool.brush || {};
@@ -943,7 +940,7 @@ function Interaction({ cssW, cssH }) {
     if (b.tool === 'clone' && !tool.cloneFrom) return S().notify('Alt+click to pick where to clone from first');
     const first = sp.fromCanvas(px, py);
     const pts = [first];
-    const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+    const lt = Math.max(0, Math.min(c.duration, localTime(c)));
     // the brush size is in project pixels; strokes keep it as a share of the layer's width
     const wProj = toProj(target.x1 - target.x0) * Math.abs(target.sx);
     setStroke({ pts: [[px, py]], size: (b.size || 20) / (PW / layout.w), color: b.color, tool: b.tool });
@@ -983,10 +980,10 @@ function Interaction({ cssW, cssH }) {
   const startAxis = (e, entry, axis) => {
     e.preventDefault();
     e.stopPropagation();
-    const c0 = S().doc.clips.find((c) => c.id === entry.id);
+    const c0 = findClip(S().doc, entry.id);
     if (!c0 || c0.locked) return;
     const { width: PW, height: PH } = frameSize(S().doc.settings);
-    const lt = Math.max(0, Math.min(c0.duration, S().time - c0.start));
+    const lt = Math.max(0, Math.min(c0.duration, localTime(c0)));
     const o = entry.three.origin, end = entry.three.axes[axis];
     const dir = [end[0] - o[0], end[1] - o[1]];
     const len2 = dir[0] * dir[0] + dir[1] * dir[1] || 1;
@@ -1095,7 +1092,7 @@ function Interaction({ cssW, cssH }) {
       const [lx, ly] = toLocal(primary, px, py);
       const v = Math.round(Math.max(horiz ? 40 : 20, (2 * Math.abs(horiz ? lx : ly)) / unit));
       S().mutate((d) => {
-        const c = d.clips.find((x) => x.id === clip.id);
+        const c = findClip(d, clip.id);
         if (c?.text) c.text[horiz ? 'boxW' : 'boxH'] = v;
       }, { clips: [clip.id], frame: `box:${clip.id}` });
     });
@@ -1104,11 +1101,13 @@ function Interaction({ cssW, cssH }) {
   const startTool = (e, px, py) => {
     if (tool.type === 'pen') return penDown(e, px, py);
     if (tool.type === 'shapeDraw') return shapeDrawDown(e, px, py);
+    if (tool.type === 'pencil') return pencilDown(e, px, py);
+    if (tool.type === 'rig') return addRigJoint(px, py, { ...layout });
     if (tool.type === 'puppet') return puppetDown(e, px, py);
     if (tool.type === 'paint') return paintDown(e, px, py);
     if (tool.type === 'camera3d') return startCameraTool(e, tool.mode);
     const target = layout.entries.find((x) => x.id === tool.clipId);
-    const tclip = S().doc.clips.find((c) => c.id === tool.clipId);
+    const tclip = findClip(S().doc, tool.clipId);
     if (!target || !tclip) return S().notify('Move the playhead over the clip first', 'error');
     if (tool.type === 'pick') {
       const [u, v] = canvasToUv(target, tclip, px, py);
@@ -1134,7 +1133,7 @@ function Interaction({ cssW, cssH }) {
       S().checkpoint();
       const stroke = { points, size: tool.size || 0.06, erase: !!tool.erase, soft: tool.soft ?? 0.01 };
       S().mutate((d) => {
-        const c = d.clips.find((x) => x.id === tclip.id);
+        const c = findClip(d, tclip.id);
         c.mask.type = 'brush';
         c.mask.strokes = [...(c.mask.strokes || []), stroke];
       });
@@ -1142,7 +1141,7 @@ function Interaction({ cssW, cssH }) {
         const [qx, qy] = toCanvas(ev);
         points.push(canvasToUv(target, tclip, qx, qy));
         S().mutate((d) => {
-          const c = d.clips.find((x) => x.id === tclip.id);
+          const c = findClip(d, tclip.id);
           c.mask.strokes[c.mask.strokes.length - 1] = { ...stroke, points: [...points] };
         });
       };
@@ -1160,8 +1159,6 @@ function Interaction({ cssW, cssH }) {
   const shapeDrawDown = (e, px, py) => {
     e.preventDefault();
     e.stopPropagation();
-    // the viewer draws in project-frame pixels: shapes go into the project composition
-    if (S().compPath.length) return S().notify('Draw shapes in the project composition. Go back to it (Esc) to draw.', 'error');
     const start = [px, py];
     const boxOf = (ev, end) => {
       let dx = end[0] - start[0], dy = end[1] - start[1];
@@ -1202,6 +1199,37 @@ function Interaction({ cssW, cssH }) {
     window.addEventListener('pointerup', up);
   };
 
+  // ---- pencil: draw freely; Shift draws a straight line. Each line is one undo step. ----
+  const pencilDown = (e, px, py) => {
+    if (e.isPrimary === false) return; // a second finger doesn't draw
+    e.preventDefault();
+    e.stopPropagation();
+    const { color, width } = usePencil.getState();
+    const on = currentDrawing(tool, layout.entries);
+    const size = width * (layout.h / 1080);
+    let pts = [[px, py]];
+    const show = () => setStroke({ pts: [...pts, pts[pts.length - 1]], size, color, tool: 'pencil', join: !!on });
+    show();
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      if (ev.shiftKey) pts = [pts[0], toCanvas(ev)];
+      // a pointer reports more often than the screen draws: take every point of a fast line
+      else for (const c of ev.getCoalescedEvents?.().length ? ev.getCoalescedEvents() : [ev]) pts.push(toCanvas(c));
+      show();
+    };
+    const stop = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      setStroke(null);
+      if (ev.type === 'pointerup' && ref.current) addPencilLine(pts, k, layout);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
   // ---- pen tool: click to add a corner, drag to pull out curve handles ----
   const penDown = (e, px, py) => {
     e.preventDefault();
@@ -1235,7 +1263,7 @@ function Interaction({ cssW, cssH }) {
     if (t0.mode === 'layerMask') {
       // an Advanced mode mask: points in the layer's own -0.5..0.5 box
       const target = layout.entries.find((x) => x.id === t0.clipId);
-      const tclip = S().doc.clips.find((c) => c.id === t0.clipId);
+      const tclip = findClip(S().doc, t0.clipId);
       if (!target || !tclip) return S().notify('Move the playhead over the layer to draw its mask', 'error');
       if (pts.length < 3) return S().notify('A mask needs at least 3 points', 'error');
       const sp = pathSpace('layer', target, tclip);
@@ -1251,7 +1279,7 @@ function Interaction({ cssW, cssH }) {
     }
     if (t0.mode === 'mask') {
       const target = layout.entries.find((x) => x.id === t0.clipId);
-      const tclip = S().doc.clips.find((c) => c.id === t0.clipId);
+      const tclip = findClip(S().doc, t0.clipId);
       if (!target || !tclip) return S().notify('Move the playhead over the clip to draw its mask', 'error');
       if (pts.length < 3) return S().notify('A mask needs at least 3 points', 'error');
       const space = pathSpace('mask', target, tclip);
@@ -1262,7 +1290,7 @@ function Interaction({ cssW, cssH }) {
         return { x, y, ix: ix - x, iy: iy - y, ox: ox - x, oy: oy - y };
       });
       S().commit((d) => {
-        const c = d.clips.find((x) => x.id === tclip.id);
+        const c = findClip(d, tclip.id);
         c.mask = { ...DEFAULT_MASK, ...c.mask, type: 'path', points };
       });
       return;
@@ -1286,7 +1314,7 @@ function Interaction({ cssW, cssH }) {
 
   // Esc leaves the puppet / paint tools
   useEffect(() => {
-    if (tool?.type !== 'puppet' && tool?.type !== 'paint' && tool?.type !== 'shapeDraw') return undefined;
+    if (!['puppet', 'paint', 'shapeDraw', 'pencil', 'rig'].includes(tool?.type)) return undefined;
     const onKey = (e) => e.key === 'Escape' && S().setCanvasTool(null);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1323,7 +1351,7 @@ function Interaction({ cssW, cssH }) {
     // the mask picked in the Advanced layer timeline
     const am = activeMask?.clipId === clip.id && clip.masks?.find((m) => m.id === activeMask.maskId);
     if (am) {
-      const pts = valueAt(clip, `mask.${am.id}.path`, S().time - clip.start);
+      const pts = valueAt(clip, `mask.${am.id}.path`, localTime(clip));
       if (pts?.length) return { kind: 'layerMask', points: pts, closed: true, maskId: am.id };
     }
     if (clip.kind === 'shape' && clip.shape?.type === 'path' && clip.shape.points?.length) return { kind: 'shape', points: clip.shape.points, closed: clip.shape.closed !== false };
@@ -1332,7 +1360,7 @@ function Interaction({ cssW, cssH }) {
   })();
   const space = editing && pathSpace(editing.kind === 'layerMask' ? 'layer' : editing.kind, primary, clip);
   const writePoints = (d, fn) => {
-    const c = d.clips.find((x) => x.id === clip.id);
+    const c = findClip(d, clip.id);
     if (editing.kind === 'layerMask') {
       // an animated mask path: edit (or add) the keyframe at the playhead, as After Effects does
       const m = c.masks?.find((x) => x.id === editing.maskId);
@@ -1340,7 +1368,7 @@ function Interaction({ cssW, cssH }) {
       const key = `mask.${m.id}.path`;
       const frames = c.keyframes?.[key];
       if (!frames?.length) return fn(m.points);
-      const lt = Math.max(0, Math.min(c.duration, S().time - c.start));
+      const lt = Math.max(0, Math.min(c.duration, localTime(c)));
       let f = frames.find((x) => Math.abs(x.t - lt) < 1 / 120);
       if (!f) {
         f = { t: lt, v: structuredClone(valueAt(c, key, lt)), ease: 'linear' };
@@ -1398,14 +1426,22 @@ function Interaction({ cssW, cssH }) {
   };
 
   const css = (p) => [p[0] * k, p[1] * k];
-  const sel = selected.map((e) => ({ e, pts: corners(e).map(css) }));
+  // the bones of the rigged limb the selected layer is part of: shoulder, elbow, controller
+  const limb = (() => {
+    const low = clip && limbOf(doc, clip.id);
+    const at = (id) => layout.entries.find((x) => x.id === id);
+    const pts = low && [at(low.parentId), at(low.id), at(low.ik.target)];
+    return pts?.every((x) => x && !x.quad) ? pts.map((x) => [x.cx, x.cy]) : null;
+  })();
+  // drawing with the pencil: no box around the layer, only the lines
+  const sel = tool?.type === 'pencil' ? [] : selected.map((e) => ({ e, pts: corners(e).map(css) }));
   const isMedia = clip && ['video', 'image', 'gif', 'compound', 'lottie'].includes(clip.kind);
 
   return (
     <div
       ref={ref}
       className="absolute inset-0"
-      style={{ cursor: tool?.type === 'pen' ? PEN_CURSOR : tool ? 'crosshair' : altDown && selection.length ? 'copy' : 'default', touchAction: 'none' }}
+      style={{ cursor: tool?.type === 'pen' || tool?.type === 'pencil' ? PEN_CURSOR : tool ? 'crosshair' : altDown && selection.length ? 'copy' : 'default', touchAction: 'none' }}
       onPointerDown={onBackgroundDown}
       onDoubleClick={onOverlayDoubleClick}
       onPointerMove={tool?.type === 'pen' ? (e) => {
@@ -1460,7 +1496,19 @@ function Interaction({ cssW, cssH }) {
           return tp.pts.map((p) => <circle key={p.i} cx={p.x * k} cy={p.y * k} r={picked.has(p.i) ? 5 : 3} className={picked.has(p.i) ? 'st-tp on' : 'st-tp'} />);
         })()}
         {stroke && (
-          <polyline points={stroke.pts.map(([x, y]) => `${x * k},${y * k}`).join(' ')} fill="none" stroke={stroke.tool === 'eraser' ? 'rgba(255,255,255,0.5)' : stroke.tool === 'clone' ? 'rgba(100,210,255,0.6)' : stroke.color || '#fff'} strokeWidth={Math.max(1, stroke.size * k)} strokeLinecap="round" strokeLinejoin="round" opacity="0.8" />
+          <polyline points={stroke.pts.map(([x, y]) => `${x * k},${y * k}`).join(' ')} fill="none" stroke={stroke.tool === 'eraser' ? 'rgba(255,255,255,0.5)' : stroke.tool === 'clone' ? 'rgba(100,210,255,0.6)' : stroke.color || '#fff'} strokeWidth={Math.max(1, stroke.size * k)} strokeLinecap="round" strokeLinejoin="round" opacity={stroke.tool === 'pencil' ? 1 : 0.8} />
+        )}
+        {tool?.type === 'rig' && (
+          <g className="st-rig">
+            {tool.joints.length > 1 && <polyline points={tool.joints.map(([x, y]) => `${x * k},${y * k}`).join(' ')} />}
+            {tool.joints.map(([x, y], i) => <circle key={i} cx={x * k} cy={y * k} r="6" />)}
+          </g>
+        )}
+        {!tool && limb && (
+          <g className="st-rig">
+            <polyline points={limb.map(([x, y]) => `${x * k},${y * k}`).join(' ')} />
+            {limb.map(([x, y], i) => <circle key={i} cx={x * k} cy={y * k} r={i === 2 ? 6 : 4} />)}
+          </g>
         )}
         {pen && (() => {
           const pts = pen.points.map((p) => ({ x: p.x * k, y: p.y * k, ix: p.ix * k, iy: p.iy * k, ox: p.ox * k, oy: p.oy * k }));
@@ -1563,7 +1611,7 @@ function Interaction({ cssW, cssH }) {
       )}
       {textEdit && (() => {
         const entry = layout.entries.find((x) => x.id === textEdit);
-        const tclip = doc.clips.find((c) => c.id === textEdit);
+        const tclip = findClip(doc, textEdit);
         if (!entry || tclip?.kind !== 'text') return null;
         return <TextEditBox key={textEdit} entry={entry} clip={tclip} k={k} unit={layout.h / 1080} onDone={() => setTextEdit(null)} />;
       })()}
@@ -1611,7 +1659,7 @@ function GradientHandles({ entry: e, clip, css, toCanvas, drag }) {
     return [(lx - mx) / w + 0.5, (ly - my) / h + 0.5];
   };
   const write = (fn) => S().mutate((d) => {
-    const c = d.clips.find((x) => x.id === clip.id);
+    const c = findClip(d, clip.id);
     if (!c) return;
     const [obj, key] = path.includes('.') ? [c[path.split('.')[0]], path.split('.')[1]] : [c, path];
     if (obj && isGradient(obj[key])) obj[key] = fn({ ...obj[key] });
@@ -1768,7 +1816,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
     getSelection()?.selectAllChildren(el);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setContent = (v) => S().commit((d) => {
-    const c = d.clips.find((x) => x.id === clip.id);
+    const c = findClip(d, clip.id);
     if (c?.text) c.text.content = v;
   }, `${clip.id}:content`);
   const onInput = () => {
@@ -2074,6 +2122,12 @@ function Transport({ fitScale }) {
 
         {/* right: guides, viewer, output */}
         <div className="flex items-center gap-2 justify-end min-w-0">
+          {/* phones have Align in the bar of the selected clip */}
+          {!isPhone() && (
+            <div className="st-htools st-hide-sm st-tx-align" role="group" aria-label="Align">
+              <AlignViewerButton />
+            </div>
+          )}
           <div className="st-htools st-hide-sm st-tx-guides" role="group" aria-label="Guides">
             <button type="button" className="st-htool st-menu-btn" aria-pressed={guidesOn} aria-label={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} title={`${t('Crop')}, ${t('Safe area')} and ${t('Grid')}`} onClick={guidesMenu}><Grid3x3 className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" /></button>
             {!basicMode && (

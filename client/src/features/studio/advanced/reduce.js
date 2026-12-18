@@ -14,6 +14,7 @@ export function usedMediaIds(doc, templates = []) {
     }
   };
   walk(doc.clips);
+  for (const e of doc.comps || []) walk(e.nested?.clips);
   if (doc.captions?.mediaId) ids.add(doc.captions.mediaId);
   for (const f of doc.fonts || []) if (f?.mediaId) ids.add(f.mediaId);
   // Motion Graphics templates made from this project may point at its media

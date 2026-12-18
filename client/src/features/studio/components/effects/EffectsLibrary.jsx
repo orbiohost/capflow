@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Flame, Layers, Sparkles, Star, Trash2, X } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { openEffectControls } from '../../actions';
 import { useT } from '../../i18n';
 import { getPlayer } from '../../engine/player';
@@ -36,7 +36,7 @@ const NONE = [];
  * path: Advanced, the composition the clips are in. onGfx(type): the Advanced timeline adds its
  * own way (it opens the new effect's rows).
  */
-export function EffectsLibrary({ popover = false, ids = null, path = NONE, onClose, onGfx, onPresetApplied }) {
+export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = null, onClose, onGfx, onPresetApplied }) {
   const t = useT();
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const favs = useStudio((s) => s.prefs.fxFavs) || NONE;
@@ -47,6 +47,8 @@ export function EffectsLibrary({ popover = false, ids = null, path = NONE, onClo
   const [chip, setChip] = useState(() => (favs.length ? 'fav' : recent.length ? 'recent' : 'Trending'));
   const [query, setQuery] = useState('');
   const [needClip, setNeedClip] = useState(null); // an item clicked with no clip to put it on
+  const openPath = useStudio((s) => s.compPath);
+  const path = fixedPath || openPath;
   const [hovered, setHovered] = useState(null);
   const shown = chip === 'Transitions' && !query.trim() ? null : itemsFor(items, chip, query, { favs, recent });
   // what the item already on the selected clip (a tick on its tile)
@@ -82,7 +84,7 @@ export function EffectsLibrary({ popover = false, ids = null, path = NONE, onClo
     clearTimeout(tryTimer.current);
     tryTimer.current = setTimeout(() => {
       const { ids: target } = targetsFor(item, ids, path);
-      if (!target.length || path.length) return;
+      if (!target.length) return;
       getPlayer()?.setTrial((doc) => target.reduce((d, id) => withItem(d, item, id), doc));
     }, HOVER_TRY_MS);
   };
@@ -104,7 +106,7 @@ export function EffectsLibrary({ popover = false, ids = null, path = NONE, onClo
     if (item.kind === 'preset') onPresetApplied?.();
     // show what was added: Effect Controls, opened on the new (or the existing) card
     const focus = r.added.find(([, sec]) => sec) || r.existing;
-    if (focus && !path.length) openEffectControls(focus[0], focus[1]);
+    if (focus) openEffectControls(focus[0], focus[1]);
   };
 
   const savePreset = async () => {

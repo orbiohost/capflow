@@ -1,10 +1,11 @@
 /*
- * Shape layer operators, After Effects style: Trim Paths (draw a stroke on / off) and Repeater
- * (copies, each offset from the one before). Trim needs the outline's length, so shapes are first
+ * Shape layer operators, After Effects style: the path operators of shapePath.js, Trim Paths (draw
+ * a stroke on / off), dashes, taper and Repeater (copies, each offset from the one before). They need the outline's length, so shapes are first
  * traced into a point list by a stand-in for the canvas path API.
  */
 import { canvasPaint, isEmptyPaint } from './paint';
 import { drawShape, shapeParts } from './draw';
+import { bendPaths, bendsPath, taperedStroke } from './shapePath';
 
 /** Records canvas path calls as polylines (curves flattened). */
 class Flattener {
@@ -167,44 +168,69 @@ function drawOnFrame(ctx, shape, w, h, pieces, k) {
 
 const trimOn = (s) => s.trim && (s.trimStart > 0.0005 || s.trimEnd < 0.9995);
 
-function drawOne(ctx, shape, w, h) {
-  if (!trimOn(shape)) return drawShape(ctx, shape, w, h);
+function drawOne(ctx, shape, w, h, unit, time) {
+  const trim = trimOn(shape), bent = bendsPath(shape);
+  if (!trim && !bent && !shape.dash && !shape.taper) return drawShape(ctx, shape, w, h);
   // the parts of a drawing are all drawn on at the same time
   if (shape.type === 'vector') {
-    for (const part of shapeParts(shape, w, h)) drawOne(ctx, part, w, h);
+    for (const part of shapeParts(shape, w, h)) drawOne(ctx, part, w, h, unit, time);
     return undefined;
   }
+  let paths = outline(shape, w, h);
+  if (bent) paths = bendPaths(paths, shape, w, h, unit, time);
+  if (!trim) return paintPieces(ctx, shape, w, h, paths.map((p) => p.pts), unit, !(shape.type === 'path' && shape.closed === false));
   const start = Math.max(0, Math.min(1, Math.min(shape.trimStart, shape.trimEnd)));
   const end = Math.max(0, Math.min(1, Math.max(shape.trimStart, shape.trimEnd)));
   if (end - start < 1e-4) return undefined;
   const off = (((shape.trimOffset || 0) % 1) + 1) % 1;
   const from = (start + off) % 1;
-  const pieces = trimmed(outline(shape, w, h), from, from + (end - start));
+  const pieces = trimmed(paths, from, from + (end - start));
   if (shape.fillIn) return drawOnFrame(ctx, shape, w, h, pieces, end - start);
+  return paintPieces(ctx, shape, w, h, pieces, unit, true);
+}
+
+/** Fill and stroke outlines given as points. */
+function paintPieces(ctx, shape, w, h, pieces, unit, fills) {
   tracePieces(ctx, pieces);
-  if (!isEmptyPaint(shape.fill)) {
+  if (fills && !isEmptyPaint(shape.fill)) {
     ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
     ctx.fill(shape.rule === 'evenodd' ? 'evenodd' : 'nonzero');
   }
-  if (shape.strokeWidth > 0) {
-    ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -w / 2, -h / 2, w, h);
-    ctx.lineWidth = shape.strokeWidth;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
+  if (!(shape.strokeWidth > 0)) return undefined;
+  const paint = canvasPaint(ctx, shape.stroke || '#fff', -w / 2, -h / 2, w, h);
+  if (shape.taper && (shape.taStart > 0 || shape.taEnd > 0)) {
+    ctx.fillStyle = paint;
+    for (const p of pieces) {
+      tracePieces(ctx, [taperedStroke(p, shape.strokeWidth, shape.taStart, shape.taEnd)].filter((x) => x.length));
+      ctx.fill();
+    }
+    return undefined;
   }
+  ctx.strokeStyle = paint;
+  ctx.lineWidth = shape.strokeWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (shape.dash) {
+    // round ends add a stroke width to each dash: take it off, so the gaps are as long as they say
+    const cap = shape.daLength * unit <= shape.strokeWidth ? 'round' : 'butt';
+    ctx.lineCap = cap;
+    ctx.setLineDash([cap === 'round' ? 0.01 : Math.max(0, shape.daLength) * unit, Math.max(0.5, shape.daGap * unit + (cap === 'round' ? shape.strokeWidth : 0))]);
+    ctx.lineDashOffset = -shape.daOffset * unit;
+  }
+  ctx.stroke();
+  if (shape.dash) ctx.setLineDash([]);
   return undefined;
 }
 
-/** Draw a shape layer's content with its operators. `unit` scales the repeater offsets. */
-export function drawShapeLayer(ctx, shape, w, h, unit = 1) {
-  if (!shape.repeat) return drawOne(ctx, shape, w, h);
+/** Draw a shape layer's content with its operators. `unit`: one shape pixel in canvas pixels; `time`: seconds into the layer. */
+export function drawShapeLayer(ctx, shape, w, h, unit = 1, time = 0) {
+  if (!shape.repeat) return drawOne(ctx, shape, w, h, unit, time);
   const copies = Math.max(1, Math.min(100, Math.round(shape.repCopies ?? 3)));
   const alpha = ctx.globalAlpha;
   ctx.save();
   for (let i = 0; i < copies; i++) {
     ctx.globalAlpha = alpha * (copies > 1 ? 1 + ((shape.repOpacity ?? 1) - 1) * (i / (copies - 1)) : 1);
-    drawOne(ctx, shape, w, h);
+    drawOne(ctx, shape, w, h, unit, time);
     ctx.translate((shape.repX ?? 0) * unit, (shape.repY ?? 0) * unit);
     ctx.rotate(((shape.repRot ?? 0) * Math.PI) / 180);
     const k = shape.repScale ?? 1;

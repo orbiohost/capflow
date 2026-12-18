@@ -5,12 +5,13 @@
  * picture. Tools that share a slot open from a long press or right click.
  */
 import {
-  ArrowRightToLine, Circle, Hand, MoveHorizontal, MousePointer2, PenTool, Scissors, SplitSquareHorizontal, Square, Star, Triangle, Type, ZoomIn,
+  ArrowRightToLine, Circle, Hand, MoveHorizontal, MousePointer2, PenTool, Pencil, Scissors, SplitSquareHorizontal, Square, Star, Triangle, Type, ZoomIn,
 } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { addClip, editTextOnCanvas } from '../actions';
 import { shapeDefaults } from '../components/Timeline';
 import { ToolButton } from '../ui-kit';
+import { pickPencil } from '../drawing';
 
 /** Timeline tools; `key` is the shortcut (handled in shortcuts.js). */
 export const TL_TOOLS = [
@@ -40,17 +41,18 @@ export function ToolsPanel() {
   const S = useStudio.getState;
   const pick = (id) => {
     S().setTlTool(id);
-    if (S().canvasTool?.type === 'pen') S().setCanvasTool(null);
+    if (['pen', 'pencil'].includes(S().canvasTool?.type)) S().setCanvasTool(null);
   };
   const slot = (group) => byId[group.some((t) => t.id === tool) ? tool : group[0].id];
   const pen = canvasTool?.type === 'pen';
+  const pencil = canvasTool?.type === 'pencil';
   const addShape = (id) => {
     const t = SHAPE_TOOLS.find((x) => x.id === id);
     if (t) addClip('shape', { name: t.label, shape: shapeDefaults(id) });
   };
   return (
     <div className="dk-tools" role="toolbar" aria-label="Tools" aria-orientation="vertical">
-      <ToolButton tool={byId.select} active={tool === 'select' && !pen} onSelect={pick} />
+      <ToolButton tool={byId.select} active={tool === 'select' && !pen && !pencil} onSelect={pick} />
       <ToolButton tool={byId.track} active={tool === 'track'} onSelect={pick} />
       <ToolButton tool={slot(EDIT_GROUP)} group={EDIT_GROUP} active={EDIT_GROUP.some((t) => t.id === tool)} onSelect={pick} />
       <ToolButton tool={byId.razor} active={tool === 'razor'} onSelect={pick} />
@@ -58,6 +60,7 @@ export function ToolsPanel() {
       <span className="dk-tools-sep" />
       <ToolButton tool={{ id: 'pen', label: 'Pen tool: draw a shape on the Program monitor', icon: PenTool }} active={pen}
         onSelect={() => S().setCanvasTool(pen ? null : { type: 'pen', mode: 'shape' })} />
+      <ToolButton tool={{ id: 'pencil', label: 'Pencil tool: draw freely on the Program monitor', icon: Pencil }} active={pencil} onSelect={pickPencil} />
       <ToolButton tool={{ id: 'shape', label: 'Rectangle (long press: other shapes)', icon: Square }} group={SHAPE_TOOLS} onSelect={(id) => addShape(id === 'shape' ? 'rect' : id)} />
       <ToolButton tool={{ id: 'type', label: 'Type tool: add text at the playhead', icon: Type }} onSelect={() => editTextOnCanvas(addClip('text', {}))} />
     </div>

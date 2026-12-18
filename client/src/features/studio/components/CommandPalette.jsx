@@ -9,13 +9,14 @@ import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
   LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
   Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
- Orbit, Smartphone } from 'lucide-react';
-import { useStudio } from '../store';
+ Bone, Orbit, Pencil, PersonStanding, Smartphone } from 'lucide-react';
+import { useOpenStudio as useStudio } from '../store';
 import { ASPECTS } from '../model';
 import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
 import { SOCIAL_GUIDES, moveInsideGuide, setSocialGuide } from '../socialGuide';
 import { LANGUAGES } from '../i18n';
+import { CHARACTER_MOVES, addCharacter, pickPencil, pickRig } from '../drawing';
 import { pickFiles } from './ui';
 import { askConvertCaptions } from './captionConvert';
 import { MEDIA_ACCEPT } from '../formats';
@@ -35,6 +36,9 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
     { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
+    { group: 'Add', label: 'Draw freely (Pencil)', icon: Pencil, run: pickPencil },
+    ...CHARACTER_MOVES.map(([id, label]) => ({ group: 'Add', label: `Character: ${label}`, icon: PersonStanding, run: () => addCharacter(id) })),
+    { group: 'Edit', label: 'Rig a limb (select its parts first)', icon: Bone, run: pickRig },
     { group: 'Add', label: 'Convert captions to text layers…', icon: Type, run: askConvertCaptions },
     { group: 'Add', label: 'Marker at playhead', icon: Flag, keys: 'M', run: () => edit.addMarker() },
     { group: 'Add', label: 'Adjustment layer', icon: Layers, run: () => addClip('adjustment', { duration: 5, name: 'Adjustment layer' }) },

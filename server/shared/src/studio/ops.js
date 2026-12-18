@@ -9,6 +9,25 @@ import {
 
 const EPS = 1e-4;
 const byId = (doc, id) => doc.clips.find((c) => c.id === id);
+
+/**
+ * A clip anywhere in the project: the top level first, then inside compound clips / pre-comps
+ * (depth first). Only for edits that change the clip itself (properties, keyframes, speed), never
+ * for edits that move clips between tracks: those must run on the composition that holds the clip.
+ */
+export function findClipDeep(doc, id) {
+  const walk = (clips) => {
+    for (const c of clips || []) if (c.id === id) return c;
+    for (const c of clips || []) {
+      if (!c.nested) continue;
+      const hit = walk(c.nested.clips);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  return walk(doc?.clips);
+}
+const propClip = (doc, id) => byId(doc, id) || findClipDeep(doc, id);
 const trackOf = (doc, id) => doc.tracks.find((t) => t.id === id);
 
 /** Longest the clip may be given its source (images / text are unlimited). */
@@ -168,7 +187,7 @@ export function trimClip(doc, id, edge, time, mediaOf, ripple = false) {
   if (edge === 'start') {
     // clamp first, then move the source in-point by exactly what the edge moved, so picture and edge stay in sync
     let newStart = Math.max(prevEnd, Math.min(time, oldEnd - min));
-    const sourced = ['video', 'audio'].includes(clip.kind) && !clip.freeze;
+    const sourced = ['video', 'audio', 'compound'].includes(clip.kind) && !clip.freeze;
     if (sourced && newStart < clip.start) {
       // extending: no further back than the source has footage
       const room = clip.reverse ? (media ? media.duration - clip.in - sourceLength(clip) : Infinity) : clip.in;
@@ -210,7 +229,7 @@ export function splitAt(doc, time, ids) {
     right.start = time;
     right.duration = clip.duration - local;
     right.transitionIn = null;
-    if (['video', 'audio'].includes(clip.kind) && !clip.freeze && !clip.ramp) {
+    if (['video', 'audio', 'compound'].includes(clip.kind) && !clip.freeze && !clip.ramp) {
       if (clip.reverse) {
         // reversed: the left part plays the end of the source range
         const len = sourceLength(clip);
@@ -275,6 +294,17 @@ export function deleteClips(doc, ids, ripple = false) {
   for (const id of tracks) if (trackOf(doc, id)?.main && doc.settings.magnetic) compactTrack(doc, id);
 }
 
+/** Copied layers keep their links to each other (parent, matte, a limb's controller). `ids`: old id -> new id. */
+export function relinkCopies(doc, ids) {
+  const swap = (id) => ids.get(id) || id;
+  for (const id of ids.values()) {
+    const c = byId(doc, id);
+    if (c?.parentId) c.parentId = swap(c.parentId);
+    if (c?.matte) c.matte = { ...c.matte, id: swap(c.matte.id) };
+    if (c?.ik) c.ik = { ...c.ik, target: swap(c.ik.target) };
+  }
+}
+
 /** Paste copied clips at `time`, keeping their relative timing and track types. */
 export function pasteClips(doc, clips, time) {
   if (!clips?.length) return [];
@@ -290,6 +320,7 @@ export function pasteClips(doc, clips, time) {
     placeClip(doc, clip, { trackId: track && !track.locked ? track.id : null, start });
     ids.push(clip.id);
   }
+  relinkCopies(doc, new Map(clips.map((c, i) => [c.id, ids[i]])));
   return ids;
 }
 
@@ -371,17 +402,19 @@ export function makeCompound(doc, ids, name) {
   // links to layers left outside the new composition can't follow along
   const inside = new Set(ids);
   const nested = {
+    duration: end - start,
     tracks,
     clips: clips.map((c) => ({
       ...structuredClone(c), start: c.start - start, groupId: null,
       parentId: inside.has(c.parentId) ? c.parentId : null,
       matte: c.matte && inside.has(c.matte.id) ? c.matte : null,
+      ...(c.ik ? { ik: inside.has(c.ik.target) && inside.has(c.parentId) ? c.ik : null } : {}),
     })),
   };
   const onMain = clips.some((c) => trackOf(doc, c.trackId)?.main);
   doc.clips = doc.clips.filter((c) => !ids.includes(c.id));
   if (onMain && doc.settings.magnetic) compactTrack(doc, mainTrack(doc).id);
-  const compound = makeClip('compound', { name: name || 'Compound clip', duration: end - start, nested });
+  const compound = makeClip('compound', { name: name || 'Pre-comp', duration: end - start, nested });
   if (onMain) placeClip(doc, compound, { trackId: mainTrack(doc).id, start });
   else {
     compound.start = start;
@@ -410,6 +443,7 @@ export function breakCompound(doc, id) {
     doc.clips.push(c);
     ids.push(c.id);
   }
+  relinkCopies(doc, new Map(compound.nested.clips.map((c, i) => [c.id, ids[i]])));
   return ids;
 }
 
@@ -539,7 +573,7 @@ export function applySplitLayout(doc, ids, layout) {
 
 /** Set an animatable property: updates / adds the keyframe at the playhead when the property is animated. */
 export function setAnimated(doc, id, key, value, localT) {
-  const clip = byId(doc, id);
+  const clip = propClip(doc, id);
   if (!clip) return;
   const frames = clip.keyframes[key];
   if (frames?.length) {
@@ -555,7 +589,7 @@ export function setAnimated(doc, id, key, value, localT) {
 
 /** Add a keyframe at the playhead holding the current value, or remove it if one is there. */
 export function toggleKeyframe(doc, id, key, localT) {
-  const clip = byId(doc, id);
+  const clip = propClip(doc, id);
   if (!clip) return;
   const t = Math.max(0, Math.min(clip.duration, localT));
   const frames = (clip.keyframes[key] ||= []);
@@ -570,7 +604,7 @@ export function toggleKeyframe(doc, id, key, localT) {
 }
 
 export function pasteKeyframes(doc, id, keyframes, offset = 0) {
-  const clip = byId(doc, id);
+  const clip = propClip(doc, id);
   if (!clip || !keyframes) return;
   for (const [key, frames] of Object.entries(keyframes)) {
     clip.keyframes[key] = frames
@@ -581,7 +615,7 @@ export function pasteKeyframes(doc, id, keyframes, offset = 0) {
 }
 
 export function setSpeed(doc, id, speed, mediaOf) {
-  const clip = byId(doc, id);
+  const clip = propClip(doc, id);
   if (!clip) return;
   const srcLen = sourceLength(clip);
   clip.speed = Math.max(0.1, Math.min(100, speed));
@@ -592,7 +626,7 @@ export function setSpeed(doc, id, speed, mediaOf) {
 }
 
 export function setRamp(doc, id, ramp) {
-  const clip = byId(doc, id);
+  const clip = propClip(doc, id);
   if (!clip) return;
   const srcLen = sourceLength(clip);
   clip.ramp = ramp;

@@ -5,6 +5,7 @@ import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
 import { clusters, fontEpoch, fusedOutlines, hasDevanagari, traceRounded } from './textLayout';
+import { layTextPath, onPath } from './textPath';
 import { drawListMarker, listKey, listMarkers, listOn, markerWidth } from './textList';
 import { TEXT_UNIT_ANIMS } from './catalog';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
@@ -382,10 +383,12 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   const st = textAnimState(s.anim, t, dur, s.size * px);
   setSpacing(ctx, s, dev, px);
   const L = layoutText(ctx, s, content, px, dev);
-  const { size, lines, lineH, pad, box } = L;
+  const { size, lines, lineH, pad } = L;
   ctx.font = fontString(s, size); // the fit search may have left another size set
   const w = L.areaW;
   const h = L.blockH;
+  const along = onPath(s) ? layTextPath(s, { units: lineUnits(ctx, L), widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, px }) : null;
+  const box = along ? { w: along.box.w + (pad.left + pad.right) * px, h: along.box.h + (pad.top + pad.bottom) * px } : L.box;
   if (st.alpha <= 0.001) {
     resetSpacing(ctx);
     return box;
@@ -416,6 +419,26 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
 
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
+  if (along) {
+    // letters on a curve: shown together or one after another (typewriter), in / out move them as one
+    const all = along.letters.length;
+    const from = st.erase < 1 ? all - Math.round(all * st.erase) : 0, to = Math.round(all * st.reveal);
+    ctx.textAlign = 'center';
+    const draw = (mode) => along.letters.forEach((l, i) => {
+      if (i < from || i >= to || !l.text.trim()) return;
+      ctx.save();
+      ctx.translate(l.x, l.y);
+      ctx.rotate(l.a);
+      paintGlyphs(ctx, s, l.text, 0, 0, px, null, mode);
+      ctx.restore();
+    });
+    // outlines first, so one letter's outline never covers the letter before it
+    if (s.strokeWidth > 0) draw('stroke');
+    draw('fill');
+    ctx.restore();
+    resetSpacing(ctx);
+    return box;
+  }
   // where the block of lines starts inside the box (free text: the block is the box)
   const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
   const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;

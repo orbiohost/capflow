@@ -2,12 +2,11 @@
  * The preview player: owns the preview canvas, keeps <video> elements and audio in step with
  * the store's playhead, and redraws when anything changes. One instance per editor.
  */
-import { useStudio, workRange } from '../store';
+import { openScope, useOpenStudio, useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
 import { ensureAssets, registerFonts } from './assets';
 import { AudioPlayer, mixOnlyChange } from './audio';
 import { Compositor } from './compositor';
-import { compAt, toCompTime } from '../advanced/comp';
 import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
 import { onMediaArrived } from '../media';
 import { startAutoCache } from './autoCache';
@@ -89,8 +88,12 @@ export class Player {
     // Three.js or a 3D model finished loading: draw again
     this.off3d = on3DReady(() => this.invalidate());
     this.unsub = useStudio.subscribe((state, prev) => {
+      if (state.doc !== prev.doc || state.compPath !== prev.compPath) {
+        // the composition on screen: an open pre-comp, else the project
+        const same = state.compPath === prev.compPath;
+        this.onDoc(openScope(state).doc, same ? openScope(prev).doc : null);
+      }
       if (state.doc !== prev.doc) {
-        this.onDoc(state.doc, prev.doc);
         // an edit makes the cached frames it can change stale (saving a thumbnail doesn't)
         invalidateEdit(prev.doc, state.doc);
       }
@@ -165,7 +168,7 @@ export class Player {
   restartAudioSoon(delay) {
     clearTimeout(this.restartTimer);
     this.restartTimer = setTimeout(() => {
-      const { doc, time, playing } = useStudio.getState();
+      const { doc, time, playing } = useOpenStudio.getState();
       if (playing && doc) this.audio.play(doc, time, projectDuration(doc) + 1);
     }, delay);
   }
@@ -344,7 +347,7 @@ export class Player {
   }
 
   async startPlayback() {
-    const { doc, time } = useStudio.getState();
+    const { doc, time } = useOpenStudio.getState();
     if (!doc) return;
     const end = projectDuration(doc);
     if (time >= end - 0.02) useStudio.getState().setTime(0);
@@ -364,7 +367,7 @@ export class Player {
     this.raf = requestAnimationFrame(this.loop);
     if (this.lastRaf) this.measureHz(ts - this.lastRaf);
     this.lastRaf = ts;
-    const state = useStudio.getState();
+    const state = useOpenStudio.getState();
     const { doc, playing, prefs } = state;
     if (!doc) return;
     if (playing) {
@@ -428,22 +431,14 @@ export class Player {
   }
 
   draw() {
-    const state = useStudio.getState();
+    const state = useOpenStudio.getState();
     const { playing, prefs } = state;
-    // Advanced mode inside a pre-comp: the viewer shows that composition, at its own time
+    // inside a pre-comp: the viewer shows that composition, at its own time
     let { doc, time } = state;
-    let nested = false;
+    const nested = doc !== useStudio.getState().doc;
     // a trial (hovering an effect): drawn live, never from the cache
     const trial = !!this.trial;
     if (trial) doc = this.trial(doc);
-    if (prefs.editorMode === 'advanced' && state.compPath.length) {
-      const comp = compAt(doc, state.compPath);
-      if (!comp.root) {
-        doc = { ...doc, tracks: comp.tracks, clips: comp.clips };
-        time = Math.max(0, toCompTime(comp, time));
-        nested = true;
-      }
-    }
     const { width, height } = this.renderSize(playing);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;

@@ -27,7 +27,7 @@ export const hasAnchor = (clip) => !!clip && !NO_ANCHOR.includes(clip.kind) && !
 /** The composition the editor shows and the selected layer in it, at the playhead. */
 export function anchorTarget(st = S()) {
   if (!st.doc) return null;
-  const path = st.prefs.editorMode === 'advanced' ? st.compPath : [];
+  const path = st.compPath;
   const comp = compAt(st.doc, path);
   const id = st.selection[st.selection.length - 1];
   const clip = id && comp.clips.find((c) => c.id === id);

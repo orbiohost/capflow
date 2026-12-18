@@ -8,50 +8,18 @@
  */
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { clipEnd, frameSize, makeClip, makeTrack, projectDuration, setBaseValue, sourceLength, valueAt } from '../model';
+import { clipEnd, frameSize, makeClip, makeTrack, setBaseValue, sourceLength, valueAt } from '../model';
 import { placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
+import { compAt, compDraft } from '@framity/shared/studio/comps';
+
+export { compAt };
 
 // parenting, mattes, masks, expressions, shape operators: shared with the API
 export * from '@framity/shared/studio/layers';
 
 const S = useStudio.getState;
 const EPS = 1e-4;
-
-/**
- * The composition at `path` (compound clip ids from the project down). Times inside it relate to
- * the project's like this: projectTime = offset + compTime / rate.
- */
-export function compAt(doc, path = []) {
-  let holder = doc;
-  let offset = 0, rate = 1;
-  const chain = [{ id: null, name: doc.name }];
-  const valid = [];
-  for (const id of path) {
-    const c = holder.clips.find((x) => x.id === id && x.kind === 'compound' && x.nested);
-    if (!c) break;
-    offset += c.start / rate;
-    rate *= c.speed || 1;
-    holder = c.nested;
-    chain.push({ id, name: c.name || 'Composition', clip: c });
-    valid.push(id);
-  }
-  const nested = holder !== doc;
-  const owner = chain[chain.length - 1].clip;
-  return {
-    root: !nested,
-    path: valid,
-    chain,
-    holder,
-    tracks: holder.tracks,
-    clips: holder.clips,
-    offset,
-    rate,
-    // a nested comp shows the stretch its compound clip plays; the project shows all of itself
-    duration: nested ? owner.duration * (owner.speed || 1) : Math.max(projectDuration(doc), 5),
-    magnetic: !nested && !!doc.settings.magnetic,
-  };
-}
 
 export const toCompTime = (comp, t) => (t - comp.offset) * comp.rate;
 export const toProjectTime = (comp, t) => comp.offset + t / comp.rate;
@@ -71,26 +39,10 @@ export const isPinned = (comp, layer) => comp.magnetic && !!layer.track.main;
 
 // ---- editing -------------------------------------------------------------------------------
 
-/** A doc-shaped view of the composition for the timeline ops. */
-function compDoc(doc, comp) {
-  return {
-    tracks: comp.holder.tracks,
-    clips: comp.holder.clips,
-    markers: comp.root ? doc.markers : [],
-    media: doc.media,
-    settings: comp.root ? doc.settings : { ...doc.settings, magnetic: false },
-  };
-}
-
 /** Change the composition at `path` of a document you own (a draft). */
 export function run(draft, path, fn) {
   const comp = compAt(draft, path);
-  const cd = compDoc(draft, comp);
-  const result = fn(cd, comp, draft);
-  // some ops replace the arrays instead of changing them
-  comp.holder.tracks = cd.tracks;
-  comp.holder.clips = cd.clips;
-  return result;
+  return fn(comp.root ? draft : compDraft(draft, comp.holder), comp, draft);
 }
 
 /** One undo step on the composition at `path`. */
@@ -158,7 +110,7 @@ export function trimLayer(cd, comp, id, edge, time) {
   const end = clipEnd(c);
   if (edge === 'start') {
     let start = Math.max(0, Math.min(time, end - min));
-    const sourced = ['video', 'audio'].includes(c.kind) && !c.freeze;
+    const sourced = ['video', 'audio', 'compound'].includes(c.kind) && !c.freeze;
     if (sourced && start < c.start) {
       const room = c.reverse ? (media ? media.duration - c.in - sourceLength(c) : Infinity) : c.in;
       start = Math.max(start, c.start - Math.max(0, room) / c.speed);
@@ -188,7 +140,8 @@ export const NEW_LAYERS = [
 ];
 
 export function newLayer(cd, comp, kind, workArea, opts = {}) {
-  const span = comp.root && workArea?.end > workArea?.start ? workArea : { start: 0, end: comp.duration };
+  if (comp.holder && !comp.root) workArea = comp.holder.workArea;
+  const span = workArea?.end > workArea?.start ? workArea : { start: 0, end: comp.duration };
   const count = (k) => cd.clips.filter((c) => c.kind === k).length + 1;
   const fields = {
     text: { name: 'Text' },
@@ -204,22 +157,6 @@ export function newLayer(cd, comp, kind, workArea, opts = {}) {
 }
 
 const SOLID_COLORS = ['#2f6fed', '#e5484d', '#30a46c', '#f5d90a', '#8e4ec6', '#12a594', '#f76b15'];
-
-/**
- * Precompose: the layers go into a new composition that takes their place as one layer. Layers
- * left outside lose links to the ones moving in: children are unparented without jumping, mattes
- * are dropped (and the matte layer shown again).
- */
-export function precompose(cd, ids, t = 0, W = 1920, H = 1080) {
-  const inside = new Set(ids);
-  for (const c of cd.clips) {
-    if (inside.has(c.id)) continue;
-    if (c.parentId && inside.has(c.parentId)) setParent(cd, c.id, null, t, W, H);
-    if (c.matte && inside.has(c.matte.id)) c.matte = null;
-  }
-  const n = cd.clips.filter((c) => c.kind === 'compound').length + 1;
-  return ops.makeCompound(cd, ids, `Pre-comp ${n}`);
-}
 
 /** Split layers at comp time t (Ctrl+Shift+D). */
 export const splitLayers = (cd, t, ids) => ops.splitAt(cd, t, ids);

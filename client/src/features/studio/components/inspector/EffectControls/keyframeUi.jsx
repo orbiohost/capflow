@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import { Trash2, X } from 'lucide-react';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import { useT } from '../../../i18n';
 import { NumberBox, openMenu } from '../../ui';
 import { PaintButton } from '../../../ui-kit/paint';
@@ -13,6 +13,7 @@ import { upd } from '../common';
 import { KeyframeIcon } from '../keyframes/KeyframeIcon';
 import { DEFAULT_INFLUENCE, applyAssist, assistOf } from '../keyframes/ease';
 import { frameOf, same, targetsAt } from './lanes';
+import { findClip } from '../../../scope';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '');
 const MOD = isMac ? '⌘' : 'Ctrl';
@@ -27,7 +28,7 @@ export const ASSISTS = [
   ['hold', 'Hold', `${MOD}⌥H`, ['linear', 'hold']],
 ];
 
-const useClip = (id) => useStudio((s) => s.doc?.clips.find((c) => c.id === id) || null);
+const useClip = (id) => useStudio((s) => findClip(s.doc, id));
 const linkedPref = () => useStudio.getState().prefs.kfLinked ?? true;
 
 /** Apply an assist to the row's keyframes at each time in `times`. */

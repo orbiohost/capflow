@@ -10,6 +10,7 @@ import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } 
 import { EFFECTS } from '../engine/catalog';
 import { GFX_BY_TYPE, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
+import { SHAPE_OPERATORS, TEXT_PATH_KEYS } from '../model';
 import { LIGHT_TYPES } from './comp';
 
 // the Transform group, with the After Effects shortcut that reveals each property
@@ -100,7 +101,7 @@ export const TRIM = [
   { id: 'shape.trimEnd', label: 'Trim · End', keys: ['shape.trimEnd'], group: 'Trim Paths' },
   { id: 'shape.trimOffset', label: 'Trim · Offset', keys: ['shape.trimOffset'], group: 'Trim Paths' },
 ];
-export const SHAPE_GROUPS = new Set(['Trim Paths', 'Repeater']);
+export const SHAPE_GROUPS = new Map(SHAPE_OPERATORS.map((o) => [o.label, o.id]));
 export const REPEATER = [
   { id: 'shape.repCopies', label: 'Repeat · Copies', keys: ['shape.repCopies'], group: 'Repeater' },
   { id: 'shape.repOffset', label: 'Repeat · Offset', keys: ['shape.repX', 'shape.repY'], group: 'Repeater' },
@@ -108,6 +109,33 @@ export const REPEATER = [
   { id: 'shape.repScale', label: 'Repeat · Scale', keys: ['shape.repScale'], group: 'Repeater' },
   { id: 'shape.repOpacity', label: 'Repeat · End opacity', keys: ['shape.repOpacity'], group: 'Repeater' },
 ];
+const op = (group, rows) => rows.map(([key, label, unit]) => ({ id: `shape.${key}`, label: `${group} · ${label}`, keys: [`shape.${key}`], group, unit }));
+/** Settings of each shape operator, by its id. */
+export const SHAPE_OP_PROPS = {
+  trim: TRIM,
+  repeat: REPEATER,
+  round: op('Round Corners', [['roRadius', 'Radius', 'px']]),
+  zigzag: op('Zig Zag', [['zzSize', 'Size', 'px'], ['zzRidges', 'Ridges per side', 'count'], ['zzSmooth', 'Smooth (0 or 1)', 'switch']]),
+  pucker: op('Pucker & Bloat', [['puAmount', 'Amount (− pucker, + bloat)', 'pct']]),
+  twist: op('Twist', [['twAngle', 'Angle', 'deg']]),
+  wiggle: op('Wiggle Paths', [['wiSize', 'Size', 'px'], ['wiDetail', 'Detail', 'num'], ['wiSpeed', 'Wiggles per second', 'num']]),
+  offset: op('Offset Paths', [['ofAmount', 'Amount', 'px']]),
+  dash: op('Dashes', [['daLength', 'Dash', 'px0'], ['daGap', 'Gap', 'px0'], ['daOffset', 'Offset', 'px']]),
+  taper: op('Taper', [['taStart', 'Start length', 'unit'], ['taEnd', 'End length', 'unit']]),
+};
+const OP_UNITS = new Map(Object.values(SHAPE_OP_PROPS).flat().filter((p) => p.unit).map((p) => [p.id, p.unit]));
+// text on a path: the settings of the curve it runs along
+const pathProp = (key, label, unit) => (path) => {
+  const u = typeof unit === 'function' ? unit(path) : unit;
+  return { id: `text.${key}`, label: `Path · ${label}`, keys: [`text.${key}`], group: 'Path', units: { to: (v) => v, from: (d) => d, step: 0.5, suffix: u } };
+};
+export const TEXT_PATH_PROPS = {
+  pathBend: pathProp('pathBend', 'Bend', '°'),
+  pathRadius: pathProp('pathRadius', 'Radius', ' px'),
+  pathOffset: pathProp('pathOffset', 'Offset', (path) => (path === 'wave' ? ' px' : '°')),
+  pathHeight: pathProp('pathHeight', 'Height', ' px'),
+  pathLength: pathProp('pathLength', 'Length', ' px'),
+};
 // properties that can be referenced from another expression with the pick whip
 export const EXPR_PATHS = { position: 'transform.position', anchor: 'transform.anchorPoint', scale: 'transform.scale', rotation: 'transform.rotation', opacity: 'transform.opacity' };
 
@@ -164,9 +192,9 @@ export function propsFor(clip, media) {
   list.push(...(three ? TRANSFORM3 : TRANSFORM));
   if (three) list.push(...materialProps(clip));
   if (clip.kind === 'shape') list.push(SHAPE_SIZE);
+  if (clip.kind === 'text') for (const k of TEXT_PATH_KEYS[clip.text?.path] || []) list.push(TEXT_PATH_PROPS[k](clip.text.path));
   if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
-  if (clip.kind === 'shape' && clip.shape?.trim) list.push(...TRIM);
-  if (clip.kind === 'shape' && clip.shape?.repeat) list.push(...REPEATER);
+  if (clip.kind === 'shape') for (const o of SHAPE_OPERATORS) if (clip.shape?.[o.id]) list.push(...SHAPE_OP_PROPS[o.id]);
   for (const c of clip.controls || []) {
     list.push({ id: `ctrl.${c.id}`, label: c.name, keys: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : [`ctrl.${c.id}`], control: c });
   }
@@ -214,6 +242,17 @@ export function units(key, frame, prop) {
     if (type === 'angle') return raw(0.5, '°');
     if (type === 'checkbox') return raw(0.05, '', 0, 1);
     return raw(type === 'point' ? 1 : 0.1);
+  }
+  switch (OP_UNITS.get(key)) {
+    case 'px': return raw(0.5, ' px');
+    case 'px0': return raw(0.5, ' px', 0);
+    case 'deg': return raw(0.5, '°');
+    case 'num': return raw(0.05, '', 0, 50);
+    case 'count': return { to: (v) => Math.round(v), from: (d) => Math.max(1, Math.min(60, d)), step: 0.05 };
+    case 'switch': return raw(0.05, '', 0, 1);
+    case 'pct': return { to: (v) => v * 100, from: (d) => Math.max(-2, Math.min(2, d / 100)), step: 0.5, suffix: '%' };
+    case 'unit': return { to: (v) => v * 100, from: (d) => Math.max(0, Math.min(1, d / 100)), step: 0.5, suffix: '%' };
+    default:
   }
   if (key === 'shape.repCopies') return { to: (v) => Math.round(v), from: (d) => Math.max(1, Math.min(100, d)), step: 0.05 };
   if (key === 'shape.repX' || key === 'shape.repY') return raw(1, ' px');

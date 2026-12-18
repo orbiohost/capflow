@@ -162,7 +162,7 @@ export function LayerRow({ row, ctx }) {
             const edge = e.clientX - r.left < 6 ? 'start' : r.right - e.clientX < 6 ? 'end' : 'body';
             ctx.onBarDown(e, layer, edge);
           }}
-          onDoubleClick={() => (clip.kind === 'compound' ? ctx.openComp(clip.id) : clip.kind === 'text' && ctx.comp.root ? editTextOnCanvas(clip.id) : undefined)}
+          onDoubleClick={() => (clip.kind === 'compound' ? ctx.openComp(clip.id) : clip.kind === 'text' ? editTextOnCanvas(clip.id) : undefined)}
         >
           <span className="ae-bar-name">{clip.name || clip.kind}</span>
         </div>
@@ -464,11 +464,11 @@ function MaskControls({ clip, mask, ctx }) {
       <label className="ae-check" title="Inverted: keep what is outside the mask">
         <input type="checkbox" checked={!!mask.inverted} onChange={(e) => set({ inverted: e.target.checked })} />Inverted
       </label>
-      <button type="button" className="ae-pick" aria-pressed={active} disabled={!ctx.comp.root} onClick={() => {
+      <button type="button" className="ae-pick" aria-pressed={active} onClick={() => {
         // the viewer shows a mask's points only for the selected layer
         if (!active) S().select([clip.id]);
         S().setActiveMask(active ? null : { clipId: clip.id, maskId: mask.id });
-      }} title={ctx.comp.root ? 'Drag the mask points in the viewer' : 'Masks inside a pre-comp are edited with their values here'}>
+      }} title="Drag the mask points in the viewer">
         {active ? 'Editing' : 'Edit'}
       </button>
     </>

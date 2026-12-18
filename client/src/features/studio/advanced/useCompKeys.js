@@ -95,8 +95,8 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
             if (ids2.length) reveal([id], ids2, e.shiftKey);
           }
         };
-        else if (e.code === 'KeyB' && comp.root) fn = () => S().commit((d) => setWorkArea(d, t, d.workArea?.end ?? comp.duration));
-        else if (e.code === 'KeyN' && comp.root) fn = () => S().commit((d) => setWorkArea(d, d.workArea?.start ?? 0, t));
+        else if (e.code === 'KeyB') fn = () => commitComp(path, (d) => setWorkArea(d, t, d.workArea?.end ?? comp.duration));
+        else if (e.code === 'KeyN') fn = () => commitComp(path, (d) => setWorkArea(d, d.workArea?.start ?? 0, t));
         else if (e.code === 'KeyJ' || e.code === 'KeyK') fn = () => jumpKey(e.code === 'KeyK' ? 1 : -1);
         else if (e.code === 'KeyI' || e.code === 'KeyO') {
           fn = () => {

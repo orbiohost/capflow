@@ -9,7 +9,7 @@ import {
   AlignCenter, AlignHorizontalSpaceAround, AlignLeft, AlignRight, AlignVerticalSpaceAround, Bold, CaseUpper, ChevronFirst, ChevronLast, Crosshair,
   Italic, Pause, Play, Repeat, StepBack, StepForward, Zap,
 } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { clipEnd, formatTime, frameSize } from '../model';
 import { align, distribute } from '../align';
 import { ALIGNS, useAlign } from '../components/AlignTools';
@@ -95,10 +95,9 @@ export function InfoPanel() {
 
 /** Both editor modes: the Align tab beside Properties (Basic) or Character (Advanced). */
 export function AlignPanel() {
-  const { path } = useComp();
   const { count, to, setTo, target } = useAlign();
   const guide = useStudio((s) => !!activeGuide(s.doc));
-  const off = !count || path.length > 0;
+  const off = !count;
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const frame = advanced ? 'Composition' : 'Frame';
   const what = advanced ? 'layers' : 'clips';
@@ -117,8 +116,7 @@ export function AlignPanel() {
         <IconButton icon={AlignHorizontalSpaceAround} label={`Distribute horizontally (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('h')} />
         <IconButton icon={AlignVerticalSpaceAround} label={`Distribute vertically (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('v')} />
       </div>
-      {path.length > 0 ? <Note>Align works in the project composition. Go back to it to align layers.</Note>
-        : !count ? <Note>Select one or more {what}. A single one aligns to the {frame.toLowerCase()}.</Note> : null}
+      {!count && <Note>Select one or more {what}. A single one aligns to the {frame.toLowerCase()}.</Note>}
     </div>
   );
 }
@@ -127,21 +125,17 @@ export function AlignPanel() {
 
 const WEIGHTS = [[300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'], [800, 'Extra bold'], [900, 'Black']];
 
-/** The selected text layer (project composition: the text style helpers edit the project's layers). */
+/** The selected text layer of the open composition. */
 function useTextLayer() {
-  const { path, layers } = useComp();
-  const clip = [...layers].reverse().find((c) => c.kind === 'text' && c.text);
-  return { clip: path.length ? null : clip, nested: path.length > 0 && !!clip };
+  const { layers } = useComp();
+  return [...layers].reverse().find((c) => c.kind === 'text' && c.text) || null;
 }
 
-function TextGate({ nested, children }) {
-  if (nested) return <div className="ae-panel"><Note>Edit text in the project composition, or open the text layer's own settings in Effect Controls.</Note></div>;
-  return children || <div className="ae-panel"><Note>Select a text layer to style it.</Note></div>;
-}
+const NoText = () => <div className="ae-panel"><Note>Select a text layer to style it.</Note></div>;
 
 export function CharacterPanel() {
-  const { clip, nested } = useTextLayer();
-  if (!clip) return <TextGate nested={nested} />;
+  const clip = useTextLayer();
+  if (!clip) return <NoText />;
   const s = clip.text;
   const set = (k, v) => updText(clip, (c) => (c.text[k] = v), `text.${k}`);
   return (
@@ -172,8 +166,8 @@ export function CharacterPanel() {
 }
 
 export function ParagraphPanel() {
-  const { clip, nested } = useTextLayer();
-  if (!clip) return <TextGate nested={nested} />;
+  const clip = useTextLayer();
+  if (!clip) return <NoText />;
   const s = clip.text;
   const set = (k, v) => updText(clip, (c) => (c.text[k] = v), `text.${k}`);
   return (

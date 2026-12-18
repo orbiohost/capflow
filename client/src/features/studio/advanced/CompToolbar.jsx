@@ -9,7 +9,8 @@ import { essentialsOf } from './essentials';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 import { useStudio } from '../store';
 import { openMenu } from '../components/ui';
-import { NEW_LAYERS, setWorkArea, LIGHT_TYPES } from './comp';
+import { NEW_LAYERS, commitComp, setWorkArea, LIGHT_TYPES } from './comp';
+import { characterItems } from '../drawing';
 import { PIN_TYPES } from '../engine/gfx/puppet';
 import { Scrub } from './layerProps';
 import { S } from './compShared';
@@ -28,6 +29,7 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
   const layerMenu = (e) => openMenu(e, [
     ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
     '-',
+    { label: 'Character', items: characterItems() },
     { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
   ]);
   const toolsMenu = (e) => {
@@ -39,7 +41,7 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       { label: `Data files${sources.length ? ` (${sources.length})` : ''}`, items: dataMenu() },
       owner && { label: `Essential Graphics (${essentialsOf(owner).length})`, items: essentialsMenu() },
       { label: 'Scripts…', onClick: () => setScriptsOpen(true) },
-      { label: 'Precompose', shortcut: 'Ctrl+Shift+C', disabled: !compSel.length, onClick: doPrecompose },
+      { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', disabled: !compSel.length, onClick: doPrecompose },
       '-',
       { label: 'Add to Render Queue', shortcut: 'Ctrl+M', onClick: () => (useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath)), openRenderQueue()) },
       { label: 'Render Queue…', onClick: openRenderQueue },
@@ -55,14 +57,14 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       { label: `Colour depth: ${bpc} bits`, items: [[8, '8 bits per channel'], [16, '16 bits per channel'], [32, '32 bits (float, for glows past white)']].map(([v, l]) => ({ label: check(bpc === v, l), onClick: () => S().commit((d) => (d.settings.bitDepth = v)) })) },
       { label: check(hideShy, 'Hide shy layers'), onClick: () => setHideShy((v) => !v) },
       comp.root && { label: check(!!doc.settings.magnetic, 'Magnetic main track'), onClick: () => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic)) },
-      wa && { label: 'Clear work area', onClick: () => S().commit((d) => setWorkArea(d, null)) },
+      wa && { label: 'Clear work area', onClick: () => commitComp(path, (d) => setWorkArea(d, null)) },
     ].filter(Boolean));
   };
   return (
     <div className="ae-toolbar">
       {!comp.root && (
         <button type="button" className="ae-back" onClick={() => S().setCompPath(path.slice(0, -1))} title={`Back to ${comp.chain[comp.chain.length - 2].name} (Esc / Alt+↑)`}>
-          <ArrowLeft className="w-3.5 h-3.5 shrink-0" /><span className="truncate">{useStudio.getState().compReturn && comp.chain.length === 2 ? 'Back to editor' : `Back to ${comp.chain[comp.chain.length - 2].name}`}</span>
+          <ArrowLeft className="w-3.5 h-3.5 shrink-0" /><span className="truncate">Back</span>
         </button>
       )}
       <nav className="ae-crumbs" aria-label="Compositions" data-nested={!comp.root || undefined}>

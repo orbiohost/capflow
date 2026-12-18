@@ -4,7 +4,7 @@
  *   frames.frame(clip, sourceTime) -> drawable | null      (video clips)
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
-import { SHAPE_OPS, animatedState, clipEnd, ease, frameSize, sectionOff, sourceTimeAt, valueAt } from '../model';
+import { SHAPE_OPERATORS, SHAPE_OPS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
 import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
@@ -14,7 +14,7 @@ import { drawMotion } from './motion';
 import { perfProfile } from './perf';
 import { CAPTIONS_ID } from '../captions';
 import { colorIsNeutral, createFx, effectiveColor } from './gl';
-import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
+import { IDENTITY, decompose, limbTurn, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
 import { exprText, restoreExprScope, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
 import { canvasPaint, isGradient, paintColor } from './paint';
@@ -611,6 +611,11 @@ export class Compositor {
     for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) {
       if (Math.abs(valueAt(clip, k, a - clip.start) - valueAt(clip, k, b - clip.start)) > 1e-6) return true;
     }
+    if (this.clips && depth < 8) {
+      const size = [1920, 1080];
+      const turn = limbTurn(this.clips, clip, a, ...size);
+      if (turn != null && Math.abs(turn - limbTurn(this.clips, clip, b, ...size)) > 1e-6) return true;
+    }
     const p = clip.parentId && depth < 8 && this.clips?.find((c) => c.id === clip.parentId);
     return !!p && this.moving(p, a, b, depth + 1);
   }
@@ -693,7 +698,7 @@ export class Compositor {
         if (depth > 3) return null;
         const l = this.layer(slot(depth, 4), W, H);
         // this use of the comp, with its Essential Graphics values applied
-        this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local) - clip.in, W, H, [], opts, depth + 1, doc);
+        this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local), W, H, [], opts, depth + 1, doc);
         return { src: l.canvas, w: W, h: H };
       }
       case 'overlay': {
@@ -736,6 +741,9 @@ export class Compositor {
     const local = t - clip.start;
     const lt = Math.max(0, Math.min(clip.duration, local));
     const { transform: tr, crop } = animatedState(clip, lt);
+    // part of a rigged limb: it turns to where its controller is
+    const turn = this.clips && limbTurn(this.clips, clip, t, W, H);
+    if (turn != null) tr.rotation = turn;
     tr.opacity *= fadeFactor(clip, lt);
     if (tr.opacity <= 0.001) return;
     const unit = H / 1080;
@@ -794,7 +802,8 @@ export class Compositor {
       else if (clip.kind === 'text') {
         // Source Text expression (data-driven titles, counters)
         const content = clip.expr?.text ? exprText(clip, lt) : null;
-        const tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
+        let tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
+        if (TEXT_PATH_KEYS[tx.path]) tx = { ...tx, ...Object.fromEntries(TEXT_PATH_KEYS[tx.path].map((k) => [k, valueAt(clip, `text.${k}`, lt)])) };
         // preview on a slow device skips the per-letter blur (export always draws it)
         size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low', markerImage: tx.list?.type === 'image' ? assetImage(tx.list.mediaId) : null });
       }
@@ -908,9 +917,9 @@ export class Compositor {
       // size can be keyframed or driven by an expression (charts)
       const w = Math.max(0, valueAt(clip, 'shape.w', t)) * unit, h = Math.max(0, valueAt(clip, 'shape.h', t)) * unit;
       const shape = { ...animatedPaints(clip, 'shape', clip.shape, PAINT_KEYS.shape, t), strokeWidth: (clip.shape.strokeWidth || 0) * unit };
-      // Trim Paths / Repeater values can be keyframed
-      if (shape.trim || shape.repeat) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
-      drawShapeLayer(ctx, shape, w, h, unit);
+      // the operators' settings can be keyframed
+      if (SHAPE_OPERATORS.some((o) => shape[o.id])) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
+      drawShapeLayer(ctx, shape, w, h, unit, t);
       return { w, h };
     }
     const st = clip.sticker || {};

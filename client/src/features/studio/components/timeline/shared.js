@@ -56,6 +56,7 @@ export function setFade(clip, side, value) {
 export const fadeOf = (clip, side) => (clip.kind === 'audio' ? clip.audio?.[side === 'in' ? 'fadeIn' : 'fadeOut'] : clip.fade?.[side]) || 0;
 
 export const MEDIA_MIME = 'application/x-studio-media';
+export const COMP_MIME = 'application/x-studio-comp';
 export const TRANSITION_MIME = 'application/x-studio-transition';
 export const EFFECT_MIME = 'application/x-studio-effect';
 export const FILTER_MIME = 'application/x-studio-filter';

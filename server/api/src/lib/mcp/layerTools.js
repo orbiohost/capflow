@@ -4,7 +4,7 @@
 // like one made by hand.
 import vm from 'node:vm';
 import { badRequest, notFound } from '../errors.js';
-import { ANIMATABLE, SHAPE_OPS, frameSize, makeClip, projectDuration, setBaseValue, valueAt } from '@framity/shared/studio/model';
+import { ANIMATABLE, SHAPE_OPS, frameSize, makeClip, projectDuration, setBaseValue, shapeOperatorOf, SHAPE_OPERATORS, TEXT_PATH, valueAt } from '@framity/shared/studio/model';
 import { BLEND_MODES, SHAPES } from '@framity/shared/studio/catalog';
 import { LAYER_EFFECTS } from '@framity/shared/studio/layerCatalog';
 import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, setParent, setShapeOp, threeDefaults } from '@framity/shared/studio/layers';
@@ -106,10 +106,11 @@ const CAMERA_KEYS = ['cam.zoom', 'cam.poiX', 'cam.poiY', 'cam.poiZ', 'cam.focus'
 const LIGHT_KEYS = ['light.intensity', 'light.cone', 'light.feather', 'cam.poiX', 'cam.poiY', 'cam.poiZ'];
 const MASK_KEYS = ['path', 'feather', 'opacity', 'expansion'];
 const TEXT_PAINTS = ['text.color', 'text.strokeColor', 'text.bgColor'];
+const TEXT_PATH_KEYS = Object.keys(TEXT_PATH).map((k) => `text.${k}`);
 const ANIMATION_HELP = {
   any_clip: BASIC,
   shapes: ['shape.w', 'shape.h', 'shape.fill', 'shape.stroke', ...Object.keys(SHAPE_OPS).map((k) => `shape.${k}`)],
-  text: TEXT_PAINTS,
+  text: [...TEXT_PAINTS, ...TEXT_PATH_KEYS],
   solids: ['fill'],
   effects: ['fx.<effect_id> (intensity, from add_effect)', 'gfx.<effect_id>.<setting> (from add_layer_effect)'],
   masks: MASK_KEYS.map((k) => `mask.<mask_id>.${k}`),
@@ -131,6 +132,10 @@ function propertyType(clip, key) {
   } else if (TEXT_PAINTS.includes(key)) {
     if (clip.kind !== 'text') throw no(`${key} is for text and this is a ${clip.kind} clip`);
     return 'paint';
+  } else if (TEXT_PATH_KEYS.includes(key)) {
+    if (clip.kind !== 'text') throw no(`${key} is for text and this is a ${clip.kind} clip`);
+    if (!clip.text?.path || clip.text.path === 'none') throw no('This text is straight: set text.path with update_clip first');
+    return 'number';
   } else if (key === 'fill') {
     if (clip.kind !== 'color') throw no('fill is for solids');
     return 'paint';
@@ -505,9 +510,9 @@ export const LAYER_TOOLS = [
         if (last) setBaseValue(clip, key, last.v);
         return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: 0 };
       }
-      // trim and repeat settings only count when that part of the shape is switched on
-      if (key.startsWith('shape.trim') && !clip.shape.trim) setShapeOp(doc, clip.id, 'trim', true);
-      if (key.startsWith('shape.rep') && !clip.shape.repeat) setShapeOp(doc, clip.id, 'repeat', true);
+      // an operator's settings only count when it is switched on
+      const op = key.startsWith('shape.') && shapeOperatorOf(key);
+      if (op && !clip.shape[op.id]) setShapeOp(doc, clip.id, op.id, true);
       const frames = list
         .map((k) => ({ t: Math.max(0, Math.min(clip.duration, num(k?.time, 'keyframe time'))), v: value(k?.value), ease: easeOf(k?.ease) }))
         .sort((x, y) => x.t - y.t)
@@ -525,6 +530,11 @@ export const LAYER_TOOLS = [
 export function describeLayer(c) {
   const out = {};
   if (c.kind === 'shape') out.shape = c.shape?.type;
+  const on = c.kind === 'shape' ? SHAPE_OPERATORS.filter((o) => c.shape?.[o.id]).map((o) => o.id) : [];
+  if (on.length) out.shape_operators = on;
+  if (c.kind === 'text' && c.text?.path && c.text.path !== 'none') out.text_path = c.text.path;
+  if (c.kind === 'compound' && c.compId) out.comp_id = c.compId;
+  if (c.ik) out.limb = { controller_id: c.ik.target, upper: c.parentId };
   if (c.kind === 'motion') out.motion = c.motion?.type;
   if (c.blend && c.blend !== 'normal') out.blend = c.blend;
   if (c.parentId) out.parent = c.parentId;
@@ -545,7 +555,7 @@ export function layerCatalog(a) {
     case 'motion': return a.id ? motionInfo(a.id) : { motion: motionCatalog() };
     case 'maps': return mapCatalog();
     case 'layer_effects': return a.id ? effectInfo(a.id) : { layer_effects: LAYER_EFFECTS.filter((d) => !d.puppet).map((d) => ({ type: d.type, name: d.name, group: d.group })) };
-    case 'shapes': return { shapes: SHAPES.map(([id, name]) => ({ id, name })), custom: 'add_shape also takes your own path (SVG path data) or a whole svg' };
+    case 'shapes': return { shapes: SHAPES.map(([id, name]) => ({ id, name })), custom: 'add_shape also takes your own path (SVG path data) or a whole svg', operators: SHAPE_OPERATORS.map((o) => o.label || o.name || o.id), operators_about: 'See `operators` of add_shape' };
     case 'blend_modes': return { blend_modes: BLEND_MODES.map(([id, name]) => ({ id, name })) };
     case 'animation': return { properties: ANIMATION_HELP, eases: EASE_HELP };
     case 'expressions': return { examples: EXPRESSION_PRESETS.map(([name, code]) => ({ name, code })) };

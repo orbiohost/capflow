@@ -42,7 +42,7 @@ export const useRenderQueue = create((set, get) => ({
 export function queueItemFor(doc, path) {
   const comp = compAt(doc, path);
   const name = comp.chain[comp.chain.length - 1].name || doc.name;
-  const wa = comp.root && doc.workArea?.end > doc.workArea?.start ? doc.workArea : null;
+  const wa = comp.holder.workArea?.end > comp.holder.workArea?.start ? comp.holder.workArea : null;
   return {
     name,
     path: comp.path,

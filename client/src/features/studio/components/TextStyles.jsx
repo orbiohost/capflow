@@ -6,7 +6,7 @@
  */
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { addClip } from '../actions';
 import { useT } from '../i18n';
 import { hasDevanagari } from '../engine/textLayout';

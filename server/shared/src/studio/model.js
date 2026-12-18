@@ -92,6 +92,16 @@ export const DEFAULT_TEXT = {
   advanced: false, animators: [],
   anim: { in: 'none', out: 'none', loop: 'none', inDuration: 0.5, outDuration: 0.5 },
 };
+/**
+ * Text on a path (client engine/textPath.js): text.path is 'arc', 'circle' or 'wave' ('none' or
+ * missing: straight), and these are its settings, each can be keyframed. pathBend: degrees the arc
+ * goes round (below 0: a smile); pathRadius: px, below 0 reads along the bottom of the circle;
+ * pathOffset: degrees along the arc / circle, px along the wave; pathHeight / pathLength: the wave.
+ */
+export const TEXT_PATH = { pathBend: 120, pathRadius: 300, pathOffset: 0, pathHeight: 40, pathLength: 600 };
+export const TEXT_PATHS = [['none', 'Straight'], ['arc', 'Arc'], ['circle', 'Circle'], ['wave', 'Wave']];
+/** The settings each kind of path uses. */
+export const TEXT_PATH_KEYS = { arc: ['pathBend', 'pathOffset'], circle: ['pathRadius', 'pathOffset'], wave: ['pathHeight', 'pathLength', 'pathOffset'] };
 export const DEFAULT_MASK = { type: 'none', x: 0, y: 0, w: 0.6, h: 0.6, rotation: 0, feather: 0.02, invert: false, strokes: [] };
 export const DEFAULT_CHROMA = { enabled: false, color: '#00ff00', tolerance: 0.3, softness: 0.1, spill: 0.5 };
 export const DEFAULT_BG_FILL = { type: 'none', color: '#000000', blur: 30, mediaId: null };
@@ -471,6 +481,36 @@ export const ANIMATABLE = [
 export const SHAPE_OPS = {
   trimStart: 0, trimEnd: 1, trimOffset: 0,
   repCopies: 3, repX: 120, repY: 0, repRot: 0, repScale: 1, repOpacity: 1,
+  roRadius: 40,
+  zzSize: 20, zzRidges: 5, zzSmooth: 0,
+  puAmount: 0.4,
+  twAngle: 60,
+  wiSize: 24, wiDetail: 3, wiSpeed: 2,
+  ofAmount: 30,
+  daLength: 40, daGap: 30, daOffset: 0,
+  taStart: 0.5, taEnd: 0.5,
+};
+
+/**
+ * What can be added to a shape layer: id is the switch on clip.shape, prefix starts the names of
+ * its settings (SHAPE_OPS), stroke: it only shows on an outline. Path operators run in this order.
+ */
+export const SHAPE_OPERATORS = [
+  { id: 'round', label: 'Round Corners', prefix: 'ro' },
+  { id: 'zigzag', label: 'Zig Zag', prefix: 'zz' },
+  { id: 'pucker', label: 'Pucker & Bloat', prefix: 'pu' },
+  { id: 'twist', label: 'Twist', prefix: 'tw' },
+  { id: 'wiggle', label: 'Wiggle Paths', prefix: 'wi' },
+  { id: 'offset', label: 'Offset Paths', prefix: 'of' },
+  { id: 'trim', label: 'Trim Paths', prefix: 'trim', stroke: true },
+  { id: 'dash', label: 'Dashes', prefix: 'da', stroke: true },
+  { id: 'taper', label: 'Taper', prefix: 'ta', stroke: true },
+  { id: 'repeat', label: 'Repeater', prefix: 'rep' },
+];
+/** The operator a setting like "zzSize" or "shape.zzSize" belongs to, or null. */
+export const shapeOperatorOf = (key) => {
+  const k = key.replace(/^shape\./, '');
+  return Object.hasOwn(SHAPE_OPS, k) ? SHAPE_OPERATORS.find((o) => new RegExp(`^${o.prefix}[A-Z]`).test(k)) || null : null;
 };
 
 // numeric 3D settings that can be keyframed, and where they live on the clip
@@ -483,7 +523,7 @@ const THREE_GROUPS = {
 /** Base (un-keyframed) value of an animatable property, including effect intensities `fx.<id>`. */
 export function baseValue(clip, key) {
   if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
-  if (key.startsWith('text.')) return clip.text?.[key.slice(5)] ?? DEFAULT_TEXT[key.slice(5)] ?? 0;
+  if (key.startsWith('text.')) return clip.text?.[key.slice(5)] ?? DEFAULT_TEXT[key.slice(5)] ?? TEXT_PATH[key.slice(5)] ?? 0;
   if (key === 'fill') return clip.fill ?? '#222222';
   if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
   if (key.startsWith('ctrl.')) {

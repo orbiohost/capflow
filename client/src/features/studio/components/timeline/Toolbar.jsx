@@ -1,8 +1,8 @@
 'use client';
 
 import { useLayoutEffect, useRef } from 'react';
-import { Diamond, Info, Link2, Magnet, Maximize2, Minus, MoreHorizontal, MousePointer2, PenTool, Plus, Scissors, Unlink } from 'lucide-react';
-import { useStudio, ZOOM_MAX, ZOOM_MIN } from '../../store';
+import { Diamond, Info, Link2, Magnet, Maximize2, Minus, MoreHorizontal, MousePointer2, PenTool, Pencil, PersonStanding, Plus, Scissors, Unlink } from 'lucide-react';
+import { useOpenStudio as useStudio, ZOOM_MAX, ZOOM_MIN } from '../../store';
 import * as ops from '../../ops';
 import { addClip, edit, KEYFRAME_VIEWS } from '../../actions';
 import { SHAPES } from '../../engine/catalog';
@@ -10,6 +10,7 @@ import { formatTime, frameAt } from '../../model';
 import { useT } from '../../i18n';
 import { Btn, openMenu } from '../ui';
 import { drawShape } from '../../engine/draw';
+import { characterItems, pickPencil } from '../../drawing';
 
 const S = useStudio.getState;
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
@@ -26,7 +27,7 @@ export function TimelineToolbar({ fit, mobile }) {
   const tool = useStudio((s) => s.tlTool);
   const pickTool = (id) => {
     S().setTlTool(id);
-    if (S().canvasTool?.type === 'pen') S().setCanvasTool(null);
+    if (['pen', 'pencil'].includes(S().canvasTool?.type)) S().setCanvasTool(null);
   };
   const logZoom = Math.log(zoom);
   return (
@@ -127,6 +128,7 @@ function moreItems(t) {
       { label: 'Audio track', onClick: () => addTrack('audio') },
     ] },
     { label: 'Add shape', items: [{ render: shapeMenu }] },
+    { label: 'Add character', items: characterItems() },
     { label: 'Apply default transition', shortcut: 'T', onClick: edit.defaultTransition },
     '-',
     { label: 'Track height', items: [
@@ -205,6 +207,13 @@ function shapeMenu(close) {
               <span key={k} className="st-pen-tip-row"><kbd>{k}</kbd><span>{v}</span></span>
             ))}
           </span>
+        </span>
+      </button>
+      <button type="button" className="st-shape-pen" onClick={() => (close(), pickPencil())}>
+        <span className="st-shape-pen-icon"><Pencil className="w-4 h-4" /></span>
+        <span className="flex flex-col items-start min-w-0 flex-1">
+          <span className="font-semibold">Draw freely</span>
+          <span className="st-shape-sub">Pencil: lines in one layer</span>
         </span>
       </button>
       <div className="st-shape-title">Shapes</div>

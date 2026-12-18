@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { BetweenHorizontalStart, Pause, Play, Replace, SkipBack, SkipForward } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { getMediaUrl } from '../media';
 import { IconButton, TimecodeField, formatTimecode } from '../ui-kit';
 import { sourceEdit } from './sourceEdit';

@@ -9,7 +9,7 @@
  *        'overlay' a clip on an overlay track                           key 'overlay:<id>'
  *        'preset'  an Advanced effect preset (several gfx effects)      key 'preset:<name>'
  */
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { makeClip, uid } from '../../model';
 import * as ops from '../../ops';
 import { EFFECTS, EFFECT_CATEGORIES, FILTERS, OVERLAYS, effectDefaults } from '../../engine/catalog';
@@ -115,13 +115,13 @@ export function topClipAt(doc, time, item) {
  * What a click applies to: { ids, picked } — the given clips, else the selected ones that fit,
  * else the top clip under the playhead (picked: true, so the message names it). ids empty: none.
  */
-export function targetsFor(item, given, path = []) {
+export function targetsFor(item, given, path = S().compPath) {
   const s = S();
   const comp = compAt(s.doc, path);
   if (given?.length) return { ids: given.filter((id) => fitsClip(item, comp.clips.find((c) => c.id === id))), picked: false };
   const sel = s.selection.filter((id) => fitsClip(item, comp.clips.find((c) => c.id === id)));
   if (sel.length) return { ids: sel, picked: false };
-  const top = path.length ? null : topClipAt(s.doc, s.time, item);
+  const top = topClipAt({ ...s.doc, tracks: comp.tracks, clips: comp.clips }, s.time, item);
   return { ids: top ? [top.id] : [], picked: !!top };
 }
 
@@ -178,7 +178,7 @@ function addOverlay(item) {
  * A click on an item. opts: { ids (fixed targets), path (Advanced: the open composition) }.
  * Returns { ids, added: [[clipId, section id]], existing, none } for the caller to show.
  */
-export function applyItem(item, { ids: given, path = [] } = {}) {
+export function applyItem(item, { ids: given, path = S().compPath } = {}) {
   if (item.kind === 'overlay') {
     remember(item.key);
     return addOverlay(item);

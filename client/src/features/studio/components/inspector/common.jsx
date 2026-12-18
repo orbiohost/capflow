@@ -1,10 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { valueAt } from '../../model';
 import { edit } from '../../actions';
 import { Slider } from '../ui';
+import { findClip, localTime, projectTimeOf } from '../../scope';
 
 // while playing, the inspector follows the playhead this often at most (paused: at once)
 const PLAYING_INTERVAL_MS = 100;
@@ -39,7 +40,7 @@ export function useLocal(clip) {
       clearTimeout(timer);
     };
   }, []);
-  return Math.max(0, Math.min(clip.duration, time - clip.start));
+  return Math.max(0, Math.min(clip.duration, localTime(clip, time)));
 }
 
 /**
@@ -54,7 +55,7 @@ export function keyframeNav(clip, k, local) {
     if (f.t < local - eps) prev = f;
     else if (f.t > local + eps && !next) next = f;
   }
-  const go = (f) => () => useStudio.getState().setTime(clip.start + f.t);
+  const go = (f) => () => useStudio.getState().setTime(projectTimeOf(clip, f.t));
   return {
     has: frames.length > 0,
     on: frames.some((f) => Math.abs(f.t - local) < 1 / 60),
@@ -94,15 +95,15 @@ const withSelection = (clip) => [clip.id, ...useStudio.getState().selection.filt
 export const updText = (clip, fn, key) =>
   useStudio.getState().commit((d) => {
     for (const id of withSelection(clip)) {
-      const c = d.clips.find((x) => x.id === id);
+      const c = findClip(d, id);
       if (c?.kind === 'text' && c.text) fn(c, d);
     }
   }, key ? `${clip.id}:${key}` : undefined);
 
 /** Selected text layers other than `main` (inside a commit). */
 export const otherSelectedTexts = (d, main) =>
-  withSelection(main).slice(1).map((id) => d.clips.find((x) => x.id === id)).filter((c) => c?.kind === 'text' && c.text);
+  withSelection(main).slice(1).map((id) => findClip(d, id)).filter((c) => c?.kind === 'text' && c.text);
 
 /** How many text layers are selected (the inspector shows a note when it's more than one). */
 export const useSelectedTextCount = () =>
-  useStudio((s) => s.selection.reduce((n, id) => n + (s.doc.clips.find((c) => c.id === id)?.kind === 'text' ? 1 : 0), 0));
+  useStudio((s) => s.selection.reduce((n, id) => n + (findClip(s.doc, id)?.kind === 'text' ? 1 : 0), 0));

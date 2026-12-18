@@ -126,6 +126,7 @@ export async function exportFrame(docIn, t, opts) {
   const comp = new Compositor({ fx: createFx(), frames, segment: (c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
   comp.render(canvas.getContext('2d'), doc, t, width, height, { watermark: opts.watermark || null });
   frames.destroy();
+  comp.dispose();
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 

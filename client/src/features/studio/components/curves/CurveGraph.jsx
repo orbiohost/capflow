@@ -15,7 +15,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { valueAt } from '../../model';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { mutateComp } from '../../advanced/comp';
 import { influenceOf, isContinuous, realSlope, setRealSlope, sideKind } from '../inspector/keyframes/ease';
 import { KeyframeIcon } from '../inspector/keyframes/KeyframeIcon';

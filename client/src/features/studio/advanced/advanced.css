@@ -6,10 +6,10 @@
 .ae-crumbs[data-nested] { max-width: 46%; flex-shrink: 1; }
 .ae-back { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; flex-shrink: 0; max-width: 200px; background: var(--s-accent); color: #fff; font-weight: 600; font-size: 12px; }
 .ae-back:hover { filter: brightness(1.1); }
-.ae-comp-banner { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 20; display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px; border-radius: 999px; background: rgba(0,0,0,.72); color: #fff; font-size: 12px; border: 1px solid var(--s-accent); pointer-events: auto; white-space: nowrap; }
-.ae-comp-banner b { font-weight: 600; }
-.ae-comp-banner button { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--s-accent); color: #fff; font-weight: 600; }
-.ae-crumb { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 5px; color: var(--s-dim); max-width: 180px; }
+.ae-crumb { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 7px; border-radius: 5px; color: var(--s-dim); max-width: 180px; min-width: 0; overflow: hidden; }
+/* long chains: the outer comps shrink first, the open one keeps its name; nothing overlaps */
+.ae-crumbs > span { min-width: 22px; overflow: hidden; flex: 0 3 auto; }
+.ae-crumbs > span:last-child { flex-shrink: 1; min-width: 96px; }
 .ae-crumb:hover { background: var(--s-hover); color: var(--s-text); }
 .ae-crumb[aria-current] { color: var(--s-text); background: var(--s-raised); font-weight: 600; }
 .ae-timecode { font: 600 13px/1 ui-monospace, 'JetBrains Mono', monospace; color: var(--s-accent-text); padding: 0 6px; letter-spacing: .02em; }

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Crosshair, Crop, Film, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, frameSize, makeClip, newProject, uid, valueAt } from '../../model';
 import * as ops from '../../ops';
 import { edit, runTask, selectedClip } from '../../actions';

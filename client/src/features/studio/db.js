@@ -325,6 +325,7 @@ export function remapMedia(doc, idMap) {
     }
   };
   remap(doc.clips);
+  for (const e of doc.comps || []) remap(e.nested.clips);
   for (const f of doc.fonts || []) if (f.mediaId && idMap[f.mediaId]) f.mediaId = idMap[f.mediaId];
   const cap = doc.captions;
   if (cap?.mediaId && idMap[cap.mediaId]) cap.mediaId = idMap[cap.mediaId];
@@ -380,6 +381,7 @@ export function mediaIdsOf(doc) {
     }
   };
   walk(doc?.clips);
+  for (const e of doc?.comps || []) walk(e.nested?.clips);
   return [...ids];
 }
 

@@ -11,6 +11,7 @@
  * outline; model layers load glTF / OBJ. Three.js is loaded only when a project uses 3D.
  */
 import { clipEnd, valueAt } from '../../model';
+import { limbTurn } from '../layerMath';
 import { getBlob } from '../../media';
 import { glPowerPreference } from '../perf';
 
@@ -308,7 +309,7 @@ export class Renderer3D {
       const px = restX + valueAt(c, 'x', lt) * PW, py = restY + valueAt(c, 'y', lt) * PH;
       outer.position.copy(P(px, py, c.threeD || c.kind === 'camera' || c.kind === 'light' || c.kind === 'model' ? valueAt(c, 'z', lt) : 0));
       const is3 = c.threeD || c.kind === 'model' || c.kind === 'camera' || c.kind === 'light';
-      outer.rotation.set(is3 ? rad(valueAt(c, 'rx', lt)) : 0, is3 ? -rad(valueAt(c, 'ry', lt)) : 0, -rad(valueAt(c, 'rotation', lt)), 'XYZ');
+      outer.rotation.set(is3 ? rad(valueAt(c, 'rx', lt)) : 0, is3 ? -rad(valueAt(c, 'ry', lt)) : 0, -rad(limbTurn(all, c, t, PW, PH) ?? valueAt(c, 'rotation', lt)), 'XYZ');
       const s = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scale', lt);
       outer.scale.set(s * (c.transform.flipH ? -1 : 1), s * (c.transform.flipV ? -1 : 1), s);
       const inner = new THREE.Object3D();

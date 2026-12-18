@@ -600,11 +600,11 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
   .st-tc { padding: 0 7px; }
 }
 @container (max-width: 500px) {
-  .st-tx-loop, .st-tx-guides .st-menu-btn svg + svg { display: none !important; }
+  .st-tx-loop, .st-tx-guides .st-menu-btn svg + svg, .st-tx-align .st-menu-btn svg + svg { display: none !important; }
 }
 /* below this the guides are in the viewer menu (Fit …) */
 @container (max-width: 420px) {
-  .st-tx-guides { display: none !important; }
+  .st-tx-guides, .st-tx-align { display: none !important; }
 }
 /* phones (portrait: the keyframe buttons share the row; landscape: the preview column can be ~250px wide) */
 @container (max-width: 420px) {
@@ -657,7 +657,9 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 
 /* playback bar: timecode · transport · fullscreen */
 .studio[data-layout='mobile'] .st-transport { height: 50px; padding: 0 6px; }
-.studio[data-layout='mobile'] .st-tx-row { grid-template-columns: auto 1fr auto; gap: 6px; }
+.studio[data-layout='mobile'] .st-tx-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+/* the timecode is right below, in the timeline's toolbar: without it here every button has room */
+.studio[data-layout='mobile'] .st-tx-row > div:first-child { display: none !important; }
 .studio[data-layout='mobile'] .st-tx-row > div:nth-child(2) { justify-content: center; gap: 4px; }
 .studio[data-layout='mobile'] .st-tc { padding: 0 7px; }
 .studio[data-layout='mobile'] .st-tc-now { font-size: 12px; }
@@ -1302,12 +1304,13 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-align { animation: st-fade .15s ease-out; }
 .st-align-menu { border: 1px solid var(--s-line); border-radius: 8px; }
 /* a zero-height row between the viewer and the transport, so the bar neither scrolls nor zooms with the frame */
-.st-alignfloat { position: relative; height: 0; z-index: 20; pointer-events: none; }
-.studio:not([data-layout='desktop']) .st-alignfloat { display: none; }
-.st-alignfloat-bar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; align-items: center; gap: 1px; padding: 2px; border-radius: 8px; background: var(--s-panel); border: 1px solid var(--s-line-strong, var(--s-line)); box-shadow: 0 4px 14px rgba(0, 0, 0, .35); pointer-events: auto; animation: st-fade .15s ease-out; }
-.st-alignfloat-bar .st-hsep { height: 16px; margin: 0 2px; flex-shrink: 0; }
-.studio .st-alignfloat-bar .st-htool { width: 28px; height: 26px; }
-.studio .st-alignfloat-bar .st-htool.st-menu-btn { width: auto; }
+/* align: a button in the viewer's control bar with a drop-down panel (nothing floats over the picture) */
+.st-align-vb { position: relative; display: flex; }
+.st-align-vb > .st-htool:disabled { opacity: .35; cursor: default; }
+.st-align-pop { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 60; display: flex; flex-direction: column; gap: 4px; padding: 4px; border-radius: 10px; background: var(--s-panel); border: 1px solid var(--s-line-strong, var(--s-line)); box-shadow: 0 10px 30px rgba(0, 0, 0, .45); animation: st-fade .12s ease-out; }
+.st-align-pop-row { display: flex; align-items: center; gap: 1px; white-space: nowrap; }
+.st-align-pop .st-hsep { height: 16px; margin: 0 2px; flex-shrink: 0; }
+.studio .st-align-pop .st-htool { width: 28px; height: 26px; }
 
 /* social media guide: the covered part is shaded by the free area's own (huge) shadow */
 .st-sguide { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -1761,3 +1764,50 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
   .studio .st-step:active { background: var(--s-hover); }
   .studio .st-range { height: 28px; background: linear-gradient(var(--slider-track), var(--slider-track)) center / 100% 4px no-repeat; }
 }
+
+/* Media panel: compositions among the media (After Effects' Project panel) */
+.st-comp { cursor: default; outline: none; }
+.st-comp .st-media-thumb, .st-comp .st-media-rthumb { background: color-mix(in srgb, var(--label-nested, #b48cff) 22%, #0b0b0d); color: #fff; }
+.st-comp .st-media-badge.left { background: var(--label-nested, #b48cff); color: #14101c; }
+.studio .st-comp[data-open] { border-color: var(--s-accent); }
+.studio .st-comp:focus-visible { border-color: var(--s-accent); }
+
+/* an open composition: the way back, over the Basic timeline (and on phones) */
+.st-compbar { display: flex; align-items: center; gap: 8px; height: 32px; flex-shrink: 0; padding: 0 8px; border-bottom: 1px solid var(--s-line); background: color-mix(in srgb, var(--label-nested, #b48cff) 10%, var(--s-panel)); font-size: 12px; }
+.st-compbar-back { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px 0 7px; border-radius: 6px; flex-shrink: 0; background: var(--s-accent); color: #fff; font-weight: 600; }
+.st-compbar-back:hover { filter: brightness(1.1); }
+.st-compbar-path { display: flex; align-items: center; min-width: 0; flex: 1; overflow: hidden; }
+.st-compbar-step { display: flex; align-items: center; min-width: 0; }
+.st-compbar-step button { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 6px; border-radius: 5px; color: var(--s-dim); }
+.st-compbar-step button:hover { background: var(--s-hover); color: var(--s-text); }
+.st-compbar-step button[aria-current] { color: var(--s-text); font-weight: 600; }
+.st-compbar-note { flex-shrink: 0; font-size: 11px; color: var(--s-dim); white-space: nowrap; }
+.st-compbar-icon { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 6px; color: var(--s-dim); flex-shrink: 0; }
+.st-compbar-icon:hover { background: var(--s-hover); color: var(--s-text); }
+.studio[data-layout='mobile'] .st-compbar { height: 40px; }
+.studio[data-layout='mobile'] .st-compbar-back { height: 32px; }
+.studio[data-layout='mobile'] .st-compbar-icon { width: 32px; height: 32px; }
+.studio[data-layout='mobile'] .st-compbar-note { display: none; }
+
+/* phones: a playhead fixed to the timeline view; the tracks slide under it */
+.st-fixed-cti { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; z-index: 45; pointer-events: none; background: var(--s-accent); box-shadow: 0 0 0 1px rgba(0, 0, 0, .25); }
+.st-fixed-cti-head { position: absolute; top: 0; left: -5px; width: 12px; height: 12px; background: var(--s-accent); clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%); }
+
+/* the canvas tool in use (pencil, rig limb): its options, in a strip above the viewer */
+.st-ctool { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 10px; flex-shrink: 0; font-size: 12px; color: var(--s-muted, var(--s-faint)); background: var(--s-panel); border-bottom: 1px solid var(--s-line); overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+.st-ctool-f { display: inline-flex; align-items: center; gap: 6px; }
+.st-ctool-b { display: inline-flex; align-items: center; height: 24px; padding: 0 9px; border-radius: 6px; font-weight: 500; color: var(--s-text); transition: background .15s; flex-shrink: 0; }
+.st-ctool-b:hover:not(:disabled) { background: var(--s-hover); }
+.st-ctool-b:disabled { opacity: .4; }
+.st-ctool-b[aria-pressed='true'] { background: var(--s-raised); box-shadow: inset 0 0 0 1px var(--s-line-strong); }
+.st-ctool-b.primary { position: sticky; right: 0; background: var(--s-accent); color: #fff; }
+.st-ctool-sep { width: 1px; height: 16px; background: var(--s-line); flex-shrink: 0; }
+.st-ctool-hint { color: var(--s-text); }
+.st-ctool-steps { display: inline-flex; gap: 4px; }
+.st-ctool-steps i { width: 6px; height: 6px; border-radius: 50%; background: var(--s-line-strong); }
+.st-ctool-steps i[data-on] { background: var(--s-accent); }
+@media (max-width: 500px) { .st-ctool-f > span:first-child { display: none; } .st-ctool { gap: 4px; padding: 3px 8px; } }
+@media (pointer: coarse) { .st-ctool { min-height: 44px; } .st-ctool-b { height: 36px; padding: 0 12px; } }
+/* bones of a rigged limb, drawn over the picture while one of its layers is selected */
+.st-rig polyline { fill: none; stroke: #64d2ff; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 2 5; }
+.st-rig circle { fill: #64d2ff; stroke: #0b1a22; stroke-width: 1.5; }

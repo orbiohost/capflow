@@ -10,10 +10,10 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import {
   Anchor, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter,
-  AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ChevronDown, Crosshair, Minimize2,
+  AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ChevronDown, Crosshair,
 } from 'lucide-react';
 import { create } from 'zustand';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { VISUAL_KINDS } from '../model';
 import { align, distribute } from '../align';
 import { activeGuide } from '../socialGuide';
@@ -118,58 +118,59 @@ export function AlignMenuButton() {
   );
 }
 
-// narrower viewers get the one-button version
-const FULL_BAR = 400;
-
 /**
- * Desktop, Basic editor: the bar floating at the foot of the viewer while visual clips are selected.
- * It folds to a single button that opens the menu, by choice (remembered) or when the viewer is narrow.
- * Advanced mode keeps its Align panel instead.
+ * The viewer's control bar (next to Guides and Zoom): one Align button with a drop-down panel.
+ * It used to float over the picture; now nothing covers the frame while a clip is selected.
+ * Disabled (not hidden) with nothing to align, so the bar never jumps.
  */
-export function AlignFloat() {
+export function AlignViewerButton() {
   const state = useAlign();
-  const basic = useStudio((s) => s.prefs.editorMode !== 'advanced');
-  const folded = useStudio((s) => !!s.prefs.alignFolded);
-  const busy = useStudio((s) => s.playing || s.cropMode || !!s.canvasTool || !!s.viewTool);
-  const show = basic && !busy && state.count > 0;
-  const host = useRef(null);
-  const [room, setRoom] = useState(0);
-  useLayoutEffect(() => {
-    const el = host.current;
-    if (!el) return undefined;
-    const read = () => setRoom(el.clientWidth);
-    read();
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const fold = (v) => useStudio.getState().setPref('alignFolded', v);
-  // three or more clips add the two spacing buttons
-  const narrow = room < FULL_BAR + (state.count > 2 ? 60 : 0);
-  const anchorOpen = useStudio((s) => !!s.anchorTool);
   const one = state.count === 1;
+  const anchorOpen = useStudio((s) => !!s.anchorTool);
+  const [open, setOpen] = useState(false);
+  const btn = useRef(null);
+  const pop = useRef(null);
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => {
+      if (pop.current?.contains(e.target) || btn.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    const esc = (e) => e.key === 'Escape' && setOpen(false);
+    window.addEventListener('pointerdown', close, true);
+    window.addEventListener('keydown', esc);
+    return () => {
+      window.removeEventListener('pointerdown', close, true);
+      window.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  useLayoutEffect(() => {
+    if (!state.count) setOpen(false);
+  }, [state.count]);
   return (
-    <div ref={host} className="st-alignfloat">
-      {show && (folded || narrow ? (
-        <div className="st-alignfloat-bar" role="toolbar" aria-label="Align">
-          <button type="button" className="st-htool st-menu-btn" title="Align" aria-label="Align" aria-haspopup="menu"
-            onClick={(e) => openAlignMenu(e, state, [
-              ...(one ? ['-', { label: 'Anchor point…', shortcut: 'Ctrl+Alt+A', onClick: toggleAnchorTool }] : []),
-              ...(narrow ? [] : ['-', { label: 'Show the align bar', onClick: () => fold(false) }]),
-            ])}>
-            <AlignCenterVertical className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" />
-          </button>
-        </div>
-      ) : (
-        <div className="st-alignfloat-bar" role="toolbar" aria-label="Align">
-          <AlignButtons />
-          <Sep />
+    <div className="st-align-vb">
+      <button ref={btn} type="button" className="st-htool st-menu-btn" aria-haspopup="true" aria-expanded={open} disabled={!state.count}
+        title={state.count ? 'Align the selected clip' + (one ? '' : 's') : 'Align: select a clip on the preview or timeline'} aria-label="Align"
+        onClick={() => setOpen((v) => !v)}>
+        <AlignCenterVertical className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" />
+      </button>
+      {open && (
+        <div ref={pop} className="st-align-pop" role="toolbar" aria-label="Align">
+          <div className="st-align-pop-row"><AlignButtons /></div>
           {one && (
-            <button type="button" className="st-htool" aria-pressed={anchorOpen} title="Anchor point: the spot the clip turns and scales from (Ctrl+Alt+A)" aria-label="Anchor point" onClick={toggleAnchorTool}><Anchor className="w-4 h-4" /></button>
+            <div className="st-align-pop-row">
+              <button type="button" className="st-htool !w-auto px-2 gap-1.5 text-[11px] font-semibold" aria-pressed={anchorOpen} title="Anchor point: the spot the clip turns and scales from (Ctrl+Alt+A)" onClick={() => { toggleAnchorTool(); setOpen(false); }}>
+                <Anchor className="w-3.5 h-3.5" />Anchor point
+              </button>
+            </div>
           )}
-          <Tool icon={Minimize2} label="Fold the align bar to one button" onClick={() => fold(true)} />
         </div>
-      ))}
+      )}
     </div>
   );
+}
+
+/** Kept for older layouts that still import it: the align tools now live in the viewer's control bar. */
+export function AlignFloat() {
+  return null;
 }

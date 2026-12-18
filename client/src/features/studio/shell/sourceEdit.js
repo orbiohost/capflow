@@ -2,7 +2,7 @@
  * Three-point editing from the Source monitor (Premiere): Insert (,) pushes everything after the
  * playhead along; Overwrite (.) replaces what is under it. The clip is the media's In -> Out.
  */
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import * as ops from '../ops';
 import { clipEnd } from '../model';
 

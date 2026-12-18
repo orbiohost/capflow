@@ -7,7 +7,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
-import { useStudio } from '../store';
+import { useOpenStudio as useStudio } from '../store';
 import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { align, distribute } from '../align';
 import * as ops from '../ops';
@@ -19,6 +19,7 @@ import { openMenu, pickFiles } from '../components/ui';
 import { askConvertCaptions } from '../components/captionConvert';
 import { allPanels } from './dock';
 import { WINDOW_PANELS, panelInMode, panelTitle } from './panels';
+import { characterItems, pickPencil, pickRig } from '../drawing';
 import { CompSettingsDialog } from './CompSettings';
 import { currentLayout } from './workspaces';
 import { workspaceMenu, workspacePicker } from './WorkspacePicker';
@@ -74,7 +75,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       '-',
       { label: 'Group', shortcut: 'Ctrl+G', disabled: S().selection.length < 2, onClick: edit.group },
       { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', disabled: !hasSel, onClick: edit.ungroup },
-      { label: 'Nest (compound clip)', disabled: !hasSel, onClick: edit.compound },
+      { label: 'Pre-compose (nest)…', shortcut: 'Ctrl+Shift+C', disabled: !hasSel, onClick: edit.precompose },
       '-',
       { label: 'Speed / duration…', disabled: !hasSel, onClick: () => (S().showPanel('properties'), useStudio.setState({ inspectorTabReq: { tab: 'speed', at: Date.now() } })) },
       { label: 'Apply default transition', shortcut: 'T', onClick: edit.defaultTransition },
@@ -121,6 +122,9 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'New text layer', onClick: () => addClip('text', {}) },
       { label: 'Convert captions to text layers…', onClick: askConvertCaptions },
       { label: 'Draw a shape (Pen)', onClick: () => S().setCanvasTool({ type: 'pen', mode: 'shape' }) },
+      { label: 'Draw freely (Pencil)', onClick: pickPencil },
+      { label: 'Add character', items: characterItems() },
+      { label: 'Rig a limb…', disabled: S().selection.length < 2, onClick: pickRig },
       '-',
       { label: 'Align to frame', items: [
         ['left', 'Left'], ['hcenter', 'Horizontal centre'], ['right', 'Right'], ['top', 'Top'], ['vcenter', 'Vertical centre'], ['bottom', 'Bottom'],

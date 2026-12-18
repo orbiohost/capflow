@@ -4,7 +4,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronRight, AudioLines, Captions, Eye, Film, Layers, EyeOff, Headphones, Lock, LockOpen, MoreHorizontal, Volume2, VolumeX,
 } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import * as ops from '../../ops';
 import { useT } from '../../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../../captions';
@@ -20,10 +20,12 @@ export function CaptionLane() {
   const [mode, setMode] = useState(() => (typeof window !== 'undefined' && localStorage.getItem('capflow:studio:caption-lane')) || 'sentences');
   const S = useStudio.getState;
   const lines = useMemo(() => timelineSegments(doc), [doc.captions, doc.clips, doc.tracks]);
+  const nested = useStudio((s) => s.compPath.length > 0);
   const items = useMemo(() => (mode === 'words' ? lines.flatMap((l) => l.words.map((w) => ({ start: w.start, end: w.end, text: w.word }))) : lines), [lines, mode]);
   // re-render when the active block changes, not on every frame
   const activeIndex = useStudio(useCallback((s) => findIndexAt(items, s.time), [items]));
-  if (!hasAnyCaptions(doc.captions)) return null;
+  // captions are the project's: inside a composition the viewer doesn't show them either
+  if (nested || !hasAnyCaptions(doc.captions)) return null;
   const hidden = doc.captions.enabled === false;
   const captionMenu = (e) => openMenu(e, [
     { label: 'Convert to text layers…', onClick: askConvertCaptions },

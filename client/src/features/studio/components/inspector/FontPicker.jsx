@@ -14,7 +14,7 @@ import { Check, ChevronDown, Search, Star, Upload } from 'lucide-react';
 import { FONT_FAMILIES } from '../../engine/catalog';
 import { db } from '../../db';
 import { uid } from '../../model';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { pickFiles } from '../ui';
 import { usePhoneSheet } from '@/components/phoneSheet';
 import { brandFonts, useBrand } from '@/features/brand/store';

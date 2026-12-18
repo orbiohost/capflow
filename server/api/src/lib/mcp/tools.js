@@ -18,10 +18,11 @@ import { DEFAULT_STYLE } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
-import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, P, TEXT_PATH_HELP, applyClipChanges, clipOf, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
+import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, readDoc, refusesComp, worksInComps } from './compTools.js';
 import { workTools } from './workTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
@@ -156,14 +157,16 @@ export const TOOLS = [
   {
     name: 'get_project',
     title: 'Read a project',
-    description: 'One project: settings, tracks (top of the list is drawn on top) with their clips, media, markers and captions summary. Use the ids it returns with the other tools. Returns `version` for base_version.',
+    description: 'One project: settings, tracks (top of the list is drawn on top) with their clips, media, compositions, markers and captions summary. With comp_id: the inside of one composition instead. Use the ids it returns with the other tools. Returns `version` for base_version.',
     scope: 'read',
-    inputSchema: obj(P, ['project_id']),
+    inputSchema: obj({ ...P, comp_id: COMP_ARG }, ['project_id']),
     annotations: { readOnlyHint: true },
     run: async (user, a) => {
       const { project, doc } = await loadProject(user.id, projectId(a));
+      const view = readDoc(doc, a);
+      if (view !== doc) return { ...describe(view, project.version), comp_id: a.comp_id, name: doc.comps.find((e) => e.id === a.comp_id).name };
       const uploads = uploadsOf(user.id, doc.id);
-      return { ...describe(doc, project.version), ...(uploads.length ? { uploads } : {}) };
+      return { ...describe(doc, project.version), ...(doc.comps?.length ? { compositions: describeComps(doc) } : {}), ...(uploads.length ? { uploads } : {}) };
     },
   },
   {
@@ -239,7 +242,7 @@ export const TOOLS = [
     title: 'Add a title',
     description: 'Add a text clip (title, lower third, label). It goes on top of everything else there, unless you give a track_id.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase' }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
+    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: `font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, ${TEXT_PATH_HELP}` }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
     apply: (doc, a) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
       applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });
@@ -552,11 +555,11 @@ export const TOOLS = [
     title: 'Read one clip in full',
     description: 'Every setting of one clip: text style, crop, mask, shape, colour, audio, effects, keyframes, motion graphics and layer settings. get_project only has a summary. Long lists (tracking points, brush strokes) are shortened.',
     scope: 'read',
-    inputSchema: obj({ ...P, clip_id: { type: 'string' } }, ['project_id', 'clip_id']),
+    inputSchema: obj({ ...P, comp_id: COMP_ARG, clip_id: { type: 'string' } }, ['project_id', 'clip_id']),
     annotations: { readOnlyHint: true },
     run: async (user, a) => {
       const { project, doc } = await loadProject(user.id, projectId(a));
-      const clip = clipOf(doc, a.clip_id);
+      const clip = clipOf(readDoc(doc, a), a.clip_id);
       const media = mediaOfDoc(doc)(clip.mediaId);
       return { clip: shorten(clip), end: round(clipEnd(clip)), ...(media ? { media: { id: media.id, name: media.name, type: media.type, duration: media.duration, width: media.width, height: media.height } } : {}), version: project.version };
     },
@@ -614,11 +617,12 @@ export const TOOLS = [
     },
   },
   ...LAYER_TOOLS,
+  ...COMP_TOOLS,
   ...workTools(asPicture),
   {
     name: 'batch_edit',
     title: 'Make several edits at once',
-    description: `Up to ${MAX_BATCH} edits saved together: all of them or, if one fails, none. Prefer this for more than one edit: it is faster and the user undoes it with one Ctrl+Z. Each edit is { tool, args } with the arguments of that tool, without project_id and base_version. A value may point at an earlier edit's result: "$1.clip_id" is the clip made by the first edit, "$2.new_clip_ids.0" the first new clip of the second.`,
+    description: `Up to ${MAX_BATCH} edits saved together: all of them or, if one fails, none. Prefer this for more than one edit: it is faster and the user undoes it with one Ctrl+Z. Each edit is { tool, args } with the arguments of that tool, without project_id and base_version. A value may point at an earlier edit's result: "$1.clip_id" is the clip made by the first edit, "$2.new_clip_ids.0" the first new clip of the second. comp_id goes in the args of each edit that works inside a composition.`,
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', minItems: 1, maxItems: MAX_BATCH, items: { type: 'object', properties: { tool: { type: 'string' }, args: { type: 'object' } }, required: ['tool', 'args'] } } }, ['project_id', 'edits']),
     annotations: { destructiveHint: true },
@@ -634,6 +638,7 @@ export const TOOLS = [
         if (!tool?.apply || tool.name === 'batch_edit') throw badRequest(`${where}: not a tool that can be used in a batch. Nothing was saved.`);
         try {
           const args = fillRefs(e.args || {}, results);
+          refusesComp(tool, args);
           const out = tool.apply(doc, args) || {};
           results.push(out);
           steps.push(activity(tool.name, args, out));
@@ -647,7 +652,14 @@ export const TOOLS = [
   },
 ];
 
+TOOLS.forEach(worksInComps);
 // a tool with apply(doc, args) changes the loaded document; on its own it is one save
-for (const t of TOOLS) if (t.apply) t.run = (user, a) => edit(user, a, (doc) => t.apply(doc, a));
+for (const t of TOOLS) {
+  if (!t.apply) continue;
+  t.run = (user, a) => {
+    refusesComp(t, a);
+    return edit(user, a, (doc) => editLinked(doc, (d) => t.apply(d, a)));
+  };
+}
 
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));

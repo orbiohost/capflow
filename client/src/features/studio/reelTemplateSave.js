@@ -32,6 +32,7 @@ export function templateDoc(doc, userIds) {
       })
       .filter(Boolean);
   t.clips = convert(t.clips);
+  for (const e of t.comps || []) e.nested.clips = convert(e.nested.clips || []);
   t.media = t.media.filter((m) => !drop.has(m.id));
   // captions belong to the admin's video: keep the look, drop the words if that video goes
   if (t.captions && (!t.captions.mediaId || drop.has(t.captions.mediaId))) {

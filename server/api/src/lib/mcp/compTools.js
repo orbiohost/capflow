@@ -1,0 +1,179 @@
+// Compositions (pre-comps) and character rigs for an AI assistant, and the way every other editing
+// tool works inside a composition: give it `comp_id` and it edits that timeline instead of the
+// project's. A composition is the same thing wherever it is used, so all its uses change together.
+import { badRequest, notFound } from '../errors.js';
+import { clipEnd, frameSize, makeClip } from '@framity/shared/studio/model';
+import { addToLibrary, compDraft, compDuration, compHolds, compOf, compUses, compView, freeCompName, linkComps, newComp, renameComp } from '@framity/shared/studio/comps';
+import { CHARACTER_COLORS, CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
+import * as ops from '@framity/shared/studio/ops';
+import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, color, editableClip, num, obj, oneOf, placeLayer, round, str } from './helpers.js';
+
+export const COMP_ARG = { type: 'string', description: 'Work inside this composition (id from get_project `compositions`) instead of the project\'s timeline. Times and clip ids are then those of the composition' };
+
+const entryOf = (doc, id, what = 'comp_id') => {
+  const e = typeof id === 'string' ? compOf(doc, id) : null;
+  if (!e) throw notFound(`No composition "${String(id).slice(0, 40)}" (${what}). get_project lists them under compositions`);
+  return e;
+};
+
+/** Run an edit of the project, then give every use of a composition what that composition is now. */
+export function editLinked(doc, fn) {
+  linkComps(doc);
+  const before = doc.comps?.length ? structuredClone(doc) : null;
+  const out = fn(doc);
+  linkComps(doc, before);
+  return out;
+}
+
+/** The document an editing tool works on: the project, or the composition it was asked to edit. */
+export const targetDoc = (doc, a) => (a.comp_id === undefined || a.comp_id === null ? doc : compDraft(doc, entryOf(doc, a.comp_id).nested));
+
+/** The same to read. */
+export function readDoc(doc, a) {
+  linkComps(doc);
+  return a.comp_id === undefined || a.comp_id === null ? doc : compView(doc, [entryOf(doc, a.comp_id).id]);
+}
+
+export const describeComps = (doc) => (doc.comps || []).map((e) => ({ comp_id: e.id, name: e.name, duration: round(compDuration(e.nested)), clips: e.nested.clips.length, uses: compUses(doc, e.id) }));
+
+const PLACE = {
+  start: { type: 'number', description: 'Timeline seconds, default 0' },
+  transform: CLIP_CHANGES.transform,
+  track_id: { type: 'string' },
+};
+
+function place(doc, id, a) {
+  const e = entryOf(doc, id, 'composition_id');
+  const clip = makeClip('compound', { name: e.name, compId: e.id, nested: e.nested, duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : compDuration(e.nested) });
+  if (a.transform) applyClipChanges(doc, clip, { transform: a.transform });
+  return { ...placeLayer(doc, clip, a), comp_id: e.id, name: e.name };
+}
+
+/** A joint given like a clip's x / y (offset from the centre, fraction of the frame), in frame pixels. */
+const joint = (v, what, W, H) => {
+  const p = Array.isArray(v) ? v : v && typeof v === 'object' ? [v.x, v.y] : [];
+  if (p.length !== 2) throw badRequest(`${what} must be [x, y], as in transform`);
+  return [(num(p[0], what, { min: -5, max: 5 }) + 0.5) * W, (num(p[1], what, { min: -5, max: 5 }) + 0.5) * H];
+};
+const point = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 };
+
+export const COMP_TOOLS = [
+  {
+    name: 'make_composition',
+    title: 'Make a composition',
+    description: 'Put clips together into a composition (pre-comp / compound clip): they become one clip that moves, scales, fades and takes effects as one. Without clip_ids: an empty composition to build in. Fill or change it by giving its comp_id to the other editing tools, and use it more than once with place_composition: every use follows an edit. The user finds it in the Media panel.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 }, name: { type: 'string' }, duration: { type: 'number', description: 'Empty compositions only: seconds, default 10' } }, ['project_id']),
+    apply: (doc, a) => {
+      const name = a.name !== undefined ? str(a.name, 'name', 200).trim() : '';
+      if (!Array.isArray(a.clip_ids) || !a.clip_ids.length) {
+        const id = newComp(doc, { name: name && freeCompName(doc, name), duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 10 });
+        return { comp_id: id, name: compOf(doc, id).name, note: 'It is empty and not on the timeline yet: add to it with comp_id, then use place_composition' };
+      }
+      const ids = [...new Set(a.clip_ids)].map((id) => editableClip(doc, id).id);
+      const clip = clipOf(doc, ops.makeCompound(doc, ids, freeCompName(doc, name || 'Pre-comp')));
+      return { comp_id: addToLibrary(doc, clip), clip_id: clip.id, name: clip.name, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
+    },
+  },
+  {
+    name: 'place_composition',
+    title: 'Use a composition',
+    description: 'Put a composition on the timeline (or, with comp_id, inside another composition) as one clip, on top of what is there unless you give a track_id. All uses show the same content.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, composition_id: { type: 'string', description: 'The composition to place: its comp_id from get_project' }, ...PLACE, duration: { type: 'number', description: 'Default: its whole length' } }, ['project_id', 'composition_id']),
+    apply: (doc, a) => {
+      if (a.comp_id && compHolds(doc, a.composition_id, a.comp_id)) throw badRequest('A composition can\'t be placed inside itself');
+      return place(doc, a.composition_id, a);
+    },
+  },
+  {
+    name: 'rename_composition',
+    title: 'Rename a composition',
+    description: 'Rename a composition: in the Media panel and on every clip that uses it.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, composition_id: { type: 'string' }, name: { type: 'string' } }, ['project_id', 'composition_id', 'name']),
+    apply: (doc, a) => {
+      const e = entryOf(doc, a.composition_id, 'composition_id');
+      const name = str(a.name, 'name', 200).trim();
+      if (!name) throw badRequest('name is empty');
+      renameComp(doc, e.id, name);
+      return { comp_id: e.id, name };
+    },
+  },
+  {
+    name: 'add_character',
+    title: 'Add a character',
+    description: 'Add a ready-made cartoon person, already rigged and moving, as a composition on the timeline. To pose or animate it yourself use move "none" and keyframe the controllers it returns (set_keyframes x / y with comp_id): the hand and foot controllers pull the arms and legs along, and Body moves everything. Change clothes and colours with update_shape and comp_id. Look at it with get_frame.',
+    scope: 'write',
+    inputSchema: obj({
+      ...P, ...BASE, name: { type: 'string' },
+      move: { type: 'string', enum: CHARACTER_MOVES.map(([id]) => id), description: `${CHARACTER_MOVES.map(([id, label]) => `${id}: ${label}`).join('; ')}. Default idle` },
+      colors: { type: 'object', description: `Any of ${Object.keys(CHARACTER_COLORS).join(', ')}`, properties: Object.fromEntries(Object.keys(CHARACTER_COLORS).map((k) => [k, { type: 'string' }])) },
+      ...PLACE, duration: { type: 'number', description: 'Default 6 seconds' },
+    }, ['project_id']),
+    apply: (doc, a) => {
+      const { width: W, height: H } = frameSize(doc.settings);
+      const colors = Object.fromEntries(Object.entries(a.colors || {}).map(([k, v]) => [oneOf(k, Object.keys(CHARACTER_COLORS), 'character colour'), color(v, `colors.${k}`)]));
+      const id = newCharacter(doc, {
+        name: freeCompName(doc, a.name ? str(a.name, 'name', 200) : 'Character'), move: oneOf(a.move ?? 'idle', CHARACTER_MOVES.map(([m]) => m), 'move'), colors,
+        duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.5, max: 3600 }) : 6, W, H,
+      });
+      const clips = compOf(doc, id).nested.clips;
+      return { ...place(doc, id, a), controllers: clips.filter((c) => c.kind === 'null').map((c) => ({ clip_id: c.id, name: c.name, x: round(c.transform.x), y: round(c.transform.y) })) };
+    },
+  },
+  {
+    name: 'rig_limb',
+    title: 'Rig an arm or leg',
+    description: 'Make two layers bend like an arm or leg (inverse kinematics): a controller (an invisible null) is added at the hand or foot, and wherever it goes the limb reaches for it. Animate the controller with set_keyframes x / y. Place the layers first in a pose where they meet at the middle joint.',
+    scope: 'write',
+    inputSchema: obj({
+      ...P, ...BASE,
+      upper: { type: 'string', description: 'Clip id of the upper arm or thigh' }, lower: { type: 'string', description: 'Clip id of the forearm or shin' }, end: { type: 'string', description: 'Clip id of the hand or foot, if it is a layer of its own' },
+      joints: { type: 'array', items: point, minItems: 3, maxItems: 3, description: '[shoulder, elbow, wrist] or [hip, knee, ankle], each [x, y] as in transform (offset from the frame centre, fraction of the frame)' },
+      time: { type: 'number', description: 'When the layers are in that pose. Default: the start of the later one' }, name: { type: 'string', description: 'Name of the controller' },
+    }, ['project_id', 'upper', 'lower', 'joints']),
+    apply: (doc, a) => {
+      const { width: W, height: H } = frameSize(doc.settings);
+      const parts = [a.upper, a.lower, ...(a.end ? [a.end] : [])].map((id) => editableClip(doc, id));
+      if (!Array.isArray(a.joints) || a.joints.length !== 3) throw badRequest('joints must be three points');
+      const t = a.time !== undefined ? num(a.time, 'time', { min: 0 }) : Math.max(...parts.map((c) => c.start));
+      if (parts.some((c) => t < c.start - 1e-6 || t > clipEnd(c) + 1e-6)) throw badRequest('All parts of the limb must be on screen at that time');
+      const r = rigLimb(doc, { upper: a.upper, lower: a.lower, end: a.end, joints: a.joints.map((j, i) => joint(j, `joints ${i + 1}`, W, H)), t, W, H, name: a.name ? str(a.name, 'name', 200) : undefined });
+      if (r.error) throw badRequest(r.error);
+      const c = clipOf(doc, r.controller);
+      return { clip_id: c.id, controller_id: c.id, name: c.name, start: round(c.start), duration: round(c.duration), x: round(c.transform.x), y: round(c.transform.y) };
+    },
+  },
+  {
+    name: 'set_limb',
+    title: 'Change a rigged limb',
+    description: 'flip bends the elbow or knee to the other side; remove takes the rig off and keeps the pose at `time`. clip_id is any part of the limb or its controller.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, flip: { type: 'boolean' }, remove: { type: 'boolean' }, time: { type: 'number' } }, ['project_id', 'clip_id']),
+    apply: (doc, a) => {
+      const clip = clipOf(doc, a.clip_id);
+      const low = limbOf(doc, clip.id);
+      if (!low) throw badRequest('That clip is not part of a rigged limb. Make one with rig_limb');
+      editableClip(doc, low.id);
+      const { width: W, height: H } = frameSize(doc.settings);
+      if (a.flip) flipLimb(doc, clip.id);
+      if (a.remove) unrigLimb(doc, clip.id, a.time !== undefined ? num(a.time, 'time', { min: 0 }) : low.start, W, H);
+      return { clip_id: low.id, start: round(low.start), rigged: !a.remove, ...(a.flip || a.remove ? {} : { unchanged: true }) };
+    },
+  },
+];
+
+// tools that change clips, layers or tracks: they work in a composition as well
+const PROJECT_ONLY = new Set(['batch_edit', 'rename_composition', 'update_project', 'update_captions', 'set_social_guide', 'move_into_safe_area', 'cut_ranges', 'remove_words']);
+/** Give an editing tool its comp_id argument. */
+export function worksInComps(tool) {
+  if (!tool.apply || PROJECT_ONLY.has(tool.name)) return;
+  tool.inputSchema = { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, comp_id: COMP_ARG } };
+  const { apply } = tool;
+  tool.apply = (doc, a) => apply(targetDoc(doc, a), a);
+}
+/** comp_id on a tool that only works on the whole project is a mistake worth saying. */
+export const refusesComp = (tool, a) => {
+  if (a?.comp_id !== undefined && a.comp_id !== null && PROJECT_ONLY.has(tool.name) && tool.name !== 'batch_edit') throw badRequest(`${tool.name} works on the whole project: leave comp_id out`);
+};

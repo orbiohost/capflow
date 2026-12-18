@@ -7,10 +7,11 @@
  * Keyframe easing maps 1:1 (our segment curve [x1, y1, x2, y2] = Lottie's o / i handles).
  * Expressions, bounce-style eases and other things Lottie can't describe are baked per frame.
  */
-import { EASE_FUNCS, EASINGS, clipEnd, frameSize, valueAt } from '../model';
+import { EASE_FUNCS, EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, valueAt } from '../model';
 import { drawShape, shapeParts } from './draw';
 import { alphaOf, isGradient, paintColor, renderStops } from './paint';
 import { exprText } from './expressions';
+import { limbTurn } from './layerMath';
 
 const BLEND = { normal: 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'color-dodge': 6, 'color-burn': 7, 'hard-light': 8, 'soft-light': 9, difference: 10, exclusion: 11, hue: 12, saturation: 13, color: 14, luminosity: 15, add: 16 };
 const MASK_MODE = { add: 'a', subtract: 's', intersect: 'i', lighten: 'l', darken: 'd', difference: 'f', none: 'n' };
@@ -129,7 +130,10 @@ class Exporter {
       s: clip.keyframes?.scale?.length || exprAffects(clip, 'scale')
         ? this.prop(clip, 'scale', (v) => [v * 100 * fx, v * 100 * fy, 100], t0)
         : { a: 0, k: r3([valueAt(clip, 'scale', 0) * 100 * fx, valueAt(clip, 'scale', 0) * 100 * fy, 100]) },
-      r: this.prop(clip, 'rotation', (v) => v, t0),
+      // a rigged limb turns to its controller: its own rotation, worked out for each frame
+      r: this.clips && limbTurn(this.clips, clip, clip.start, W, H) != null
+        ? this.bake(clip, (lt) => limbTurn(this.clips, clip, clip.start + lt, W, H), t0)
+        : this.prop(clip, 'rotation', (v) => v, t0),
       o: fade ? this.bake(clip, (lt) => valueAt(clip, 'opacity', lt) * 100 * fadeK(clip, lt), t0) : this.prop(clip, 'opacity', (v) => v * 100, t0),
     };
   }
@@ -142,8 +146,9 @@ class Exporter {
       for (const c of clips.filter((x) => x.trackId === tr.id).sort((a, b) => a.start - b.start)) order.push(c);
     }
     const ind = new Map(order.map((c, i) => [c.id, i + 1]));
-    const out = [];
+    const out = [], outer = this.clips;
     order.forEach((c, i) => {
+      this.clips = clips; // a pre-comp among them sets its own
       const L = this.layer(c, t0);
       if (!L) return;
       L.ind = ind.get(c.id);
@@ -162,6 +167,7 @@ class Exporter {
       }
       out.push(L);
     });
+    this.clips = outer;
     return out;
   }
 
@@ -278,6 +284,8 @@ class Exporter {
       items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, ...line });
     }
     if ([sh.fill, sh.stroke].some((p) => isGradient(p) && (p.type === 'angular' || p.type === 'diamond'))) this.skip('Angular / diamond gradients (exported as radial)', c.name || 'Shape');
+    const lost = SHAPE_OPERATORS.filter((o) => sh[o.id] && !['trim', 'repeat'].includes(o.id)).map((o) => o.label);
+    if (lost.length) this.skip(lost.join(', '), c.name || 'Shape');
     if (sh.trim) {
       items.push({
         ty: 'tm', m: 1,

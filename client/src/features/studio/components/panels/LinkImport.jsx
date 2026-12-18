@@ -8,7 +8,7 @@ import { pickFiles } from '@/features/platform';
 import { ClipPicker, clipLabel, clipShare, refusedServer } from '@/features/tools/parts';
 import { isStorageFull } from '@/lib/api';
 import { importFiles } from '../../actions';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { formatBytes } from '../../media';
 import { syncStorage } from '../../storage';
 import { Btn, Modal } from '../ui';

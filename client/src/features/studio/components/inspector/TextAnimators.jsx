@@ -9,11 +9,12 @@
  */
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Play, Plus, Trash2, X } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { Dropdown, InfoTip, openMenu } from '../ui';
 import { Card, CardAction, Row, Swatches } from './controls';
 import { otherSelectedTexts } from './common';
 import { ANIMATOR_PRESETS, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '../../engine/textAnimator';
+import { findClip } from '../../scope';
 
 const S = () => useStudio.getState();
 const fresh = (list) => structuredClone(list);
@@ -242,7 +243,7 @@ export function TextAnimators({ clip }) {
   const [showPresets, setShowPresets] = useState(true);
   // edit this layer's animators, then give every other selected text layer the same stack
   const change = (fn, key) => S().commit((d) => {
-    const main = d.clips.find((c) => c.id === clip.id);
+    const main = findClip(d, clip.id);
     if (!main?.text) return;
     fn(main.text);
     for (const c of otherSelectedTexts(d, main)) {

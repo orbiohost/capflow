@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Clock, Film } from 'lucide-react';
-import { useStudio } from '../../store';
+import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, formatTime, formatUnit, frameAt } from '../../model';
 import { edit } from '../../actions';
 import { askText, openMenu } from '../ui';

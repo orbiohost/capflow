@@ -21,17 +21,22 @@ import { expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler }
 import { exposable } from './essentials';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { formatTime, frameSize, setBaseValue, valueAt } from '../model';
+import { SHAPE_OPERATORS, formatTime, frameSize, setBaseValue, valueAt } from '../model';
 import { askText, openMenu } from '../components/ui';
-import { LABEL_COLORS } from '../components/Timeline';
+import { compUses } from '@framity/shared/studio/comps';
+import { limbOf } from '@framity/shared/studio/rig';
+import { pickRig, rigMenu } from '../drawing';
+import { LABEL_COLORS, MEDIA_MIME } from '../components/Timeline';
+import { COMP_MIME } from '../components/timeline/shared';
+import { addMedia, edit, importFiles, playback } from '../actions';
 import { applyAssist } from '../components/inspector/keyframes/ease';
 import {
-  commitComp, compAt, isPinned, layerOrder, layersOf, moveLayers, mutateComp, newLayer, precompose, restack, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
+  commitComp, compAt, isPinned, layerOrder, layersOf, moveLayers, mutateComp, newLayer, restack, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
 } from './comp';
 import { toggleAnchorTool } from './AnchorAligner';
 import { EffectsLibrary } from '../components/effects/EffectsLibrary';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS } from '../engine/gfx/effects';
-import { DEFAULTS, REPEATER, SHAPE_GROUPS, propsFor, units } from './layerProps';
+import { DEFAULTS, SHAPE_GROUPS, SHAPE_OP_PROPS, propsFor, units } from './layerProps';
 import './advanced.css';
 import { S, near, tickStep, OUTLINE_MIN, SWITCH_COLS_W } from './compShared';
 import { OutlineResizer, CtiHead, Cti } from './CompRuler';
@@ -200,20 +205,7 @@ export function CompTimeline({ mobile = false } = {}) {
       if (kind === 'camera' || kind === 'light') setOpen((o) => ({ ...o, [id]: 'all' }));
     }
   };
-  const doPrecompose = async () => {
-    const ids = selLayers();
-    if (!ids.length) return S().notify('Select the layers to precompose');
-    const n = comp.clips.filter((c) => c.kind === 'compound').length + 1;
-    const name = await askText({ title: 'Precompose', label: 'New composition name', value: `Pre-comp ${n}`, confirmLabel: 'Precompose' });
-    if (name == null) return;
-    const id = commitComp(path, (cd) => {
-      const made = precompose(cd, ids, toCompTime(comp, S().time), W, H);
-      const c = cd.clips.find((x) => x.id === made);
-      if (c) c.name = name || c.name;
-      return made;
-    });
-    if (id) S().select([id]);
-  };
+  const doPrecompose = edit.precompose; // the same command as in Basic mode
   const openComp = (id) => S().setCompPath([...path, id]);
   const deleteLayers = (ids) => {
     if (!ids.length) return;
@@ -360,6 +352,29 @@ export function CompTimeline({ mobile = false } = {}) {
     });
   };
 
+  // media, compositions and files dropped on the timeline: new layers from the time they land on
+  // (over the layer names: from the playhead)
+  const onDragOver = (e) => {
+    if (![MEDIA_MIME, COMP_MIME, 'Files'].some((x) => e.dataTransfer.types.includes(x))) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+  const onDropMedia = async (e) => {
+    const mediaId = e.dataTransfer.getData(MEDIA_MIME), compId = e.dataTransfer.getData(COMP_MIME);
+    const files = [...(e.dataTransfer.files || [])];
+    if (!mediaId && !compId && !files.length) return;
+    e.preventDefault();
+    const overLanes = laneX(e) >= 0;
+    const start = overLanes ? snapT(Math.max(0, tOf(laneX(e)))) : compTime();
+    if (compId) return edit.addComp(compId, { start });
+    const added = mediaId ? S().doc.media.filter((m) => m.id === mediaId) : await importFiles(files);
+    let at = start;
+    for (const m of added) {
+      addMedia(m, { start: at });
+      at += m.type === 'image' ? 5 : m.duration || 5;
+    }
+  };
+
   const onRulerDown = (e) => {
     if (e.button !== 0) return;
     seekComp(snapT(tOf(laneX(e))));
@@ -368,7 +383,7 @@ export function CompTimeline({ mobile = false } = {}) {
 
   const onWorkAreaDown = (e, part) => {
     e.stopPropagation();
-    const w0 = doc.workArea || { start: 0, end: comp.duration };
+    const w0 = comp.holder.workArea || { start: 0, end: comp.duration };
     const t0 = tOf(laneX(e));
     let first = true;
     drag(e, (ev) => {
@@ -376,7 +391,7 @@ export function CompTimeline({ mobile = false } = {}) {
       first = false;
       const dt = tOf(laneX(ev)) - t0;
       const len = w0.end - w0.start;
-      S().mutate((d) => {
+      mutateComp(path, (d) => {
         if (part === 'start') setWorkArea(d, snapT(Math.max(0, w0.start + dt)), w0.end);
         else if (part === 'end') setWorkArea(d, w0.start, snapT(Math.min(comp.duration, w0.end + dt)));
         else {
@@ -551,20 +566,22 @@ export function CompTimeline({ mobile = false } = {}) {
     const ids = S().selection.includes(clip.id) ? selLayers() : [clip.id];
     const t = compTime();
     openMenu(e, [
-      clip.kind === 'compound' && { label: 'Open composition', onClick: () => openComp(clip.id) },
+      clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => openComp(clip.id) },
+      clip.kind === 'compound' && { label: 'Make independent (a separate copy)', disabled: compUses(doc, clip.compId) < 2, onClick: () => edit.duplicateComp(clip.compId, clip.id) },
+      clip.kind === 'compound' && { label: 'Show in Media', onClick: () => S().showPanel('media') },
       clip.kind === 'compound' && { label: 'Save as Motion Graphics template…', onClick: () => saveTemplate(clip) },
       !['audio', 'camera', 'light'].includes(clip.kind) && { label: 'Anchor Point…', shortcut: 'Ctrl+Alt+A', onClick: () => (S().select([clip.id]), S().anchorTool || toggleAnchorTool()) },
       owner && clip.kind !== 'audio' && { label: 'Add to Essential Graphics', items: exposable(clip).map((x) => ({ label: x.label, onClick: () => expose(clip, x.type, null, `${clip.name || clip.kind} ${x.label}`) })) },
-      { label: 'Rename…', onClick: () => rename(clip) },
+      { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => rename(clip) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {
         label: clip.keyframes?.remap?.length ? 'Disable time remapping' : 'Enable time remapping',
         shortcut: 'Ctrl+Alt+T',
         onClick: () => toggleRemap(clip),
       },
-      clip.kind === 'shape' && { label: 'Add', items: [
-        { label: `${clip.shape?.trim ? '✓  ' : '    '}Trim Paths`, onClick: () => (commitComp(path, (cd) => setShapeOp(cd, clip.id, 'trim', !clip.shape?.trim)), reveal([clip.id], ['shape.trimStart', 'shape.trimEnd', 'shape.trimOffset'], true)) },
-        { label: `${clip.shape?.repeat ? '✓  ' : '    '}Repeater`, onClick: () => (commitComp(path, (cd) => setShapeOp(cd, clip.id, 'repeat', !clip.shape?.repeat)), reveal([clip.id], REPEATER.map((p) => p.id), true)) },
-      ] },
+      clip.kind === 'shape' && { label: 'Add', items: SHAPE_OPERATORS.map((o) => ({
+        label: `${clip.shape?.[o.id] ? '✓  ' : '    '}${o.label}`,
+        onClick: () => (commitComp(path, (cd) => setShapeOp(cd, clip.id, o.id, !clip.shape?.[o.id])), reveal([clip.id], SHAPE_OP_PROPS[o.id].map((p) => p.id), true)),
+      })) },
       clip.kind !== 'audio' && { label: 'Effect', items: effectMenu(ids) },
       { label: 'Keyframe Assistant', items: [
         { label: `Sequence Layers${ids.length > 1 ? '' : ' (select 2 or more)'}…`, disabled: ids.length < 2, onClick: async () => {
@@ -573,6 +590,8 @@ export function CompTimeline({ mobile = false } = {}) {
         } },
         { label: 'Convert Audio to Keyframes', onClick: audioKeys },
       ] },
+      ids.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },
+      ...(limbOf(comp, clip.id) ? [{ label: 'Limb', items: rigMenu(clip.id) }] : []),
       clip.kind !== 'audio' && { label: 'Puppet Pin tool', onClick: () => puppetTool(clip) },
       clip.kind !== 'audio' && { label: 'Paint on this layer', onClick: () => paintTool(clip) },
       clip.paint?.strokes?.length > 0 && { label: `Clear paint (${clip.paint.strokes.length} strokes)`, onClick: () => commitComp(path, (cd) => clearPaint(cd, clip.id)) },
@@ -580,11 +599,11 @@ export function CompTimeline({ mobile = false } = {}) {
       clip.kind !== 'audio' && { label: 'New mask', shortcut: 'Ctrl+Shift+N', items: [
         { label: 'Rectangle', onClick: () => newMask(clip, 'rect') },
         { label: 'Ellipse', onClick: () => newMask(clip, 'ellipse') },
-        { label: 'Pen (draw in the viewer)…', disabled: !comp.root, onClick: () => newMask(clip, 'pen') },
+        { label: 'Pen (draw in the viewer)…', onClick: () => newMask(clip, 'pen') },
       ] },
       clip.kind !== 'audio' && { label: 'Expression controls', items: CONTROL_TYPES.map(([type, label]) => ({ label, onClick: () => (commitComp(path, (cd) => addControl(cd, clip.id, type)), setOpen((o) => ({ ...o, [clip.id]: 'all' }))) })) },
       clip.kind !== 'audio' && { label: `${clip.motionBlur ? '✓  ' : '    '}Motion blur`, onClick: () => toggleSwitch(clip, 'motionBlur') },
-      { label: 'Precompose…', shortcut: 'Ctrl+Shift+C', onClick: doPrecompose },
+      { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: doPrecompose },
       { label: 'Split layer', shortcut: 'Ctrl+Shift+D', onClick: () => commitComp(path, (cd) => splitLayers(cd, t, ids)) },
       { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: () => S().select(commitComp(path, (cd) => ops.duplicateClips(cd, ids))) },
       '-',
@@ -645,7 +664,7 @@ export function CompTimeline({ mobile = false } = {}) {
 
   /** RAM preview (Numpad 0): render the work area ahead, then play it in real time. */
   const ramPreview = async () => {
-    if (!comp.root) return S().notify('RAM preview works on the project composition. Go back to it to cache frames.');
+    if (!comp.root) return playback.toggle(); // frames are cached for the project only: just play it
     const d = S().doc;
     const w = d.workArea?.end > d.workArea?.start ? d.workArea : { start: 0, end: comp.duration };
     const size = cacheSize(getPlayer(), cacheSettings().resolution);
@@ -674,9 +693,8 @@ export function CompTimeline({ mobile = false } = {}) {
 
   const { trackMenu, owner, expose, essentialsMenu, saveTemplate, insertTemplate, sources, dataMenu, audioKeys } = makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime });
 
-  // ---- Puppet pins and paint: tools in the viewer, on the project composition ----
+  // ---- Puppet pins and paint: tools in the viewer ----
   const puppetTool = (clip) => {
-    if (!comp.root) return S().notify('Puppet pins are placed in the project composition. Go back to it to pin this layer.');
     const effectId = commitComp(path, (cd) => ensurePuppet(cd, clip.id));
     S().select([clip.id]);
     seekComp(Math.max(compTime(), clip.start));
@@ -684,7 +702,6 @@ export function CompTimeline({ mobile = false } = {}) {
     S().notify('Click on the layer to add pins (at least 2), drag a pin to bend it (keyframed at the playhead). Alt+click removes a pin. Esc when done.');
   };
   const paintTool = (clip) => {
-    if (!comp.root) return S().notify('Paint in the project composition. Go back to it to paint this layer.');
     S().select([clip.id]);
     seekComp(Math.max(compTime(), clip.start));
     S().setCanvasTool({ type: 'paint', clipId: clip.id, brush: { tool: 'brush', color: '#ff3b30', size: 24, opacity: 1, writeOn: 0, single: false } });
@@ -699,7 +716,8 @@ export function CompTimeline({ mobile = false } = {}) {
   };
 
   const rename = async (clip) => {
-    const name = await askText({ title: 'Rename layer', label: 'Layer name', value: clip.name || '' });
+    if (clip.kind === 'compound') return edit.renameComp(clip.compId);
+    const name = await askText({ title: 'Rename layer', label: 'Layer name', value: clip.name || '', confirmLabel: 'Rename' });
     if (name != null) commitComp(path, (cd) => (cd.clips.find((x) => x.id === clip.id).name = name));
   };
 
@@ -792,7 +810,7 @@ export function CompTimeline({ mobile = false } = {}) {
       } },
       prop.mask && { label: 'Delete mask', danger: true, onClick: () => commitComp(path, (cd) => removeMask(cd, clip.id, prop.mask.id)) },
       SHAPE_GROUPS.has(prop.group) && '-',
-      SHAPE_GROUPS.has(prop.group) && { label: `Remove ${prop.group}`, danger: true, onClick: () => commitComp(path, (cd) => setShapeOp(cd, clip.id, prop.group === 'Trim Paths' ? 'trim' : 'repeat', false)) },
+      SHAPE_GROUPS.has(prop.group) && { label: `Remove ${prop.group}`, danger: true, onClick: () => commitComp(path, (cd) => setShapeOp(cd, clip.id, SHAPE_GROUPS.get(prop.group), false)) },
     ]);
   };
 
@@ -819,10 +837,10 @@ export function CompTimeline({ mobile = false } = {}) {
   const step = tickStep(pps, fps);
   const ticks = [];
   for (let t = Math.ceil(viewStart / step) * step; t <= viewStart + span + 1e-6; t += step) ticks.push(t);
-  const wa = comp.root ? doc.workArea : null;
+  const wa = comp.holder.workArea || null;
 
   return (
-    <div className="ae-tl" ref={rootRef} onWheel={onWheel} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
+    <div className="ae-tl" ref={rootRef} onWheel={onWheel} onDragOver={onDragOver} onDrop={onDropMedia} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
       <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
 
       <div className="ae-head">
@@ -847,10 +865,10 @@ export function CompTimeline({ mobile = false } = {}) {
           {ticks.map((t) => (
             <span key={t.toFixed(5)} className="ae-tick" style={{ left: xOf(t) }}>{formatTime(t, fps, step < 1)}</span>
           ))}
-          {comp.root && doc.markers.map((m) => (
+          {(comp.holder.markers || []).map((m) => (
             <span key={m.id} className="ae-marker" style={{ left: xOf(m.time), color: m.color }} title={m.label} onPointerDown={(e) => { e.stopPropagation(); seekComp(m.time); }} />
           ))}
-          {comp.root && (
+          {(
             <div className="ae-wa" data-set={!!wa || undefined} style={{ left: xOf(wa?.start ?? 0), width: Math.max(4, ((wa?.end ?? comp.duration) - (wa?.start ?? 0)) * pps) }} onPointerDown={(e) => onWorkAreaDown(e, 'move')} title="Work area (B / N): previews play only this part">
               <span className="ae-wa-h start" onPointerDown={(e) => onWorkAreaDown(e, 'start')} />
               <span className="ae-wa-h end" onPointerDown={(e) => onWorkAreaDown(e, 'end')} />

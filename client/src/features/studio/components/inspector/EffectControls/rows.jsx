@@ -4,7 +4,7 @@
  * focus, ‹ ◆ › once animated, reset) and the static controls (blend mode, effect options).
  */
 import { ChevronLeft, ChevronRight, Diamond, RotateCcw } from 'lucide-react';
-import { useStudio } from '../../../store';
+import { useOpenStudio as useStudio } from '../../../store';
 import * as ops from '../../../ops';
 import { valueAt } from '../../../model';
 import { edit } from '../../../actions';
@@ -17,6 +17,7 @@ import { compAt, layersOf, setEffect, toggleStopwatch } from '../../../advanced/
 import { CurveEditor } from '../../../advanced/CurveEditor';
 import { upd } from '../common';
 import { rowAnimated, rowEdited, rowTimes } from './sections';
+import { findClip, projectTimeOf } from '../../../scope';
 
 const S = useStudio.getState;
 const near = (a, b) => Math.abs(a - b) < 1 / 120;
@@ -42,7 +43,7 @@ async function toggleRow(clip, row, local, t) {
 /** ◆ at the playhead: add on every key of the row, or remove them all if one is there. */
 function toggleKey(clip, row, local) {
   commitClip(clip, (d) => {
-    const c = d.clips.find((x) => x.id === clip.id);
+    const c = findClip(d, clip.id);
     const has = row.keys.some((k) => c.keyframes?.[k]?.some((f) => near(f.t, local)));
     for (const k of row.keys) {
       const on = c.keyframes?.[k]?.some((f) => near(f.t, local));
@@ -64,7 +65,7 @@ export function PropRow({ clip, row, local, lane }) {
   const prev = times && [...times].reverse().find((x) => x < local - 1e-4);
   const next = times?.find((x) => x > local + 1e-4);
   const onKey = times?.some((x) => near(x, local));
-  const seek = (x) => S().scrubTo(clip.start + x);
+  const seek = (x) => S().scrubTo(projectTimeOf(clip, x));
   const slider = !row.paint && row.keys.length === 1 && Number.isFinite(u.min) && Number.isFinite(u.max);
   const value = (k) => valueAt(clip, k, local);
   const set = (k, shownValue) => edit.setProp(clip, k, shownValue / u.scale);

@@ -2,7 +2,7 @@
 // assistant may make (position, text, audio, colour, speed).
 import { badRequest, notFound } from '../errors.js';
 import { ID } from '../studioProjects.js';
-import { EASE_FUNCS, EASINGS } from '@framity/shared/studio/model';
+import { EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { readColor } from '@framity/shared/studio/svg';
@@ -38,8 +38,9 @@ export const projectId = (args) => {
 
 // clip fields an assistant may set, by group (merged into the clip)
 export const TRANSFORM_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'flipH', 'flipV'];
-export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim'];
+export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength'];
 export const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
+const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 } };
 export const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
 
 export function applyClipChanges(doc, clip, a) {
@@ -62,6 +63,8 @@ export function applyClipChanges(doc, clip, a) {
     if (t.bgGap !== undefined) t.bgGap = num(t.bgGap, 'text.bgGap', { min: 0, max: 200 });
     if (t.bgPadding !== undefined) t.bgPadding = num(t.bgPadding, 'text.bgPadding', { min: 0, max: 200 });
     if (t.bgRadius !== undefined) t.bgRadius = num(t.bgRadius, 'text.bgRadius', { min: 0, max: 999 });
+    if (t.path !== undefined) t.path = oneOf(t.path, TEXT_PATHS.map(([v]) => v), 'text.path');
+    for (const k of Object.keys(TEXT_PATH)) if (t[k] !== undefined) t[k] = num(t[k], `text.${k}`, TEXT_PATH_LIMITS[k]);
     clip.text = { ...clip.text, ...t };
     if (a.text.animation) {
       const an = a.text.animation;
@@ -93,10 +96,11 @@ export function applyClipChanges(doc, clip, a) {
 
 export const P = { project_id: { type: 'string', description: 'Project id from list_projects' } };
 export const BASE = { base_version: { type: 'integer', description: 'Optional: the version you read with get_project. The edit is refused if the project changed since, so nothing the user did is overwritten.' } };
+export const TEXT_PATH_HELP = 'path (none | arc | circle | wave: the letters follow a curve) with pathBend (arc: degrees, below 0 = a smile), pathRadius (circle: px, below 0 = along the bottom), pathHeight and pathLength (wave: px), pathOffset (moves the text along: degrees, px on a wave)';
 export const CLIP_CHANGES = {
   name: { type: 'string' },
   transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
-  text: { type: 'object', description: 'Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, animation { in, out, loop, in_unit (letter | word | line) }' },
+  text: { type: 'object', description: `Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, ${TEXT_PATH_HELP}, animation { in, out, loop, in_unit (letter | word | line) }` },
   audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
   color: { type: 'object', description: `Colour correction, each -100..100: ${COLOR_KEYS.join(', ')}` },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
