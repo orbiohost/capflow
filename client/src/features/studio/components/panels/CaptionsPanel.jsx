@@ -6,10 +6,7 @@
  * and the caption tools (style, language, import / export, show / hide).
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AudioLines, Captions, Check, ChevronDown, Clock, Crosshair, Download, Eye, EyeOff, Film, Languages, Loader2, Merge, Mic2, MoreHorizontal,
-  Palette, Pencil, Play, Plus, Replace, Scissors, Search, Settings2, SplitSquareVertical, Trash2, Upload, X,
-} from 'lucide-react';
+import { AudioLines, Captions, Check, ChevronDown, Clock, Crosshair, Download, Eye, EyeOff, Film, Languages, Loader2, Merge, Mic2, MoreHorizontal, Palette, Pencil, Play, Plus, Replace, Scissors, Search, Settings2, SplitSquareVertical, Trash2, Upload, X, Type } from 'lucide-react';
 import { SPOKEN_LANGUAGES } from '@framity/shared';
 import { ALL_FORMATS, BlobSource, BufferTarget, Conversion, Input, Mp4OutputFormat, Output } from 'mediabunny';
 import { LanguageModal } from '@/features/captions/editor/components/LanguageModal';
@@ -24,6 +21,7 @@ import { CAPTIONS_ID, activateTranscript, emptyCaptions, hasAnyCaptions, removeT
 import { captionsFromProject, fetchFramityProject, isProcessing, retranscribe, setLink, statusLabel, translate } from '../../framity';
 import { parseSubtitles, transcribeBlob } from '../../subtitles';
 import { projectDuration, uid } from '../../model';
+import { askConvertCaptions } from '../captionConvert';
 import { useT } from '../../i18n';
 import { Dropdown, InfoTip, Modal, askConfirm, openMenu, pickFiles } from '../ui';
 
@@ -247,6 +245,9 @@ export function CaptionsPanel() {
       <div className="st-cap-tools">
         <button type="button" className="st-cap-tool" disabled={!any} onClick={() => (S().select([CAPTIONS_ID]), S().setPref('showRight', true))} title="Caption templates, font, colours, animation and line grouping">
           <Palette className="w-3.5 h-3.5" />Style
+        </button>
+        <button type="button" className="st-cap-tool" disabled={!any} onClick={askConvertCaptions} title="Turn the captions into editable text layers (like Premiere's Upgrade caption to graphic)">
+          <Type className="w-3.5 h-3.5" />To text
         </button>
         <button type="button" className="st-cap-tool" disabled={!cap?.segments?.length} onClick={() => setModal('language')} title="Hinglish, Hindi style, translate, or re-transcribe in another language">
           <Languages className="w-3.5 h-3.5" />Language

@@ -16,6 +16,7 @@ import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
 import { LANGUAGES } from '../i18n';
 import { pickFiles } from './ui';
+import { askConvertCaptions } from './captionConvert';
 import { MEDIA_ACCEPT } from '../formats';
 
 const S = () => useStudio.getState();
@@ -31,6 +32,7 @@ export function buildCommands({ setTool, openModal, startTour, router }) {
     ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
     { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
+    { group: 'Add', label: 'Convert captions to text layers…', icon: Type, run: askConvertCaptions },
     { group: 'Add', label: 'Marker at playhead', icon: Flag, keys: 'M', run: () => edit.addMarker() },
     { group: 'Add', label: 'Adjustment layer', icon: Layers, run: () => addClip('adjustment', { duration: 5, name: 'Adjustment layer' }) },
     { group: 'Add', label: 'Freeze frame at playhead', icon: Snowflake, run: edit.freezeFrame },

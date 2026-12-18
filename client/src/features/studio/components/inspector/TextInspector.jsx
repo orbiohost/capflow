@@ -157,6 +157,18 @@ function MultiTextNote() {
   );
 }
 
+/** A text layer made from captions: one click selects them all, so a change styles every one. */
+function CaptionTextNote({ clip }) {
+  const count = useStudio((st) => (clip.captionText && clip.groupId ? st.doc.clips.filter((c) => c.groupId === clip.groupId).length : 0));
+  const selected = useStudio((st) => st.selection.length);
+  if (count < 2 || selected >= count) return null;
+  return (
+    <button type="button" className="st-btn sm w-full" onClick={() => S().select(ops.groupOf(S().doc, clip.id))} title="Select every text layer made from these captions: font, colour, size and animation changes then apply to all">
+      Style all {count} caption layers together
+    </button>
+  );
+}
+
 export function TextStyleTab({ clip }) {
   const s = clip.text;
   const area = useRef(null);
@@ -211,6 +223,7 @@ export function TextStyleTab({ clip }) {
   return (
     <div className="p-3 flex flex-col gap-3">
       <MultiTextNote />
+      <CaptionTextNote clip={clip} />
       {/* the words */}
       <div className="flex items-center -mb-1.5">
         <span className="flex-1 text-[11px] font-semibold" style={{ color: 'var(--s-dim)' }}>Text</span>

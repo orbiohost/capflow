@@ -573,3 +573,44 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/captionRender').then((m) => (window.__studioCaptions = m));
   import('@/features/captions/editor/store').then((m) => (window.__captionEditorStore = m.useEditorStore));
 }
+
+// ---- captions → text layers -------------------------------------------------------------------
+
+/**
+ * Turn what the caption layer shows into editable text clips (see captionsToText.js) on new
+ * tracks above the others, then hide the caption layer (its transcript stays: turn it back on in
+ * the Captions panel, or undo). One undo step. split: 'caption' | 'line' | 'word'.
+ */
+export async function convertCaptionsToText(split = 'caption') {
+  const [{ timelineCaptions, captionStyle }, { captionsToTextClips }, { isGradient }] = await Promise.all([import('./captions'), import('./captionsToText'), import('./engine/paint')]);
+  const doc = S().doc;
+  const caps = timelineCaptions(doc);
+  if (!caps.length) return S().notify('There are no captions to convert yet', 'error');
+  const cap = doc.captions;
+  const style = captionStyle(cap.style);
+  const items = captionsToTextClips(caps, style, { split, gradient: isGradient(cap.textGradient) ? cap.textGradient : null });
+  if (!items.length) return S().notify('There are no caption words to convert', 'error');
+  const ids = S().commit((d) => {
+    const lanes = [];
+    const lane = (i) => {
+      if (!lanes[i]) {
+        const t = ops.addTrack(d, 'video', 0);
+        t.name = i ? `Captions (text) ${i + 1}` : 'Captions (text)';
+        lanes[i] = t;
+      }
+      return lanes[i];
+    };
+    for (const { clip, lane: want } of items) {
+      let i = want;
+      while (ops.overlaps(d, lane(i).id, clip.start, clipEnd(clip))) i++;
+      clip.trackId = lane(i).id;
+      d.clips.push(clip);
+    }
+    if (d.captions) d.captions.enabled = false;
+    return items.map((x) => x.clip.id);
+  });
+  S().select(ids.slice(0, 1));
+  const approx = style.designId ? ' (this caption design is approximated)' : '';
+  S().notify(`Converted captions into ${ids.length} text layer${ids.length === 1 ? '' : 's'}${approx}. The auto captions are hidden; Ctrl+Z undoes it.`);
+  return ids;
+}

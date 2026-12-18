@@ -15,6 +15,7 @@ import { LANGUAGES, useT } from '../i18n';
 import { MEDIA_ACCEPT } from '../formats';
 import { CAPTIONS_ID } from '../captions';
 import { openMenu, pickFiles, askText } from '../components/ui';
+import { askConvertCaptions } from '../components/captionConvert';
 import { allPanels } from './dock';
 import { WINDOW_PANELS, panelInMode, panelTitle } from './panels';
 import { presetsFor } from './layouts';
@@ -134,6 +135,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
     ]],
     ['Graphics', [
       { label: 'New text layer', onClick: () => addClip('text', {}) },
+      { label: 'Convert captions to text layers…', onClick: askConvertCaptions },
       { label: 'Draw a shape (Pen)', onClick: () => S().setCanvasTool({ type: 'pen', mode: 'shape' }) },
       '-',
       { label: 'Align to frame', items: [

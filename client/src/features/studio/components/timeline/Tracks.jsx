@@ -9,6 +9,7 @@ import * as ops from '../../ops';
 import { useT } from '../../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../../captions';
 import { Btn, openMenu } from '../ui';
+import { askConvertCaptions } from '../captionConvert';
 import { HEADER_W, TRACK_SIZES, COLLAPSED_H, MIN_TRACK_H, MAX_TRACK_H, trackHeight } from './shared';
 import { ClipView, TransitionBlocks } from './ClipView';
 /** Captions above the tracks: transcript lines or single words, click to jump there and edit the style. */
@@ -24,6 +25,10 @@ export function CaptionLane() {
   const activeIndex = useStudio(useCallback((s) => findIndexAt(items, s.time), [items]));
   if (!hasAnyCaptions(doc.captions)) return null;
   const hidden = doc.captions.enabled === false;
+  const captionMenu = (e) => openMenu(e, [
+    { label: 'Convert to text layers…', onClick: askConvertCaptions },
+    { label: hidden ? 'Show captions' : 'Hide captions', onClick: () => S().commit((d) => (d.captions = { ...d.captions, enabled: d.captions.enabled === false })) },
+  ]);
   const setLaneMode = (m) => {
     setMode(m);
     try {
@@ -32,7 +37,7 @@ export function CaptionLane() {
   };
   return (
     <div className="flex" style={{ height: 30, borderBottom: '1px solid var(--s-line)' }}>
-      <div className="st-track-head sticky left-0 z-20 shrink-0 flex items-center gap-1.5 px-1.5" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}>
+      <div className="st-track-head sticky left-0 z-20 shrink-0 flex items-center gap-1.5 px-1.5" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }} onContextMenu={captionMenu}>
         <span className="shrink-0 w-5 h-5 rounded-md flex items-center justify-center" style={{ background: 'var(--s-raised)', color: 'var(--s-dim)' }}>
           <Captions className="w-3 h-3" />
         </span>
@@ -54,7 +59,7 @@ export function CaptionLane() {
           <button type="button" aria-pressed={mode === 'words'} onClick={() => setLaneMode('words')} title="One block per word">Words</button>
         </div>
       </div>
-      <div className={`st-cap-lane relative flex-1 ${selected ? 'selected' : ''}`} style={{ opacity: hidden ? 0.45 : 1 }}>
+      <div className={`st-cap-lane relative flex-1 ${selected ? 'selected' : ''}`} style={{ opacity: hidden ? 0.45 : 1 }} onContextMenu={captionMenu}>
         {items.map((it, i) => {
           const GAP = 2;
           const w = Math.max(3, (it.end - it.start) * zoom - GAP);
