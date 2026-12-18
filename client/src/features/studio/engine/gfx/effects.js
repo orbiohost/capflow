@@ -773,11 +773,12 @@ void main() {
   {
     // letterbox / pillarbox bars; animate Amount for bars that slide in
     type: 'letterbox', name: 'Cinematic Bars', group: 'Generate', cat: 'Stylize', hot: true,
-    params: [sel('ratio', 'Aspect', [[2.39, '2.39:1 Scope'], [2, '2:1'], [1.85, '1.85:1'], [1.33, '4:3'], [1, '1:1'], [0.5625, '9:16']]), pct('amount', 'Amount', 100), col('color', 'Bar Color', '#000000')],
+    params: [sel('ratio', 'Aspect', [[2.39, '2.39:1 Scope'], [2, '2:1'], [1.85, '1.85:1'], [1.33, '4:3'], [1, '1:1'], [0.5625, '9:16']], 2.39), pct('amount', 'Amount', 100), col('color', 'Bar Color', '#000000')],
     passes: [{ fs: shader(`uniform float u_ratio, u_amount; uniform vec3 u_color;
 void main() {
   vec4 c = texture(u_tex, v_uv);
   vec2 p = pxOf();
+  if (u_ratio <= 0.0) { o = c; return; }
   float fr = u_res.x / u_res.y, k = u_amount / 100.0;
   bool bar = false;
   if (u_ratio >= fr) { float bh = (u_res.y - u_res.x / u_ratio) * 0.5 * k; bar = p.y < bh || p.y > u_res.y - bh; }
@@ -817,7 +818,7 @@ void main() {
   },
   {
     type: 'multiScreen', name: 'Multi-Screen', group: 'Stylize',
-    params: [sel('tiles', 'Grid', [[2, '2 × 2'], [3, '3 × 3'], [4, '4 × 4']]), chk('mirror', 'Mirror Neighbours')],
+    params: [sel('tiles', 'Grid', [[2, '2 × 2'], [3, '3 × 3'], [4, '4 × 4']], 2), chk('mirror', 'Mirror Neighbours')],
     ...warpFx('uniform float u_tiles, u_mirror;', `float n = max(1.0, u_tiles);
   vec2 cell = u_res / n;
   vec2 i = floor(p / cell);

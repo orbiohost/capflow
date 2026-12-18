@@ -33,6 +33,13 @@ export function Popover({ anchor, onClose, width = 440, height = 520, className 
     return () => window.removeEventListener('resize', place);
   }, [anchor, width, height, phone]);
 
+  // the first frame is hidden while it measures, and a hidden input can't take focus (autoFocus
+  // fails): focus the first text box once it shows. Phones: no keyboard popping up.
+  const shown = !!pos;
+  useEffect(() => {
+    if (shown && !phone) box.current?.querySelector('input[type="text"], input:not([type])')?.focus();
+  }, [shown, phone]);
+
   useEffect(() => {
     const onDown = (e) => {
       if (box.current?.contains(e.target) || anchor?.contains?.(e.target)) return;

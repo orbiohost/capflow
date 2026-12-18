@@ -336,7 +336,7 @@ export function liftAbove(doc, ids) {
     let target = null;
     for (let i = from - 1; i >= 0; i--) {
       const t = doc.tracks[i];
-      if (t.type === type && !t.main && !t.locked && !overlaps(doc, t.id, clip.start, clipEnd(clip), ids)) {
+      if (t.type === type && !t.main && !t.locked && !overlaps(doc, t.id, clip.start, clipEnd(clip), [clip.id])) {
         target = t;
         break;
       }
