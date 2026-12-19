@@ -248,6 +248,8 @@ export class Player {
 
   /**
    * How many times a second the preview redraws while playing.
+   *  'auto'     'smooth' on computers, 'project' on phones (half the decoding, drawing and timeline
+   *             scrolling of 60 fps, and less heat)
    *  'smooth'   every screen refresh (60 / 90 / 120 / 144 Hz), so 60 fps footage, transitions and
    *             text animations move as smoothly as the screen allows
    *  60         at most 60
@@ -256,7 +258,8 @@ export class Player {
    */
   drawRate(doc) {
     const projectFps = doc?.settings.fps || 30;
-    const pref = useStudio.getState().prefs.previewFps ?? 'smooth';
+    const chosen = useStudio.getState().prefs.previewFps ?? 'auto';
+    const pref = chosen === 'auto' ? (perfProfile().mobile ? 'project' : 'smooth') : chosen;
     // phones: 'smooth' means at most 60. A 90 / 120 Hz panel would otherwise double the decoding,
     // compositing and timeline scrolling, which costs battery and heat for little visible gain
     const screen = perfProfile().mobile ? Math.min(this.hz, 60) : this.hz;
@@ -505,8 +508,10 @@ export class Player {
       return;
     }
     try {
-      // full-quality scaling unless the device is already on reduced resolution
-      const smoothing = !playing || sharp || (this.playbackScale() >= 0.75 && perfProfile().tier !== 'low') ? 'high' : 'medium';
+      // full-quality scaling unless the device is already on reduced resolution, or is a phone
+      // (moving frames on a small screen look the same; paused ones stay at full quality)
+      const prof = perfProfile();
+      const smoothing = !playing || sharp || (this.playbackScale() >= 0.75 && prof.tier !== 'low' && !prof.mobile) ? 'high' : 'medium';
       this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid });
       if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
       if (nested) for (const e of this.layout) e.nested = true;

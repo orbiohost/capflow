@@ -884,7 +884,7 @@ export class Compositor {
       pw = Math.max(16, Math.round(s.w * k));
       ph = Math.max(16, Math.round(s.h * k));
       const lut = color.lutId ? this.luts(color.lutId, doc) : null;
-      drawable = this.fx.process(s.src, pw, ph, { color, effects, chroma: clip.chroma, mask: clip.mask, mosaic, lut, seg, time: lt });
+      drawable = this.fx.process(s.src, pw, ph, { color, effects, chroma: clip.chroma, mask: clip.mask, mosaic, lut, seg, time: lt, smoothing: this.smoothing });
     }
 
     ctx.translate(cx, cy);

@@ -504,11 +504,13 @@ export async function makeProxy(mediaId, onProgress, pause) {
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack();
   if (!track) throw new Error('No video in this file');
-  // 720 px on the short side (480 on weak devices, 360 on weak phones), never upscaled, so portrait
+  // 720 px on the short side (540 on mid-range phones, 480 on weak devices, 360 on weak phones), never upscaled, so portrait
   // clips stay sharp too
   const short = Math.min(track.displayWidth, track.displayHeight);
   const low = isLowEnd();
-  const side = Math.min(short, low ? (perfProfile().mobile ? 360 : 480) : 720);
+  const { mobile, tier } = perfProfile();
+  const mid = mobile && tier === 'medium';
+  const side = Math.min(short, low ? (mobile ? 360 : 480) : mid ? 540 : 720);
   const k = side / short;
   const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
   const width = even(track.displayWidth), height = even(track.displayHeight);
@@ -527,7 +529,7 @@ export async function makeProxy(mediaId, onProgress, pause) {
       height,
       fit: 'fill',
       codec,
-      bitrate: low ? 1_600_000 : 3_500_000,
+      bitrate: low ? 1_600_000 : mid ? 2_400_000 : 3_500_000,
       // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
       keyFrameInterval: 10 / Math.max(10, outFps || fps),
       ...(outFps ? { frameRate: outFps } : {}),

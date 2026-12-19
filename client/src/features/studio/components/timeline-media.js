@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getPeaks, onMediaArrived } from '../media';
-import { useOpenStudio as useStudio } from '../store';
+import { useOpenStudio as useStudio, whenNotPlaying } from '../store';
+import { perfProfile } from '../engine/perf';
 
 const THUMB_H = 48;
 const cache = new Map(); // mediaId -> { times, frames, done }
@@ -23,19 +24,31 @@ if (typeof window !== 'undefined') {
   });
 }
 
-async function build(media) {
+// phones decode one strip at a time: they have few video decoders, and playback needs them
+let phoneQueue = Promise.resolve();
+
+function build(media) {
   const entry = { times: [], frames: [], done: false };
   cache.set(media.id, entry);
+  const go = () => decode(media, entry);
+  if (perfProfile().mobile) phoneQueue = phoneQueue.then(go);
+  else go();
+}
+
+async function decode(media, entry) {
+  let input = null;
   try {
-    const blob = await getBlob(media.id);
+    await whenNotPlaying();
+    // the light copy is much quicker to read, and a thumbnail looks the same from it
+    const blob = (media.proxy === 'ready' && (await getBlob(`${media.id}:proxy`))) || (await getBlob(media.id));
     if (!blob) return; // not here yet: rebuilt when it arrives
     if (!(media.duration > 0)) return;
-    const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+    input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
     const track = await input.getPrimaryVideoTrack();
     if (!track) return;
     const width = Math.max(2, Math.round((THUMB_H * track.displayWidth) / track.displayHeight));
     const sink = new CanvasSink(track, { width, height: THUMB_H, fit: 'fill' });
-    const count = Math.max(4, Math.min(120, Math.ceil(media.duration)));
+    const count = Math.max(4, Math.min(perfProfile().mobile ? 60 : 120, Math.ceil(media.duration)));
     const times = Array.from({ length: count }, (_, i) => ((i + 0.5) / count) * media.duration);
     let i = 0;
     for await (const wc of sink.canvasesAtTimestamps(times)) {
@@ -50,11 +63,12 @@ async function build(media) {
       }
       i++;
       if (i % 8 === 0) ping(media.id);
+      await whenNotPlaying();
     }
-    input.dispose?.();
   } catch (e) {
     console.warn('[studio] thumbnails failed', e);
   } finally {
+    input?.dispose?.();
     entry.done = true;
     // nothing decoded (no file yet, unknown length, a failed read): let the next look try again
     if (!entry.frames.length && cache.get(media.id) === entry) entry.retry = true;

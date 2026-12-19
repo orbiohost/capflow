@@ -59,6 +59,8 @@ export function ViewSheet({ onClose, initial }) {
 
         <h4>{t('Playback quality')}</h4>
         <Chips label={t('Playback quality')} value={prefs.quality || 'auto'} options={[['auto', t('Auto')], [1, t('Full')], [0.5, '1/2'], [THIRD, '1/3'], [0.25, '1/4']]} onPick={pref('quality')} />
+        <h4>{t('Playback frame rate')}</h4>
+        <Chips label={t('Playback frame rate')} value={prefs.previewFps ?? 'auto'} options={[['auto', t('Auto')], ['project', t('Project')], ['smooth', t('Smooth')]]} onPick={pref('previewFps')} />
         <Toggle label={t('Loop')} on={prefs.loop} onChange={pref('loop')} />
 
         <h4>{t('Proxy')}</h4>

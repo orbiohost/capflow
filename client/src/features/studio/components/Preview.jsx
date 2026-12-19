@@ -26,7 +26,7 @@ import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
 import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
 import { Player, getPlayer } from '../engine/player';
-import { describePerf } from '../engine/perf';
+import { describePerf, perfProfile } from '../engine/perf';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
 import { AlignViewerButton } from './AlignTools';
@@ -2050,10 +2050,11 @@ function Transport({ fitScale }) {
     '-',
     { label: 'Frame rate while playing', disabled: true },
     ...[
+      ['auto', perfProfile().mobile ? `Auto (${projectFps} fps on this phone)` : 'Auto: as smooth as the screen'],
       ['smooth', `Smooth: every screen refresh (${getPlayer()?.hz || 60} fps on this screen)`],
       [60, 'Up to 60 fps'],
       ['project', `Project rate (${projectFps} fps, lightest)`],
-    ].map(([v, l]) => ({ label: `${(prefs.previewFps ?? 'smooth') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('previewFps', v) })),
+    ].map(([v, l]) => ({ label: `${(prefs.previewFps ?? 'auto') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('previewFps', v) })),
   ];
   const qualityMenu = (e) => openMenu(e, qualityItems);
   const social = useStudio((s) => activeGuide(s.doc));

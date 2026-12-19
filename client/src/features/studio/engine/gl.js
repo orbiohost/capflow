@@ -829,7 +829,7 @@ class GLFx {
    * first so playback, paused frames and the export all grade the same pixels. Copying at the
    * processing size also makes the upload smaller.
    */
-  stage(source, w, h) {
+  stage(source, w, h, smoothing = 'high') {
     const isVideo = (typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement) || (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame);
     if (!isVideo) return source;
     let c = this.staging;
@@ -839,14 +839,14 @@ class GLFx {
       c.height = h;
     }
     const ctx = c.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
+    ctx.imageSmoothingQuality = smoothing;
     ctx.drawImage(source, 0, 0, w, h);
     return c;
   }
 
   /**
    * Run the pass. `source` is any drawable, (w, h) the processing size.
-   * opts: { color, effects (type -> intensity / params), chroma, mask, mosaic, lut, seg, time }
+   * opts: { color, effects (type -> intensity / params), chroma, mask, mosaic, lut, seg, time, smoothing }
    */
   process(source, w, h, opts) {
     const gl = this.gl;
@@ -860,7 +860,7 @@ class GLFx {
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.stage(source, w, h));
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.stage(source, w, h, opts.smoothing));
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
 
     const c = opts.color;

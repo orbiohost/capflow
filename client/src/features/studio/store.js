@@ -165,9 +165,10 @@ export const useStudio = create((set, get) => ({
     // them where they help: weak devices, files too heavy for this one, videos that fell behind.
     // (files the browser can't play use their proxy whatever this says)
     proxies: readPref('proxiesV2', 'auto'),
-    // preview frame rate while playing: 'smooth' (every screen refresh, up to 144 Hz, so 60 fps
+    // preview frame rate while playing: 'auto' (smooth on computers, the project's rate on phones) |
+    // 'smooth' (every screen refresh, up to 144 Hz, so 60 fps
     // clips play at 60) | 60 | 'project' (the project's own frame rate, lightest)
-    previewFps: readPref('previewFps', 'smooth'),
+    previewFps: readPref('previewFps', 'auto'),
     lang: readPref('lang', 'en'),
     theme: readPref('theme', 'dark'),
     leftWidth: readPref('leftWidth', 320),
@@ -466,6 +467,21 @@ export const useOpenStudio = Object.assign((sel, eq) => useStudio((s) => sel(ope
   setState: useStudio.setState,
   subscribe: (fn) => useStudio.subscribe((s, prev) => fn(openScope(s), openScope(prev))),
 });
+
+/**
+ * For background jobs that use the video decoder (light copies, thumbnails): null when the preview is
+ * paused, else a promise for when it next is, so they never compete with playback.
+ */
+export function whenNotPlaying() {
+  if (!useStudio.getState().playing) return null;
+  return new Promise((resolve) => {
+    const unsub = useStudio.subscribe((st) => {
+      if (st.playing) return;
+      unsub();
+      resolve();
+    });
+  });
+}
 
 // ---- the playhead on screen --------------------------------------------------------------------
 

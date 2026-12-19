@@ -29,6 +29,16 @@ const PROFILES = {
   low: { previewMax: 1280, dprCap: 1.25, startScale: 0.5, minScale: 0.25, streamSide: 854, reverseSide: 640, forwardBuffer: 5, flowBase: 224, flowPlaying: 'blend', proxyPixels: 1280 * 720 },
 };
 
+/**
+ * Phones: the preview is a few hundred pixels wide, and decoding, the editor and the timeline share
+ * a chip that slows down when it gets hot. So they start lower than a computer of the same tier
+ * (Auto climbs back when there is headroom), and play light copies of 1080p files too.
+ */
+function phoneBudget(tier) {
+  const p = PROFILES[tier];
+  return { startScale: Math.min(p.startScale, 0.75), proxyPixels: Math.min(p.proxyPixels, 1900 * 1060) };
+}
+
 const isBrowser = () => typeof window !== 'undefined' && typeof document !== 'undefined';
 
 export function isMobileDevice() {
@@ -238,6 +248,7 @@ function build(gl, extra = {}) {
     batteryLow: !!extra.battery,
     adapters: extra.adapters ?? null, // WebGPU's fast / low-power adapters (dual-GPU detection)
     ...PROFILES[tier],
+    ...(isMobileDevice() ? phoneBudget(tier) : {}),
   };
 }
 

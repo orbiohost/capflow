@@ -2,7 +2,7 @@
  * Editor commands. Keyboard shortcuts, menus and panels all go through these, so behaviour is
  * the same wherever a command is triggered from.
  */
-import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, workRange } from './store';
+import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, whenNotPlaying, workRange } from './store';
 import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
 import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
@@ -480,6 +480,10 @@ export function autoProxy(m) {
 // videos whose decoder fell behind while playing on this device (see engine/frames.js)
 const lateMedia = new Set();
 
+// phones: a longer 1080p file gets its light copy only once it has fallen behind. Converting it takes
+// minutes of battery, and the copy is built in memory.
+const PHONE_PROXY_SECONDS = 300;
+
 /**
  * Proxies are made where they help: every video on a weak device, files above what this device's
  * tier plays smoothly (see engine/perf.js), videos that fell behind while playing, and always for
@@ -493,7 +497,8 @@ function shouldAutoProxy(m) {
   const prof = perfProfile();
   const px = (m.width || 0) * (m.height || 0);
   const fast = prof.tier === 'medium' && m.fps > 31 && px >= 1920 * 1080;
-  return isLowEnd() || px > prof.proxyPixels || fast || lateMedia.has(m.id) || (proxies === true && wantsProxy(m));
+  const long = prof.mobile && px <= 1920 * 1088 && m.duration > PHONE_PROXY_SECONDS;
+  return isLowEnd() || (px > prof.proxyPixels && !long) || fast || lateMedia.has(m.id) || (proxies === true && wantsProxy(m));
 }
 
 /** Proxy playback: 'auto' (light copies where they help), true (of every video), false (the originals). */
@@ -530,17 +535,6 @@ export function queueProxy(mediaId) {
 
 // a proxy conversion uses the same video decoder / encoder and CPU as playback: it waits
 // (also half way through a file) until the preview is paused, so playback stays smooth
-function whenNotPlaying() {
-  if (!S().playing) return null;
-  return new Promise((resolve) => {
-    const unsub = useStudio.subscribe((st) => {
-      if (st.playing) return;
-      unsub();
-      resolve();
-    });
-  });
-}
-
 async function runProxyQueue() {
   proxyBusy = true;
   while (proxyQueue.length) {

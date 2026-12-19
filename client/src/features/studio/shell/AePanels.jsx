@@ -266,8 +266,8 @@ export function PreviewPanel() {
       </div>
       <div className="ae-prow">
         <span className="ae-plbl">Frame rate</span>
-        <Dropdown value={String(prefs.previewFps)} onChange={(v) => S().setPref('previewFps', v === 'smooth' || v === 'project' ? v : Number(v))} ariaLabel="Preview frame rate"
-          options={[['smooth', 'Smooth (screen rate)'], ['60', '60 fps'], ['project', 'Composition rate']]} />
+        <Dropdown value={String(prefs.previewFps)} onChange={(v) => S().setPref('previewFps', v === 'auto' || v === 'smooth' || v === 'project' ? v : Number(v))} ariaLabel="Preview frame rate"
+          options={[['auto', 'Auto'], ['smooth', 'Smooth (screen rate)'], ['60', '60 fps'], ['project', 'Composition rate']]} />
       </div>
       <div className="ae-prow">
         <span className="ae-plbl">Resolution</span>
