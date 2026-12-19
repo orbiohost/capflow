@@ -167,7 +167,7 @@ cd server && npm run make-admin -- you@example.com
    ```json
    [
      {
-       "AllowedOrigins": ["https://cap.orbio.in", "http://localhost:3000"],
+       "AllowedOrigins": ["https://framity.com", "https://cap.orbio.in", "http://localhost:3000"],
        "AllowedMethods": ["POST", "PUT", "GET"],
        "AllowedHeaders": ["*"],
        "ExposeHeaders": ["ETag", "Content-Length", "Content-Type"],
@@ -175,7 +175,7 @@ cd server && npm run make-admin -- you@example.com
      }
    ]
    ```
-   Put your own domain in `AllowedOrigins`. `POST` is for uploads up to 4.5 GB; `PUT` (with `ETag`
+   Put your own domain in `AllowedOrigins` (`cap.orbio.in` is the earlier address, kept while it still works). `POST` is for uploads up to 4.5 GB; `PUT` (with `ETag`
    exposed) is for bigger files, which are sent in parts (S3 caps a single POST at 5 GB), and for
    Studio sync of clips of 16 MB or more, sent in parallel parts for speed (without it sync falls
    back to one slow POST per clip). `GET` lets the editor save a video

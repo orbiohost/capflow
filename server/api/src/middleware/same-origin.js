@@ -11,7 +11,7 @@ export function sameOrigin(req, _res, next) {
 
   const origin = req.get('origin');
   if (origin) {
-    return origin === config.appOrigin ? next() : next(new HttpError(403, 'Cross-site request blocked'));
+    return config.siteOrigins.has(origin) ? next() : next(new HttpError(403, 'Cross-site request blocked'));
   }
 
   const site = req.get('sec-fetch-site');

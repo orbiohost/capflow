@@ -46,6 +46,11 @@ export const config = {
   isProd,
   port: int('PORT', 4000),
   appOrigin: appUrl.origin,
+  // the site's own addresses: APP_URL, plus earlier ones that still work after a domain change
+  siteOrigins: new Set([
+    appUrl.origin,
+    ...(env.OLD_APP_URLS || '').split(',').map((u) => u.trim()).filter(Boolean).map((u) => new URL(u).origin),
+  ]),
   secureCookies: appUrl.protocol === 'https:',
   sessionSecret: secret('SESSION_SECRET'),
   sessionDays: int('SESSION_DAYS', 7),

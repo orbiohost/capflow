@@ -11,7 +11,8 @@
 #   VPS_KNOWN_HOSTS  optional, output of `ssh-keyscan <host>` (pins the host key)
 # Repository variables (optional):
 #   VPS_PATH         live folder on the server, default /opt/capflow
-#   APP_URL          public URL checked after the deploy, e.g. https://cap.example.com
+#   APP_URL          public URL, e.g. https://framity.com: written to the server's .env and
+#                    checked after the deploy
 #                    (the Windows and Android apps open this address too)
 #
 # Apps (Windows + Android): built after the deploy, on pushes to main, on tags app-v*, or
@@ -143,8 +144,10 @@ jobs:
             ./ "vps:${VPS_PATH}-incoming/"
 
       - name: Install, build and restart (rolls back on failure)
+        env:
+          APP_URL: ${{ vars.APP_URL }}
         run: |
-          ssh vps "bash '${VPS_PATH}-incoming/server/deploy/remote-deploy.sh' '${VPS_PATH}-incoming' '${VPS_PATH}' '${SHA::7}'"
+          ssh vps "bash '${VPS_PATH}-incoming/server/deploy/remote-deploy.sh' '${VPS_PATH}-incoming' '${VPS_PATH}' '${SHA::7}' '${APP_URL}'"
 
       - name: Check the site is up
         if: vars.APP_URL != ''

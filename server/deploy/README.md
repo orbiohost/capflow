@@ -241,7 +241,7 @@ The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy
    ```
 3. In GitHub → **Settings → Secrets and variables → Actions** add:
    - Secrets: `VPS_HOST` (server address), `VPS_USER` (`root`), `VPS_SSH_KEY` (contents of `framity_deploy`), optionally `VPS_PORT` and `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <server>`).
-   - Variables: `APP_URL` (e.g. `https://cap.example.com`, checked after each deploy), optionally `VPS_PATH` (default `/opt/capflow`).
+   - Variables: `APP_URL` (e.g. `https://framity.com`, written to the server's `.env` and checked after each deploy), optionally `VPS_PATH` (default `/opt/capflow`).
 4. Optional: under **Settings → Environments → production** add yourself as a required reviewer, so every deploy waits for a click.
 
 `server/.env` is never uploaded: it stays only on the server. The first install is still done by hand (above); CI/CD handles every update after that.
@@ -249,6 +249,15 @@ The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy
 ### Releasing a new version
 
 Bump `"version"` (the app) and, when the Studio editor changed, `"editorVersion"` in `client/package.json`, commit and push to `main`. Users see both, plus the build commit and date, under **Settings → About**.
+
+### Changing the domain
+
+1. Point the new domain's A record at the server, and give it a certificate and the same proxy rules as the old domain. `https://<new-domain>/api/health` must answer.
+2. Add `https://<new-domain>` to `AllowedOrigins` in the S3 bucket's CORS rule (keep the old one).
+3. Change the `APP_URL` repository variable and run the workflow on `main`. The deploy updates `server/.env`, keeps the old address in `OLD_APP_URLS`, and rebuilds the apps for the new address.
+4. Point the Razorpay webhook at `https://<new-domain>/api/webhooks/razorpay`, and add the domain to the websites allowed on the Razorpay account.
+
+Keep the old domain running for a while: Studio projects that were never synced are stored in the browser per address, and installed apps and AI connectors still open the old one. People sign in again on the new address.
 
 ### Rolling back by hand
 
