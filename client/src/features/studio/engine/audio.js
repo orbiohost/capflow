@@ -578,6 +578,11 @@ export class AudioPlayer {
     return this.startTime + Math.max(0, this.ctx.currentTime - this.startCtx);
   }
 
+  /** Is the clock moving, or about to within `lead` seconds? (It waits at the start time until the sound is ready.) */
+  running(lead = 0) {
+    return !!this.ctx && this.ctx.currentTime >= this.startCtx - lead;
+  }
+
   stop() {
     this.generation++;
     for (const s of this.sources) {

@@ -9,14 +9,16 @@ import { useT } from '../i18n';
 import { applyItem, itemByKey } from './effects/library';
 import { haptic } from '../../platform';
 import { HEADER_W, setFade, MEDIA_MIME, COMP_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME } from './timeline/shared';
+import { openMenu } from './ui';
 import { CompBar } from './CompBar';
-import { TimelineToolbar, AddTrackButton } from './timeline/Toolbar';
+import { TimelineToolbar, AddLaneButton, AddTrackButton, phoneTimelineItems } from './timeline/Toolbar';
 import { CaptionLane, NO_CLIPS, useTrackClips, TrackRow } from './timeline/Tracks';
 import { snapCti, Ruler, InOutShade, Playhead } from './timeline/Ruler';
 export { setTrackHeaderWidth, setTimelineDensity, KIND_COLORS, LABEL_COLORS, setFade, MEDIA_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME } from './timeline/shared';
 export { shapeDefaults } from './timeline/Toolbar';
 export { EFFECTS, FILTERS } from '../engine/catalog';
-export function Timeline({ mobile = false } = {}) {
+/** mobile: centred playhead, touch panning. bare: no toolbar (the portrait phone editor has its own controls). */
+export function Timeline({ mobile = false, bare = false } = {}) {
   const t = useT();
   const doc = useStudio((s) => s.doc);
   const zoom = useStudio((s) => s.zoom);
@@ -131,6 +133,7 @@ export function Timeline({ mobile = false } = {}) {
       if (Math.abs(el.scrollLeft - target) > 0.5) el.scrollLeft = target;
     };
     const onScroll = () => {
+      if (touchDragging) return; // a drag near the edge scrolls the lanes; the time is not theirs then
       const s = S();
       // our own follow() scroll: nothing to do
       if (Math.abs(el.scrollLeft - s.time * s.zoom) < 1) return;
@@ -140,6 +143,7 @@ export function Timeline({ mobile = false } = {}) {
     };
     const unsub = useStudio.subscribe((st, prev) => {
       if (st.time === prev.time && st.zoom === prev.zoom) return;
+      if (touchDragging) return; // trimming shows the edge in the preview, with the lanes standing still
       // while the finger is moving the timeline, let it lead
       if (!st.playing && st.zoom === prev.zoom && performance.now() - lastUser < 250) return;
       follow();
@@ -324,6 +328,7 @@ export function Timeline({ mobile = false } = {}) {
     if (tlTool === 'hand' || tlTool === 'zoom') return;
     e.stopPropagation();
     if (e.pointerType === 'touch' && mode === 'move' && !e.longPressed) return touchClip(e, clip);
+    if (mobile) S().setPlaying(false);
     const s = S();
     const track = s.doc.tracks.find((x) => x.id === clip.trackId);
     if (track?.locked) return;
@@ -356,6 +361,37 @@ export function Timeline({ mobile = false } = {}) {
     const baseClips = mode.startsWith('trim') ? structuredClone(s.doc.clips) : null;
     const startX = e.clientX;
     let moved = false;
+    // phones: holding near a side edge scrolls the lanes, and a trim shows its edge in the preview
+    const scroller = mobile ? scrollRef.current : null;
+    const scroll0 = scroller?.scrollLeft || 0;
+    const time0 = s.time;
+    const view = scroller?.getBoundingClientRect();
+    let lastEv = null, edgeRaf = 0, showRaf = 0, snapped = null;
+    const buzz = (line) => {
+      if (touch && line !== null && line !== snapped) haptic(8);
+      snapped = line;
+    };
+    const edgeScroll = () => {
+      edgeRaf = 0;
+      if (!lastEv) return;
+      const inL = lastEv.clientX - (view.left + 44), inR = view.right - 32 - lastEv.clientX;
+      // only while moving outwards: a handle that starts by the edge and is pulled in must not scroll
+      const dx = lastEv.clientX - startX;
+      const v = inL < 0 && dx < -2 ? Math.max(-9, inL / 4) : inR < 0 && dx > 2 ? Math.min(9, -inR / 4) : 0;
+      if (!v) return;
+      const before = scroller.scrollLeft;
+      scroller.scrollLeft += v;
+      if (scroller.scrollLeft !== before) move(lastEv);
+      edgeRaf ||= requestAnimationFrame(edgeScroll);
+    };
+    const showEdge = () => {
+      showRaf = 0;
+      S().flushEdits();
+      const c = S().doc.clips.find((x) => x.id === clip.id);
+      if (!c) return;
+      setFadeTip((tip) => tip && { ...tip, text: `${c.duration.toFixed(1)}s` });
+      S().scrubTo(mode === 'trim-start' ? c.start : Math.max(c.start, clipEnd(c) - 1 / (S().doc.settings.fps || 30)));
+    };
     const copy = mode === 'move' && e.altKey && !touch;
     // Windows: letting go of Alt would focus the window / browser menu
     const noAltMenu = (ev) => ev.key === 'Alt' && ev.preventDefault();
@@ -371,7 +407,11 @@ export function Timeline({ mobile = false } = {}) {
         // Alt + drag a clip body: a copy stays here and the clips move (Alt on an edge is ripple trim)
         if (copy) S().mutate((d) => ops.cloneInPlace(d, ids));
       }
-      const dt = (ev.clientX - startX) / S().zoom;
+      if (scroller) {
+        lastEv = ev;
+        edgeRaf ||= requestAnimationFrame(edgeScroll);
+      }
+      const dt = (ev.clientX - startX + (scroller ? scroller.scrollLeft - scroll0 : 0)) / S().zoom;
       if (mode === 'move') {
         newTrackHint.current = !!document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-new-track]');
         setNewTrackOver(newTrackHint.current);
@@ -400,6 +440,7 @@ export function Timeline({ mobile = false } = {}) {
           }
         }, { clips: Object.keys(orig), frame: 'tl-move' });
         setSnapLine(line);
+        buzz(line);
       } else if (mode === 'fade-in' || mode === 'fade-out') {
         // fade handles: how far the handle is from its end of the clip
         const c0 = S().doc.clips.find((c) => c.id === clip.id);
@@ -416,14 +457,27 @@ export function Timeline({ mobile = false } = {}) {
           ops.trimClip(d, clip.id, mode === 'trim-start' ? 'start' : 'end', sn.value, resolver, S().prefs.ripple || ev.altKey || S().tlTool === 'ripple');
         }, { frame: 'tl-trim' });
         setSnapLine(sn.line);
+        buzz(sn.line);
+        if (mobile) {
+          showRaf ||= requestAnimationFrame(showEdge);
+          setFadeTip((tip) => ({ x: Math.min(ev.clientX, window.innerWidth - 80) - 12, y: ev.clientY - 36, text: tip?.text || `${clip.duration.toFixed(1)}s` }));
+        }
       }
     };
     const up = (ev) => {
+      lastEv = null;
+      cancelAnimationFrame(edgeRaf);
+      cancelAnimationFrame(showRaf);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
       S().flushEdits(); // the last move may still wait for its frame
       if (touch) touchDragging = false;
+      // the playhead goes back to where it was, or stays with the lanes when the drag scrolled them
+      if (scroller && moved && (mode.startsWith('trim') || scroller.scrollLeft !== scroll0)) {
+        S().scrubTo(scroller.scrollLeft !== scroll0 ? scroller.scrollLeft / S().zoom : time0);
+        scroller.scrollLeft = S().time * S().zoom;
+      }
       setSnapLine(null);
       setFadeTip(null);
       setNewTrackOver(false);
@@ -485,7 +539,12 @@ export function Timeline({ mobile = false } = {}) {
     const up = () => {
       clearTimeout(timer);
       cleanup();
-      if (!moved) S().select(ops.linkedOf(S().doc, clip.id));
+      if (moved) return;
+      // "Select several" (phones): each tap adds a clip or takes it out
+      const ids = ops.linkedOf(S().doc, clip.id);
+      const cur = S().selection;
+      if (!S().multiPick) S().select(ids);
+      else S().select(cur.includes(clip.id) ? cur.filter((x) => !ids.includes(x)) : [...cur, ...ids]);
     };
     const cleanup = () => {
       window.removeEventListener('pointermove', move);
@@ -707,10 +766,21 @@ export function Timeline({ mobile = false } = {}) {
   laneDownRef.current = onLanePointerDown;
   const stableClipDown = useCallback((...a) => clipDownRef.current(...a), []);
   const stableLaneDown = useCallback((...a) => laneDownRef.current(...a), []);
+  // phones: what an empty layer offers (the first two overlay layers: text, then stickers)
+  const hints = useMemo(() => {
+    const out = new Map();
+    if (!mobile) return out;
+    const spare = ['text', 'stickers'];
+    for (const x of tracks) {
+      if (byTrack.get(x.id)?.length || x.locked) continue;
+      out.set(x.id, x.main ? 'media' : x.type === 'audio' ? 'audio' : spare.shift());
+    }
+    return out;
+  }, [mobile, tracks, byTrack]);
 
   return (
     <div className="flex flex-col h-full min-h-0" data-tour="timeline">
-      <TimelineToolbar fit={fit} mobile={mobile} />
+      {!bare && <TimelineToolbar fit={fit} mobile={mobile} />}
       <CompBar />
       <div className="flex-1 min-h-0 relative flex flex-col">
       {/* phones: the playhead is fixed to the view (CapCut style) and the tracks slide under it, so
@@ -721,6 +791,7 @@ export function Timeline({ mobile = false } = {}) {
         className="flex-1 min-h-0 overflow-auto st-scroll relative"
         style={{ background: 'var(--s-track)' }}
         data-touchpan={mobile || undefined}
+        data-has-sel={(mobile && selection.length > 0) || undefined}
         data-tl-tool={mobile ? undefined : tlTool}
         onPointerDownCapture={onToolPointerDown}
         onContextMenuCapture={touchMenuGuard}
@@ -734,17 +805,17 @@ export function Timeline({ mobile = false } = {}) {
         onDrop={onDrop}
       >
         <div ref={innerRef} className="relative" style={{ width, minHeight: '100%' }}>
-          <Ruler timeAt={timeAt} duration={duration} scrollRef={scrollRef} mobile={mobile} />
+          <Ruler timeAt={timeAt} duration={duration} scrollRef={scrollRef} mobile={mobile} onTools={bare ? (e) => openMenu(e, phoneTimelineItems(t, fit)) : undefined} />
           <CaptionLane />
           {tracks.map((track) => (
-            <TrackRow key={track.id} track={track} size={trackSize} clips={byTrack.get(track.id) || NO_CLIPS} mediaById={mediaById} zoom={zoom} selection={selection} onClipPointerDown={stableClipDown} onLanePointerDown={stableLaneDown} highlighted={dropHint?.trackId === track.id} />
+            <TrackRow key={track.id} track={track} size={trackSize} clips={byTrack.get(track.id) || NO_CLIPS} mediaById={mediaById} zoom={zoom} selection={selection} onClipPointerDown={stableClipDown} onLanePointerDown={stableLaneDown} highlighted={dropHint?.trackId === track.id} hint={hints.get(track.id)} />
           ))}
-          <div className="flex" style={{ height: 40 }} onPointerDown={onLanePointerDown}>
-            <div className="sticky left-0 z-20 flex items-center gap-1 px-2" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}>
+          <div className="flex" style={{ height: mobile ? 34 : 40 }} onPointerDown={onLanePointerDown}>
+            {mobile ? <div className="st-track-head sticky left-0 z-20 shrink-0" style={{ width: HEADER_W }}><AddLaneButton /></div> : <div className="sticky left-0 z-20 flex items-center gap-1 px-2" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}>
               <AddTrackButton />
-            </div>
+            </div>}
             <div data-new-track className={`st-newtrack flex-1 ${newTrackOver || dropHint?.newTrack ? 'over' : ''}`}>
-              <span className="sticky left-[calc(190px+12px)]">Drop a clip or media here to put it on a new track</span>
+              <span className={mobile ? 'sticky left-[48px]' : 'sticky left-[calc(190px+12px)]'}>{mobile ? 'Hold a clip and drop it here for a new layer' : 'Drop a clip or media here to put it on a new track'}</span>
             </div>
           </div>
           {snapLine !== null && <div className="absolute top-0 bottom-0 w-px pointer-events-none z-30" style={{ left: HEADER_W + snapLine * zoom, background: '#ffd60a' }} />}

@@ -2,6 +2,7 @@
 
 // The AI assistant in the editor: a cursor with its name that goes to what it is changing, and a
 // chip with what it is doing, Pause, its activity and "Undo AI changes".
+import { useBack } from '../mobile/back';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Check, ChevronUp, Eye, Loader2, Pause, Play, Undo2, X } from 'lucide-react';
@@ -162,6 +163,7 @@ export function AgentChip({ floating = false }) {
   const [open, setOpen] = useState(null); // { left, bottom | top }
   const ref = useRef(null);
   const [, tick] = useState(0);
+  useBack(!!open, () => setOpen(null));
   useEffect(() => {
     if (!open) return undefined;
     const t = setInterval(() => tick((n) => n + 1), 5000);

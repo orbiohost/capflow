@@ -2,7 +2,7 @@
 
 import { useLayoutEffect, useRef } from 'react';
 import { Diamond, Info, Link2, Magnet, Maximize2, Minus, MoreHorizontal, MousePointer2, PenTool, Pencil, PersonStanding, Plus, Scissors, Unlink } from 'lucide-react';
-import { useOpenStudio as useStudio, ZOOM_MAX, ZOOM_MIN } from '../../store';
+import { useOpenStudio as useStudio, useShownTime, ZOOM_MAX, ZOOM_MIN } from '../../store';
 import * as ops from '../../ops';
 import { addClip, edit, KEYFRAME_VIEWS } from '../../actions';
 import { SHAPES } from '../../engine/catalog';
@@ -78,13 +78,38 @@ export function TimelineToolbar({ fit, mobile }) {
 
 /** The playhead's time (click: switch between timecode and frame numbers). */
 function TimelineTimecode() {
-  const time = useStudio((s) => s.time);
+  const time = useShownTime();
   const fps = useStudio((s) => s.doc.settings.fps);
   const frames = useStudio((s) => s.prefs.timeUnit === 'frames');
   return (
     <button type="button" className="st-ttc" aria-label={`Playhead at ${formatTime(time, fps)}`} title={frames ? 'Frame number (click: show timecode)' : 'Timecode (click: show frame numbers)'}
       onClick={() => S().setPref('timeUnit', frames ? 'time' : 'frames')}>
       {frames ? <>{frameAt(time, fps)}<span className="st-ttc-unit">fr</span></> : formatTime(time, fps)}
+    </button>
+  );
+}
+
+/** Phones (portrait): the toolbar's own buttons, then the ⋯ menu. Zooming is a pinch. */
+export function phoneTimelineItems(t, fit) {
+  const s = S();
+  const linked = s.doc.settings.linkedSelection !== false;
+  return [
+    { label: t('Fit'), onClick: fit },
+    { label: check(!!s.prefs.snapping, t('Snapping')), onClick: () => s.setPref('snapping', !s.prefs.snapping) },
+    { label: check(linked, t('Linked selection')), onClick: () => s.commit((d) => { d.settings.linkedSelection = !linked; }) },
+    { label: t('Keyframes'), items: KEYFRAME_VIEWS.map(([v, l]) => ({ label: check((s.prefs.kfShow || 'selected') === v, t(l)), onClick: () => s.setPref('kfShow', v) })) },
+    '-',
+    ...moreItems(t),
+  ];
+}
+
+/** Phones: the + under the layers. */
+export function AddLaneButton() {
+  const add = (type) => S().commit((d) => ops.addTrack(d, type));
+  return (
+    <button type="button" className="m-lane" aria-label="Add a layer" onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => openMenu(e, [{ label: 'Video track', onClick: () => add('video') }, { label: 'Audio track', onClick: () => add('audio') }])}>
+      <Plus className="w-4 h-4" />
     </button>
   );
 }

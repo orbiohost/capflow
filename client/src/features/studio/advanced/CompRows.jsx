@@ -5,7 +5,7 @@ import {
   ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
 } from 'lucide-react';
 import { EXPRESSION_PRESETS, checkExpression, exprError } from '../engine/expressions';
-import { useStudio } from '../store';
+import { useShownTime, useStudio } from '../store';
 import { editTextOnCanvas } from '../actions';
 import * as ops from '../ops';
 import { formatTime, valueAt } from '../model';
@@ -294,7 +294,7 @@ function StaticParam({ clip, prop, ctx }) {
 
 function ValueRow({ clip, prop, ctx }) {
   const { comp, path, W, H, fps, outlineW, xOf, keySel } = ctx;
-  const ct = useStudio((s) => toCompTime(comp, s.time));
+  const ct = useShownTime((v) => toCompTime(comp, v));
   const lt = Math.max(0, Math.min(clip.duration, ct - clip.start));
   const animated = prop.keys.some((k) => clip.keyframes?.[k]?.length);
   const times = keyTimes(clip, prop);

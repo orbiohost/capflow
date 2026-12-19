@@ -1,13 +1,14 @@
 'use client';
 
+import { useBack } from '../mobile/back';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  Camera, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
+  Camera, Eye, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
   Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
 } from 'lucide-react';
 import { PhoneKeys } from './ClipKeys';
 import { create } from 'zustand';
-import { useOpenStudio as useStudio } from '../store';
+import { useOpenStudio as useStudio, useShownTime } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { limbOf } from '@framity/shared/studio/rig';
@@ -22,7 +23,7 @@ import { isGradient, paintColor } from '../engine/paint';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
-import { addClip, edit, playback, queueProxy, saveFrame } from '../actions';
+import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
 import { Player, getPlayer } from '../engine/player';
 import { describePerf } from '../engine/perf';
 import { useT } from '../i18n';
@@ -52,7 +53,8 @@ export function watchViewerProbe() {
   return () => useViewerProbe.setState((s) => ({ watchers: Math.max(0, s.watchers - 1), info: s.watchers > 1 ? s.info : null }));
 }
 
-export function Preview() {
+/** bare: no bar under the picture (the portrait phone editor has its own). */
+export function Preview({ bare = false } = {}) {
   const t = useT();
   const wrapRef = useRef(null);
   const boxRef = useRef(null);
@@ -281,7 +283,7 @@ export function Preview() {
           )}
         </div>
       </div>
-      <Transport fitScale={box.fit} />
+      {!bare && <Transport fitScale={box.fit} />}
     </div>
   );
 }
@@ -1778,6 +1780,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
   const [phone] = useState(isPhone);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
+  useBack(true, onDone);
   useEffect(() => {
     if (!phone) return;
     // the focus may have gone to a sheet (a font row, a slider): a tap anywhere else ends the edit
@@ -1957,7 +1960,7 @@ function parseTime(text, fps, unit) {
 
 /** Current time: click to type a time and jump there. */
 function Timecode() {
-  const time = useStudio((s) => s.time);
+  const time = useShownTime();
   const fps = useStudio((s) => s.doc.settings.fps);
   const total = useStudio((s) => projectDuration(s.doc));
   const limit = useStudio((s) => timelineEnd(s.doc));
@@ -1994,6 +1997,9 @@ function Timecode() {
   );
 }
 
+/** Proxy playback settings: [value, label, what it does]. */
+const PROXY_MODES = [['auto', 'Auto', 'light copies where they help'], [true, 'On', 'light copies of every video'], [false, 'Off', 'the original files']];
+
 function Transport({ fitScale }) {
   const basicMode = useStudio((s) => s.prefs.editorMode !== 'advanced');
   const workArea = useStudio((s) => s.doc.workArea);
@@ -2009,14 +2015,14 @@ function Transport({ fitScale }) {
   const videos = media.filter((m) => m.type === 'video');
   const proxiesReady = videos.filter((m) => m.proxy === 'ready').length;
   const proxiesMaking = videos.some((m) => m.proxy === 'making');
-  const proxyTitle = prefs.proxies
-    ? `Proxy on: plays light copies of your videos (${proxiesReady}/${videos.length} ready${proxiesMaking ? ', making more' : ''}). The export always uses the originals. Click to use the originals.`
-    : 'Proxy off: playing the original files. Click to play light copies instead (smoother on slower devices).';
-  const toggleProxies = () => {
-    const on = !prefs.proxies;
-    S().setPref('proxies', on);
-    if (on) for (const m of videos) if (m.proxy === 'none' || m.proxy === 'failed' || !m.proxy) queueProxy(m.id);
-  };
+  const proxyState = `${proxiesReady}/${videos.length} ready${proxiesMaking ? ', making more' : ''}`;
+  const proxyTitle = prefs.proxies === 'auto'
+    ? `Proxy auto: plays light copies of your videos where that is smoother (${proxyState}). The export always uses the originals.`
+    : prefs.proxies
+      ? `Proxy on: plays light copies of your videos (${proxyState}). The export always uses the originals.`
+      : 'Proxy off: playing the original files. Light copies are smoother on slower devices.';
+  const proxyItems = PROXY_MODES.map(([v, l, hint]) => ({ label: `${prefs.proxies === v ? '✓  ' : '    '}${l} · ${hint}`, onClick: () => setProxies(v) }));
+  const proxyMenu = (e) => openMenu(e, proxyItems);
 
   const zoomItems = [
     { label: `${zoom === 'fit' ? '✓  ' : '    '}Fit to viewer`, onClick: () => S().setPref('viewerZoom', 'fit') },
@@ -2076,7 +2082,7 @@ function Transport({ fitScale }) {
     { label: 'Zoom', disabled: true },
     ...zoomItems,
     '-',
-    { label: `${prefs.proxies ? '✓  ' : '    '}Proxy playback${proxiesMaking ? ' (making…)' : ''}`, onClick: toggleProxies },
+    { label: `Proxy playback${proxiesMaking ? ' (making…)' : ''}`, items: proxyItems },
   ]);
 
   return (
@@ -2140,13 +2146,13 @@ function Transport({ fitScale }) {
             <span className="st-hsep" />
             <button type="button" className="st-htool st-menu-btn" title={`${t('Quality')}: playback resolution (lower plays smoother). Paused frames and the export are always full quality.`} onClick={qualityMenu}><Gauge className="w-3.5 h-3.5 opacity-70" />{qualityLabel}<ChevronDown className="w-3 h-3 opacity-60" /></button>
             <span className="st-hsep" />
-            <button type="button" className="st-htool st-menu-btn" aria-pressed={!!prefs.proxies} title={proxyTitle} onClick={toggleProxies}>
-              Proxy{proxiesMaking && <span className="st-proxy-dot" aria-hidden />}
+            <button type="button" className="st-htool st-menu-btn" aria-pressed={!!prefs.proxies && (prefs.proxies === true || proxiesReady > 0)} title={proxyTitle} onClick={proxyMenu}>
+              Proxy{proxiesMaking && <span className="st-proxy-dot" aria-hidden />}<ChevronDown className="w-3 h-3 opacity-60" />
             </button>
           </div>
           <div className="st-htools st-hide-sm st-tx-view" role="group" aria-label="Viewer">
-            <button type="button" className="st-htool st-menu-btn" title={`Zoom, ${t('Quality')} (${qualityLabel}) and proxy${prefs.proxies ? ' (on)' : ''}`} onClick={viewMenu}>
-              {zoomLabel}{prefs.proxies && <span className="st-tx-badge">P</span>}<ChevronDown className="w-3 h-3 opacity-60" />
+            <button type="button" className="st-htool st-menu-btn" title={`Zoom, ${t('Quality')} (${qualityLabel}) and proxy${prefs.proxies ? ` (${prefs.proxies === true ? 'on' : 'auto'})` : ''}`} onClick={viewMenu}>
+              {zoomLabel}{prefs.proxies && (prefs.proxies === true || proxiesReady > 0) && <span className="st-tx-badge">P</span>}<ChevronDown className="w-3 h-3 opacity-60" />
             </button>
           </div>
           <div className="st-htools" role="group" aria-label="Output">
@@ -2154,6 +2160,7 @@ function Transport({ fitScale }) {
               e.preventDefault();
               saveFrame('image/jpeg');
             }}><Camera className="w-4 h-4" /></button>
+            <button type="button" className="st-htool st-only-sm" aria-label={t('View: guides, quality, zoom')} onClick={() => window.dispatchEvent(new Event('studio:phone-view'))}><Eye className="w-4 h-4" /></button>
             <button type="button" className="st-htool" title={`${t('Fullscreen')} (F)`} aria-label={t('Fullscreen')} onClick={() => window.dispatchEvent(new Event('studio:fullscreen'))}><Maximize className="w-4 h-4" /></button>
           </div>
         </div>

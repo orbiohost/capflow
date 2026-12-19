@@ -9,7 +9,7 @@
  * Several keys of one property (Position X / Y) are drawn in their own colours and eased together.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useStudio } from '../store';
+import { useShownTime, useStudio } from '../store';
 import { valueAt } from '../model';
 import { curveOf, isContinuous, setInfluence } from '../components/inspector/keyframes/ease';
 import { fitRange, handleFraction, influenceAt, setHandle, valueHandles } from '../components/curves/graphMath';
@@ -24,7 +24,7 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
   const ref = useRef(null);
   const [h, setH] = useState(200);
   const [marquee, setMarquee] = useState(null); // box selection: { x, y, w, h } in graph pixels
-  const ct = useStudio((s) => toCompTime(comp, s.time));
+  const ct = useShownTime((v) => toCompTime(comp, v));
   useEffect(() => {
     const el = ref.current;
     if (!el) return undefined;

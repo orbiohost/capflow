@@ -9,7 +9,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { android, desktop, platformKind } from '.';
-import { handleBack } from '../studio/mobile/back';
+import { pressBack } from '../studio/mobile/back';
 
 export function NativeBridge() {
   const router = useRouter();
@@ -22,16 +22,7 @@ export function NativeBridge() {
     const A = android();
     if (A) {
       A.setStatusBar({ dark: true, color: '#0b0908' });
-      return A.onBackButton(() => {
-        // anything open in the page (a dialog, a sheet, a panel) gets Escape first
-        if (handleBack()) return true;
-        const dialog = document.querySelector('[role="dialog"]');
-        if (dialog) {
-          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-          return true;
-        }
-        return false;
-      });
+      return A.onBackButton(pressBack);
     }
 
     const D = desktop();

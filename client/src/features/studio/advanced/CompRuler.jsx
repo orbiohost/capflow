@@ -1,6 +1,7 @@
 'use client';
 
-import { useStudio } from '../store';
+import { useRef } from 'react';
+import { useShownTime, useStudio, useTimeEffect } from '../store';
 import { formatTime } from '../model';
 import { toCompTime } from './comp';
 import { S, OUTLINE_MIN } from './compShared';
@@ -27,18 +28,22 @@ export function OutlineResizer({ width, extra = 0 }) {
 }
 
 export function CompTimecode({ comp, fps }) {
-  const t = useStudio((s) => toCompTime(comp, s.time));
+  const t = useShownTime((v) => toCompTime(comp, v));
   return <span className="ae-timecode" title="Current time in this composition">{formatTime(Math.max(0, t), fps)}</span>;
 }
 
 export function CtiHead({ comp, xOf }) {
-  const t = useStudio((s) => toCompTime(comp, s.time));
-  return <span className="ae-cti-head" style={{ left: xOf(t) }} />;
+  const ref = useRef(null);
+  useTimeEffect((v) => { ref.current.style.left = `${xOf(toCompTime(comp, v))}px`; });
+  return <span ref={ref} className="ae-cti-head" />;
 }
 
 export function Cti({ comp, xOf, left }) {
-  const t = useStudio((s) => toCompTime(comp, s.time));
-  const x = xOf(t);
-  if (x < 0) return null;
-  return <div className="ae-cti" style={{ left: left + x }} />;
+  const ref = useRef(null);
+  useTimeEffect((v) => {
+    const x = xOf(toCompTime(comp, v));
+    ref.current.style.left = `${left + x}px`;
+    ref.current.style.visibility = x < 0 ? 'hidden' : '';
+  });
+  return <div ref={ref} className="ae-cti" />;
 }

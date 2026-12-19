@@ -10,6 +10,7 @@ import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, M
 import { db, onBlobStored } from './db';
 import { uid } from './model';
 import { isLowEnd, maxImageSide } from './engine/device';
+import { perfProfile } from './engine/perf';
 import { decodeAnyImage, isHeicFile as isHeic } from './heic';
 import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
 
@@ -495,16 +496,19 @@ export function computePeaks(buffer, perSecond) {
 /**
  * Make a low-resolution H.264 copy for smooth preview of large files.
  * Returns the proxy blob (also stored in IndexedDB under "<id>:proxy").
+ * `pause()`: a promise to wait for before the next frame (while the preview plays), or null.
  */
-export async function makeProxy(mediaId, onProgress) {
+export async function makeProxy(mediaId, onProgress, pause) {
   const blob = await getBlob(mediaId);
   if (!blob) throw new Error('Media is missing');
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   const track = await input.getPrimaryVideoTrack();
   if (!track) throw new Error('No video in this file');
-  // 720 px on the short side (480 on weak devices), never upscaled, so portrait clips stay sharp too
+  // 720 px on the short side (480 on weak devices, 360 on weak phones), never upscaled, so portrait
+  // clips stay sharp too
   const short = Math.min(track.displayWidth, track.displayHeight);
-  const side = Math.min(short, isLowEnd() ? 480 : 720);
+  const low = isLowEnd();
+  const side = Math.min(short, low ? (perfProfile().mobile ? 360 : 480) : 720);
   const k = side / short;
   const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
   const width = even(track.displayWidth), height = even(track.displayHeight);
@@ -512,6 +516,8 @@ export async function makeProxy(mediaId, onProgress) {
   if (!codec) throw new Error('This browser has no video encoder for proxies');
   const stats = await track.computePacketStats(60).catch(() => null);
   const fps = stats?.averagePacketRate || 30;
+  // keep the clip's motion: 60 fps stays 60 (only weak devices, or above 60, get 30)
+  const outFps = low && fps > 31 ? 30 : fps > 61 ? 60 : null;
   const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
   const conversion = await Conversion.init({
     input,
@@ -521,11 +527,11 @@ export async function makeProxy(mediaId, onProgress) {
       height,
       fit: 'fill',
       codec,
-      bitrate: isLowEnd() ? 1_200_000 : 3_000_000,
-      // a key frame every second: scrubbing only ever decodes a few frames
-      keyFrameInterval: 1,
-      // keep the clip's motion: 60 fps stays 60 (only weak devices, or above 60, get 30)
-      ...(fps > 61 || (fps > 31 && isLowEnd()) ? { frameRate: isLowEnd() ? 30 : 60 } : {}),
+      bitrate: low ? 1_600_000 : 3_500_000,
+      // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
+      keyFrameInterval: 10 / Math.max(10, outFps || fps),
+      ...(outFps ? { frameRate: outFps } : {}),
+      ...(pause ? { process: async (sample) => (await pause(), sample) } : {}),
       forceTranscode: true,
     },
     audio: { codec: 'aac', bitrate: 96_000 },

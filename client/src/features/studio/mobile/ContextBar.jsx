@@ -6,19 +6,25 @@
  * Adjust…) or on Effect Controls (Animate, Effects, Mask); the rest act straight away (Split, Duplicate, Delete…). Only what
  * the clip kind has is shown.
  */
+import { useEffect } from 'react';
 import {
   AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Pencil, Rewind, Scissors, Shapes, SlidersHorizontal,
-  Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
+  ListChecks, MoreHorizontal, Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
 } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { edit } from '../actions';
 import { openAlignMenu, useAlign } from '../components/AlignTools';
+import { clipMenu } from '../components/timeline/ClipView';
 import { inspectorTabs } from '../components/inspector/Inspector';
 import { haptic } from './back';
 
 const S = () => useStudio.getState();
 
 export function ContextBar({ clip, openInspector }) {
+  const multi = useStudio((s) => s.multiPick);
+  const count = useStudio((s) => s.selection.length);
+  // the mode ends with the selection
+  useEffect(() => () => useStudio.setState({ multiPick: false }), []);
   const cropMode = useStudio((s) => s.cropMode);
   const alignState = useAlign();
   const tabs = inspectorTabs(clip).map(([id]) => id);
@@ -59,18 +65,23 @@ export function ContextBar({ clip, openInspector }) {
     k === 'compound' && ['rename', 'Rename', Pencil, () => edit.renameClip(clip.id)],
     k !== 'compound' && visual && ['precompose', 'Pre-comp', Layers, edit.precompose],
     ['delete', 'Delete', Trash2, () => (edit.delete(), haptic(12))],
+    ['select', multi ? `${count} selected` : 'Select more', ListChecks, () => {
+      useStudio.setState({ multiPick: !multi });
+      if (!multi) S().notify('Tap other clips on the timeline to select them too');
+    }],
+    ['more', 'More', MoreHorizontal, (e) => clipMenu(e, clip)],
   ].filter(Boolean);
 
   return (
     <nav className="m-bar m-ctxbar" aria-label="Clip actions">
       <button type="button" className="m-bar-btn m-done" onClick={() => S().select([])}>
-        <ChevronDown className="w-5 h-5" /><span>Done</span>
+        <ChevronDown className="w-[18px] h-[18px]" /><span>Done</span>
       </button>
       <span className="m-bar-sep" />
       {items.map(([id, label, Icon, run]) => (
         <button key={id} type="button" className={`m-bar-btn ${id === 'delete' ? 'danger' : ''}`} data-action={id}
-          aria-pressed={id === 'crop' ? cropMode : undefined} onClick={run}>
-          <Icon className="w-5 h-5" /><span>{label}</span>
+          aria-pressed={id === 'crop' ? cropMode : id === 'select' ? multi : undefined} onClick={run}>
+          <Icon className="w-[18px] h-[18px]" /><span>{label}</span>
         </button>
       ))}
     </nav>

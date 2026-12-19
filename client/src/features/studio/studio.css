@@ -1312,14 +1312,12 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-align-pop .st-hsep { height: 16px; margin: 0 2px; flex-shrink: 0; }
 .studio .st-align-pop .st-htool { width: 28px; height: 26px; }
 
-/* social media guide: the covered part is shaded by the free area's own (huge) shadow */
+/* social media guide: the app's dummy screen (AppScreen.jsx); the outline and button only when something is covered */
 .st-sguide { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.st-sguide-area { position: absolute; outline: 1px dashed rgba(255, 255, 255, .85); box-shadow: 0 0 0 9999px rgba(255, 69, 58, .2); }
-.st-sguide[data-crop] .st-sguide-area { box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); }
-.st-sguide-tag { position: absolute; left: 0; right: 0; z-index: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; transform: translateY(calc(-100% - 5px)); font-size: 11px; line-height: 16px; font-weight: 600; }
-.st-sguide-tag > * { padding: 1px 7px; border-radius: 5px; color: #fff; background: rgba(0, 0, 0, .6); white-space: nowrap; }
-.st-sguide-tag > button { pointer-events: auto; cursor: pointer; background: #c9342a; }
-.st-sguide-tag > button:hover { background: #dc3f34; }
+.st-sguide-area { position: absolute; outline: 1px dashed rgba(255, 255, 255, .7); }
+.st-sguide-tag { position: absolute; left: 0; right: 0; z-index: 3; display: flex; justify-content: center; transform: translateY(calc(-100% - 5px)); }
+.st-sguide-tag > button { pointer-events: auto; cursor: pointer; padding: 2px 9px; border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 600; white-space: nowrap; color: #111; background: rgba(255, 255, 255, .94); }
+.st-sguide-tag > button:hover { background: #fff; }
 
 /* phone landscape: one view at a time in the right column (timeline | tool | clip settings), switched
    by the rail on the outer edge. The status bar only appears while something is running. */

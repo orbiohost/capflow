@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
-import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
+import { addClip, edit, importFiles, playback, saveFrame, setProxies } from '../actions';
 import { align, distribute } from '../align';
 import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
@@ -145,7 +145,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'Playback resolution', items: [['auto', 'Auto'], [1, 'Full'], [0.5, '1/2'], [1 / 3, '1/3'], [0.25, '1/4']].map(([v, l]) => ({ label: check(quality === v, l), onClick: () => S().setPref('quality', v) })) },
       { label: 'Paused resolution', items: [[1, 'Full'], [0.5, '1/2']].map(([v, l]) => ({ label: check((prefs.pausedQuality ?? 1) === v, l), onClick: () => S().setPref('pausedQuality', v) })) },
       { label: check(prefs.hqPlayback, 'High quality playback'), onClick: () => togglePref('hqPlayback') },
-      { label: check(prefs.proxies, 'Proxy playback'), onClick: () => togglePref('proxies') },
+      { label: 'Proxy playback', items: [['auto', 'Auto'], [true, 'On'], [false, 'Off']].map(([v, l]) => ({ label: check(prefs.proxies === v, l), onClick: () => setProxies(v) })) },
       '-',
       { label: check(activeGuide(S().doc), 'Social media guide'), items: socialGuideItems() },
       { label: check(prefs.safeArea, 'Safe margins'), onClick: () => togglePref('safeArea') },

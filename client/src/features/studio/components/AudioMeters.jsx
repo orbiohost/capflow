@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStudio } from '../store';
 import { getPlayer } from '../engine/player';
+import { perfProfile } from '../engine/perf';
 
 const FLOOR = -60;
 const SCALE = [0, -6, -12, -18, -24, -30, -36, -42, -48, -54];
@@ -21,6 +22,7 @@ export function AudioMeters() {
   const [peakText, setPeakText] = useState('-∞');
   const clipRef = useRef([false, false]);
   const size = useRef({ w: 0, h: 0 });
+  const colors = useRef(null);
 
   // keep the canvas sharp at its on-screen size
   useEffect(() => {
@@ -50,9 +52,13 @@ export function AudioMeters() {
     const ctx = c.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const css = getComputedStyle(c);
-    const faint = css.getPropertyValue('--s-faint').trim() || '#6b6b73';
-    const line = css.getPropertyValue('--s-line').trim() || '#2a2a2e';
+    // (read once per theme: computed styles on every frame cost more than the drawing)
+    const theme = useStudio.getState().prefs.theme;
+    if (colors.current?.theme !== theme) {
+      const css = getComputedStyle(c);
+      colors.current = { theme, faint: css.getPropertyValue('--s-faint').trim() || '#6b6b73', line: css.getPropertyValue('--s-line').trim() || '#2a2a2e' };
+    }
+    const { faint, line } = colors.current;
 
     // clip lights on top, L / R under the bars
     const top = 14, bottom = h - 14;
@@ -102,15 +108,21 @@ export function AudioMeters() {
     const peak = [FLOOR, FLOOR];
     const peakAt = [0, 0];
     let shown = '';
-    const tick = () => {
+    // weak devices: 20 times a second leaves the frame to the video
+    const every = perfProfile().tier === 'low' ? 48 : 0;
+    let last = 0;
+    const tick = (ts) => {
       raf = requestAnimationFrame(tick);
+      if (ts - last < every) return;
+      const fall = 0.35 * Math.max(1, Math.min(6, (ts - last) / 16.7));
+      last = ts;
       const p = getPlayer();
       const lv = playing && p ? p.levels() : [-Infinity, -Infinity];
       const now = performance.now();
       lv.forEach((db, i) => {
         const v = Number.isFinite(db) ? db : FLOOR;
         // fast attack, ~20 dB/s fall
-        held[i] = Math.max(v, held[i] - 0.35);
+        held[i] = Math.max(v, held[i] - fall);
         if (held[i] >= peak[i] || now - peakAt[i] > 1500) {
           peak[i] = held[i];
           peakAt[i] = now;
@@ -126,7 +138,7 @@ export function AudioMeters() {
       }
       if (!playing && held.every((x) => x <= FLOOR)) cancelAnimationFrame(raf);
     };
-    tick();
+    tick(performance.now());
     return () => cancelAnimationFrame(raf);
   }, [playing]);
 

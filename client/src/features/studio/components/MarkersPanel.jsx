@@ -6,7 +6,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Bookmark, Copy, Download, Plus, Trash2 } from 'lucide-react';
-import { useOpenStudio as useStudio } from '../store';
+import { useOpenStudio as useStudio, useShownTime } from '../store';
 import { edit, playback } from '../actions';
 import { MARKER_COLORS, formatTime } from '../model';
 import { downloadBlob } from '../engine/export';
@@ -31,7 +31,7 @@ function chapters(markers) {
 export function MarkersPanel() {
   const markers = useStudio((s) => s.doc.markers || []);
   const fps = useStudio((s) => s.doc.settings.fps || 30);
-  const time = useStudio((s) => s.time);
+  const time = useShownTime();
   const [colors, setColors] = useState(() => new Set());
   const list = useMemo(() => [...markers].filter((m) => !colors.size || colors.has(m.color)).sort((a, b) => a.time - b.time), [markers, colors]);
   // the marker the playhead is at (or last passed)

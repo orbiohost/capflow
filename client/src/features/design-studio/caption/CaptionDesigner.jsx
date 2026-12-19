@@ -197,7 +197,7 @@ export function CaptionDesigner({ id }) {
           <IconButton icon={ImageIcon} title="Use your own image as backdrop" active={!!image} onClick={() => fileInput.current?.click()} />
           <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) setImage(URL.createObjectURL(f)); e.target.value = ''; }} />
           <div className="w-px h-5 bg-white/[0.08] mx-1" />
-          <IconButton icon={ScanLine} title="Platform safe zones" active={safeZones} onClick={() => setSafeZones((v) => !v)} />
+          <IconButton icon={ScanLine} title="Dummy app screen (9:16)" active={safeZones} onClick={() => setSafeZones((v) => !v)} />
           <IconButton icon={Grid3x3} title="Centre guides" active={guides} onClick={() => setGuides((v) => !v)} />
         </div>
 
@@ -227,7 +227,7 @@ export function CaptionDesigner({ id }) {
           <LayersPanel />
         </aside>
         <main className="flex-1 min-w-0 flex flex-col">
-          <Stage frame={frame} backdrop={backdrop} image={image} safeZones={safeZones && frame.id !== '16:9'} guides={guides} />
+          <Stage frame={frame} backdrop={backdrop} image={image} safeZones={safeZones && frame.id === '9:16'} guides={guides} />
           <div className="h-[232px] shrink-0 border-t border-white/[0.07] bg-[#141312]">
             <Timeline />
           </div>

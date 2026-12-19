@@ -80,7 +80,7 @@ function ProxyBadge({ m, proxiesOn }) {
   };
   if (state === 'ready') {
     return (
-      <span className="st-proxy-tag" data-state={proxiesOn ? 'ready' : 'off'} title={proxiesOn ? 'Proxy ready: the preview plays a light copy (the export uses the original)' : 'Proxy ready, but proxy playback is off (turn it on from Proxy under the preview)'}>
+      <span className="st-proxy-tag" data-state={proxiesOn ? 'ready' : 'off'} title={proxiesOn ? 'Proxy ready: the preview plays a light copy (paused frames and the export use the original)' : 'Proxy ready, but proxy playback is off (turn it on from Proxy under the preview)'}>
         Proxy{!proxiesOn && ' · off'}
       </span>
     );

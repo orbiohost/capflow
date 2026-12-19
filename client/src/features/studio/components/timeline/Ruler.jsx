@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Film } from 'lucide-react';
-import { useOpenStudio as useStudio } from '../../store';
+import { Clock, Film, MoreHorizontal } from 'lucide-react';
+import { useOpenStudio as useStudio, useShownTime, useTimeEffect } from '../../store';
 import { clipEnd, formatTime, formatUnit, frameAt } from '../../model';
 import { edit } from '../../actions';
 import { askText, openMenu } from '../ui';
@@ -29,7 +29,7 @@ export const snapCti = (t, shift) => {
   return best;
 };
 
-export function Ruler({ timeAt, duration, scrollRef, mobile }) {
+export function Ruler({ timeAt, duration, scrollRef, mobile, onTools }) {
   const zoom = useStudio((s) => s.zoom);
   const markers = useStudio((s) => s.doc.markers);
   const fps = useStudio((s) => s.doc.settings.fps);
@@ -160,6 +160,7 @@ export function Ruler({ timeAt, duration, scrollRef, mobile }) {
   return (
     <div className="flex sticky top-0 z-30" style={{ height: RULER_H }}>
       <div className="st-ruler-head sticky left-0 z-40 shrink-0 flex items-center px-2" style={{ width: HEADER_W, background: 'var(--s-ruler)', borderRight: '1px solid var(--s-line)', borderBottom: '1px solid var(--s-line)' }}>
+        {onTools && <button type="button" className="m-lane" aria-label="Timeline tools" onClick={onTools}><MoreHorizontal className="w-4 h-4" /></button>}
         <TimeReadout />
         <RenderButton />
       </div>
@@ -266,7 +267,7 @@ export function InOutShade({ zoom }) {
 }
 
 function TimeReadout() {
-  const time = useStudio((s) => s.time);
+  const time = useShownTime();
   const fps = useStudio((s) => s.doc.settings.fps);
   const unit = useStudio((s) => s.prefs.timeUnit);
   const setUnit = (u) => useStudio.getState().setPref('timeUnit', u);
@@ -288,29 +289,59 @@ function TimeReadout() {
 }
 
 export function Playhead({ scrollRef, mobile }) {
-  const time = useStudio((s) => s.time);
   const zoom = useStudio((s) => s.zoom);
-  const playing = useStudio((s) => s.playing);
-  const x = HEADER_W + time * zoom;
-  const [scrollX, setScrollX] = useState(0);
-  useEffect(() => {
-    const el = scrollRef.current;
+  const line = useRef(null);
+  // where the lanes are scrolled to and how wide they are, kept up to date by events: reading them
+  // from the page on every tick would make the browser lay the whole editor out each time
+  const box = useRef({ left: 0, width: 0 });
+  // scrolled under the sticky track headers: don't draw over them
+  const place = (time) => {
+    const el = line.current;
     if (!el) return;
-    const on = () => setScrollX(el.scrollLeft);
+    const x = HEADER_W + time * zoom;
+    el.style.transform = `translateX(${x - 0.5}px)`;
+    const vis = !mobile && x < box.current.left + HEADER_W - 0.5 ? 'hidden' : '';
+    if (el.style.visibility !== vis) el.style.visibility = vis;
+  };
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const on = () => {
+      box.current.left = el.scrollLeft;
+      placeRef.current(useStudio.getState().time);
+    };
+    const ro = new ResizeObserver(() => {
+      box.current.width = el.clientWidth;
+      on();
+    });
+    box.current.width = el.clientWidth;
     on();
+    ro.observe(el);
     el.addEventListener('scroll', on, { passive: true });
-    return () => el.removeEventListener('scroll', on);
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', on);
+    };
   }, [scrollRef]);
 
   // keep the CTI on screen when the time moves (playback, clicks, keys, jumps).
   // Only on time changes: a zoom anchored at the pointer may leave it off screen on purpose.
-  const prevTime = useRef(time);
-  useEffect(() => {
-    const moved = prevTime.current !== time;
+  const prevTime = useRef(null);
+  useTimeEffect((time) => {
+    // the zoom changed in the same step: this runs again once the lanes have their new width
+    if (useStudio.getState().zoom !== zoom) return;
+    place(time);
+    const moved = prevTime.current !== null && prevTime.current !== time;
     prevTime.current = time;
     const el = scrollRef.current;
     // phones keep the playhead centred themselves; a ruler drag scrolls on its own
     if (!el || mobile || !moved || scrubbing) return;
+    const { playing } = useStudio.getState();
+    const x = HEADER_W + time * zoom;
+    const { left, width } = box.current;
+    if (x >= left + HEADER_W && x <= left + width - (playing ? EDGE : 0)) return;
     const lanesL = el.scrollLeft + HEADER_W, lanesR = el.scrollLeft + el.clientWidth;
     const lanesW = lanesR - lanesL;
     if (x >= lanesL && x <= lanesR - (playing ? EDGE : 0)) return;
@@ -318,12 +349,12 @@ export function Playhead({ scrollRef, mobile }) {
     else if (x > lanesR && x - lanesR < lanesW / 2) el.scrollLeft += x - lanesR + EDGE; // just past the edge: nudge
     else if (x < lanesL && lanesL - x < lanesW / 2) el.scrollLeft -= lanesL - x + EDGE;
     else el.scrollLeft = x - HEADER_W - lanesW / 2; // far away: centre it
-  }, [x, time, playing, scrollRef, mobile]);
+    box.current.left = el.scrollLeft;
+    place(time);
+  });
 
-  // scrolled under the sticky track headers: don't draw over them
-  if (!mobile && x < scrollX + HEADER_W - 0.5) return null;
   return (
-    <div className="absolute top-0 bottom-0 pointer-events-none z-40" style={{ left: x - 0.5, width: 1, background: 'var(--s-accent)' }}>
+    <div ref={line} className="absolute top-0 bottom-0 left-0 pointer-events-none z-40" style={{ width: 1, background: 'var(--s-accent)' }}>
       {/* sticky, like the ruler it sits on: the browser keeps it in place while the tracks scroll,
           in the same frame as the ruler (moving it from a scroll handler lags and jitters) */}
       <div className="sticky top-0 h-0">

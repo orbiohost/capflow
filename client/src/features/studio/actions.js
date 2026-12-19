@@ -7,7 +7,8 @@ import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
 import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
 import { isLowEnd } from './engine/device';
-import { perfProfile } from './engine/perf';
+import { onPerfChange, perfProfile } from './engine/perf';
+import { onVideoLate } from './engine/frames';
 import { db } from './db';
 import { isHidden } from './agent/hidden';
 import { encodeWav } from './engine/audio';
@@ -465,20 +466,49 @@ export function autoProxy(m) {
   if (shouldAutoProxy(m)) queueProxy(m.id);
 }
 
+// videos whose decoder fell behind while playing on this device (see engine/frames.js)
+const lateMedia = new Set();
+
 /**
- * Proxies are made on import when they help: big / high-frame-rate files, every video on a
- * low-RAM device, and always for files the browser can't play itself (they preview from it).
+ * Proxies are made where they help: every video on a weak device, files above what this device's
+ * tier plays smoothly (see engine/perf.js), videos that fell behind while playing, and always for
+ * files the browser can't play itself (they preview from it). With proxies On: any big file too.
  */
 function shouldAutoProxy(m) {
-  if (m.type !== 'video') return false;
+  if (m.type !== 'video' || isHidden()) return false;
   if (m.playable === false) return true;
-  // above what this device's tier plays smoothly (see engine/perf.js), or anything on a weak one
-  const heavy = (m.width || 0) * (m.height || 0) > perfProfile().proxyPixels;
-  return S().prefs.proxies && (wantsProxy(m) || heavy || isLowEnd());
+  const { proxies } = S().prefs;
+  if (!proxies) return false;
+  const prof = perfProfile();
+  const px = (m.width || 0) * (m.height || 0);
+  const fast = prof.tier === 'medium' && m.fps > 31 && px >= 1920 * 1080;
+  return isLowEnd() || px > prof.proxyPixels || fast || lateMedia.has(m.id) || (proxies === true && wantsProxy(m));
+}
+
+/** Proxy playback: 'auto' (light copies where they help), true (of every video), false (the originals). */
+export function setProxies(mode) {
+  useProject.getState().setPref('proxies', mode);
+  if (mode === 'auto') return void ensureProxies();
+  if (mode) for (const m of S().doc?.media || []) if (m.type === 'video' && (!m.proxy || m.proxy === 'none' || m.proxy === 'failed')) queueProxy(m.id);
+}
+
+if (typeof window !== 'undefined') {
+  // a video that can't keep up from its original file: give it a light copy
+  onVideoLate((mediaId) => {
+    if (lateMedia.has(mediaId)) return;
+    lateMedia.add(mediaId);
+    const m = S().doc?.media.find((x) => x.id === mediaId);
+    if (m && (m.proxy || 'none') === 'none' && shouldAutoProxy(m)) queueProxy(mediaId);
+  });
+  // the GPU benchmark found the device slower than it looked
+  onPerfChange((next, prev) => {
+    if (next.tier !== prev.tier && S().doc) ensureProxies();
+  });
 }
 
 // one proxy at a time: several conversions at once can run a small device out of memory
 const proxyQueue = [];
+let proxyNow = null; // the media id being converted
 let proxyBusy = false;
 
 export function queueProxy(mediaId) {
@@ -487,10 +517,10 @@ export function queueProxy(mediaId) {
   if (!proxyBusy) runProxyQueue();
 }
 
-// a proxy conversion uses the same video decoder / encoder and CPU as playback: on phones and
-// low-end machines the next one waits until the preview is paused, so playback stays smooth
+// a proxy conversion uses the same video decoder / encoder and CPU as playback: it waits
+// (also half way through a file) until the preview is paused, so playback stays smooth
 function whenNotPlaying() {
-  if (!S().playing || !(perfProfile().mobile || isLowEnd())) return Promise.resolve();
+  if (!S().playing) return null;
   return new Promise((resolve) => {
     const unsub = useStudio.subscribe((st) => {
       if (st.playing) return;
@@ -506,7 +536,7 @@ async function runProxyQueue() {
     await whenNotPlaying();
     const id = proxyQueue.shift();
     const m = S().doc?.media.find((x) => x.id === id);
-    if (m && m.proxy !== 'ready') await generateProxy(id);
+    if (m && m.proxy !== 'ready' && m.proxy !== 'making') await generateProxy(id);
   }
   proxyBusy = false;
 }
@@ -516,8 +546,8 @@ export async function ensureProxies() {
   const doc = S().doc;
   if (!doc) return;
   for (const m of doc.media) {
-    if (m.type !== 'video') continue;
-    // made on another device, or the tab closed while one was being made
+    if (m.type !== 'video' || m.id === proxyNow) continue;
+    // made on another device or under the old web address, or the tab closed while one was being made
     const have = m.proxy === 'ready' && (await db.getBlob(`${m.id}:proxy`).then(Boolean).catch(() => false));
     if (m.proxy !== 'none' && m.proxy !== 'failed' && !have) {
       useStudio.setState((s) => ({ doc: s.doc && { ...s.doc, media: s.doc.media.map((x) => (x.id === m.id ? { ...x, proxy: 'none' } : x)) } }));
@@ -566,13 +596,15 @@ export async function generateProxy(mediaId) {
   const media = S().doc.media.find((m) => m.id === mediaId);
   S().addTask({ id: taskId, label: `Proxy: ${media?.name || ''}`, progress: 0 });
   setStatus('making');
+  proxyNow = mediaId;
   try {
-    await makeProxy(mediaId, (p) => S().updateTask(taskId, { progress: p }));
+    await makeProxy(mediaId, (p) => S().updateTask(taskId, { progress: p }), whenNotPlaying);
     setStatus('ready');
   } catch (e) {
     setStatus('failed');
     S().notify(`Proxy failed: ${e.message}`, 'error');
   } finally {
+    proxyNow = null;
     S().removeTask(taskId);
   }
 }

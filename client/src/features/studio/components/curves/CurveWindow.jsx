@@ -14,6 +14,7 @@
  * Keys while it has focus: F9 / Shift+F9 / Ctrl+Shift+F9 ease, S smooth, L linear,
  * Ctrl+Alt+H hold, T values, F fit, Ctrl+A select all, Delete, Space play, Esc close.
  */
+import { useBack } from '../../mobile/back';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import { useStudio } from '../../store';
@@ -100,6 +101,7 @@ function CurveWindow({ req }) {
   const items = useMemo(() => itemsFor(clip, media), [clip, media]);
   const mode = box?.mode === 'speed' ? 'speed' : 'value';
   const root = useRef(null);
+  useBack(true, () => useStudio.getState().closeCurves());
 
   // which properties show: the requested row's, else the first animated row's
   const [shown, setShown] = useState(() => new Set());

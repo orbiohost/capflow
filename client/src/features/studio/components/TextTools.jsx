@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, List, Palette, Space, Type, X } from 'lucide-react';
 import { watchViewport } from '@/components/phoneSheet';
-import { onBack } from '../mobile/back';
+import { useBack } from '../mobile/back';
 import { FontPicker } from './inspector/FontPicker';
 import { ListCard, MoreSpacing } from './inspector/TextList';
 import { Row, Swatches } from './inspector/controls';
@@ -34,7 +34,7 @@ export function TextTools({ clip, onDone }) {
   const [pop, setPop] = useState(null); // 'size' | 'colour' | 'spacing' | 'list'
   const closePop = useCallback(() => setPop(null), []);
   useEffect(() => watchViewport(), []);
-  useEffect(() => (pop ? onBack(closePop) : undefined), [pop, closePop]);
+  useBack(!!pop, closePop);
 
   const set = (k, v, key) => updText(clip, (c) => (c.text[k] = structuredClone(v)), key ?? `text.${k}`);
   const pickFont = (family, addToDoc) =>

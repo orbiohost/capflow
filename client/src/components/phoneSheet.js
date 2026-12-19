@@ -8,7 +8,7 @@
  *   watchViewport()         keeps --kb (keyboard height) and --vvh (visible height) on <html>
  */
 import { useEffect, useState } from 'react';
-import { onBack } from '@/features/studio/mobile/back';
+import { useBack } from '@/features/studio/mobile/back';
 import './phoneSheet.css';
 
 export const PHONE_QUERY = '(max-width: 767px), (pointer: coarse) and (max-height: 560px)';
@@ -56,7 +56,7 @@ export function watchViewport() {
 /** For a popover: true when it should be a bottom sheet. Back closes it first. */
 export function usePhoneSheet(onClose) {
   const [phone] = useState(isPhone);
-  useEffect(() => (onClose ? onBack(onClose) : undefined), [onClose]);
+  useBack(!!onClose, onClose);
   useEffect(() => (phone ? watchViewport() : undefined), [phone]);
   return phone;
 }

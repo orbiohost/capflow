@@ -23,6 +23,9 @@ export function flattenVideoClips(clips, offset = 0, out = [], path = '', from =
   return out;
 }
 
+// how long before its first frame a clip's file is opened (seconds)
+const PREPARE = { low: 3, medium: 2, high: 1.5, ultra: 1.5 };
+
 const playable = new Map(); // media id -> can this browser decode it (a file never changes)
 async function canPlay(mediaId, blob) {
   if (!blob) return false;
@@ -42,6 +45,13 @@ export async function unplayableVideos(doc) {
     if (media && !(await canPlay(id, await getBlob(id)))) out.push(media.name);
   }
   return out;
+}
+
+const lateListeners = new Set();
+/** fn(mediaId) when a video can't be decoded as fast as it plays (from its original file). */
+export function onVideoLate(fn) {
+  lateListeners.add(fn);
+  return () => lateListeners.delete(fn);
 }
 
 // seek a hair past the frame's start: an exact boundary can round down to the previous frame
@@ -133,6 +143,8 @@ export class PreviewFrames {
     // paused exact frames from the original file even when the element plays a proxy
     this.originalsWhenPaused = true;
     this.lastResize = 0;
+    this.seekMs = 150; // how long a seek takes on this device (running average)
+    this.startMs = 40; // and a parked video's play() until it moves
   }
 
   /** The viewer changed size a lot (full screen, another monitor): rebuild decoders that are too small, soon. */
@@ -154,6 +166,10 @@ export class PreviewFrames {
         e.stillTime = -1;
         e.reqTime = null;
       }
+      if (e.alt && e.alt.decodeSide && need > e.alt.decodeSide * 1.25) {
+        e.alt.close();
+        e.alt = null;
+      }
       if (e.stream && e.stream.decodeSide && need > e.stream.decodeSide * 1.25 && !this.playing) {
         e.stream.close();
         e.stream = null;
@@ -164,7 +180,7 @@ export class PreviewFrames {
   /** Whether a frame on screen right now comes from a proxy file (for the viewer's badge). */
   showingProxy() {
     for (const e of this.els.values()) {
-      if (!e.proxy) continue;
+      if (!e.proxy || !e.active) continue; // (clips waiting near the playhead aren't on screen)
       // paused with an exact frame from the original: not a proxy
       if (!this.playing && e.dec && !e.dec.pending && !e.dec.proxy && e.still && e.stillTime >= 0) continue;
       return true;
@@ -275,7 +291,11 @@ export class PreviewFrames {
       this.onFrame?.();
     };
     el.addEventListener('loadeddata', notify);
-    el.addEventListener('seeked', notify);
+    el.addEventListener('seeked', () => {
+      if (e.seekAt) this.seekMs += (Math.min(1000, performance.now() - e.seekAt) - this.seekMs) * 0.3;
+      e.seekAt = 0;
+      notify();
+    });
     // a codec <video> can't play (HEVC / ProRes in some browsers): fall back to decoded frames
     el.addEventListener('error', () => {
       e.broken = true;
@@ -288,9 +308,14 @@ export class PreviewFrames {
     // paused at Full: decode the original even when playback uses the proxy (unless the browser
     // can't decode the original at all)
     const proxy = e.proxy && !(this.originalsWhenPaused && media?.playable !== false && !e.origFailed);
+    // scrubbing shows the proxy and the original follows when the playhead rests: keep both open
     if (e.dec && !e.dec.pending && e.dec.proxy !== proxy) {
-      e.dec.close();
-      e.dec = null;
+      const other = e.alt?.proxy === proxy ? e.alt : null;
+      if (e.alt && !other) e.alt.close();
+      e.alt = e.dec;
+      e.dec = other;
+      e.stillTime = -1;
+      e.reqTime = null;
     }
     if (!e.dec) {
       // stand-in while the file is read; the element shows frames meanwhile
@@ -307,9 +332,10 @@ export class PreviewFrames {
           return;
         }
         const dec = new FrameDecoder(blob, this.maxSide, () => {
-          if (!proxy && e.proxy && e.dec === dec) {
+          if (!proxy && e.proxy && !e.released) {
             e.origFailed = true;
-            e.dec = null;
+            if (e.dec === dec) e.dec = null;
+            if (e.alt === dec) e.alt = null;
           }
           this.onFrame?.();
         }, key);
@@ -333,12 +359,58 @@ export class PreviewFrames {
     e.el.removeAttribute('src');
     e.el.load();
     e.dec?.close();
+    e.alt?.close();
     e.stream?.close();
     this.els.delete(key);
   }
 
+  /** Start a video, and learn how long that takes here. */
+  start(e) {
+    const t0 = performance.now();
+    e.starting = true;
+    e.el.play().then(() => (this.startMs += (Math.min(400, performance.now() - t0) - this.startMs) * 0.3)).catch(() => {}).finally(() => (e.starting = false));
+  }
+
+  /** Playback keeps skipping though drawing is quick: big files playing from the original are the likely cause. */
+  blameOriginals() {
+    for (const e of this.els.values()) {
+      if (e.live && !e.proxy && e.el.videoWidth * e.el.videoHeight > 1920 * 1088) for (const fn of lateListeners) fn(e.mediaId);
+    }
+  }
+
+  /** A video on screen is being decoded slower than it plays. */
+  get late() {
+    for (const e of this.els.values()) if (e.live && e.watch?.bad >= 2) return true;
+    return false;
+  }
+
+  /** The playhead jumped or the edit changed: videos may seek right away again. */
+  jumped() {
+    for (const e of this.els.values()) e.nextSeek = e.lateSeeks = 0;
+  }
+
+  /**
+   * Is a playing video's decoder behind? Compares the frames it showed with the ones that went by,
+   * over about two seconds; twice in a row means the device can't take this file.
+   */
+  watchDecoder(e, media, rate) {
+    const q = e.el.getVideoPlaybackQuality?.();
+    if (!q) return;
+    const now = performance.now();
+    const w = e.watch;
+    const shown = q.totalVideoFrames - q.droppedVideoFrames;
+    if (!w || now - w.last > 400) return void (e.watch = { at: now, last: now, shown, bad: 0 });
+    w.last = now;
+    if (now - w.at < 2000) return;
+    const want = Math.min(media.fps || 30, e.proxy ? 30 : 60) * Math.min(rate, 2) * ((now - w.at) / 1000);
+    w.bad = shown - w.shown < want * 0.7 ? w.bad + 1 : 0;
+    w.at = now;
+    w.shown = shown;
+    if (w.bad >= 2 && !e.proxy) for (const fn of lateListeners) fn(e.mediaId);
+  }
+
   /** Keep elements near the playhead loaded, playing or parked on the right frame. */
-  sync(doc, t, playing, proxies) {
+  sync(doc, t, playing, proxies, clock = true) {
     this.playing = playing;
     // after a resize settles (or whenever the view outgrows the decoders), decode bigger
     if (this.sizeCheckAt && performance.now() >= this.sizeCheckAt) this.sizeCheckAt = 0;
@@ -351,7 +423,8 @@ export class PreviewFrames {
       const end = clipEnd(clip) + offset;
       const lead = clip.transitionIn?.duration || 0;
       // a transition aligned to start at the cut plays the end of this clip up to 3s past its end
-      if (t < start - 1.5 - lead || t > end + 3.5) continue;
+      // (a slow device needs longer to open the next file before its cut)
+      if (t < start - PREPARE[perfProfile().tier] - lead || t > end + 3.5) continue;
       const media = doc.media.find((m) => m.id === clip.mediaId);
       if (!media) continue;
       wanted.add(key);
@@ -366,6 +439,7 @@ export class PreviewFrames {
       const el = e.el;
       const srcEnd = (el.duration || media.duration) - 0.001;
       const active = t >= start - lead && t < end + lead;
+      e.active = active;
       // a clip that isn't on screen yet waits on its first frame (or its last one after it ends),
       // instead of chasing the playhead and being caught mid-seek at the cut
       const local = active ? Math.max(-clip.in, Math.min(clip.duration + 1, t - start)) : t < start ? Math.max(-clip.in, -lead) : clip.duration;
@@ -410,22 +484,44 @@ export class PreviewFrames {
       if (canPlay) {
         if (el.readyState < 1) continue;
         const drift = el.currentTime - target;
+        // the sound isn't running yet: a video that set off now would be ahead of it
+        if (!clock && Math.abs(drift) < 0.3) {
+          if (!el.paused && drift > 0.12) el.pause();
+          if (el.paused) continue;
+        }
         e.parked = null;
+        // a seek freezes the picture while it lasts, so a device that can't keep up must not seek
+        // again and again: each late jump makes the next one wait longer (up to 6 s), and jumps aim
+        // ahead by what a seek takes here. A start that is a little late is caught up by speed.
         // (play() takes a moment to start: don't re-seek while it does)
-        if (Math.abs(drift) > 0.5 || (el.paused && !e.starting && Math.abs(drift) > 0.08)) {
+        const now = performance.now();
+        const behind = -drift / Math.max(0.25, rate);
+        const start0 = el.paused && !e.starting && (behind > 0.3 || behind < -0.08);
+        if (!el.seeking && (start0 || (Math.abs(drift) > 0.5 && now >= (e.nextSeek || 0)))) {
           // hold the frame we have while the element jumps
           this.grab(e);
-          el.currentTime = target + EPS;
+          if (!start0 && behind > 0) {
+            e.lateSeeks = (e.lateSeeks || 0) + 1;
+            e.nextSeek = now + Math.min(6000, 1500 * 2 ** (e.lateSeeks - 1));
+          }
+          e.seekAt = now;
+          el.currentTime = Math.min(srcEnd, target + EPS + (start0 ? 0 : rate * Math.min(0.5, this.seekMs / 1000)));
         }
+        this.watchDecoder(e, media, rate);
         // small drift: speed up / slow down a little instead of seeking, so the picture stays smooth
         // and in step with the playhead (and the sound)
-        const nudge = Math.abs(drift) > 0.03 ? Math.max(-0.15, Math.min(0.15, -drift * 1.5)) : 0;
+        // (in steps, and only until it is back in step: every change of speed can cost a frame)
+        e.nudging = Math.abs(drift) > (e.nudging ? 0.015 : 0.045);
+        const nudge = e.nudging ? Math.max(-0.15, Math.min(0.25, Math.sign(-drift) * Math.ceil(Math.abs(drift) * 30) * 0.05)) : 0;
         const want = rate * (1 + nudge);
         if (Math.abs(el.playbackRate - want) > 0.005) el.playbackRate = want;
-        if (el.paused && !e.starting) {
-          e.starting = true;
-          el.play().catch(() => {}).finally(() => (e.starting = false));
-        }
+        if (el.paused && !e.starting) this.start(e);
+        continue;
+      }
+
+      // a moment before its cut: start the parked video, so it is already moving when it shows
+      if (playing && !active && t < start && !lead && !stream && !e.broken && !clip.reverse && !clip.freeze && rate >= 0.0625 && rate <= 16 && e.parked === target && !el.seeking && el.readyState >= 3 && start - t <= this.startMs / 1000) {
+        if (el.paused && !e.starting) this.start(e);
         continue;
       }
 
@@ -442,6 +538,7 @@ export class PreviewFrames {
         e.reqTime = target;
         e.reqPair = wantPair;
         dec.request(target, (canvas, time, pair) => {
+          if (e.dec !== dec) return; // the proxy's answer after the original took over (or the other way round)
           e.still = canvas;
           e.stillTime = time;
           e.stillPair = wantPair;
@@ -462,7 +559,9 @@ export class PreviewFrames {
 
   pauseAll() {
     this.playing = false;
+    this.jumped();
     for (const e of this.els.values()) {
+      e.watch = null;
       if (!e.el.paused) {
         e.el.pause();
         this.grab(e);

@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Moveable from 'react-moveable';
 import { drawDesignCaption, loadDesignFonts } from '@/features/motion/engine/renderDesign';
 import { sampleCaptions } from '@/features/motion/sample';
+import { AppScreen } from '@/features/studio/components/AppScreen';
 import { cn } from '@/lib/cn';
 import { previewStyle, useDesigner } from './store';
 
@@ -146,7 +147,7 @@ export function Stage({ frame, backdrop, image, safeZones, guides }) {
             <div className="absolute inset-[5%] border border-dashed border-white/10" />
           </div>
         )}
-        {safeZones && <SafeZones />}
+        {safeZones && <AppScreen />}
 
         {rect && (
           <div
@@ -231,19 +232,6 @@ export function Stage({ frame, backdrop, image, safeZones, guides }) {
           />
         )}
       </div>
-    </div>
-  );
-}
-
-/** Where Reels / TikTok / Shorts draw their own buttons and text, so captions avoid them. */
-function SafeZones() {
-  const zone = 'absolute bg-[repeating-linear-gradient(135deg,rgba(255,80,80,0.16)_0_6px,transparent_6px_12px)] border border-rose-300/25';
-  const label = 'absolute text-[9px] font-medium text-rose-200/70 tracking-wide uppercase';
-  return (
-    <div className="absolute inset-0 pointer-events-none">
-      <div className={zone} style={{ left: 0, right: 0, top: 0, height: '8%' }}><span className={label} style={{ left: 6, top: 4 }}>App header</span></div>
-      <div className={zone} style={{ right: 0, top: '42%', width: '15%', height: '40%' }}><span className={label} style={{ left: 4, top: 4 }}>Actions</span></div>
-      <div className={zone} style={{ left: 0, right: '15%', bottom: 0, height: '17%' }}><span className={label} style={{ left: 6, top: 4 }}>Name · description · audio</span></div>
     </div>
   );
 }

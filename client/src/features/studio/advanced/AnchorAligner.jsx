@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
-import { useStudio } from '../store';
+import { useShownTime, useStudio } from '../store';
 import { valueAt } from '../model';
 import { getPlayer } from '../engine/player';
 import { SPOTS, anchorBounds, anchorTarget, anchorToSpot, onSpot, setAnchor } from './anchor';
@@ -36,7 +36,7 @@ export function AnchorGrid({ keep = true, className = '' }) {
   // re-render on what the target depends on; anchorTarget() itself makes a new object each call
   useStudio((s) => s.doc);
   useStudio((s) => s.selection);
-  useStudio((s) => s.time);
+  useShownTime();
   useStudio((s) => s.compPath);
   useDrawn();
   const tg = anchorTarget();
@@ -60,7 +60,7 @@ export function AnchorAligner() {
   // as in AnchorGrid: what the target depends on
   useStudio((s) => s.doc);
   useStudio((s) => s.selection);
-  useStudio((s) => s.time);
+  useShownTime();
   useStudio((s) => s.compPath);
   useStudio((s) => s.prefs.editorMode);
   const tg = open ? anchorTarget() : null;

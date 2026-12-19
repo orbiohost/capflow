@@ -7,6 +7,7 @@
  *   Space play / pause · ← → one frame (Shift: one second) · I / O mark in / out · X clear marks
  *   M mute · L loop · Enter add to timeline · Esc close · ↑ ↓ previous / next item
  */
+import { useBack } from '../../mobile/back';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, SkipBack, Volume2, VolumeX, X } from 'lucide-react';
@@ -111,6 +112,7 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
   const markIn = useCallback(() => setMark((k) => ({ in: time, out: k.out != null && k.out <= time ? null : k.out })), [time]);
   const markOut = useCallback(() => setMark((k) => ({ out: time, in: k.in != null && k.in >= time ? null : k.in })), [time]);
 
+  useBack(true, onClose);
   // keys: captured here so the editor's own shortcuts don't fire behind the preview
   useEffect(() => {
     const onKey = (e) => {

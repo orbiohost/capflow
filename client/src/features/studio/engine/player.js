@@ -57,7 +57,8 @@ export class Player {
     this.hz = 60;
     this.hzSamples = [];
     // auto frame-rate cap while playing: lowered before the resolution when the device can't keep up
-    this.rateCap = Infinity;
+    // (weak devices start at the project's rate and climb from there)
+    this.rateCap = prof.tier === 'low' ? 0 : Infinity;
     // live numbers for the footer: frames drawn / skipped in the last second while playing
     this.live = { drawn: [], dropped: [] };
     current = this;
@@ -75,6 +76,7 @@ export class Player {
     this.offPerf = onPerfChange((next, prev) => {
       // battery saver / a slower verdict: drop right away; a better one: let auto climb by itself
       if (TIER_RANK[next.tier] < TIER_RANK[prev.tier]) this.autoScale = Math.min(this.autoScale, next.startScale);
+      if (next.tier === 'low' && prev.tier !== 'low') this.rateCap = 0;
       this.invalidate();
     });
     if (prof.gpu.software && typeof sessionStorage !== 'undefined' && !sessionStorage.getItem('studio.swWarned')) {
@@ -102,6 +104,7 @@ export class Player {
         // a seek while playing (click / scrub on the timeline): move the clock there right away,
         // so the playback loop doesn't pull the playhead back before the sound restarts
         this.audio.hold(state.time);
+        this.frames.jumped();
         this.lastSetTime = state.time;
         this.restartAudioSoon(0);
         this.invalidate();
@@ -160,6 +163,7 @@ export class Player {
     }
     // a fader or pan moved: the live mix follows at once, no restart (and no frame to redraw)
     if (prev && mixOnlyChange(prev, doc)) return this.audio.applyMix(doc);
+    this.frames.jumped();
     if (prev && useStudio.getState().playing) this.restartAudioSoon(150);
     this.invalidate();
   }
@@ -284,7 +288,10 @@ export class Player {
    * of a frame, or frames were skipped, first lower the frame rate (display rate -> 60 -> the
    * project's), and only then the playback resolution; with lots of headroom for a few windows,
    * step back up in the reverse order (resolution first: a sharp picture matters most).
-   * (Draw time is CPU-side; skipped frames also catch a GPU or decoder that can't keep up.)
+   * (Draw time is CPU-side; skipped frames also catch a GPU that can't keep up.)
+   * One hitch (a cut opening a file) is not a slow device: skipped frames only count when they go
+   * on for two windows. And when a lower resolution doesn't stop them, the cause is elsewhere
+   * (decoding, the page): the sharper picture comes back instead of a blurry one that still skips.
    */
   adapt(ms, dropped) {
     const { prefs, doc } = useStudio.getState();
@@ -293,7 +300,7 @@ export class Player {
     const st = this.stats;
     st.n++;
     st.cost += ms;
-    st.dropped += dropped;
+    st.dropped += Math.min(dropped, 3);
     if (st.n < 30) return;
     const projectFps = doc?.settings.fps || 30;
     const rate = this.drawRate(doc);
@@ -303,14 +310,31 @@ export class Player {
     const dropRate = st.dropped / (st.n + st.dropped);
     const steps = SCALE_STEPS.filter((v) => v >= perfProfile().minScale - 1e-6);
     let i = steps.reduce((best, v, k) => (Math.abs(v - this.autoScale) < Math.abs(steps[best] - this.autoScale) ? k : best), 0);
-    const struggling = avg > budget || dropRate > 0.12;
-    if (struggling) {
+    const skipping = dropRate > 0.12;
+    st.bad = skipping ? (st.bad || 0) + 1 : 0;
+    const now = performance.now();
+    const slow = avg > budget;
+    // the decoder is behind (see PreviewFrames.watchDecoder): fewer redraws leave it more room
+    const struggling = slow || st.bad >= 2 || this.frames.late;
+    if (!slow && st.bad >= 2) this.frames.blameOriginals();
+    if (st.tried && !slow) {
+      // the last step down was for skipped frames: did it help?
+      if (dropRate > st.tried.rate * 0.75) {
+        i = Math.max(0, i - 1);
+        st.noStep = now + 15000;
+      }
+      st.tried = null;
+    } else if (struggling) {
       st.good = 0;
+      st.tried = null;
       if (rate > projectFps + 1) {
         // fewer frames first: 144 -> 60 -> the project's rate
         this.rateCap = rate > 61 ? 60 : projectFps;
         this.invalidate();
-      } else if (autoRes && i < steps.length - 1) i++;
+      } else if (autoRes && i < steps.length - 1 && (slow || (st.bad >= 2 && now > (st.noStep || 0)))) {
+        i++;
+        if (!slow) st.tried = { rate: dropRate };
+      }
     } else if (avg < budget * 0.4 && dropRate < 0.02) {
       if (++st.good >= 3) {
         st.good = 0;
@@ -356,7 +380,8 @@ export class Player {
 
   stopPlayback() {
     clearTimeout(this.restartTimer);
-    this.stats.n = this.stats.cost = this.stats.dropped = 0;
+    this.stats.n = this.stats.cost = this.stats.dropped = this.stats.bad = 0;
+    this.stats.tried = null;
     this.lastFrameIdx = -1;
     this.audio.stop();
     this.frames.pauseAll();
@@ -378,6 +403,7 @@ export class Player {
       if (t >= end) {
         if (prefs.loop && end > from) {
           this.lastSetTime = from;
+          this.frames.jumped();
           state.setTime(from);
           this.audio.play(doc, from, end + 1);
           t = from;
@@ -408,9 +434,13 @@ export class Player {
         this.lastFrameIdx = fi;
         this.dirty = true;
       }
-      // the playhead, timecode and timeline follow the store's time: on phones only move them when a
-      // new frame is shown (each update re-renders those parts of the UI and scrolls the timeline)
-      if (this.dirty || !perfProfile().mobile) {
+      // the sound is about to start: let the videos set off with it
+      const going = this.audio.running(this.frames.startMs / 1000);
+      if (going && !this.going) this.dirty = true;
+      this.going = going;
+      // the playhead, timecode and timeline follow the store's time: only move them when a new frame
+      // is shown (every update costs work all over the editor)
+      if (this.dirty) {
         this.lastSetTime = t;
         state.setTime(t);
       }
@@ -452,22 +482,24 @@ export class Player {
     const sharp = this.sharp(playing);
     this.frames.maxSide = Math.max(640, Math.min(sharp ? 3840 : perfProfile().previewMax, Math.max(width, height)));
     // paused at Full: exact frames come from the original files, not the proxies
-    this.frames.originalsWhenPaused = (prefs.pausedQuality ?? 1) >= 1;
+    // (while scrubbing the proxy answers faster; the original follows once the playhead rests)
+    const scrubbing = !playing && performance.now() - (this.lastScrub || 0) < 220;
+    this.frames.originalsWhenPaused = (prefs.pausedQuality ?? 1) >= 1 && !scrubbing;
+    if (scrubbing) {
+      clearTimeout(this.refineTimer);
+      this.refineTimer = setTimeout(() => this.invalidate(), 240);
+    }
     // preview cache: a frame rendered ahead of time (the project view only); no decoding needed.
     // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
     // playhead settles the frame is drawn live again (full quality, and the handles' layout)
     let cached = nested || trial ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
     if (cached && !playing) {
-      if (performance.now() - (this.lastScrub || 0) > 200 || cached.width < width * 0.7) cached = null;
-      else {
-        clearTimeout(this.refineTimer);
-        this.refineTimer = setTimeout(() => this.invalidate(), 220);
-      }
+      if (!scrubbing || cached.width < width * 0.7) cached = null;
     }
     // playing sharp: a cached frame only when it is (almost) as big as the canvas
     else if (cached && sharp && cached.width < width * 0.95) cached = null;
     const t0 = performance.now();
-    if (!cached) this.frames.sync(doc, t, playing, prefs.proxies);
+    if (!cached) this.frames.sync(doc, t, playing, prefs.proxies, this.audio.running(this.frames.startMs / 1000));
     if (cached) {
       this.ctx.save();
       this.ctx.setTransform(1, 0, 0, 1, 0, 0);

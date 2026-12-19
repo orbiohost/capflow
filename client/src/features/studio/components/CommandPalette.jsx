@@ -4,6 +4,7 @@
  * Ctrl+K command palette: every tool, panel and action in one searchable list, so the
  * editor stays clean and nothing is more than a few keystrokes away.
  */
+import { useBack } from '../mobile/back';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
@@ -98,6 +99,7 @@ export function CommandPalette({ commands, onClose }) {
   const input = useRef(null);
   const list = useRef(null);
   const results = useMemo(() => (q.trim() ? commands.filter((c) => matches(c, q)) : commands), [commands, q]);
+  useBack(true, onClose);
   useEffect(() => input.current?.focus(), []);
   useEffect(() => setIndex(0), [q]);
   useEffect(() => {

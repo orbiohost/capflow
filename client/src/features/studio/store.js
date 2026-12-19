@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { db } from './db';
 import { compactTrack, timelineEnd } from './model';
@@ -76,6 +77,7 @@ export const useStudio = create((set, get) => ({
   // the viewer's navigation tool (After Effects toolbar): null | 'hand' (drag pans) | 'zoom' (click zooms in, Alt out)
   viewTool: null,
   cropMode: false,
+  multiPick: false, // phones: taps on the timeline add to the selection
   /*
    * The composition open in the editor, in Basic and Advanced mode alike: clip ids of its uses from
    * the project down, or first a library id when it was opened from the Media panel ([] = the project).
@@ -159,9 +161,10 @@ export const useStudio = create((set, get) => ({
     loop: false,
     snapping: true,
     ripple: false,
-    // proxy playback (light 720p copies): off by default so the preview shows the real clip;
-    // files the browser can't play still use their proxy. (v2: the old default was on)
-    proxies: readPref('proxiesV2', false),
+    // proxy playback (light copies): 'auto' | true | false. Auto plays every proxy there is and makes
+    // them where they help: weak devices, files too heavy for this one, videos that fell behind.
+    // (files the browser can't play use their proxy whatever this says)
+    proxies: readPref('proxiesV2', 'auto'),
     // preview frame rate while playing: 'smooth' (every screen refresh, up to 144 Hz, so 60 fps
     // clips play at 60) | 60 | 'project' (the project's own frame rate, lightest)
     previewFps: readPref('previewFps', 'smooth'),
@@ -463,6 +466,46 @@ export const useOpenStudio = Object.assign((sel, eq) => useStudio((s) => sel(ope
   setState: useStudio.setState,
   subscribe: (fn) => useStudio.subscribe((s, prev) => fn(openScope(s), openScope(prev))),
 });
+
+// ---- the playhead on screen --------------------------------------------------------------------
+
+/*
+ * Playback moves `time` up to once per screen refresh. Rendering React that often costs more than
+ * drawing the video, so while playing the readouts (timecode, panels) follow a slower copy of it,
+ * and what has to move smoothly (the playhead) is moved directly with useTimeEffect.
+ */
+const READOUT_MS = { low: 125, medium: 80, high: 40, ultra: 33 };
+let shownTime = 0;
+let shownAt = 0;
+const timeListeners = new Set();
+useStudio.subscribe((s, prev) => {
+  if (s.time === prev.time && s.playing === prev.playing) return;
+  const now = performance.now();
+  if (s.playing && prev.playing && now - shownAt < READOUT_MS[perfProfile().tier]) return;
+  if (s.time === shownTime) return;
+  shownAt = now;
+  shownTime = s.time;
+  for (const fn of timeListeners) fn();
+});
+const subscribeTime = (fn) => {
+  timeListeners.add(fn);
+  return () => timeListeners.delete(fn);
+};
+
+/** The playhead's time for showing on screen: exact while paused, a few times a second while playing. */
+export const useShownTime = (sel = (t) => t) => useSyncExternalStore(subscribeTime, () => sel(shownTime), () => sel(0));
+
+/** Run fn(time) on every playhead move without rendering (and after each render of the component). */
+export function useTimeEffect(fn) {
+  const last = useRef(fn);
+  useLayoutEffect(() => {
+    last.current = fn;
+    fn(useStudio.getState().time);
+  });
+  useLayoutEffect(() => useStudio.subscribe((s, prev) => {
+    if (s.time !== prev.time) last.current(s.time);
+  }), []);
+}
 
 /** Hold an edit until the next frame; a newer edit with the same key replaces it. */
 function hold(key, run) {

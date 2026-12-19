@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Orbit, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
+  Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
   Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
@@ -21,7 +21,7 @@ import { cycleKeyframeView, edit, ensureProxies, finishMedia } from '../actions'
 import { getPlayer } from '../engine/player';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
-import { ContextMenuHost, Resizer, Btn, askConfirm, openMenu, pickFiles } from './ui';
+import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles } from './ui';
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
@@ -57,7 +57,12 @@ import { PerfStatus } from './PerfStatus';
 import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
+import { setBackBase, tapBack, useBack } from '../mobile/back';
+import { catchBrowserBack, leaveHistory } from '../mobile/browserBack';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
+import { ViewSheet } from '../mobile/ViewSheet';
+import { clipMenu } from './timeline/ClipView';
+import { compAt } from '../advanced/comp';
 import { installLongPress } from '../mobile/longPress';
 import { CurveWindowHost } from './curves/CurveWindow';
 import { useCustomShortcuts } from '../shell/keymap';
@@ -428,13 +433,39 @@ async function leaveEditor(router) {
   if (s.leaving?.state === 'saving') return;
   if (!unsyncedChanges()) {
     if (s.dirty) await s.save().catch(() => {});
-    return router.push('/dashboard');
+    return goToProjects(router);
   }
   setLeaving({ state: 'saving', exit: true });
   const ok = await syncCurrent({ auto: true });
   const sync = useStudio.getState().sync;
-  if (ok || sync?.state === 'signedOut' || sync?.state === 'storageFull') return router.push('/dashboard');
+  if (ok || sync?.state === 'signedOut' || sync?.state === 'storageFull') return goToProjects(router);
   setLeaving({ state: 'failed', exit: true, message: sync?.message });
+}
+
+async function goToProjects(router) {
+  await leaveHistory();
+  router.push('/dashboard');
+}
+
+/** Phones: what back does when no menu, sheet or dialog is open. One thing per press, the project last. */
+async function backInEditor(router) {
+  const s = useStudio.getState();
+  if (s.leaving) return s.leaving.state === 'failed' ? setLeaving(null) : undefined;
+  const full = document.fullscreenElement;
+  if (full && full !== document.documentElement) return document.exitFullscreen();
+  if (s.cropMode) return s.setCropMode(false);
+  if (s.canvasTool) return s.setCanvasTool(null);
+  if (s.viewTool) return s.setViewTool(null);
+  if (s.kfPick) return s.setKfPick(null);
+  if (s.selection.length) return s.select([]);
+  if (s.compPath.length) return s.setCompPath(s.compPath.slice(0, -1));
+  if (full) return document.exitFullscreen();
+  const exporting = s.tasks.filter((x) => x.kind === 'export');
+  if (exporting.length) {
+    if (!await askConfirm({ title: 'Your video is still exporting', message: 'Leaving the project stops the export.', confirmLabel: 'Stop and leave', cancelLabel: 'Stay', danger: true })) return;
+    exporting.forEach((x) => x.cancel?.());
+  }
+  leaveEditor(router);
 }
 
 function LeaveOverlay() {
@@ -472,7 +503,7 @@ function LeaveOverlay() {
             <p className="text-[12px]" style={{ color: 'var(--s-dim)' }}>{leaving.message || 'The server could not be reached.'} Your changes are still saved on this device.</p>
             <div className="flex gap-2 mt-1">
               <Btn onClick={() => setLeaving(null)}>Stay</Btn>
-              {exit && <Btn variant="primary" onClick={() => router.push('/dashboard')}>Leave anyway</Btn>}
+              {exit && <Btn variant="primary" onClick={() => goToProjects(router)}>Leave anyway</Btn>}
               {reload && <Btn variant="primary" onClick={reloadNow}>Reload anyway</Btn>}
             </div>
           </>
@@ -604,7 +635,7 @@ function Workspace() {
   const landSplitOn = !!prefs.landSplitOn && prefs.showTimeline;
   const landTimeline = prefs.showTimeline && (!landPanel || landSplitOn);
   setTrackHeaderWidth(mode === 'mobile' ? halfW : mode === 'tablet' ? 150 : 190);
-  setTimelineDensity(landscape);
+  setTimelineDensity(landscape, mode === 'mobile');
   const selection = useStudio((s) => s.selection);
   const clipSelected = selection.some((x) => x !== CAPTIONS_ID);
   const S = useStudio.getState;
@@ -670,6 +701,14 @@ function Workspace() {
   // the Windows app's menu bar, and .framity files opened from Explorer
   useNativeMenu({ openModal: setModal, openProjectFile: useCallback((file) => openProjectFile(router, file), [router]) });
   const isAdmin = useAuth().user?.role === 'admin';
+  // phones: back (the app's, the browser's, the arrow) closes what is open before it leaves the project
+  useEffect(() => {
+    if (mode !== 'mobile') return undefined;
+    const off = setBackBase(() => void backInEditor(router));
+    const stop = catchBrowserBack();
+    return () => (off(), stop());
+  }, [mode, router]);
+  useBack(landscape && (side === 'tool' || (side === 'inspector' && !clipSelected)), () => setSide('timeline'));
   // desktop: the docking workspace (Premiere / After Effects style); tablets and phones keep the tool rail
   const pro = mode === 'desktop';
   // a tool from the command palette or the AI panel: in the docking workspace, the panel that holds it;
@@ -754,7 +793,26 @@ function Workspace() {
 
   // phones (portrait): the "more" menu of the phone top bar
   const phone = mode === 'mobile' && !landscape;
+  const [viewSheet, setViewSheet] = useState(false);
+  const closeView = useCallback(() => setViewSheet(false), []);
+  useEffect(() => {
+    if (mode !== 'mobile') return undefined;
+    const onView = () => setViewSheet(true);
+    // in portrait MobileShell opens the tool in its sheet
+    const onTool = (e) => landscape && (setTool(e.detail), setSide('tool'));
+    window.addEventListener('studio:phone-view', onView);
+    window.addEventListener('studio:phone-tool', onTool);
+    return () => {
+      window.removeEventListener('studio:phone-view', onView);
+      window.removeEventListener('studio:phone-tool', onTool);
+    };
+  }, [mode, landscape]);
   const mobileMore = (e) => openMenu(e, [
+    { label: `Rename “${S().doc.name}”…`, onClick: async () => {
+      const name = await askText({ title: 'Project name', value: S().doc.name });
+      if (name) S().commit((d) => { d.name = name; });
+    } },
+    { label: 'Project settings…', onClick: () => window.dispatchEvent(new Event('studio:phone-project')) },
     { label: prefs.editorMode === 'advanced' ? '✓  Motion mode (layers & keyframes)' : '    Motion mode (layers & keyframes)', onClick: () => {
       const adv = prefs.editorMode !== 'advanced';
       S().setPref('editorMode', adv ? 'advanced' : 'basic');
@@ -773,6 +831,8 @@ function Workspace() {
     { label: `Save project to device (${PROJECT_EXT})…`, onClick: () => setModal('saveFile') },
     { label: 'Open project file…', onClick: () => openProjectFile(router) },
     { label: 'Save & sync now', onClick: () => syncCurrent() },
+    { label: 'Reduce project (remove unused media)…', onClick: reduceProject },
+    isAdmin && { label: S().doc?.templateSource?.id ? 'Update reel template…' : 'Save as reel template…', onClick: () => setModal('reelTemplate') },
     '-',
     { label: prefs.theme === 'dark' ? 'Light theme' : 'Dark theme', onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
     { label: 'Language', items: LANGUAGES.map(([v, l]) => ({ label: `${prefs.lang === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('lang', v) })) },
@@ -834,6 +894,7 @@ function Workspace() {
                       <button type="button" className="st-lact" title="Freeze frame" aria-label="Freeze frame" onClick={edit.freezeFrame}><Snowflake className="w-4 h-4" /></button>
                       <button type="button" className="st-lact" title="Extract audio" aria-label="Extract audio" onClick={edit.detachAudio}><AudioLines className="w-4 h-4" /></button>
                       <button type="button" className="st-lact danger" title="Delete" aria-label="Delete" onClick={() => edit.delete()}><Trash2 className="w-4 h-4" /></button>
+                      <button type="button" className="st-lact" title="More" aria-label="More" onClick={(e) => { const c = compAt(S().doc, S().compPath).clips.find((x) => x.id === S().selection.at(-1)); if (c) clipMenu(e, c); }}><MoreHorizontal className="w-4 h-4" /></button>
                     </div>
                   ) : (
                     <span className="flex-1 truncate">{side === 'inspector' ? 'Edit' : t(TOOLS.find((x) => x[0] === tool)[1])}</span>
@@ -880,7 +941,7 @@ function Workspace() {
         </div>
       ) : phone ? (
         <MobileShell tools={TOOLS} tool={tool} setTool={setTool} panel={panel} timelineKey={`m${halfW}`}
-          onExport={() => setModal('export')} onMore={mobileMore} onLeave={() => leaveEditor(router)} />
+          onExport={() => setModal('export')} onMore={mobileMore} onLeave={tapBack} />
       ) : (
         /* tablets: the tool rail, the tool panel as a drawer over the preview, Properties docked on the right */
         <div className="flex-1 min-h-0 flex flex-col p-0.5 gap-0" style={{ background: 'var(--bg-app)' }}>
@@ -928,6 +989,7 @@ function Workspace() {
       )}
       {!phone && <StatusBar />}
       {(phone || landscape) && <AgentChip floating />}
+      {viewSheet && mode === 'mobile' && <ViewSheet onClose={closeView} initial={landscape ? 'full' : 'half'} />}
       <AgentCursor />
       <Toast />
       <AnchorAligner />
@@ -1000,7 +1062,8 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
     // ctrl/⌘-click opens home in a new tab: nothing to wait for here
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
-    leaveEditor(router);
+    if (mobile) tapBack();
+    else leaveEditor(router);
   };
 
   const projectMenu = (e) =>

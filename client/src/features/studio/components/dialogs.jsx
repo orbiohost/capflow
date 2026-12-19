@@ -1,5 +1,6 @@
 'use client';
 
+import { useBack } from '../mobile/back';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, ListOrdered, Loader2, Lock, Minimize2, Package, X } from 'lucide-react';
 import { backgroundWork, haptic, keepAwake, notify, requestNotifications } from '../../platform';
@@ -283,6 +284,9 @@ export function ExportDialog({ onClose, defaults = null }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  // an export that is running goes on; back only puts this window away
+  useBack(!queueOpen, onClose);
 
   const progress = task?.progress || 0;
   const elapsed = running ? (Date.now() - running.started) / 1000 : 0;

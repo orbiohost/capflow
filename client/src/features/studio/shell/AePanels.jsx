@@ -9,7 +9,7 @@ import {
   AlignCenter, AlignHorizontalSpaceAround, AlignLeft, AlignRight, AlignVerticalSpaceAround, Bold, CaseUpper, ChevronFirst, ChevronLast, Crosshair,
   Italic, Pause, Play, Repeat, StepBack, StepForward, Zap,
 } from 'lucide-react';
-import { useOpenStudio as useStudio } from '../store';
+import { useOpenStudio as useStudio, useShownTime } from '../store';
 import { clipEnd, formatTime, frameSize } from '../model';
 import { align, distribute } from '../align';
 import { ALIGNS, useAlign } from '../components/AlignTools';
@@ -53,7 +53,7 @@ export function InfoPanel() {
   useEffect(() => watchViewerProbe(), []);
   const info = useViewerProbe((s) => s.info);
   const { doc, comp, layers } = useComp();
-  const time = useStudio((s) => s.time);
+  const time = useShownTime();
   const fps = doc.settings.fps || 30;
   const { width: W, height: H } = frameSize(doc.settings);
   const t = toCompTime(comp, time);

@@ -4,8 +4,9 @@
  * The phone editor (portrait). Its own layout, sharing the store, the engine and the panels'
  * content with the desktop editor:
  *
- *   top bar      back · project name · undo / redo · more · Export            48px
- *   preview      the viewer with its transport row (time, play, fullscreen)
+ *   top bar      back · frame size · more (with the project's name) · Export   44px
+ *   preview      the viewer; View and full screen over its corner
+ *   controls     time · previous / play / next · keyframe, undo, redo
  *   Basic        the timeline (centred playhead, swipe to scrub, pinch to zoom)
  *   Motion       (Advanced) keyframe strip of the selected layer + the layer list
  *   bottom bar   tools (scrolls sideways); with a clip selected, the clip's actions
@@ -13,9 +14,11 @@
  *                timeline, so the preview stays in view
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, Loader2, MoreVertical, Redo2, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, Loader2, MoreHorizontal } from 'lucide-react';
 import { useStudio } from '../store';
-import { edit } from '../actions';
+import { ASPECTS } from '../model';
+import { openMenu } from '../components/ui';
+import { ProjectSettings } from '../components/inspector/ProjectInspector';
 import { useT } from '../i18n';
 import { CAPTIONS_ID } from '../captions';
 import { compAt } from '../advanced/comp';
@@ -26,6 +29,7 @@ import { PanelBoundary } from '../shell/PanelBoundary';
 import { Sheet } from './Sheet';
 import { ContextBar } from './ContextBar';
 import { KeyframeStrip, MotionLayers } from './MotionLayers';
+import { PhoneControls, PreviewCorners } from './PhoneControls';
 import { handleBack } from './back';
 import './mobile.css';
 
@@ -37,7 +41,7 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
   const doc = useStudio((s) => s.doc);
   const compPath = useStudio((s) => s.compPath);
   const selection = useStudio((s) => s.selection);
-  const [sheet, setSheet] = useState(null); // 'tool' | 'inspector' | null
+  const [sheet, setSheet] = useState(null); // 'tool' | 'inspector' | 'project' | null
 
   // the selected clip, in the composition that is open (Motion mode can be inside a pre-comp)
   const clips = useMemo(() => (advanced ? compAt(doc, compPath).clips : doc.clips), [advanced, doc, compPath]);
@@ -72,6 +76,20 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
     setTool(id);
     setSheet('tool');
   };
+  // an empty layer, a menu or a command asks for a tool's sheet, or the project settings
+  useEffect(() => {
+    const onTool = (e) => {
+      setTool(e.detail);
+      setSheet('tool');
+    };
+    const onProject = () => setSheet('project');
+    window.addEventListener('studio:phone-tool', onTool);
+    window.addEventListener('studio:phone-project', onProject);
+    return () => {
+      window.removeEventListener('studio:phone-tool', onTool);
+      window.removeEventListener('studio:phone-project', onProject);
+    };
+  }, [setTool]);
   const toolLabel = t(tools.find((x) => x[0] === tool)?.[1] || '');
 
   return (
@@ -79,13 +97,15 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
       <TopBar onExport={onExport} onMore={onMore} onLeave={onLeave} />
       <TaskLine />
       <div className="m-preview">
-        <Preview />
+        <Preview bare />
+        <PreviewCorners onView={() => window.dispatchEvent(new Event('studio:phone-view'))} />
       </div>
+      <PhoneControls />
       {advanced ? (
         <MotionPane clip={clip} openInspector={openInspector} />
       ) : (
         <div className="m-lower m-timeline">
-          <Timeline key={timelineKey} mobile />
+          <Timeline key={timelineKey} mobile bare />
         </div>
       )}
       {clip ? (
@@ -94,40 +114,45 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
         <nav className="m-bar" role="tablist" aria-label="Tools">
           {tools.map(([id, label, Icon]) => (
             <button key={id} type="button" role="tab" className="m-bar-btn" data-tool={id} aria-selected={sheet === 'tool' && tool === id} onClick={() => pickTool(id)}>
-              <Icon className="w-5 h-5" /><span>{t(label)}</span>
+              <Icon className="w-[18px] h-[18px]" /><span>{t(label)}</span>
             </button>
           ))}
         </nav>
       )}
       {sheet && (
-        <Sheet key={sheet === 'tool' ? `tool:${tool}` : 'inspector'} title={sheet === 'inspector' ? (lastId === CAPTIONS_ID ? 'Captions' : clip?.name || 'Edit') : toolLabel}
-          initial={sheet === 'inspector' ? 'half' : 'half'} onClose={closeSheet} progress={<SheetTask />}>
-          <PanelBoundary name={sheet === 'inspector' ? 'Edit' : toolLabel}>{sheet === 'inspector' ? <Inspector /> : panel}</PanelBoundary>
+        <Sheet key={sheet === 'tool' ? `tool:${tool}` : sheet} title={sheet === 'project' ? t('Project settings') : sheet === 'inspector' ? (lastId === CAPTIONS_ID ? 'Captions' : clip?.name || 'Edit') : toolLabel}
+          initial="half" onClose={closeSheet} progress={<SheetTask />}>
+          <PanelBoundary name={sheet === 'tool' ? toolLabel : 'Edit'}>{sheet === 'project' ? <div className="st-scroll"><ProjectSettings /></div> : sheet === 'inspector' ? <Inspector /> : panel}</PanelBoundary>
         </Sheet>
       )}
     </div>
   );
 }
 
+const FRAME_NAMES = { '9:16': 'Reels, Shorts, TikTok', '16:9': 'YouTube', '1:1': 'Square', '4:5': 'Portrait post', '21:9': 'Cinema' };
+
 function TopBar({ onExport, onMore, onLeave }) {
   const t = useT();
-  const name = useStudio((s) => s.doc.name);
+  const aspect = useStudio((s) => s.doc.settings.aspect);
   const dirty = useStudio((s) => s.dirty);
   const saving = useStudio((s) => s.saving);
-  const canUndo = useStudio((s) => s.past.length > 0);
-  const canRedo = useStudio((s) => s.future.length > 0);
+  const [w, h] = ASPECTS[aspect] || [16, 9];
+  const k = 15 / Math.max(w, h);
+  const pickFrame = (e) => openMenu(e, [
+    ...Object.keys(FRAME_NAMES).map((a) => ({ label: `${a === aspect ? '✓  ' : '    '}${a}   ${FRAME_NAMES[a]}`, onClick: () => S().commit((d) => { d.settings.aspect = a; }) })),
+    '-',
+    { label: 'Frame rate, resolution, background…', onClick: () => window.dispatchEvent(new Event('studio:phone-project')) },
+  ]);
   return (
     <header className="m-top">
-      <button type="button" className="m-icon-btn" aria-label="Back to home" title="Back to home" onClick={onLeave}><ArrowLeft className="w-5 h-5" /></button>
-      <div className="m-top-name">
-        <input value={name} aria-label={t('Project name')} onChange={(e) => S().commit((d) => (d.name = e.target.value), 'name')} />
-        <span className="m-top-save" data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'} aria-label={saving ? 'Saving' : dirty ? 'Unsaved changes' : 'Saved'}>
-          {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : dirty ? '•' : <Check className="w-3 h-3" />}
-        </span>
-      </div>
-      <button type="button" className="m-icon-btn" aria-label={t('Undo')} title={t('Undo')} disabled={!canUndo} onClick={edit.undo}><Undo2 className="w-5 h-5" /></button>
-      <button type="button" className="m-icon-btn" aria-label={t('Redo')} title={t('Redo')} disabled={!canRedo} onClick={edit.redo}><Redo2 className="w-5 h-5" /></button>
-      <button type="button" className="m-icon-btn" aria-label="More: mode, project, settings" title="More: mode, project, settings" onClick={onMore}><MoreVertical className="w-5 h-5" /></button>
+      <button type="button" className="m-icon-btn" aria-label="Back" title="Back" onClick={onLeave}><ChevronLeft className="w-6 h-6" /></button>
+      <span className="m-top-save" data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'} aria-label={saving ? 'Saving' : dirty ? 'Unsaved changes' : 'Saved'}>
+        {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : dirty ? '•' : <Check className="w-3 h-3" />}
+      </span>
+      <button type="button" className="m-frame" aria-haspopup="menu" aria-label={`Frame size: ${aspect}`} onClick={pickFrame}>
+        <i style={{ width: w * k, height: h * k }} />{aspect}<ChevronDown className="w-3.5 h-3.5" />
+      </button>
+      <button type="button" className="m-icon-btn" aria-label="More: project, mode, settings" title="More: project, mode, settings" onClick={onMore}><MoreHorizontal className="w-5 h-5" /></button>
       <button type="button" className="m-export" onClick={onExport}>{t('Export')}</button>
     </header>
   );

@@ -2,16 +2,38 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, AudioLines, Captions, Eye, Film, Layers, EyeOff, Headphones, Lock, LockOpen, MoreHorizontal, Volume2, VolumeX,
+  ChevronDown, ChevronRight, Plus, AudioLines, Captions, Eye, Film, Layers, EyeOff, Headphones, Lock, LockOpen, MoreHorizontal, Volume2, VolumeX,
 } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import * as ops from '../../ops';
 import { useT } from '../../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../../captions';
-import { Btn, openMenu } from '../ui';
+import { Btn, askText, openMenu } from '../ui';
 import { askConvertCaptions } from '../captionConvert';
-import { HEADER_W, TRACK_SIZES, COLLAPSED_H, MIN_TRACK_H, MAX_TRACK_H, trackHeight } from './shared';
-import { ClipView, TransitionBlocks } from './ClipView';
+import { HEADER_W, TRACK_SIZES, COLLAPSED_H, MIN_TRACK_H, MAX_TRACK_H, PHONE_TL, trackHeight } from './shared';
+import { ClipView, TransitionBlocks, TrimHandles } from './ClipView';
+import { KIND_ICONS } from '../../mobile/kindIcons';
+
+/** Phones: the button at the left edge of a layer: what it holds, and its menu (mute, hide, lock…). */
+function LaneButton({ icon: Icon, label, off, onClick }) {
+  return <button type="button" className="m-lane" aria-label={label} data-off={off || undefined} onPointerDown={(e) => e.stopPropagation()} onClick={onClick}><Icon className="w-4 h-4" /></button>;
+}
+
+/** Phones: an empty layer says what goes there. */
+const EMPTY_HINTS = {
+  media: ['Tap to add video or photo', 'media'], audio: ['Tap to add music', 'audio'],
+  text: ['Tap to add text', 'text'], stickers: ['Tap to add sticker', 'stickers'],
+};
+function EmptyLane({ id }) {
+  const t = useT();
+  const [label, tool] = EMPTY_HINTS[id];
+  return (
+    <button type="button" className="m-lane-add" onPointerDown={(e) => e.stopPropagation()} onClick={() => window.dispatchEvent(new CustomEvent('studio:phone-tool', { detail: tool }))}>
+      <Plus className="w-3.5 h-3.5" />{t(label)}
+    </button>
+  );
+}
+
 /** Captions above the tracks: transcript lines or single words, click to jump there and edit the style. */
 export function CaptionLane() {
   const doc = useStudio((s) => s.doc);
@@ -40,6 +62,7 @@ export function CaptionLane() {
   return (
     <div className="flex" style={{ height: 30, borderBottom: '1px solid var(--s-line)' }}>
       <div className="st-track-head sticky left-0 z-20 shrink-0 flex items-center gap-1.5 px-1.5" style={{ width: HEADER_W, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }} onContextMenu={captionMenu}>
+        {PHONE_TL && <LaneButton icon={hidden ? EyeOff : Captions} label="Captions: options" off={hidden} onClick={captionMenu} />}
         <span className="shrink-0 w-5 h-5 rounded-md flex items-center justify-center" style={{ background: 'var(--s-raised)', color: 'var(--s-dim)' }}>
           <Captions className="w-3 h-3" />
         </span>
@@ -117,22 +140,24 @@ export function useTrackClips(clips) {
   }, [clips]);
 }
 
-export const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, zoom, selection, onClipPointerDown, onLanePointerDown, highlighted }) {
+export const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, zoom, selection, onClipPointerDown, onLanePointerDown, highlighted, hint }) {
   const h = trackHeight(track, size);
   return (
     <div className="flex" data-track-id={track.id} style={{ height: h, borderBottom: '1px solid var(--s-line)' }}>
-      <TrackHeader track={track} height={h} size={size} />
+      <TrackHeader track={track} height={h} size={size} kind={PHONE_TL ? clips[0]?.kind : undefined} />
       <div className="relative flex-1" style={{ background: highlighted ? 'var(--s-accent-soft)' : track.main ? 'rgba(255,255,255,0.025)' : undefined, opacity: track.hidden ? 0.45 : 1 }} onPointerDown={onLanePointerDown}>
         {clips.map((clip) => (
           <ClipView key={clip.id} clip={clip} media={mediaById.get(clip.mediaId)} zoom={zoom} selected={selection.includes(clip.id)} locked={track.locked} onPointerDown={onClipPointerDown} height={h} collapsed={!!track.collapsed} />
         ))}
+        {hint && <EmptyLane id={hint} />}
+        {PHONE_TL && !track.locked && clips.map((clip) => selection.includes(clip.id) && <TrimHandles key={clip.id} clip={clip} zoom={zoom} onPointerDown={onClipPointerDown} />)}
         {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} />}
       </div>
     </div>
   );
 });
 
-function TrackHeader({ track, height, size }) {
+function TrackHeader({ track, height, size, kind }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const S = useStudio.getState;
@@ -175,7 +200,11 @@ function TrackHeader({ track, height, size }) {
   const setTarget = () => S().commit((d) => d.tracks.forEach((x) => x.type === track.type && (x.target = x.id === track.id)));
   const menu = (e) =>
     openMenu(e, [
-      { label: t('Rename'), onClick: () => setEditing(true) },
+      { label: t('Rename'), onClick: async () => {
+        if (!PHONE_TL) return setEditing(true);
+        const name = await askText({ title: t('Rename'), value: track.name });
+        if (name) update({ name });
+      } },
       { label: track.locked ? 'Unlock' : t('Lock'), onClick: () => update({ locked: !track.locked }) },
       track.type !== 'audio' && { label: track.hidden ? 'Show' : t('Hide'), onClick: () => update({ hidden: !track.hidden }) },
       audioish && { label: track.muted ? 'Unmute' : t('Mute'), onClick: () => update({ muted: !track.muted }) },
@@ -199,6 +228,10 @@ function TrackHeader({ track, height, size }) {
       style={{ width: HEADER_W, height, background: 'var(--s-panel)', borderRight: '1px solid var(--s-line)' }}
       onContextMenu={menu}
     >
+      {PHONE_TL && (
+        <LaneButton label={`${track.name}: options`} off={track.locked || track.hidden || track.muted} onClick={menu}
+          icon={track.locked ? Lock : track.hidden ? EyeOff : track.muted ? VolumeX : track.type === 'audio' ? AudioLines : track.main ? Film : KIND_ICONS[kind] || Layers} />
+      )}
       {(track.type === 'video' || track.type === 'audio') && (
         <button type="button" className="st-track-target" aria-pressed={targeted} title={`${code}: ${targeted ? 'Source monitor edits land on this track' : 'Click to send Source monitor edits to this track'}`} onClick={setTarget}>{code}</button>
       )}

@@ -7,11 +7,17 @@ export function setTrackHeaderWidth(w) {
 export let RULER_H = 26;
 // phones in landscape: a shorter ruler and slimmer tracks, so more of the timeline fits the short screen
 let TRACK_SCALE = 1;
-export function setTimelineDensity(compact) {
-  RULER_H = compact ? 20 : 26;
-  TRACK_SCALE = compact ? 0.72 : 1;
-}
+/** True on phones: slim layers (no name bar over the clip), big trim handles on the selected clip, a button per layer. */
+export let PHONE_TL = false;
 const TRACK_H = { main: 64, video: 52, audio: 52 };
+const PHONE_TRACK_H = { main: 58, video: 34, audio: 34 };
+let trackH = TRACK_H;
+export function setTimelineDensity(compact, phone = false) {
+  PHONE_TL = phone;
+  RULER_H = compact ? 20 : phone ? 22 : 26;
+  trackH = phone ? PHONE_TRACK_H : TRACK_H;
+  TRACK_SCALE = compact ? (phone ? 0.9 : 0.72) : 1;
+}
 /** The timeline-wide track height (prefs.trackSize) scales every track, like Resolve's track height setting. */
 export const TRACK_SIZES = { compact: 0.55, normal: 1, large: 1.6 };
 export const COLLAPSED_H = 24;
@@ -23,7 +29,9 @@ export const MAX_TRACK_H = 220;
  */
 export function trackHeight(track, size) {
   if (track.collapsed) return COLLAPSED_H;
-  const base = track.height || (track.main ? TRACK_H.main : TRACK_H[track.type]) || 48;
+  // a height dragged on a computer is for its taller rows: the phone takes its share of it
+  const own = track.height && (PHONE_TL ? track.height * 0.65 : track.height);
+  const base = own || (track.main ? trackH.main : trackH[track.type]) || 48;
   return Math.max(MIN_TRACK_H, Math.min(MAX_TRACK_H, Math.round(base * (TRACK_SIZES[size] || 1) * TRACK_SCALE)));
 }
 /**

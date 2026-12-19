@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Check, Diamond, Spline } from 'lucide-react';
+import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, formatTime, sourceTimeAt } from '../../model';
 import * as ops from '../../ops';
@@ -16,7 +16,7 @@ import { thumbAt, useDrawWindow, usePeaks, useThumbs } from '../timeline-media';
 import { KeyMark, KeyRow, KEY_ROW_H, ValueLine, animatedKeys, lineChoices } from '../ClipKeys';
 import { GFX_BY_TYPE } from '../../engine/gfx/effects';
 import { copyEffects, hasEffectsClipboard, pasteEffects, removeAllEffects, setEffectOn } from '../effects/library';
-import { KIND_COLORS, CLIP_HEAD_H, LABEL_COLORS, setFade, fadeOf } from './shared';
+import { KIND_COLORS, CLIP_HEAD_H, LABEL_COLORS, PHONE_TL, setFade, fadeOf } from './shared';
 // keeps unticked rows lined up with ticked ones
 const NoIcon = (props) => <span {...props} />;
 
@@ -59,7 +59,7 @@ function showOnClipItems(clip) {
   ];
 }
 
-function clipMenu(e, clip) {
+export function clipMenu(e, clip) {
   const S = useStudio.getState;
   if (!S().selection.includes(clip.id)) S().select(ops.linkedOf(S().doc, clip.id));
   const sel = S().selection;
@@ -100,6 +100,9 @@ function clipMenu(e, clip) {
     { label: 'Show on clip', items: showOnClipItems(clip) },
     { label: 'Copy colour', onClick: edit.copyColor },
     { label: 'Paste colour', onClick: edit.pasteColor, disabled: !S().colorClipboard },
+    // on a computer these are on the clip's fx badge
+    PHONE_TL && { label: 'Copy effects', disabled: !clip.effects?.length && !clip.gfx?.length, onClick: () => copyEffects(clip) },
+    PHONE_TL && { label: 'Paste effects', disabled: !hasEffectsClipboard(), onClick: () => pasteEffects(clip.id) },
   ]);
 }
 
@@ -133,9 +136,11 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
   // Resolve-style layout: a name bar on top, the picture under it, the sound in its own strip at the bottom
   const H = height - 6;
   const hasWave = clip.kind === 'audio' || (clip.kind === 'video' && media?.hasAudio && !clip.audioDetached);
-  const bodyH = collapsed ? 0 : Math.max(0, H - CLIP_HEAD_H);
+  // phones: no name bar, the name lies over the clip
+  const headH = PHONE_TL ? 0 : CLIP_HEAD_H;
+  const bodyH = collapsed ? 0 : Math.max(0, H - headH);
   // short tracks have room for one thing: the picture for video, the sound for audio
-  const thin = bodyH < 26;
+  const thin = bodyH < (PHONE_TL ? 40 : 26);
   const waveH = clip.kind === 'audio' ? bodyH : hasWave && !thin ? Math.max(12, Math.round(bodyH * 0.36)) : 0;
   const picH = clip.kind === 'audio' ? 0 : bodyH - waveH;
   // keyframes: a diamond row along the bottom (the selected clip, or every clip), else a tiny ◆ in the header
@@ -146,7 +151,7 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
   const rowWanted = kfOpen ?? (kfShow === 'all' || (kfShow === 'selected' && selected));
   const keyRow = keyed && bodyH >= KEY_ROW_H && rowWanted;
   // ◆ / 〰 live in the name bar, so they show at every track height (compressed tracks too)
-  const keyBtns = keyed && w >= 44;
+  const keyBtns = !PHONE_TL && keyed && w >= 44; // too small for a finger: phones have them by the preview
   const lineProp = useStudio((s) => (s.clipLine?.clipId === clip.id ? s.clipLine.prop : null));
   return (
     <div
@@ -166,6 +171,7 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
       title={`${label} · ${formatTime(clip.duration)}`}
     >
       <div className="clip-head">
+        {PHONE_TL && selected && <span className="clip-len">{clip.duration.toFixed(1)}s</span>}
         {keyed && !keyRow && !keyBtns && <KeyMark />}
         {(clip.effects?.length > 0 || clip.gfx?.length > 0) && <FxBadge clip={clip} />}
         <span className="label">
@@ -186,9 +192,9 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
           </span>
         )}
       </div>
-      {clip.kind === 'video' && media && picH >= 6 && <Filmstrip clip={clip} media={media} zoom={zoom} left={left} width={w} height={picH} top={CLIP_HEAD_H} />}
+      {clip.kind === 'video' && media && picH >= 6 && <Filmstrip clip={clip} media={media} zoom={zoom} left={left} width={w} height={picH} top={headH} />}
       {(clip.kind === 'image' || clip.kind === 'gif') && media?.thumb && (
-        <div className="absolute left-0 right-0 bottom-0" style={{ top: CLIP_HEAD_H, backgroundImage: `url(${media.thumb})`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} />
+        <div className="absolute left-0 right-0 bottom-0" style={{ top: headH, backgroundImage: `url(${media.thumb})`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} />
       )}
       {hasWave && waveH >= 6 && (
         <div className="clip-wave" style={{ height: waveH }}>
@@ -204,17 +210,18 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
           {fout > 0 && <line x1={w} y1={height - 6} x2={w - fout} y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.2" />}
         </svg>
       )}
-      {!locked && clip.kind !== 'adjustment' && w > 30 && (
+      {!locked && clip.kind !== 'adjustment' && (PHONE_TL ? selected && w > 90 && height >= 44 : w > 30) && (
         <>
           <div className="fade-h" title="Drag to fade in" style={{ left: Math.min(w - 10, Math.max(2, fin - 4)) }} onPointerDown={(e) => onPointerDown(e, clip, 'fade-in')} />
           <div className="fade-h" title="Drag to fade out" style={{ left: Math.max(2, Math.min(w - 10, w - fout - 4)) }} onPointerDown={(e) => onPointerDown(e, clip, 'fade-out')} />
         </>
       )}
       {lineProp && height >= 48 && !collapsed && (
-        <ValueLine clip={clip} prop={lineProp} zoom={zoom} width={w} top={CLIP_HEAD_H} height={bodyH - (keyRow ? KEY_ROW_H : 0)} locked={locked} />
+        <ValueLine clip={clip} prop={lineProp} zoom={zoom} width={w} top={headH} height={bodyH - (keyRow ? KEY_ROW_H : 0)} locked={locked} />
       )}
       {keyRow && <KeyRow clip={clip} zoom={zoom} width={w} left={left} locked={locked} onEdge={locked ? null : (e, mode) => onPointerDown(e, clip, mode)} />}
-      {!locked && (
+      {/* phones: TrimHandles, drawn outside the clip */}
+      {!locked && !PHONE_TL && (
         <>
           <div className="trim l" style={{ left: 0 }} onPointerDown={(e) => onPointerDown(e, clip, 'trim-start')} />
           <div className="trim r" style={{ right: 0 }} onPointerDown={(e) => onPointerDown(e, clip, 'trim-end')} />
@@ -223,6 +230,21 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
     </div>
   );
 });
+
+/**
+ * Phones: the selected clip's frame with a thick handle on each end, outside the clip so a short one
+ * can still be grabbed. The touch area reaches further out than the handle.
+ */
+export function TrimHandles({ clip, zoom, onPointerDown }) {
+  const left = clip.start * zoom;
+  const w = Math.max(2, clip.duration * zoom);
+  return (
+    <div className="m-trim" style={{ left, width: w }}>
+      <span className="m-trim-h l" role="button" aria-label="Drag to change the start" data-no-longpress onPointerDown={(e) => onPointerDown(e, clip, 'trim-start')}><ChevronLeft className="w-3.5 h-3.5" strokeWidth={3} /></span>
+      <span className="m-trim-h r" role="button" aria-label="Drag to change the end" data-no-longpress onPointerDown={(e) => onPointerDown(e, clip, 'trim-end')}><ChevronRight className="w-3.5 h-3.5" strokeWidth={3} /></span>
+    </div>
+  );
+}
 
 /**
  * Transitions as blocks on the timeline: on a cut, or at a clip's own start / end.

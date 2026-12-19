@@ -14,7 +14,7 @@ import {
   Activity, BookmarkPlus, AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Bold, CaseUpper, ChevronDown,
   Droplets, Italic, Keyboard, MoveVertical, Rainbow, Repeat, RotateCw, Sparkles, Type, Vibrate, Waves, Wind, Zap, ZoomIn, ZoomOut,
 } from 'lucide-react';
-import { useOpenStudio as useStudio } from '../../store';
+import { useOpenStudio as useStudio, useShownTime } from '../../store';
 import { Dropdown, InfoTip, KeyframeNav, openMenu } from '../ui';
 import { brandTexts, useBrand } from '@/features/brand/store';
 import { FontPicker } from './FontPicker';
@@ -120,7 +120,7 @@ function TextBox({ clip, s, set }) {
  * selected text layer; with keyframes the value is set at the playhead, like any animated slider.
  */
 function OpacityBlend({ clip }) {
-  const time = useStudio((st) => st.time);
+  const time = useShownTime();
   const local = localTime(clip, time);
   const opacity = Math.round(valueAt(clip, 'opacity', local) * 100);
   const setOpacity = (v) =>

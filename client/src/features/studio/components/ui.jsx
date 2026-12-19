@@ -1,5 +1,6 @@
 'use client';
 
+import { useBack } from '../mobile/back';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
@@ -416,6 +417,7 @@ export function Tabs({ tabs, value, onChange }) {
 }
 
 export function Modal({ title, onClose, children, footer, width = 520 }) {
+  useBack(true, onClose); // busy (no onClose): back does nothing, rather than closing what is under it
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && onClose?.();
     window.addEventListener('keydown', onKey);
@@ -661,6 +663,7 @@ function DialogHost() {
   const inputRef = useRef(null);
   const okRef = useRef(null);
   const selectRef = useRef(false);
+  useBack(!!dialog, () => close(dialog.kind === 'confirm' ? false : null));
 
   useEffect(() => {
     if (!dialog) return;

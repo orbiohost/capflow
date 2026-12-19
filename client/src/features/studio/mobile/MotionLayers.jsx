@@ -10,7 +10,7 @@
  */
 import { useMemo, useRef } from 'react';
 import { ChevronLeft, Eye, EyeOff, Layers, Link2, Lock, MoreHorizontal, Plus, Unlock } from 'lucide-react';
-import { useStudio } from '../store';
+import { useShownTime, useStudio } from '../store';
 import { ANIMATABLE, formatTime } from '../model';
 import * as ops from '../ops';
 import { commitComp, compAt, compSize, layerOrder, layersOf, mutateComp, newLayer, NEW_LAYERS, restack, setParent, toCompTime, toProjectTime } from '../advanced/comp';
@@ -155,7 +155,7 @@ const EASES = [['linear', 'Linear'], ['easy', 'Easy ease'], ['easeIn', 'Ease in'
 export function KeyframeStrip({ clip, openKeyframes }) {
   const comp = useComp();
   const path = comp.path;
-  const ct = useStudio((s) => toCompTime(comp, s.time));
+  const ct = useShownTime((v) => toCompTime(comp, v));
   const lt = Math.max(0, Math.min(clip.duration, ct - clip.start));
   const keys = Object.keys(clip.keyframes || {}).filter((k) => clip.keyframes[k]?.length && !k.endsWith('.path'));
   const track = useRef(null);

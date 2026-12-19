@@ -408,7 +408,8 @@ const selectedClip = (s) => {
 const motionKeyAt = (clip, lt) => MOTION_KEYS.some((k) => clip.keyframes?.[k]?.some((f) => Math.abs(f.t - lt) < 1 / 60));
 
 /** ◆ (add / remove a Motion keyframe at the playhead) with previous / next keyframe arrows. */
-export function PhoneKeys() {
+/** only: 'toggle' just the ◆, 'steps' the rest, and only once the clip has keyframes. */
+export function PhoneKeys({ only }) {
   const t = useT();
   const clip = useStudio((s) => {
     const c = selectedClip(s);
@@ -466,12 +467,20 @@ export function PhoneKeys() {
     const next = dir < 0 ? [...times].reverse().find((x) => x < now - 1e-3) : times.find((x) => x > now + 1e-3);
     if (next != null) playback.seek(clip.start + next);
   };
+  if (only === 'toggle') {
+    return (
+      <button type="button" className="m-ctl-btn st-kfbtn" aria-pressed={on} aria-label={t('Keyframe')} disabled={!clip || !inside} onClick={toggle}>
+        <Diamond className="w-[18px] h-[18px]" fill={on ? 'currentColor' : 'none'} />
+      </button>
+    );
+  }
+  if (only === 'steps' && !times.length) return null;
   return (
     <div className="st-htools st-only-sm" role="group" aria-label={t('Keyframes')}>
       <button type="button" className="st-htool" aria-label={t('Previous keyframe')} title={t('Previous keyframe')} disabled={!hasPrev} onClick={() => go(-1)}><ChevronLeft className="w-4 h-4" /></button>
-      <button type="button" className="st-htool st-kfbtn" aria-pressed={on} aria-label={t('Keyframe')} title={clip ? t('Add or remove a Motion keyframe here') : t('Select a clip first')} disabled={!clip || !inside} onClick={toggle}>
+      {!only && <button type="button" className="st-htool st-kfbtn" aria-pressed={on} aria-label={t('Keyframe')} title={clip ? t('Add or remove a Motion keyframe here') : t('Select a clip first')} disabled={!clip || !inside} onClick={toggle}>
         <Diamond className="w-4 h-4" fill={on ? 'currentColor' : 'none'} />
-      </button>
+      </button>}
       <button type="button" className="st-htool" aria-label={t('Next keyframe')} title={t('Next keyframe')} disabled={!hasNext} onClick={() => go(1)}><ChevronRight className="w-4 h-4" /></button>
       <button type="button" className="st-htool" aria-label={t('Ease and curves')} title={t('Ease, curves and the keyframe row')} disabled={!clip || !times.length} onClick={easeMenu}
         onContextMenu={(e) => (e.preventDefault(), easeMenu(e))}><Spline className="w-4 h-4" /></button>
