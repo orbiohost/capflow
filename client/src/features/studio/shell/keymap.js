@@ -8,7 +8,7 @@
 import { useEffect } from 'react';
 import { useStudio } from '../store';
 import { cycleKeyframeView, edit, playback } from '../actions';
-import { renderTimeline } from '../engine/autoCache';
+import { renderTimeline } from '../engine/renderTimeline';
 import { getPlayer } from '../engine/player';
 import { syncCurrent } from '../sync';
 
@@ -31,7 +31,7 @@ export const COMMANDS = [
   ['toStart', 'Go to start', 'Playback', ['Home'], () => playback.toStart()],
   ['toEnd', 'Go to end', 'Playback', ['End'], () => playback.toEnd()],
   ['loop', 'Loop playback', 'Playback', ['\\'], () => S().setPref('loop', !S().prefs.loop)],
-  ['render', 'Render In to Out', 'Playback', ['Enter'], () => renderTimeline(getPlayer())],
+  ['render', 'Render from playhead', 'Playback', ['Enter'], () => renderTimeline(getPlayer())],
   ['fullscreen', 'Fullscreen preview', 'Playback', ['F'], send('studio:fullscreen')],
 
   ['split', 'Split at playhead', 'Editing', ['S', 'Ctrl+B'], () => edit.split(), 'basic'],

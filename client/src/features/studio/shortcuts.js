@@ -4,7 +4,7 @@ import { pickFiles } from './components/ui';
 import { MEDIA_ACCEPT } from './formats';
 import { useOpenStudio as useStudio } from './store';
 import { syncCurrent } from './sync';
-import { renderTimeline } from './engine/autoCache';
+import { renderTimeline } from './engine/renderTimeline';
 import { getPlayer } from './engine/player';
 import { pickPencil } from './drawing';
 import { toggleAnchorTool } from './advanced/AnchorAligner';
@@ -20,7 +20,7 @@ export const SHORTCUTS = [
     ['↑ / ↓', 'Previous / next edit point'],
     ['Home / End', 'Start / end'],
     ['\\', 'Toggle loop'],
-    ['Enter', 'Render the timeline (In → Out when set) and play it; again to stop'],
+    ['Enter', 'Render from the playhead and play; again to stop'],
     ['F', 'Fullscreen preview'],
   ]],
   ['Editing', [
@@ -130,7 +130,7 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
       } else {
         action = {
           Space: playback.toggle,
-          // Premiere: Render In to Out (not while a button has focus or a canvas tool such as the pen uses Enter)
+          // render from the playhead (not while a button has focus or a canvas tool such as the pen uses Enter)
           Enter: t.closest?.('button, a, [role="button"], [role="menuitem"]') || s.canvasTool ? null : () => renderTimeline(getPlayer()),
           NumpadEnter: t.closest?.('button, a, [role="button"], [role="menuitem"]') || s.canvasTool ? null : () => renderTimeline(getPlayer()),
           KeyJ: () => playback.shuttle(-1),

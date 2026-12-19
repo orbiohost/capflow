@@ -84,7 +84,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
     [mode === 'advanced' ? 'Composition' : 'Sequence', [
       { label: mode === 'advanced' ? 'Composition settings…' : 'Sequence settings…', onClick: onCompSettings },
       '-',
-      { label: 'Render In to Out', shortcut: 'Enter', onClick: () => import('../engine/autoCache').then(async (m) => m.renderTimeline((await import('../engine/player')).getPlayer())) },
+      { label: 'Render from playhead', shortcut: 'Enter', onClick: () => import('../engine/renderTimeline').then(async (m) => m.renderTimeline((await import('../engine/player')).getPlayer())) },
       '-',
       { label: 'Lift', shortcut: ';', onClick: edit.lift },
       { label: 'Extract', shortcut: "'", onClick: edit.extract },

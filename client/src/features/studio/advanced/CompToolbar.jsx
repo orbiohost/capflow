@@ -3,12 +3,13 @@
 import {
   ChevronDown, ChevronRight, Layers2, Plus, Search, Sparkles, X, ZoomIn, ZoomOut, LineChart, Orbit, Move, ArrowUpDown, Camera, Brush, Eraser, Stamp, Gauge, TrendingUp, ArrowLeft, Wrench,
 } from 'lucide-react';
-import { cacheSettings, cancelRamPreview, clearRamPreview, setCacheSettings } from '../engine/ramPreview';
+import { clearRamPreview } from '../engine/ramPreview';
 import { createAtTrackPoints } from './camtrack';
 import { essentialsOf } from './essentials';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 import { useStudio } from '../store';
 import { openMenu } from '../components/ui';
+import { RenderButton } from '../components/CacheSettings';
 import { NEW_LAYERS, commitComp, setWorkArea, LIGHT_TYPES } from './comp';
 import { characterItems } from '../drawing';
 import { PIN_TYPES } from '../engine/gfx/puppet';
@@ -35,7 +36,6 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
   const toolsMenu = (e) => {
     const bpc = doc.settings.bitDepth || 8;
     const shutter = doc.settings.shutterAngle ?? 180;
-    const building = ram.building && !ram.auto;
     openMenu(e, [
       { label: 'Tracker & AI', items: trackMenu(selLayers()) },
       { label: `Data files${sources.length ? ` (${sources.length})` : ''}`, items: dataMenu() },
@@ -46,10 +46,8 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       { label: 'Add to Render Queue', shortcut: 'Ctrl+M', onClick: () => (useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath)), openRenderQueue()) },
       { label: 'Render Queue…', onClick: openRenderQueue },
       { label: 'Cache', items: [
-        { label: building ? 'Stop RAM preview' : 'RAM preview: render the work area, then play it', shortcut: 'Num 0', onClick: () => (building ? cancelRamPreview() : ramPreview()) },
+        { label: ram.building ? 'Stop rendering' : 'RAM preview: render from the playhead, then play', shortcut: 'Num 0', onClick: ramPreview },
         { label: `Purge preview cache${ram.frames.size ? ` (${ram.frames.size} frames, ${Math.round(ram.bytes / 1048576)} MB)` : ''}`, onClick: clearRamPreview },
-        '-',
-        ...[['auto', 'Cache when idle: heavy timelines only'], ['always', 'Cache when idle: always'], ['off', 'Cache when idle: off']].map(([v, l]) => ({ label: check(cacheSettings().mode === v, l), onClick: () => setCacheSettings({ mode: v }) })),
       ] },
       '-',
       { label: check(!!doc.settings.motionBlur, 'Motion blur (layers with the switch on)'), onClick: () => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur)) },
@@ -85,6 +83,7 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       </div>
       <span className="flex-1" />
       <div className="ae-tlabels" role="group" aria-label="Layers and animation">
+        {comp.root && <RenderButton className="ae-tbtn" />}
         <button type="button" className="ae-tbtn" data-menu aria-haspopup="menu" onClick={layerMenu} title="New layer: text, solid, shape, null, adjustment, camera, light…">
           <Plus className="w-3.5 h-3.5" />Layer
         </button>

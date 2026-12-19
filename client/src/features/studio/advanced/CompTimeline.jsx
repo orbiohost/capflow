@@ -7,8 +7,8 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Ghost, Headphones, Lock, Sparkles, Wind, Box } from 'lucide-react';
-import { buildRamPreview, cacheSettings, cancelRamPreview, sameContent, useRamPreview } from '../engine/ramPreview';
-import { cacheSize } from '../engine/autoCache';
+import { useRamPreview } from '../engine/ramPreview';
+import { renderTimeline } from '../engine/renderTimeline';
 import { RenderBar } from '../components/CacheSettings';
 import { getPlayer } from '../engine/player';
 import { setExprScope } from '../engine/expressions';
@@ -742,34 +742,8 @@ export function CompTimeline({ mobile = false } = {}) {
     openMenu(e, [{ render: (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} /> }]);
   };
 
-  /** RAM preview (Numpad 0): render the work area ahead, then play it in real time. */
-  const ramPreview = async () => {
-    if (!comp.root) return playback.toggle(); // frames are cached for the project only: just play it
-    const d = S().doc;
-    const w = d.workArea?.end > d.workArea?.start ? d.workArea : { start: 0, end: comp.duration };
-    const size = cacheSize(getPlayer(), cacheSettings().resolution);
-    if (!size) return;
-    S().setPlaying(false);
-    const task = 'ram-preview';
-    S().addTask({ id: task, label: 'RAM preview', progress: 0, cancel: () => cancelRamPreview() });
-    try {
-      const { cached: n, full } = await buildRamPreview(d, {
-        from: w.start, to: w.end, width: size.width, height: size.height, fps, focus: w.start,
-        onProgress: (p) => S().updateTask(task, { progress: p }),
-        isCurrent: () => sameContent(S().doc, d),
-      });
-      if (!sameContent(S().doc, d)) return;
-      if (full) S().notify('The preview cache is full: part of the work area was cached. Raise the memory limit or lower the cache resolution (GPU panel → Preview cache).');
-      if (n) {
-        S().setTime(w.start);
-        S().setPlaying(true);
-      }
-    } catch (err) {
-      S().notify(`RAM preview failed: ${err.message}`, 'error');
-    } finally {
-      S().removeTask(task);
-    }
-  };
+  /** RAM preview (Numpad 0): render from the playhead, then play it in real time; again to stop. */
+  const ramPreview = () => (comp.root ? renderTimeline(getPlayer()) : playback.toggle()); // frames are cached for the project only: just play a pre-comp
 
   const { trackMenu, owner, expose, essentialsMenu, saveTemplate, insertTemplate, sources, dataMenu, audioKeys } = makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime });
 

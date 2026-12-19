@@ -9,7 +9,6 @@ import { AudioPlayer, mixOnlyChange } from './audio';
 import { Compositor } from './compositor';
 import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
 import { onMediaArrived } from '../media';
-import { startAutoCache } from './autoCache';
 import { on3DReady } from './three/scene3d';
 import { channelFilter } from './layerMath';
 import { PreviewFrames } from './frames';
@@ -130,13 +129,10 @@ export class Player {
     }
     this.loop = this.loop.bind(this);
     this.raf = requestAnimationFrame(this.loop);
-    // cache frames in the background when the editor is idle (After Effects style)
-    this.stopAutoCache = startAutoCache(this);
   }
 
   destroy() {
     cancelAnimationFrame(this.raf);
-    this.stopAutoCache?.();
     clearTimeout(this.refineTimer);
     this.unsub?.();
     this.off3d?.();

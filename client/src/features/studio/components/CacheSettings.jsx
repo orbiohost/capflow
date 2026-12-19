@@ -2,13 +2,13 @@
 
 /*
  * "Preview cache" section of the footer's GPU panel: how the editor caches rendered frames
- * (After Effects style RAM preview / cache when idle), how heavy the timeline is, what is
+ * (After Effects style RAM preview), how heavy the timeline is, what is
  * cached now, and a purge button.
  */
 import { Loader2, Trash2, Zap } from 'lucide-react';
 import { useStudio } from '../store';
 import { autoBudget, cacheSettings, cachedRuns, clearRamPreview, loadSegments, ramBudget, sameContent, setCacheSettings, timelineLoad, useRamPreview } from '../engine/ramPreview';
-import { renderTimeline } from '../engine/autoCache';
+import { renderTimeline } from '../engine/renderTimeline';
 import { getPlayer } from '../engine/player';
 import { Segmented } from './inspector/controls';
 import { InfoTip } from './ui';
@@ -50,7 +50,7 @@ function renderTip(ram, doc) {
   const segs = loadSegments(doc);
   const len = (lv) => segs.filter((x) => x.level === lv).reduce((n, x) => n + x.to - x.from, 0);
   const lines = [];
-  if (ram.building) lines.push(`${ram.auto ? 'Caching in the background' : 'Rendering'}: ${Math.round(ram.progress * 100)}%${ram.eta ? ` · about ${fmtSecs(ram.eta)} left` : ''}${ram.msPerFrame ? ` · ${Math.round(ram.msPerFrame)} ms per frame` : ''}`);
+  if (ram.building) lines.push(`Rendering: ${Math.round(ram.progress * 100)}%${ram.eta ? ` · about ${fmtSecs(ram.eta)} left` : ''}${ram.msPerFrame ? ` · ${Math.round(ram.msPerFrame)} ms per frame` : ''}`);
   else if (ram.last) lines.push(`Last render: ${ram.last.frames} frames in ${fmtSecs(ram.last.seconds)}${ram.last.complete ? '' : ' (stopped)'}`);
   const fps = ram.fps || doc.settings.fps || 30;
   const cached = sameContent(ram.doc, doc) ? ram.frames.size / fps : 0;
@@ -59,17 +59,19 @@ function renderTip(ram, doc) {
   return lines.join('\n');
 }
 
-/** Ruler-head button: Render In to Out (Enter); while rendering shows the progress, click stops. */
-export function RenderButton() {
+/**
+ * Render from the playhead and play (Enter); while rendering shows the progress, click stops.
+ * On the Basic ruler and the Advanced timeline's toolbar; on phones by the picture (no Enter key there).
+ */
+export function RenderButton({ className = 'st-render-btn flex items-center gap-1 h-5 px-1 rounded-md shrink-0 hover:bg-[var(--s-hover)]', icon = 'w-3.5 h-3.5' }) {
   const doc = useStudio((s) => s.doc);
   const ram = useRamPreview();
-  const manual = ram.building && !ram.auto;
   const red = loadSegments(doc).some((x) => x.level === 'red');
-  const tip = `${manual ? 'Stop rendering' : 'Render the timeline and play it (Enter)'}\n${renderTip(ram, doc)}`;
+  const tip = `${ram.building ? 'Stop rendering' : 'Render from the playhead and play (Enter)'}\n${renderTip(ram, doc)}`;
   return (
-    <button type="button" className="st-render-btn flex items-center gap-1 h-5 px-1 rounded-md shrink-0 hover:bg-[var(--s-hover)] tabular-nums text-[11px]" title={tip} aria-label={manual ? 'Stop rendering' : 'Render the timeline'} aria-pressed={manual}
+    <button type="button" className={`${className} tabular-nums text-[11px]`} title={tip} aria-label={ram.building ? 'Stop rendering' : 'Render from the playhead'} aria-pressed={ram.building}
       onClick={() => renderTimeline(getPlayer())} style={{ color: ram.building ? GREEN : red ? LEVEL.red.color : 'var(--s-dim)' }}>
-      {ram.building ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+      {ram.building ? <Loader2 className="w-3 h-3 animate-spin" /> : <Zap className={icon} />}
       {ram.building && <span>{Math.round(ram.progress * 100)}%</span>}
     </button>
   );
@@ -82,7 +84,7 @@ export function RenderStatus() {
   const fps = ram.fps || doc.settings.fps || 30;
   const cached = sameContent(ram.doc, doc) ? ram.frames.size : 0;
   let text;
-  if (ram.building) text = `${ram.auto ? 'Caching' : 'Rendering'} ${Math.round(ram.progress * 100)}%${ram.eta ? ` · ${fmtSecs(ram.eta)} left` : ''}`;
+  if (ram.building) text = `Rendering ${Math.round(ram.progress * 100)}%${ram.eta ? ` · ${fmtSecs(ram.eta)} left` : ''}`;
   else if (ram.last && cached) text = `Rendered ${fmtSecs(cached / fps)} · took ${fmtSecs(ram.last.seconds)}`;
   else if (cached) text = `Rendered ${fmtSecs(cached / fps)}`;
   else text = loadSegments(doc).some((x) => x.level === 'red') ? 'Needs render' : 'Not rendered';
@@ -107,19 +109,18 @@ function Field({ label, tip, children }) {
 export function CacheSettings() {
   const ram = useRamPreview(); // re-renders on cache and settings changes
   const doc = useStudio((s) => s.doc);
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const s = cacheSettings();
   const load = timelineLoad(doc);
   const budget = ramBudget();
   const fps = doc?.settings.fps || 30;
   const seconds = ram.frames.size / fps;
-  const status = ram.building ? `${ram.auto ? 'Caching in the background' : 'RAM preview'} · ${Math.round(ram.progress * 100)}%` : ram.frames.size ? 'Ready' : 'Empty';
+  const status = ram.building ? `Rendering · ${Math.round(ram.progress * 100)}%` : ram.frames.size ? 'Ready' : 'Empty';
 
   return (
     <div className="flex flex-col gap-2 pt-2 mt-2 border-t" style={{ borderColor: 'var(--s-line)' }}>
       <div className="font-semibold text-[12px] flex items-center gap-1">
         Preview cache
-        <InfoTip>Renders frames ahead of time and keeps them in memory, so heavy parts of the timeline (stacked effects, motion blur, masks, 3D, AI cutouts) play and scrub in real time. Green on the timeline ruler = cached. Editing a layer only re-renders the frames it touches.</InfoTip>
+        <InfoTip>Press Enter (or the bolt button) to render from the playhead and keep the frames in memory, so heavy parts of the timeline (stacked effects, motion blur, masks, 3D, AI cutouts) play and scrub in real time. Green on the timeline ruler = cached. Editing a layer only re-renders the frames it touches.</InfoTip>
       </div>
 
       <div className="rounded-lg p-2 flex flex-col gap-0.5" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>
@@ -138,15 +139,6 @@ export function CacheSettings() {
         </div>
       </div>
 
-      <Field label="Cache when idle" tip="After a moment without clicks, keys or edits, frames around the playhead are rendered in the background. Any input pauses it at once. 'Heavy only' waits until the timeline is too heavy to play in real time.">
-        <Segmented value={s.mode} onChange={(v) => setCacheSettings({ mode: v })} options={[['auto', 'Heavy only'], ['always', 'Always'], ['off', 'Off']]} />
-      </Field>
-      <Field label="Start after">
-        <Segmented value={s.idle} onChange={(v) => setCacheSettings({ idle: v })} options={[[0.5, '0.5 s'], [1.5, '1.5 s'], [3, '3 s'], [6, '6 s']]} />
-      </Field>
-      <Field label="What to cache">
-        <Segmented value={s.range} onChange={(v) => setCacheSettings({ range: v })} options={[['playhead', 'From playhead'], ['region', advanced ? 'Work area' : 'Whole timeline']]} />
-      </Field>
       <Field label="Cache resolution" tip="Auto matches the viewer's size. Lower resolutions fit many more frames in memory; Full is what the export looks like.">
         <Segmented value={s.resolution} onChange={(v) => setCacheSettings({ resolution: v })} options={[['auto', 'Auto'], [1, 'Full'], [0.5, 'Half'], [0.25, 'Quarter']]} />
       </Field>

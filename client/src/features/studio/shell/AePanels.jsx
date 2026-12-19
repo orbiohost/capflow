@@ -262,7 +262,7 @@ export function PreviewPanel() {
         <IconButton icon={StepForward} label="Next frame (→)" onClick={() => playback.step(1)} />
         <IconButton icon={ChevronLast} label="Last frame (End)" onClick={playback.toEnd} />
         <IconButton icon={Repeat} label="Loop (\)" active={!!prefs.loop} onClick={() => S().setPref('loop', !prefs.loop)} />
-        {advanced && <IconButton icon={Zap} label="RAM preview: render the work area ahead, then play it in real time (Numpad 0)" onClick={() => window.dispatchEvent(new Event('studio:ram-preview'))} />}
+        {advanced && <IconButton icon={Zap} label="RAM preview: render from the playhead, then play in real time (Enter or Numpad 0)" onClick={() => window.dispatchEvent(new Event('studio:ram-preview'))} />}
       </div>
       <div className="ae-prow">
         <span className="ae-plbl">Frame rate</span>

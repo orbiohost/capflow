@@ -73,7 +73,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
         .text("cmd:nextEdit", "Next edit point\tDown")
         .separator()
         .text("cmd:loop", "Loop playback\t\\")
-        .text("cmd:render", "Render In to Out\tEnter")
+        .text("cmd:render", "Render from playhead\tEnter")
         .text("cmd:fullscreen", "Fullscreen preview\tF")
         .build()?;
 

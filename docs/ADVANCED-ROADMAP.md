@@ -38,7 +38,7 @@ per-character 3D text, comp settings per pre-comp.
 | Paint | Brush / eraser / clone strokes on a layer | `engine/paint.js` |
 | 3D | Cameras, lights, 3D layers, extrusion, materials, 3D camera tracker | `engine/three/`, `advanced/camtrack.js` |
 | Tracking & AI | Point/mask tracking, subject cut-out, face morph | `advanced/tracking.js`, `engine/subjectCutout.js` |
-| Output | Render queue, RAM preview, auto cache | `advanced/renderQueue.js`, `engine/ramPreview.js` |
+| Output | Render queue, RAM preview (on Enter only) | `advanced/renderQueue.js`, `engine/ramPreview.js` |
 | AI | MCP connector: AI can draw, animate, work in layers, review | `agent/`, `server/shared/src/studio/` |
 
 So the gaps are mostly **depth** (more operators, more selectors) and **character work** (rigging,

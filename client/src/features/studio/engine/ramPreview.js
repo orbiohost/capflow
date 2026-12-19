@@ -1,13 +1,12 @@
 /*
- * Preview cache (After Effects' RAM preview + "cache frames when idle"): stretches of the timeline
+ * Preview cache (After Effects' RAM preview): stretches of the timeline
  * are rendered ahead of time into GPU-held ImageBitmaps, then played back (and scrubbed) in real
  * time however heavy the frames are (effects, motion blur, masks, 3D, AI cutouts). Frames are
  * rendered exactly like the export: their own decoders read every frame (no "nearest frame" while
  * seeking), their own compositor and effect engine.
  *
- * - Manual: Numpad 0 / the bolt button in the Advanced timeline renders the work area.
- * - Auto (engine/autoCache.js): when the editor has been idle for a moment, frames around the
- *   playhead are cached in the background; any click, key or edit pauses it at once.
+ * - Built only when the user asks (engine/renderTimeline.js): Enter, Numpad 0 in Advanced mode or
+ *   the bolt button renders from the playhead on. Never in the background.
  * - An edit only throws away the frames it can change (the edited layers' time ranges, plus what
  *   is parented to / matted by them); project-wide changes (settings, fonts, LUTs, track order,
  *   expressions) still empty the whole cache.
@@ -26,7 +25,7 @@ import { segmentFrame } from './ai';
 import { prepare } from './export';
 
 // msPerFrame / eta: the build in progress (seconds left); last: the last finished build
-let state = { doc: null, w: 0, h: 0, fps: 30, frames: new Map(), bytes: 0, building: false, auto: false, progress: 0, msPerFrame: 0, eta: 0, last: null, version: 0 };
+let state = { doc: null, w: 0, h: 0, fps: 30, frames: new Map(), bytes: 0, building: false, progress: 0, msPerFrame: 0, eta: 0, last: null, version: 0 };
 const listeners = new Set();
 const emit = () => {
   state = { ...state, version: state.version + 1 };
@@ -37,16 +36,10 @@ const emit = () => {
 
 const SETTINGS_KEY = 'studio.cache.settings';
 /**
- *  mode        'auto'   cache when idle, only if the timeline is too heavy to play in real time
- *              'always' cache when idle, whatever the timeline
- *              'off'    only the manual RAM preview
- *  idle        seconds without input before caching starts
- *  range       'playhead' from the playhead forward (then the part before it)
- *              'region'   the work area (Advanced mode) or the whole timeline, from its start
  *  resolution  'auto' (the viewer's size) | 1 | 0.5 | 0.25 of the project's frame size
  *  budgetMB    0 = automatic (about a fifth of the device's RAM, at most 3 GB)
  */
-export const CACHE_DEFAULTS = { mode: 'auto', idle: 1.5, range: 'playhead', resolution: 'auto', budgetMB: 0 };
+export const CACHE_DEFAULTS = { resolution: 'auto', budgetMB: 0 };
 let settings = null;
 
 export function cacheSettings() {
@@ -368,7 +361,7 @@ export function timelineLoad(doc) {
 // ---- building ------------------------------------------------------------------------------
 
 // One renderer for every build: each WebGL context is precious (browsers keep ~16 at most and
-// drop the oldest, which could be the preview's own), and building runs again and again when idle.
+// drop the oldest, which could be the preview's own), and building runs again and again.
 let renderer = null;
 function getRenderer(doc) {
   if (!renderer) {
@@ -391,11 +384,10 @@ let job = null;
 /**
  * Render frames from..to (seconds), at about width x height. isCurrent is asked before each frame
  * whether to go on (an edit, playback or the user doing something stops the build).
- *  auto   built by the idle cache (shown as such; any input cancels it)
- *  focus  the playhead (seconds): when the budget is full, frames far from it make room
+ * When the budget is full, cached frames far from `from` (the playhead) make room.
  * Resolves { cached, complete }: frames in the cache, and whether the whole range is in it.
  */
-export async function buildRamPreview(doc, { from, to, width, height, fps, onProgress, isCurrent = () => true, auto = false, focus = from }) {
+export async function buildRamPreview(doc, { from, to, width, height, fps, onProgress, isCurrent = () => true }) {
   cancelRamPreview();
   // a viewer resized by a few pixels keeps its cache (frames are scaled to fit when shown)
   const close = state.w && Math.abs(width / state.w - 1) < 0.15 && Math.abs(height / state.h - 1) < 0.15;
@@ -407,7 +399,7 @@ export async function buildRamPreview(doc, { from, to, width, height, fps, onPro
     state.h = height;
   }
   state.fps = fps;
-  const my = { cancelled: false, auto };
+  const my = { cancelled: false };
   job = my;
   const first = Math.max(0, Math.floor(from * fps + 1e-6));
   const last = Math.max(first, Math.ceil(to * fps - 1e-6) - 1);
@@ -418,7 +410,7 @@ export async function buildRamPreview(doc, { from, to, width, height, fps, onPro
     return { cached: state.frames.size, complete: true };
   }
 
-  const focusIdx = Math.floor(focus * fps + 1e-6);
+  const focusIdx = Math.floor(from * fps + 1e-6);
   const perFrame = width * height * 4;
   // full, and every cached frame is nearer the playhead than the next one: nothing to do
   if (state.bytes + perFrame > ramBudget()) {
@@ -429,7 +421,6 @@ export async function buildRamPreview(doc, { from, to, width, height, fps, onPro
     }
   }
   state.building = true;
-  state.auto = auto;
   state.progress = 0;
   state.eta = 0;
   emit();
@@ -479,24 +470,22 @@ export async function buildRamPreview(doc, { from, to, width, height, fps, onPro
       state.progress = done / todo.length;
       onProgress?.(state.progress);
       if (k % 3 === 0) emit();
-      // let the UI breathe between frames (every frame when caching in the background)
-      if (auto || k % 2 === 1) await new Promise((res) => setTimeout(res, 0));
+      // let the UI breathe between frames
+      if (k % 2 === 1) await new Promise((res) => setTimeout(res, 0));
     }
   } finally {
     frames?.destroy();
     if (r.comp.frames === frames) r.comp.frames = null;
     if (job === my) job = null;
     state.building = false;
-    state.auto = false;
     state.eta = 0;
-    if (done) state.last = { frames: done, seconds: (performance.now() - started) / 1000, auto, complete: done === todo.length, at: Date.now() };
+    if (done) state.last = { frames: done, seconds: (performance.now() - started) / 1000, complete: done === todo.length, at: Date.now() };
     emit();
   }
   return { cached: state.frames.size, complete: done === todo.length, full };
 }
 
 export const isBuilding = () => !!job;
-export const isAutoBuilding = () => !!job?.auto;
 
 export function cancelRamPreview() {
   if (job) job.cancelled = true;

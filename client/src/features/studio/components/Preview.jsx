@@ -7,6 +7,7 @@ import {
   Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
 } from 'lucide-react';
 import { PhoneKeys } from './ClipKeys';
+import { RenderButton } from './CacheSettings';
 import { create } from 'zustand';
 import { useOpenStudio as useStudio, useShownTime } from '../store';
 import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
@@ -2111,6 +2112,8 @@ function Transport({ fitScale }) {
             <button type="button" className="st-htool" title="Go to end (End)" aria-label="Go to end" onClick={playback.toEnd}><ChevronLast className="w-4 h-4" /></button>
           </div>
           <button type="button" className="st-htool st-solo st-tx-loop" aria-pressed={!!prefs.loop} title={`${t('Loop')} (\\)`} aria-label={t('Loop')} onClick={() => S().setPref('loop', !prefs.loop)}><Repeat className="w-4 h-4" /></button>
+          {/* phones: no room for it on the timeline */}
+          {isPhone() && <RenderButton className="st-htool st-solo !w-auto px-1.5 gap-1" icon="w-4 h-4" />}
           {basicMode && (
             <div className="st-htools st-hide-sm st-tx-marks" role="group" aria-label="Lift and extract">
               <button type="button" className="st-htool" title="Go to Out (Shift+O)" aria-label="Go to Out" disabled={!workArea} onClick={() => workArea && playback.seek(workArea.end)}><ArrowRightToLine className="w-4 h-4" /></button>

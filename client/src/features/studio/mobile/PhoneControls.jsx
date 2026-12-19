@@ -3,7 +3,7 @@
 /*
  * The portrait phone editor's one control row, between the preview and the timeline:
  * time / total · previous cut, play, next cut · keyframe, undo, redo.
- * And the buttons that lie over the corners of the preview: View and full screen on the right, the
+ * And the buttons that lie over the corners of the preview: Render, View and full screen on the right, the
  * keyframe steps and ease on the left while the selected clip has keyframes.
  */
 import { Eye, Maximize, Pause, Play, Redo2, SkipBack, SkipForward, Undo2 } from 'lucide-react';
@@ -11,6 +11,7 @@ import { useOpenStudio as useStudio, useShownTime } from '../store';
 import { edit, playback } from '../actions';
 import { formatUnit, projectDuration } from '../model';
 import { PhoneKeys } from '../components/ClipKeys';
+import { RenderButton } from '../components/CacheSettings';
 import { useT } from '../i18n';
 
 const S = useStudio.getState;
@@ -65,6 +66,7 @@ export function PreviewCorners({ onView }) {
     <>
       <div className="m-corner l"><PhoneKeys only="steps" /></div>
       <div className="m-corner r">
+        <RenderButton className="m-corner-btn flex-col" icon={ICON} />
         <button type="button" className="m-corner-btn" aria-label={t('View: guides, quality, zoom')} onClick={onView}><Eye className={ICON} /></button>
         <button type="button" className="m-corner-btn" aria-label={t('Fullscreen')} onClick={() => window.dispatchEvent(new Event('studio:fullscreen'))}><Maximize className={ICON} /></button>
       </div>
