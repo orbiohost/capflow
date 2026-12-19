@@ -6,7 +6,8 @@ import { EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/stud
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { readColor } from '@framity/shared/studio/svg';
-import { TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS } from '@framity/shared/studio/catalog';
+import { FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS } from '@framity/shared/studio/catalog';
+import { anyOf } from './schema.js';
 
 export const num = (v, what, { min = -Infinity, max = Infinity } = {}) => {
   const n = Number(v);
@@ -43,6 +44,31 @@ export const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', '
 const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 } };
 export const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
 
+const WEIGHT_NAMES = { thin: 100, extralight: 200, light: 300, normal: 400, regular: 400, medium: 500, semibold: 600, demibold: 600, bold: 700, extrabold: 800, ultrabold: 800, heavy: 900, black: 900 };
+/** 700, "700" or "bold": the editor works with the number. */
+export function fontWeight(v, what = 'text.weight') {
+  const named = typeof v === 'string' ? WEIGHT_NAMES[v.toLowerCase().replace(/[\s_-]/g, '')] : undefined;
+  const n = named ?? (typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN);
+  if (!Number.isFinite(n) || n < 100 || n > 900) throw badRequest(`${what} must be a number from 100 to 900 (400 = regular, 700 = bold)`);
+  return Math.round(n / 100) * 100;
+}
+
+const familiesOf = (doc) => [...FONT_FAMILIES, ...(doc.fonts || []).map((f) => f?.family).filter(Boolean)];
+/** The font as the editor spells it ("montserrat" -> "Montserrat"), or as given when it has none like it. */
+const fontName = (doc, v) => {
+  const name = str(v, 'text.font', 100).trim();
+  if (!name) throw badRequest('text.font is empty');
+  return familiesOf(doc).find((f) => f.toLowerCase() === name.toLowerCase()) || name;
+};
+const SERIF = /georgia|times|garamond|baskerville|palatino|cambria|didot|bodoni|serif|roman|merriweather|\blora\b/i;
+/** A font that only shows where it is installed is worth telling the assistant about. */
+export function fontNote(doc, clip) {
+  const font = clip.text?.font;
+  if (!font || familiesOf(doc).includes(font)) return {};
+  const near = SERIF.test(font) && !/sans/i.test(font) ? 'Playfair Display' : 'Inter';
+  return { note: `The font "${font}" is not one of Framity's, so it may look different on another device. The text was saved with it. A close one that always works: "${near}" (list_catalog kind "fonts" has them all).` };
+}
+
 export function applyClipChanges(doc, clip, a) {
   if (a.name !== undefined) clip.name = str(a.name, 'name', 200);
   if (a.transform) {
@@ -57,6 +83,8 @@ export function applyClipChanges(doc, clip, a) {
     if (clip.kind !== 'text') throw badRequest('text changes only apply to text clips');
     const t = pick(a.text, TEXT_KEYS);
     if (t.content !== undefined) t.content = str(t.content, 'text.content', 5000);
+    if (t.font !== undefined) t.font = fontName(doc, t.font);
+    if (t.weight !== undefined) t.weight = fontWeight(t.weight);
     if (t.size !== undefined) t.size = num(t.size, 'text.size', { min: 4, max: 1000 });
     if (t.bgMode !== undefined) t.bgMode = oneOf(t.bgMode, TEXT_BG_MODES.map(([v]) => v), 'text.bgMode');
     if (t.bgAnim !== undefined) t.bgAnim = oneOf(t.bgAnim, TEXT_BG_ANIMS.map(([v]) => v), 'text.bgAnim');
@@ -96,13 +124,46 @@ export function applyClipChanges(doc, clip, a) {
 
 export const P = { project_id: { type: 'string', description: 'Project id from list_projects' } };
 export const BASE = { base_version: { type: 'integer', description: 'Optional: the version you read with get_project. The edit is refused if the project changed since, so nothing the user did is overwritten.' } };
-export const TEXT_PATH_HELP = 'path (none | arc | circle | wave: the letters follow a curve) with pathBend (arc: degrees, below 0 = a smile), pathRadius (circle: px, below 0 = along the bottom), pathHeight and pathLength (wave: px), pathOffset (moves the text along: degrees, px on a wave)';
+const texts = (list) => ({ type: 'string', enum: list.map(([v]) => v) });
+const range = (min, max, description) => ({ type: 'number', minimum: min, maximum: max, ...(description ? { description } : {}) });
+/** How text looks: the same for add_text (style) and update_clip (text). */
+export const TEXT_STYLE = {
+  font: { type: 'string', description: 'A font from list_catalog kind "fonts"' },
+  weight: { type: 'integer', minimum: 100, maximum: 900, description: '400 = regular, 700 = bold' },
+  italic: { type: 'boolean' },
+  size: range(4, 1000, 'px at 1080p'),
+  color: { type: 'string', description: 'CSS colour' },
+  strokeColor: { type: 'string' },
+  strokeWidth: { type: 'number' },
+  shadow: { type: 'boolean' },
+  background: { type: 'boolean', description: 'A shape behind the text: bgColor, bgMode…' },
+  bgColor: { type: 'string' },
+  bgMode: texts(TEXT_BG_MODES),
+  bgGap: range(0, 200),
+  bgPadding: range(0, 200),
+  bgRadius: range(0, 999),
+  bgAnim: texts(TEXT_BG_ANIMS),
+  align: { type: 'string', enum: ['left', 'center', 'right'] },
+  uppercase: { type: 'boolean' },
+  letterSpacing: { type: 'number' },
+  wordSpacing: { type: 'number' },
+  paraSpacing: { type: 'number' },
+  indent: { type: 'number' },
+  lineHeight: { type: 'number', description: '1.15 = normal' },
+  path: { ...texts(TEXT_PATHS), description: 'The letters follow a curve' },
+  pathBend: { ...range(-360, 360), description: 'arc: degrees, below 0 = a smile' },
+  pathRadius: { ...range(-5000, 5000), description: 'circle: px, below 0 = along the bottom' },
+  pathHeight: { ...range(-2000, 2000), description: 'wave: px' },
+  pathLength: { ...range(20, 10000), description: 'wave: px' },
+  pathOffset: { type: 'number', description: 'Moves the text along: degrees, px on a wave' },
+};
+export const TEXT_ANIMATION = { type: 'object', description: 'list_catalog kind "text_animations" has the ids', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } };
 export const CLIP_CHANGES = {
   name: { type: 'string' },
   transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
-  text: { type: 'object', description: `Text clips: content, font, weight, size (px at 1080p), color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, ${TEXT_PATH_HELP}, animation { in, out, loop, in_unit (letter | word | line) }` },
+  text: { type: 'object', description: 'Text clips: the words and how they look', properties: { content: { type: 'string' }, ...TEXT_STYLE, animation: TEXT_ANIMATION } },
   audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
-  color: { type: 'object', description: `Colour correction, each -100..100: ${COLOR_KEYS.join(', ')}` },
+  color: { type: 'object', description: 'Colour correction, each -100..100', properties: Object.fromEntries(COLOR_KEYS.map((k) => [k, { type: 'number' }])) },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
   speed: { type: 'number', description: '1 = normal, 2 = twice as fast' },
   source_in: { type: 'number', description: 'Where in the source media the clip starts (seconds)' },
@@ -138,6 +199,17 @@ export function paint(v, what) {
   };
 }
 export const PAINT = 'A colour (#rrggbb, rgba(…), "transparent") or a gradient { type: linear | radial | angular | diamond, angle (90 = left to right, 180 = top to bottom), center: [x, y], stops: [{ pos: 0..1, color }] }';
+const GRADIENT = {
+  type: 'object',
+  properties: {
+    type: { type: 'string', enum: ['linear', 'radial', 'angular', 'diamond'] }, angle: { type: 'number' }, center: { type: 'array', items: { type: 'number' } },
+    stops: { type: 'array', items: { type: 'object', properties: { pos: { type: 'number' }, color: { type: 'string' } }, required: ['color'] } },
+  },
+  required: ['stops'],
+};
+/** The argument types of paint() and easeOf(). */
+export const paintArg = (description) => anyOf(description, { type: 'string' }, GRADIENT);
+export const easeArg = (description) => anyOf(description, { type: 'string' }, { type: 'array', items: { type: 'number' } });
 
 const EASE_NAMES = [...Object.keys(EASINGS), ...Object.keys(EASE_FUNCS)];
 export const EASE_HELP = `${EASE_NAMES.join(', ')}, or your own curve [x1, y1, x2, y2] (CSS cubic-bezier)`;
@@ -158,5 +230,10 @@ export function placeLayer(doc, clip, a, start = 0) {
   return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
 }
 
+const bare = (v) => {
+  if (Array.isArray(v)) return v.map(bare);
+  if (!v || typeof v !== 'object') return v;
+  return Object.fromEntries(['type', 'enum', 'anyOf', 'items'].filter((k) => v[k] !== undefined).map((k) => [k, bare(v[k])]));
+};
 /** The same arguments without their descriptions, for the tool that changes what another one made. */
-export const brief = (args, tool) => Object.fromEntries(Object.entries(args).map(([k, v]) => [k, { ...(v.type ? { type: v.type } : {}), ...(v.enum ? { enum: v.enum } : {}), description: `As in ${tool}` }]));
+export const brief = (args, tool) => Object.fromEntries(Object.entries(args).map(([k, v]) => [k, { ...bare(v), description: `As in ${tool}` }]));

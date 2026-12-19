@@ -8,7 +8,7 @@ import { clipEnd, ease, frameSize, makeClip } from '@framity/shared/studio/model
 import { setShapeOp } from '@framity/shared/studio/layers';
 import { SHAPES, STICKER_ANIMS } from '@framity/shared/studio/catalog';
 import { SvgError, boundsOf, flatten, intoBox, parsePath, parseSvg } from '@framity/shared/studio/svg';
-import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, easeOf, editableClip, num, obj, oneOf, paint, placeLayer, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, str } from './helpers.js';
 
 /** Run the SVG reader; what is wrong with the drawing is the assistant's to fix. */
 export function readSvg(fn) {
@@ -194,10 +194,10 @@ const SHAPE_ARGS = {
   fill_rule: { type: 'string', enum: ['nonzero', 'evenodd'], description: 'evenodd: an outline inside another is always a hole' },
   width: { type: 'number', description: 'Fraction of the frame width (0.3 = 30%). Give one of width / height to keep the proportions' },
   height: { type: 'number', description: 'Fraction of the frame height' },
-  fill: { description: `${PAINT}. Recolours every part of a drawing` },
-  stroke: { description: `Outline. ${PAINT}` },
+  fill: paintArg(`${PAINT}. Recolours every part of a drawing`),
+  stroke: paintArg(`Outline. ${PAINT}`),
   stroke_width: { type: 'number', description: 'Outline width in px of a 1080 px tall frame; 0 = none' },
-  draw_on: { type: ['object', 'null'], description: `The outline draws itself, then the fill fades in. null = off. ease: ${EASE_HELP}`, properties: { duration: { type: 'number', description: 'Seconds, default 1' }, delay: { type: 'number' }, ease: {}, out_duration: { type: 'number', description: 'Also wipe the line away over the last seconds of the clip' } } },
+  draw_on: { type: ['object', 'null'], description: `The outline draws itself, then the fill fades in. null = off. ease: ${EASE_HELP}`, properties: { duration: { type: 'number', description: 'Seconds, default 1' }, delay: { type: 'number' }, ease: easeArg(), out_duration: { type: 'number', description: 'Also wipe the line away over the last seconds of the clip' } } },
   repeat: { type: ['object', 'null'], description: 'Copies, each offset from the one before: copies, x / y (fractions of the frame), rotation (degrees), scale, opacity (of the last copy). null = off. E.g. 12 copies turned 30° make a flower or a clock face', properties: { copies: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, rotation: { type: 'number' }, scale: { type: 'number' }, opacity: { type: 'number' } } },
   operators: { type: 'object', description: 'After Effects style shape operators, by name; null switches one off, true switches it on with its defaults. round { radius }, zigzag { size, ridges (per side), smooth }, pucker { amount -2..2: below 0 puckers, above 0 bloats }, twist { angle }, wiggle { size, detail, speed (per second) } = a hand-drawn wobble, offset { amount } grows (or shrinks) the outline, dash { length, gap, offset } (length 0 = dots), taper { start, end: 0..1 of the line }. Sizes in px of a 1080 px tall frame. Each setting can be keyframed with set_keyframes: ' + Object.values(OPERATORS).flatMap((o) => Object.values(o).map(([k]) => `shape.${k}`)).join(', '), properties: Object.fromEntries(Object.keys(OPERATORS).map((id) => [id, { type: ['object', 'boolean', 'null'] }])) },
   animation: { type: 'string', enum: STICKER_ANIMS.map(([id]) => id), description: 'A simple looping motion' },
@@ -264,7 +264,7 @@ export const SHAPE_TOOLS = [
     title: 'Move along a curve',
     description: 'Make a clip travel along your own curve (SVG path data in project pixels, 0,0 = top left of the video): a plane across a map, a dot around a logo, a card that swoops in. The centre of the clip follows the line at an even speed, shaped by ease. Replaces its x / y animation. To also show the line, add_shape the same path with coordinates "frame" and draw_on.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, path: { type: 'string', description: 'One line, e.g. "M200 900 C600 100 1300 100 1700 900"' }, from: { type: 'number', description: 'Seconds from the clip start, default 0' }, duration: { type: 'number', description: 'Seconds, default to the end of the clip' }, ease: { description: EASE_HELP }, turn: { type: 'boolean', description: 'Also turn the clip to face along the line' }, turn_offset: { type: 'number', description: 'Degrees added when turning (90 if the artwork points up)' } }, ['project_id', 'clip_id', 'path']),
+    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, path: { type: 'string', description: 'One line, e.g. "M200 900 C600 100 1300 100 1700 900"' }, from: { type: 'number', description: 'Seconds from the clip start, default 0' }, duration: { type: 'number', description: 'Seconds, default to the end of the clip' }, ease: easeArg(EASE_HELP), turn: { type: 'boolean', description: 'Also turn the clip to face along the line' }, turn_offset: { type: 'number', description: 'Degrees added when turning (90 if the artwork points up)' } }, ['project_id', 'clip_id', 'path']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
       if (clip.kind === 'audio') throw badRequest('That clip has no picture to move');

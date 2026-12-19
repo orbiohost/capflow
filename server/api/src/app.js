@@ -26,7 +26,7 @@ import brandRoutes from './routes/brand.js';
 import renderRoutes from './routes/render.js';
 import uploadRoutes from './routes/upload.js';
 import importRoutes from './routes/imports.js';
-import mcpRoutes from './routes/mcp.js';
+import mcpRoutes, { mcpErrors } from './routes/mcp.js';
 import { receiveUpload } from './lib/mcp/mediaTools.js';
 import { sendPreview } from './lib/mcp/previews.js';
 import oauthRoutes from './routes/oauth.js';
@@ -95,6 +95,7 @@ export function createApp() {
   // sites with bearer tokens (never cookies), so they come before the same-site check; the two
   // consent routes inside oauth.js apply it themselves
   app.use('/api/mcp', rateLimit({ name: 'mcp-ip', limit: 600, windowMs: 60_000 }), mcpRoutes);
+  app.use('/api/mcp', mcpErrors);
   app.use('/api/oauth', oauthRoutes);
   app.use(sameOrigin);
   app.use('/api', rateLimit({ name: 'api', limit: 600, windowMs: 60_000 }));

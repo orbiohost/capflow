@@ -21,6 +21,7 @@
     "db:studio": "node api/scripts/prisma.js studio",
     "seed": "node api/scripts/seed.js",
     "make-admin": "node api/scripts/make-admin.js",
+    "check:mcp": "node api/scripts/check-mcp.js",
     "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",
     "gpu:deploy": "node worker/start.js modal_cli.py deploy modal_app.py"
   },

@@ -4,12 +4,29 @@ import { loadProject, openEditors, saveProject } from '../studioProjects.js';
 import { beforeAssistantEdit } from '../checkpoints.js';
 import { projectId } from './helpers.js';
 
+// Assistants send several edits at once. Those of one project wait for each other, else they all start
+// from the same version and all but one have to start over, or give up.
+const editing = new Map(); // "user:project" -> the last edit in line
+async function inTurn(key, work) {
+  const turn = (editing.get(key) || Promise.resolve()).then(work, work);
+  editing.set(key, turn);
+  try {
+    return await turn;
+  } finally {
+    if (editing.get(key) === turn) editing.delete(key);
+  }
+}
+
 /**
  * `fn(doc)` mutates the document and returns what to tell the assistant. A save racing another one
  * (the editor saving at the same moment, a second file arriving) is retried on the new version.
  */
-export async function edit(user, args, fn, { attempts = 3 } = {}) {
+export async function edit(user, args, fn, options) {
   const id = projectId(args);
+  return inTurn(`${user.id}:${id}`, () => change(user, id, args, fn, options));
+}
+
+async function change(user, id, args, fn, { attempts = 3 } = {}) {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const { project, doc } = await loadProject(user.id, id);
     if (!doc) throw new HttpError(500, 'This project could not be read');

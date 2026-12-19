@@ -11,7 +11,8 @@ import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, s
 import { EXPRESSION_PRESETS, checkExpression, exprError, exprProp, restoreExprScope, setExprScope } from '@framity/shared/studio/expressions';
 import { makesCycle } from '@framity/shared/studio/layerMath';
 import { intoBox, parsePath } from '@framity/shared/studio/svg';
-import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipOf, color, easeOf, editableClip, num, obj, oneOf, paint, placeLayer, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipOf, color, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, str } from './helpers.js';
+import { anyOf } from './schema.js';
 import { MOTION_TOOLS, mapCatalog, motionCatalog, motionInfo } from './motionTools.js';
 import { SHAPE_TOOLS, readSvg } from './shapeTools.js';
 
@@ -322,7 +323,7 @@ const LAYER_ARGS = {
   material: { type: 'object', description: `How light falls on a 3D layer: ${Object.keys(MATERIAL).join(', ')}` },
   camera: { type: 'object', description: 'Cameras: zoom (px, larger = closer), look_at [x, y, z] in project pixels, two_node, dof, focus, aperture, blur. Move it with transform x / y and position_3d.z' },
   light: { type: 'object', description: `Lights: ${Object.keys(LIGHT).join(', ')}, look_at (spot, parallel). type: ${LIGHT_KINDS.join(' | ')}` },
-  fill: { description: `Solids. ${PAINT}` },
+  fill: paintArg(`Solids. ${PAINT}`),
   hidden: { type: 'boolean' },
   preserve_transparency: { type: 'boolean', description: 'Draw only where the layers below already have a picture' },
   motion_blur: { type: 'boolean', description: 'Blur fast moves (keyframed or expression-driven)' },
@@ -496,7 +497,7 @@ export const LAYER_TOOLS = [
     title: 'Animate a property',
     description: `Animate a clip property with keyframes (replaces that property's keyframes; an empty list removes the animation and keeps the value). Any clip: ${BASIC.join(', ')}. Also shape.w, shape.h, shape.fill, shape.trimEnd, text.color, fill, fx.<effect_id>, gfx.<effect_id>.<setting>, mask.<mask_id>.path, cam.zoom, light.intensity… (list_catalog kind "animation"). time is seconds from the clip start; x / y are frame fractions, scale 1 = fitted, rotation degrees, opacity / volume 0..1, colour -100..100; fills take a colour or gradient, mask paths take path data. ease goes from this keyframe to the next: ${EASE_HELP}.`,
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string' }, keyframes: { type: 'array', maxItems: 2000, items: { type: 'object', properties: { time: { type: 'number' }, value: { description: 'A number; a colour or gradient for fills; SVG path data for mask paths' }, ease: { description: 'Default easeInOut' } }, required: ['time', 'value'] } }, view_box: { type: 'string', description: 'For mask paths: the units they are drawn in' } }, ['project_id', 'clip_id', 'property', 'keyframes']),
+    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string' }, keyframes: { type: 'array', maxItems: 2000, items: { type: 'object', properties: { time: { type: 'number' }, value: anyOf('A number; a colour or gradient for fills; SVG path data for mask paths', { type: 'number' }, ...paintArg().anyOf), ease: easeArg('Default easeInOut') }, required: ['time', 'value'] } }, view_box: { type: 'string', description: 'For mask paths: the units they are drawn in' } }, ['project_id', 'clip_id', 'property', 'keyframes']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
       const key = a.property;

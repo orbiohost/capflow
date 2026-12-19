@@ -5,6 +5,7 @@ import { makeClip } from '@framity/shared/studio/model';
 import { FONT_FAMILIES } from '@framity/shared/studio/catalog';
 import { COUNTRY_ALIASES, MAP_COUNTRIES, MAP_PLACES, MOTION_GRAPHICS } from '@framity/shared/studio/layerCatalog';
 import { BASE, CLIP_CHANGES, P, applyClipChanges, brief, color, editableClip, num, obj, oneOf, placeLayer, round, str } from './helpers.js';
+import { anyOf } from './schema.js';
 
 const BY_ID = new Map(MOTION_GRAPHICS.map((g) => [g.id, g]));
 const MAPS = ['map', 'region'];
@@ -129,8 +130,8 @@ function mapSettings(g, a) {
 }
 
 const MAP_ARGS = {
-  places: { type: 'array', description: 'Route maps: the stops in order. A city name the editor knows ("Paris", "New York") or { name, lat, lon } for anywhere on Earth. One place just shows a pin', items: {} },
-  highlights: { type: 'array', description: 'Region maps: what to light up, each a country name or { country | city (+ radius_km, and lat / lon if unknown) | area: [[lat, lon], …] with name; label, color }. Route maps: country names to colour in (flat map only)', items: {} },
+  places: { type: 'array', description: 'Route maps: the stops in order. A city name the editor knows ("Paris", "New York") or { name, lat, lon } for anywhere on Earth. One place just shows a pin', items: anyOf('', { type: 'string' }, { type: 'object', properties: { name: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } }, required: ['name'] }) },
+  highlights: { type: 'array', description: 'Region maps: what to light up, each a country name or { country | city (+ radius_km, and lat / lon if unknown) | area: [[lat, lon], …] with name; label, color }. Route maps: country names to colour in (flat map only)', items: anyOf('', { type: 'string' }, { type: 'object', properties: { country: { type: 'string' }, city: { type: 'string' }, radius_km: { type: 'number' }, lat: { type: 'number' }, lon: { type: 'number' }, area: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, name: { type: 'string' }, label: { type: 'string' }, color: { type: 'string' } } }) },
   settings: { type: 'object', description: 'Look and camera. Route: projection (flat | globe), style (dark | light | satellite | vintage | neon | dots), camera (cinematic | follow | fit | zoomIn), vehicle (plane | car | train | ship | dot | none), routeColor, routeStyle, routeWidth, curve, labels, distance, units, frame (full | card), start, end, font. Region: style, camera (zoomIn | tour | fit | static), zoom, dim, lift, outline, glow, labelStyle, title, subtitle, reveal, stagger, drawTime, frame… list_catalog kind "maps" has them all' },
   name: { type: 'string' },
   transform: CLIP_CHANGES.transform,

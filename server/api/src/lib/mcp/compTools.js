@@ -63,7 +63,7 @@ export const COMP_TOOLS = [
     title: 'Make a composition',
     description: 'Put clips together into a composition (pre-comp / compound clip): they become one clip that moves, scales, fades and takes effects as one. Without clip_ids: an empty composition to build in. Fill or change it by giving its comp_id to the other editing tools, and use it more than once with place_composition: every use follows an edit. The user finds it in the Media panel.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 }, name: { type: 'string' }, duration: { type: 'number', description: 'Empty compositions only: seconds, default 10' } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, description: 'Leave out (or empty) for an empty composition' }, name: { type: 'string' }, duration: { type: 'number', description: 'Empty compositions only: seconds, default 10' } }, ['project_id']),
     apply: (doc, a) => {
       const name = a.name !== undefined ? str(a.name, 'name', 200).trim() : '';
       if (!Array.isArray(a.clip_ids) || !a.clip_ids.length) {

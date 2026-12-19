@@ -18,7 +18,7 @@ import { DEFAULT_STYLE } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
-import { BASE, CLIP_CHANGES, P, TEXT_PATH_HELP, applyClipChanges, clipOf, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, clipOf, fontNote, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
@@ -102,6 +102,7 @@ function describe(doc, version) {
 
 const MAX_FRAMES = 12;
 const MAX_BATCH = 100;
+const BATCH_LEAVES_OUT = ['delete_clips', 'remove_effect', 'cut_ranges', 'remove_words', 'remove_silence'];
 
 /** "$2.clip_id" -> the clip_id the second edit of the batch returned. */
 function fillRefs(value, results) {
@@ -242,11 +243,11 @@ export const TOOLS = [
     title: 'Add a title',
     description: 'Add a text clip (title, lower third, label). It goes on top of everything else there, unless you give a track_id.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: `font, weight, size, color, strokeColor, strokeWidth, shadow, background, bgColor, bgMode (block | fit | bars | words | underline), bgGap, bgPadding, bgRadius, bgAnim (none | grow | fade | pop | follow), align, uppercase, ${TEXT_PATH_HELP}` }, animation: { type: 'object', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } }, track_id: { type: 'string' } }, ['project_id', 'text']),
+    inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'How it looks; what you leave out keeps its default', properties: TEXT_STYLE }, animation: TEXT_ANIMATION, track_id: { type: 'string' } }, ['project_id', 'text']),
     apply: (doc, a) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
       applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });
-      return placeLayer(doc, clip, a);
+      return { ...placeLayer(doc, clip, a), ...(a.style?.font ? fontNote(doc, clip) : {}) };
     },
   },
   {
@@ -259,7 +260,7 @@ export const TOOLS = [
       const clip = clipOf(doc, a.clip_id);
       if (clip.locked) throw badRequest('That clip is locked');
       applyClipChanges(doc, clip, a);
-      return { clip_id: clip.id, start: round(clip.start), duration: round(clip.duration) };
+      return { clip_id: clip.id, start: round(clip.start), duration: round(clip.duration), ...(a.text?.font ? fontNote(doc, clip) : {}) };
     },
   },
   {
@@ -622,10 +623,9 @@ export const TOOLS = [
   {
     name: 'batch_edit',
     title: 'Make several edits at once',
-    description: `Up to ${MAX_BATCH} edits saved together: all of them or, if one fails, none. Prefer this for more than one edit: it is faster and the user undoes it with one Ctrl+Z. Each edit is { tool, args } with the arguments of that tool, without project_id and base_version. A value may point at an earlier edit's result: "$1.clip_id" is the clip made by the first edit, "$2.new_clip_ids.0" the first new clip of the second. comp_id goes in the args of each edit that works inside a composition.`,
+    description: `Up to ${MAX_BATCH} edits saved together: all of them or, if one fails, none. Prefer this for more than one edit: it is faster and the user undoes it with one Ctrl+Z. Each edit is { tool, args } with the arguments of that tool, without project_id and base_version. A value may point at an earlier edit's result: "$1.clip_id" is the clip made by the first edit, "$2.new_clip_ids.0" the first new clip of the second. comp_id goes in the args of each edit that works inside a composition. It never removes anything: ${BATCH_LEAVES_OUT.join(', ')} are calls of their own.`,
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', minItems: 1, maxItems: MAX_BATCH, items: { type: 'object', properties: { tool: { type: 'string' }, args: { type: 'object' } }, required: ['tool', 'args'] } } }, ['project_id', 'edits']),
-    annotations: { destructiveHint: true },
     apply: (doc, a) => {
       const edits = Array.isArray(a.edits) ? a.edits : [];
       if (!edits.length) throw badRequest('edits must list at least one edit');
@@ -636,6 +636,8 @@ export const TOOLS = [
         const tool = TOOLS_BY_NAME.get(e?.tool);
         const where = `Edit ${i + 1} (${String(e?.tool).slice(0, 40)})`;
         if (!tool?.apply || tool.name === 'batch_edit') throw badRequest(`${where}: not a tool that can be used in a batch. Nothing was saved.`);
+        // the batch is not marked as destructive, so that apps need not ask each time: keep that true
+        if (tool.annotations?.destructiveHint) throw badRequest(`${where}: ${tool.name} removes things, so call it on its own, outside batch_edit. Nothing was saved.`);
         try {
           const args = fillRefs(e.args || {}, results);
           refusesComp(tool, args);

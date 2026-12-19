@@ -13,6 +13,14 @@ const APPS = [
   { name: 'Cursor & others', how: 'Any MCP client: the URL plus a token', auth: 'token' },
 ];
 
+// The pop-up before each call is the assistant app's own: only the user can turn it off, there
+const ALLOW = [
+  { name: 'Claude', how: 'Choose "Always allow" in the pop-up, or set it for Framity under Settings → Connectors' },
+  { name: 'ChatGPT', how: 'Choose to remember your answer in the pop-up. It lasts for that chat, and a new chat asks again' },
+  { name: 'Claude Code', how: 'Choose "don\'t ask again" in the prompt, or allow the framity tools with /permissions' },
+  { name: 'Antigravity, Cursor & others', how: 'Look for "Always allow" or an allowlist in the pop-up or the MCP settings' },
+];
+
 const CAN = [
   'List, read and create Studio projects',
   'See the canvas and check its own work, frame by frame (if you allow it)',
@@ -77,6 +85,23 @@ export default function ConnectorsPage() {
             </ul>
             <p className="mt-3 text-[11.5px] leading-relaxed text-white/35">
               Claude and ChatGPT on the web can only reach Framity at a public HTTPS address, not localhost.
+            </p>
+          </Panel>
+
+          <Panel title="Stop repeated permission pop-ups">
+            <p className="text-[12.5px] leading-relaxed text-white/55">
+              Framity asks you once, when you connect. Pop-ups after that come from your AI app, so allow Framity there:
+            </p>
+            <ul className="mt-2 -mb-1 divide-y divide-white/[0.06]">
+              {ALLOW.map((a) => (
+                <li key={a.name} className="py-2.5">
+                  <div className="text-[13px] font-medium text-white/90">{a.name}</div>
+                  <div className="text-[12px] leading-snug text-white/45">{a.how}</div>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-3 text-[11.5px] leading-relaxed text-white/35">
+              Tools that delete, cut or restore are marked, so your app may still ask for those. A checkpoint is saved before the first edit, and you can press Pause AI in the editor at any time.
             </p>
           </Panel>
 
