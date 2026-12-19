@@ -34,6 +34,7 @@ import { addPencilLine, addRigJoint, currentDrawing, usePencil } from '../drawin
 import { SocialGuide } from './SocialGuide';
 import { activeGuide, socialGuideItems } from '../socialGuide';
 import { CAPTIONS_ID } from '../captions';
+import { corners, toFrame, toLocal } from '../layoutSpace';
 import { findClip, holderOf, isNestedClip, localTime, trackOfClip } from '../scope';
 
 const S = useStudio.getState;
@@ -402,24 +403,6 @@ function SafeGuide() {
   );
 }
 
-/** Corners of a layout entry in canvas pixels. */
-function corners(e) {
-  // 3D layers: their content's corners projected in perspective
-  if (e.quad) return e.quad;
-  const pts = [[e.x0, e.y0], [e.x1, e.y0], [e.x1, e.y1], [e.x0, e.y1]];
-  const c = Math.cos(e.rot), s = Math.sin(e.rot);
-  return pts.map(([x, y]) => {
-    const X = x * e.sx, Y = y * e.sy;
-    return [e.cx + X * c - Y * s, e.cy + X * s + Y * c];
-  });
-}
-
-function toLocal(e, px, py) {
-  const dx = px - e.cx, dy = py - e.cy;
-  const c = Math.cos(-e.rot), s = Math.sin(-e.rot);
-  return [(dx * c - dy * s) / e.sx, (dx * s + dy * c) / e.sy];
-}
-
 function hit(e, px, py) {
   if (e.quad) {
     // inside the projected outline (any quad: even-odd crossing test)
@@ -462,9 +445,7 @@ function uvToCanvas(e, clip, u, v) {
   const c = clip.crop || { l: 0, t: 0, r: 0, b: 0 };
   const lx = e.x0 + ((u - c.l) / (1 - c.l - c.r)) * (e.x1 - e.x0);
   const ly = e.y0 + ((v - c.t) / (1 - c.t - c.b)) * (e.y1 - e.y0);
-  const X = lx * e.sx, Y = ly * e.sy;
-  const co = Math.cos(e.rot), si = Math.sin(e.rot);
-  return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
+  return toFrame(e, lx, ly);
 }
 
 /** SVG path data for pen points already in screen pixels. */
@@ -485,12 +466,8 @@ function pathSpace(kind, e, clip) {
   if (kind === 'layer') {
     // Advanced mode masks and paint: -0.5..0.5 of the layer's drawn content, around its centre
     const w = e.x1 - e.x0 || 1, h = e.y1 - e.y0 || 1, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
-    const co = Math.cos(e.rot), si = Math.sin(e.rot);
     return {
-      toCanvas: (x, y) => {
-        const X = (mx + x * w) * e.sx, Y = (my + y * h) * e.sy;
-        return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
-      },
+      toCanvas: (x, y) => toFrame(e, mx + x * w, my + y * h),
       fromCanvas: (px, py) => {
         const [lx, ly] = toLocal(e, px, py);
         return [(lx - mx) / w, (ly - my) / h];
@@ -504,12 +481,8 @@ function pathSpace(kind, e, clip) {
     };
   }
   const w = e.x1 - e.x0 || 1, h = e.y1 - e.y0 || 1;
-  const co = Math.cos(e.rot), si = Math.sin(e.rot);
   return {
-    toCanvas: (x, y) => {
-      const X = x * w * e.sx, Y = y * h * e.sy;
-      return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
-    },
+    toCanvas: (x, y) => toFrame(e, x * w, y * h),
     fromCanvas: (px, py) => {
       const [lx, ly] = toLocal(e, px, py);
       return [lx / w, ly / h];
@@ -568,7 +541,7 @@ function Interaction({ cssW, cssH }) {
       return p.subscribe((entries, w, h) => {
         setLayout((prev) => {
           const sel = new Set(S().selection);
-          const key = (list) => JSON.stringify(list.filter((x) => sel.has(x.id)).map((x) => [x.cx | 0, x.cy | 0, x.rot.toFixed(3), x.sx.toFixed(3), x.x0 | 0, x.y0 | 0, x.x1 | 0, x.y1 | 0]));
+          const key = (list) => JSON.stringify(list.filter((x) => sel.has(x.id)).map((x) => [x.cx | 0, x.cy | 0, x.rot.toFixed(3), x.sx.toFixed(3), x.sy.toFixed(3), (x.sh || 0).toFixed(3), x.x0 | 0, x.y0 | 0, x.x1 | 0, x.y1 | 0]));
           if (prev.w === w && prev.h === h && key(prev.entries) === key(entries) && prev.entries.length === entries.length) return prev;
           return { entries, w, h };
         });
@@ -1017,8 +990,20 @@ function Interaction({ cssW, cssH }) {
     });
   };
 
-  const startScale = (e) => {
-    const s0 = valueAt(clip, 'scale', local());
+  /**
+   * A corner scales both axes in proportion (unlinked Scale X / Y: each on its own, Shift keeps the
+   * proportions); a side handle stretches just its axis. axis: null (corner) | 'x' | 'y'.
+   */
+  const startScale = (e, axis = null) => {
+    const s0 = valueAt(clip, 'scale', local()), sy0 = valueAt(clip, 'scaleY', local());
+    const free = clip.scaleLink === false;
+    const [lx0, ly0] = toLocal(primary, ...toCanvas(e));
+    const bx = (primary.x0 + primary.x1) / 2, by = (primary.y0 + primary.y1) / 2;
+    // how many times wider / taller, from the pointer in the layer's own space
+    const grow = (at, from, mid, size) => (Math.abs(from) < Math.abs(size) * 0.08
+      ? 1 + (at - from) / (2 * (from - mid) || 1) // the anchor is on this very side
+      : at / from);
+    const round = (v) => Math.round(Math.max(0.02, v) * 1000) / 1000;
     const [px0, py0] = toCanvas(e);
     const d0 = Math.hypot(px0 - primary.cx, py0 - primary.cy) || 1;
     const lt = local();
@@ -1029,11 +1014,17 @@ function Interaction({ cssW, cssH }) {
     const onAnchor = d0 * k < 12;
     drag(e, (ev) => {
       const [px, py] = toCanvas(ev);
+      if (axis || (free && !ev.shiftKey)) {
+        const [lx, ly] = toLocal(primary, px, py);
+        const x = axis === 'y' ? s0 : round(s0 * grow(lx, lx0, bx, primary.x1 - primary.x0));
+        const y = axis === 'x' ? sy0 : round(sy0 * grow(ly, ly0, by, primary.y1 - primary.y0));
+        S().mutate((d) => ops.setScaleXY(d, clip.id, x, y, lt), { clips: [clip.id], frame: `scale:${clip.id}` });
+        return;
+      }
       const f = onAnchor
         ? 1 + ((px - px0) * (px0 - mx) + (py - py0) * (py0 - my)) / (2 * reach * reach)
         : Math.hypot(px - primary.cx, py - primary.cy) / d0;
-      const s = Math.max(0.02, s0 * f);
-      S().mutate((d) => ops.setAnimated(d, clip.id, 'scale', Math.round(s * 1000) / 1000, lt), { clips: [clip.id], frame: `scale:${clip.id}` });
+      S().mutate((d) => ops.setScaleXY(d, clip.id, round(s0 * f), s0 === sy0 ? round(s0 * f) : round(sy0 * f), lt), { clips: [clip.id], frame: `scale:${clip.id}` });
     });
   };
 
@@ -1594,7 +1585,14 @@ function Interaction({ cssW, cssH }) {
               ? Object.entries(mids).map(([edge, p]) => (
                   <Handle key={edge} p={p} shape="bar" onPointerDown={(e) => startCrop(e, edge)} title={`Crop ${edge}`} />
                 ))
-              : pts.map((p, i) => <Handle key={i} p={p} onPointerDown={startScale} title="Scale" cursor="nwse-resize" />)}
+              : pts.map((p, i) => <Handle key={i} p={p} onPointerDown={startScale} title={clip.scaleLink === false ? 'Scale width and height (Shift: keep the proportions)' : 'Scale'} cursor="nwse-resize" />)}
+            {!cropMode && !(clip.kind === 'text' && clip.text?.box) && Object.entries(mids).map(([edge, p]) => {
+              const horiz = edge === 'l' || edge === 'r';
+              // too small on screen for a handle between the corners
+              const side = horiz ? [pts[0], pts[3]] : [pts[0], pts[1]];
+              if (Math.hypot(side[0][0] - side[1][0], side[0][1] - side[1][1]) < 30) return null;
+              return <Handle key={`side-${edge}`} p={p} shape="side" angle={Math.atan2(side[1][1] - side[0][1], side[1][0] - side[0][0])} onPointerDown={(e) => startScale(e, horiz ? 'x' : 'y')} title={horiz ? 'Stretch the width (Scale X)' : 'Stretch the height (Scale Y)'} cursor={horiz ? 'ew-resize' : 'ns-resize'} />;
+            })}
             {!cropMode && clip.kind === 'text' && clip.text?.box &&
               Object.entries(mids)
                 .filter(([edge]) => clip.text.boxFit !== 'height' || edge === 'l' || edge === 'r')
@@ -1650,12 +1648,8 @@ function GradientHandles({ entry: e, clip, css, toCanvas, drag }) {
   if (!g) return null;
   const [path, paint] = g;
   const w = e.x1 - e.x0 || 1, h = e.y1 - e.y0 || 1, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
-  const co = Math.cos(e.rot), si = Math.sin(e.rot);
   // box units (0..1) <-> canvas pixels
-  const toC = (u, v) => {
-    const X = (mx + (u - 0.5) * w) * e.sx, Y = (my + (v - 0.5) * h) * e.sy;
-    return [e.cx + X * co - Y * si, e.cy + X * si + Y * co];
-  };
+  const toC = (u, v) => toFrame(e, mx + (u - 0.5) * w, my + (v - 0.5) * h);
   const fromC = (px, py) => {
     const [lx, ly] = toLocal(e, px, py);
     return [(lx - mx) / w + 0.5, (ly - my) / h + 0.5];
@@ -1738,9 +1732,7 @@ function MaskOutline({ e, clip, k }) {
   const toCss = (u, v) => {
     const lx = e.x0 + ((u - c.l) / (1 - c.l - c.r)) * (e.x1 - e.x0);
     const ly = e.y0 + ((v - c.t) / (1 - c.t - c.b)) * (e.y1 - e.y0);
-    const X = lx * e.sx, Y = ly * e.sy;
-    const co = Math.cos(e.rot), si = Math.sin(e.rot);
-    return [(e.cx + X * co - Y * si) * k, (e.cy + X * si + Y * co) * k];
+    return toFrame(e, lx, ly).map((v) => v * k);
   };
   const cu = 0.5 + m.x, cv = 0.5 + m.y;
   const pts = [];
@@ -1926,8 +1918,9 @@ function AnchorMark({ p, active, onPointerDown }) {
   );
 }
 
-function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {
-  const size = shape === 'bar' ? [16, 6] : [10, 10];
+function Handle({ p, onPointerDown, title, round, shape, angle, cursor = 'pointer' }) {
+  // side: a short bar that lies along its edge
+  const size = shape === 'bar' ? [16, 6] : shape === 'side' ? [14, 6] : [10, 10];
   return (
     <div
       title={title}
@@ -1935,7 +1928,8 @@ function Handle({ p, onPointerDown, title, round, shape, cursor = 'pointer' }) {
       className="absolute z-10"
       style={{
         left: p[0] - size[0] / 2, top: p[1] - size[1] / 2, width: size[0], height: size[1],
-        background: shape === 'bar' ? '#ffd60a' : '#fff', border: '1.5px solid var(--accent)', borderRadius: round ? '50%' : 2, cursor,
+        background: shape === 'bar' ? '#ffd60a' : '#fff', border: '1.5px solid var(--accent)', borderRadius: round ? '50%' : shape === 'side' ? 3 : 2, cursor,
+        transform: angle ? `rotate(${angle}rad)` : undefined,
       }}
     />
   );

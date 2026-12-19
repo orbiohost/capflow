@@ -12,7 +12,7 @@
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
-import { hasAudio, valueAt } from '../model';
+import { hasAudio, scaleSplit, valueAt } from '../model';
 import { useOpenStudio as useStudio } from '../store';
 import { openEffectControls, playback } from '../actions';
 import { useT } from '../i18n';
@@ -292,13 +292,16 @@ export const LINE_PROPS = [
   { id: 'volume', label: 'Volume', keys: ['volume'], span: [0, 2], clamp: [0, 4], audio: true },
 ];
 
+const SCALE_XY = { ...LINE_PROPS[1], keys: ['scale', 'scaleY'] };
+
 /** The "Show on clip" choices for a clip. */
 export function lineChoices(clip, media) {
   return LINE_PROPS.filter((p) => (p.audio ? hasAudio(clip, media) && !clip.audioDetached : clip.kind !== 'audio'));
 }
 
 export const ValueLine = memo(function ValueLine({ clip, prop, zoom, width, top, height, locked }) {
-  const spec = LINE_PROPS.find((p) => p.id === prop);
+  const found = LINE_PROPS.find((p) => p.id === prop);
+  const spec = prop === 'scale' && scaleSplit(clip) ? SCALE_XY : found;
   const frozen = useRef(null); // the range during a drag, so the line doesn't rescale under the pointer
   const range = useMemo(() => {
     if (!spec) return [0, 1];
@@ -399,7 +402,7 @@ export const ValueLine = memo(function ValueLine({ clip, prop, zoom, width, top,
 
 // ---- phones: keyframe the Motion at the playhead ------------------------------------------------
 
-const MOTION_KEYS = ['x', 'y', 'scale', 'rotation'];
+const MOTION_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation'];
 const VISUAL = (c) => c && c.kind !== 'audio';
 const selectedClip = (s) => {
   const id = s.selection[s.selection.length - 1];
@@ -435,6 +438,7 @@ export function PhoneKeys({ only }) {
           c.keyframes[k] = c.keyframes[k].filter((f) => Math.abs(f.t - at) >= 1 / 60);
           if (!c.keyframes[k].length) delete c.keyframes[k];
         } else {
+          if (k === 'scaleY' && !scaleSplit(c)) continue;
           const frames = (c.keyframes[k] ||= []);
           frames.push({ t: at, v: valueAt(c, k, at), ease: 'easeInOut' });
           frames.sort((a, b) => a.t - b.t);

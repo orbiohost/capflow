@@ -450,6 +450,8 @@ export const ANIMATABLE = [
   { key: 'x', label: 'Position X', get: (c) => c.transform.x },
   { key: 'y', label: 'Position Y', get: (c) => c.transform.y },
   { key: 'scale', label: 'Scale', get: (c) => c.transform.scale },
+  // the height's own scale, once X and Y were set apart (see scaleSplit); until then it follows scale
+  { key: 'scaleY', label: 'Scale Y', get: (c) => c.transform.scaleY ?? c.transform.scale },
   { key: 'rotation', label: 'Rotation', get: (c) => c.transform.rotation },
   { key: 'opacity', label: 'Opacity', get: (c) => c.transform.opacity },
   { key: 'ax', label: 'Anchor X', get: (c) => c.transform.ax ?? 0 },
@@ -690,8 +692,41 @@ export function valueAt(clip, key, t) {
   return rawValueAt(clip, key, t);
 }
 
+/**
+ * Scale X and Y. `scale` is both of them until a clip is scaled unevenly: from then on `scale` is X
+ * and `scaleY` (transform.scaleY, keyframes.scaleY) is Y. Clips that were never split have neither
+ * field. clip.scaleLink === false: the two are edited apart (the chain icon is off).
+ */
+export const scaleSplit = (clip) => clip.transform?.scaleY != null || !!clip.keyframes?.scaleY?.length;
+
+/** Give a clip its own Y scale, equal to what it shows now. */
+export function splitScale(clip) {
+  if (scaleSplit(clip)) return;
+  clip.transform.scaleY = clip.transform.scale;
+  if (clip.keyframes?.scale?.length) clip.keyframes.scaleY = structuredClone(clip.keyframes.scale);
+}
+
+/** Back to one scale for both axes. */
+export function joinScale(clip) {
+  delete clip.transform.scaleY;
+  if (clip.keyframes) delete clip.keyframes.scaleY;
+}
+
+/** Replace the scale keyframes with `frames` (both axes), keeping an uneven scale's proportions. */
+export function writeScaleFrames(clip, frames) {
+  const x = clip.transform.scale, y = clip.transform.scaleY;
+  const split = scaleSplit(clip);
+  clip.keyframes ||= {};
+  clip.keyframes.scale = frames;
+  if (!split) return;
+  const ratio = x && y != null ? y / x : 1;
+  clip.transform.scaleY = x * ratio;
+  clip.keyframes.scaleY = frames.map((f) => ({ ...f, v: f.v * ratio }));
+}
+
 /** Keyframed value of `key` at clip-local time `t` (no expression). */
 export function rawValueAt(clip, key, t) {
+  if (key === 'scaleY' && !scaleSplit(clip)) key = 'scale';
   const frames = clip.keyframes?.[key];
   if (!frames || frames.length === 0) return baseValue(clip, key);
   if (t <= frames[0].t) return frames[0].v;
@@ -810,6 +845,7 @@ export function animatedState(clip, t) {
     x: valueAt(clip, 'x', t),
     y: valueAt(clip, 'y', t),
     scale: valueAt(clip, 'scale', t),
+    scaleY: valueAt(clip, 'scaleY', t),
     rotation: valueAt(clip, 'rotation', t),
     opacity: valueAt(clip, 'opacity', t),
     ax: valueAt(clip, 'ax', t),
@@ -817,7 +853,7 @@ export function animatedState(clip, t) {
     flipH: clip.transform.flipH,
     flipV: clip.transform.flipV,
   };
-  if (motionOff) Object.assign(tr, { x: 0, y: 0, scale: 1, rotation: 0, ax: 0, ay: 0 });
+  if (motionOff) Object.assign(tr, { x: 0, y: 0, scale: 1, scaleY: 1, rotation: 0, ax: 0, ay: 0 });
   if (sectionOff(clip, 'opacity')) tr.opacity = 1;
   const crop = sectionOff(clip, 'crop') ? { l: 0, t: 0, r: 0, b: 0 } : { l: valueAt(clip, 'crop.l', t), t: valueAt(clip, 'crop.t', t), r: valueAt(clip, 'crop.r', t), b: valueAt(clip, 'crop.b', t) };
   return { transform: tr, crop };

@@ -21,7 +21,7 @@ import { expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler }
 import { exposable } from './essentials';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { SHAPE_OPERATORS, formatTime, frameSize, setBaseValue, valueAt } from '../model';
+import { SHAPE_OPERATORS, formatTime, frameSize, setBaseValue, splitScale, valueAt } from '../model';
 import { askText, openMenu } from '../components/ui';
 import { compUses } from '@framity/shared/studio/comps';
 import { limbOf } from '@framity/shared/studio/rig';
@@ -31,7 +31,7 @@ import { COMP_MIME } from '../components/timeline/shared';
 import { addMedia, edit, importFiles, playback } from '../actions';
 import { applyAssist } from '../components/inspector/keyframes/ease';
 import {
-  commitComp, compAt, isPinned, layerOrder, layersOf, moveLayers, mutateComp, newLayer, restack, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
+  commitComp, compAt, dropEmptyTracks, duplicateLayers, isPinned, layersOf, moveInOrder, moveLayers, mutateComp, newLayer, stepInOrder, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
 } from './comp';
 import { toggleAnchorTool } from './AnchorAligner';
 import { EffectsLibrary } from '../components/effects/EffectsLibrary';
@@ -44,6 +44,9 @@ import { LayerRow, PropRow, ExprRow } from './CompRows';
 import { useCompKeys } from './useCompKeys';
 import { makeCompTools } from './compTools';
 import { CompToolbar } from './CompToolbar';
+
+// keyframes copied with Ctrl+C; a layer copied later takes over Ctrl+V again
+let keyClip = null;
 
 export function CompTimeline({ mobile = false } = {}) {
   const doc = useStudio((s) => s.doc);
@@ -210,7 +213,9 @@ export function CompTimeline({ mobile = false } = {}) {
   const deleteLayers = (ids) => {
     if (!ids.length) return;
     commitComp(path, (cd) => {
+      const tracks = cd.clips.filter((c) => ids.includes(c.id)).map((c) => c.trackId);
       ops.deleteClips(cd, ids, false);
+      dropEmptyTracks(cd, new Set(tracks));
       for (const c of cd.clips) {
         if (ids.includes(c.parentId)) c.parentId = null;
         if (c.matte && ids.includes(c.matte.id)) c.matte = null;
@@ -240,6 +245,54 @@ export function CompTimeline({ mobile = false } = {}) {
     });
     setKeySel([]);
   };
+  /** Ctrl+C with keyframes selected: they go on the keyframe clipboard, timed from the first one. */
+  const copyKeys = (sel) => {
+    const items = [];
+    for (const k of sel) {
+      const c = comp.clips.find((x) => x.id === k.id);
+      const prop = c && propsFor(c, mediaOf(c.mediaId)).find((p) => p.id === k.prop);
+      for (const key of prop?.keys || []) {
+        const f = c.keyframes?.[key]?.find((x) => near(x.t, k.t));
+        if (f) items.push({ id: k.id, prop: k.prop, key, at: c.start + k.t, frame: structuredClone(f) });
+      }
+    }
+    if (!items.length) return;
+    const t0 = Math.min(...items.map((i) => i.at));
+    keyClip = { items: items.map((i) => ({ ...i, at: i.at - t0 })), layers: S().clipboard };
+    S().notify(`${sel.length} keyframe${sel.length === 1 ? '' : 's'} copied`);
+  };
+  /** Ctrl+V after that: at the playhead, on the selected layers (none selected: where they came from). */
+  const canPasteKeys = () => !!keyClip && S().clipboard === keyClip.layers;
+  const pasteKeys = () => {
+    const t = compTime();
+    const froms = [...new Set(keyClip.items.map((i) => i.id))];
+    const ids = unlocked(selLayers());
+    // keyframes of one layer go to every selected layer; those of several layers go back to their own
+    const targets = froms.length === 1 && ids.length ? ids.map((id) => [froms[0], id]) : froms.map((id) => [id, id]);
+    const next = [];
+    commitComp(path, (cd) => {
+      for (const [from, to] of targets) {
+        const c = cd.clips.find((x) => x.id === to);
+        if (!c || c.locked) continue;
+        const props = propsFor(c, mediaOf(c.mediaId));
+        const items = keyClip.items.filter((i) => i.id === from);
+        if (items.some((i) => i.key === 'scaleY')) splitScale(c);
+        for (const i of items) {
+          const prop = props.find((p) => p.id === i.prop || p.keys.includes(i.key));
+          const at = t + i.at - c.start;
+          if ((!prop && i.key !== 'scaleY') || at < -1e-4 || at > c.duration + 1e-4) continue;
+          c.keyframes ||= {};
+          const list = (c.keyframes[i.key] ||= []).filter((f) => !near(f.t, at));
+          list.push({ ...structuredClone(i.frame), t: Math.max(0, at) });
+          c.keyframes[i.key] = list.sort((a, b) => a.t - b.t);
+          if (!next.some((k) => k.id === to && k.prop === i.prop && near(k.t, Math.max(0, at)))) next.push({ id: to, prop: i.prop, t: Math.max(0, at) });
+        }
+      }
+    });
+    if (!next.length) return S().notify('Nothing to paste here: select a layer with the same property, with the playhead inside it');
+    reveal([...new Set(next.map((k) => k.id))], [...new Set(next.map((k) => k.prop))], true);
+    setKeySel(next);
+  };
   const assistKeys = (sel, mode) => {
     if (!sel.length) return;
     commitComp(path, (cd) => {
@@ -259,27 +312,18 @@ export function CompTimeline({ mobile = false } = {}) {
     const ok = commitComp(path, (cd) => ids.every((id) => setParent(cd, id, parentId, t, W, H)));
     if (!ok) S().notify("A layer can't be linked to itself or to one of its own children", 'error');
   };
-  const restackTo = (id, beforeId) => {
-    const layer = layers.find((l) => l.clip.id === id);
-    if (layer && isPinned(comp, layer)) return S().notify('Footage on the magnetic main track stays at the bottom. Turn Magnetic off to restack it.');
-    commitComp(path, (cd, c) => {
-      const order = layerOrder(cd).filter((x) => x !== id);
-      const at = beforeId ? order.indexOf(beforeId) : -1;
-      order.splice(at < 0 ? order.length : at, 0, id);
-      restack(cd, order, c.magnetic);
-    });
+  // locked layers stay where they are
+  const unlocked = (ids) => ids.filter((id) => !comp.clips.find((c) => c.id === id)?.locked);
+  const magneticOff = (off) => off && S().notify('Magnetic main track is off now, so footage can be stacked and timed freely. Ctrl+Z brings it back.');
+  /** Drop the layers just above `beforeId` (null: at the bottom). */
+  const restackTo = (ids, beforeId) => ids.length && magneticOff(commitComp(path, (cd) => moveInOrder(cd, ids, beforeId)));
+  /** Arrange: 'up' | 'down' | 'top' | 'bottom'. */
+  const moveInStack = (dir, list = selLayers()) => {
+    const ids = unlocked(list);
+    if (!ids.length) return list.length && S().notify('Unlock the layer to move it');
+    magneticOff(commitComp(path, (cd) => stepInOrder(cd, ids, dir)));
   };
-  const moveInStack = (dir) => {
-    // Ctrl+] / Ctrl+[: one up / down; with Shift: to the top / bottom
-    const ids = selLayers();
-    if (ids.length !== 1) return;
-    const order = layers.filter((l) => l.clip.kind !== 'audio').map((l) => l.clip.id);
-    const i = order.indexOf(ids[0]);
-    if (i < 0) return;
-    const target = dir === 'top' ? order[0] : dir === 'up' ? order[i - 1] : dir === 'down' ? order[i + 2] : null;
-    if (dir === 'up' && i === 0) return;
-    restackTo(ids[0], target ?? null);
-  };
+  const duplicate = (ids) => ids.length && S().select(commitComp(path, (cd) => duplicateLayers(cd, ids)));
 
   // ---- pointer helpers ----------------------------------------------------------------------
   const drag = (e, onMove, onUp) => {
@@ -287,10 +331,12 @@ export function CompTimeline({ mobile = false } = {}) {
     const up = (ev) => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
       onUp?.(ev);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   };
   const laneX = (ev) => ev.clientX - (laneRef.current?.getBoundingClientRect().left || 0);
 
@@ -417,15 +463,14 @@ export function CompTimeline({ mobile = false } = {}) {
     drag(e, (ev) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       if (!moved) {
-        if (pinned) {
-          S().notify('Footage on the magnetic main track is moved in Basic mode, or turn Magnetic off here.');
-          moved = true;
-          return;
-        }
         S().checkpoint();
+        // the magnetic main track would pull the footage straight back
+        if (pinned) {
+          S().mutate((d) => (d.settings.magnetic = false));
+          magneticOff(true);
+        }
       }
       moved = true;
-      if (pinned) return;
       if (part === 'body') {
         let dt = (ev.clientX - x0) / pps;
         const lead = orig[clip.id] + dt;
@@ -496,6 +541,7 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: 'Toggle Hold Keyframe', onClick: () => assistKeys(sel, 'hold') },
       { label: 'Keyframe Velocity…', disabled: sel.length > 1 || !!prop.paint, onClick: () => setKvOpen({ clipId: clip.id, propId: prop.id, t }) },
       '-',
+      { label: sel.length > 1 ? `Copy ${sel.length} keyframes` : 'Copy keyframe', shortcut: 'Ctrl+C', onClick: () => copyKeys(sel) },
       { label: 'Go to keyframe time', onClick: () => seekComp(clip.start + t) },
       sel.length > 1 && { label: 'Time-Reverse Keyframes', onClick: () => commitComp(path, (cd) => {
         const byLayer = {};
@@ -527,17 +573,37 @@ export function CompTimeline({ mobile = false } = {}) {
 
   const startReorder = (e, layer) => {
     if (e.button !== 0) return;
+    e.preventDefault(); // no text selection while dragging
     const { clip } = layer;
-    if (e.shiftKey || e.ctrlKey || e.metaKey) S().select([clip.id], true);
-    else if (!S().selection.includes(clip.id)) S().select([clip.id]);
+    const add = e.ctrlKey || e.metaKey;
+    const was = selLayers().includes(clip.id);
+    if (e.shiftKey) {
+      // Shift: everything between the last selected layer and this one
+      const shown = rows.filter((r) => r.type === 'layer').map((r) => r.layer.clip.id);
+      const a = shown.indexOf(selLayers().at(-1)), b = shown.indexOf(clip.id);
+      const range = a < 0 ? [clip.id] : shown.slice(Math.min(a, b), Math.max(a, b) + 1);
+      S().select([...new Set([...selLayers(), ...range].filter((id) => id !== clip.id)), clip.id]);
+    } else if (add && was) S().select(S().selection.filter((id) => id !== clip.id));
+    else if (add) S().select([...selLayers(), clip.id]);
+    else if (!was) S().select([clip.id]);
     setKeySel([]);
-    if (clip.kind === 'audio') return;
+    if (add && was) return;
+    const ids = unlocked(selLayers());
     const y0 = e.clientY;
     let active = false;
     let before = undefined;
-    drag(e, (ev) => {
-      if (!active && Math.abs(ev.clientY - y0) < 5) return;
-      active = true;
+    let last = null, raf = 0;
+    const edge = () => {
+      raf = 0;
+      const b = bodyRef.current?.getBoundingClientRect();
+      if (!b || !last) return;
+      const dy = last.clientY < b.top + 24 ? -8 : last.clientY > b.bottom - 24 ? 8 : 0;
+      if (!dy) return;
+      bodyRef.current.scrollTop += dy;
+      place(last);
+      raf = requestAnimationFrame(edge);
+    };
+    const place = (ev) => {
       const els = [...(bodyRef.current?.querySelectorAll('[data-layer-row]') || [])];
       const box = bodyRef.current.getBoundingClientRect();
       before = null;
@@ -551,12 +617,22 @@ export function CompTimeline({ mobile = false } = {}) {
         }
       }
       if (y == null && els.length) y = els[els.length - 1].getBoundingClientRect().bottom;
-      setDrop({ y: y - box.top + bodyRef.current.scrollTop });
-    }, () => {
+      setDrop({ y: y - box.top + bodyRef.current.scrollTop, ids });
+    };
+    drag(e, (ev) => {
+      if (!active && Math.abs(ev.clientY - y0) < 5) return;
+      if (!active && !ids.length) return;
+      active = true;
+      last = ev;
+      place(ev);
+      if (!raf) raf = requestAnimationFrame(edge);
+    }, (ev) => {
+      cancelAnimationFrame(raf);
       setDrop(null);
-      if (!active || before === clip.id) return;
-      const beforeLayer = layers.find((l) => l.clip.id === before);
-      restackTo(clip.id, beforeLayer && beforeLayer.clip.kind !== 'audio' ? before : null);
+      // a click on one of several selected layers: just that one
+      if (!active) return !ev.shiftKey && !add && was && S().select([clip.id]);
+      if (ev.type === 'pointercancel') return;
+      restackTo(ids, before);
     });
   };
 
@@ -605,10 +681,14 @@ export function CompTimeline({ mobile = false } = {}) {
       clip.kind !== 'audio' && { label: `${clip.motionBlur ? '✓  ' : '    '}Motion blur`, onClick: () => toggleSwitch(clip, 'motionBlur') },
       { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: doPrecompose },
       { label: 'Split layer', shortcut: 'Ctrl+Shift+D', onClick: () => commitComp(path, (cd) => splitLayers(cd, t, ids)) },
-      { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: () => S().select(commitComp(path, (cd) => ops.duplicateClips(cd, ids))) },
+      { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: () => duplicate(ids) },
       '-',
-      { label: 'Bring to front', shortcut: 'Ctrl+Shift+]', onClick: () => restackTo(clip.id, layers.find((l) => l.clip.kind !== 'audio')?.clip.id) },
-      { label: 'Send to back', shortcut: 'Ctrl+Shift+[', onClick: () => restackTo(clip.id, null) },
+      { label: 'Arrange', items: [
+        { label: 'Bring to front', shortcut: 'Ctrl+Alt+Shift+↑', onClick: () => moveInStack('top', ids) },
+        { label: 'Bring forward', shortcut: 'Ctrl+Alt+↑', onClick: () => moveInStack('up', ids) },
+        { label: 'Send backward', shortcut: 'Ctrl+Alt+↓', onClick: () => moveInStack('down', ids) },
+        { label: 'Send to back', shortcut: 'Ctrl+Alt+Shift+↓', onClick: () => moveInStack('bottom', ids) },
+      ] },
       '-',
       { label: clip.guide ? 'Guide layer ✓' : 'Guide layer', onClick: () => toggleSwitch(clip, 'guide') },
       { label: 'Label colour', swatches: LABEL_COLORS, value: clip.label ?? null, onPick: (c) => commitComp(path, (cd) => ids.forEach((id) => (cd.clips.find((x) => x.id === id).label = c))) },
@@ -731,7 +811,7 @@ export function CompTimeline({ mobile = false } = {}) {
   };
 
   // ---- keyboard (After Effects shortcuts; Space, arrows, undo... stay with Basic mode's handler) ---
-  useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, moveInStack, newMask, ramPreview, toggleRemap });
+  useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap });
 
   const onWheel = (e) => {
     if (e.ctrlKey || e.altKey) {
@@ -819,7 +899,7 @@ export function CompTimeline({ mobile = false } = {}) {
     onBarDown, onKeyDownDiamond, keyMenu, startWhip, startReorder, layerMenu, toggleSwitch, openComp, rename,
     setKeySel, seekComp, linkParent, propMenu, graphSel, setGraphSel,
     revealProp: (id, propId) => reveal([id], [propId], true),
-    fold, toggleFold, effectBrowser,
+    fold, toggleFold, effectBrowser, drop,
   };
   // nothing picked yet: the first animated property of the selected layer
   let pick = graphSel && comp.clips.find((c) => c.id === graphSel.id) ? graphSel : null;

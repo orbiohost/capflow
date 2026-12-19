@@ -5,7 +5,7 @@
  *
  * Units: `scale` turns the stored value into the shown one (0.25 -> 25 with scale 100).
  */
-import { baseValue, hasAudio, valueAt } from '../../../model';
+import { baseValue, hasAudio, scaleSplit, valueAt } from '../../../model';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
 
@@ -28,6 +28,10 @@ const MOTION_ROWS = [
 ];
 // position and anchor show as % of the frame, the way the Basic inspector always showed them
 for (const r of MOTION_ROWS) if (r.id === 'position' || r.id === 'anchor') r.unit = { ...r.unit, scale: 100 };
+
+// X and Y scaled apart, or the link off: two values
+const SCALE_XY = { ...MOTION_ROWS[1], keys: ['scale', 'scaleY'], axes: ['X', 'Y'], def: [1, 1] };
+const motionRows = (clip) => (scaleSplit(clip) || clip.scaleLink === false ? MOTION_ROWS.map((r) => (r.id === 'scale' ? SCALE_XY : r)) : MOTION_ROWS);
 
 const CROP_ROWS = [['l', 'Left'], ['r', 'Right'], ['t', 'Top'], ['b', 'Bottom']].map(([e, label]) => ({ id: `crop.${e}`, label, keys: [`crop.${e}`], unit: pct(0, 90), def: [0] }));
 
@@ -93,7 +97,7 @@ export function sectionsFor(clip, media) {
   if (k === 'text') out.push({ id: 'text', kind: 'fixed', title: 'Text', rows: textRows(clip) });
   if (k === 'shape') out.push({ id: 'shape', kind: 'fixed', title: 'Shape', rows: shapeRows(clip) });
   if (visual) {
-    out.push({ id: 'motion', kind: 'fixed', title: 'Motion', rows: MOTION_ROWS, switch: true, on: !off.has('motion'), presets: true });
+    out.push({ id: 'motion', kind: 'fixed', title: 'Motion', rows: motionRows(clip), switch: true, on: !off.has('motion'), presets: true });
     out.push({
       id: 'opacity', kind: 'fixed', title: 'Opacity & blend', switch: true, on: !off.has('opacity'),
       rows: [{ id: 'opacity', label: 'Opacity', keys: ['opacity'], unit: pct(0, 100), def: [1] }, { id: 'blend', label: 'Blend mode', static: true, blend: true }],

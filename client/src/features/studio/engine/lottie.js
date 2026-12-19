@@ -7,7 +7,7 @@
  * Keyframe easing maps 1:1 (our segment curve [x1, y1, x2, y2] = Lottie's o / i handles).
  * Expressions, bounce-style eases and other things Lottie can't describe are baked per frame.
  */
-import { EASE_FUNCS, EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, valueAt } from '../model';
+import { EASE_FUNCS, EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, scaleSplit, valueAt } from '../model';
 import { drawShape, shapeParts } from './draw';
 import { alphaOf, isGradient, paintColor, renderStops } from './paint';
 import { exprText } from './expressions';
@@ -127,9 +127,11 @@ class Exporter {
     return {
       a: anchorAnimated ? this.bake(clip, anchor, t0) : { a: 0, k: r3(anchor(0)) },
       p: { s: true, x: this.prop(clip, 'x', (v) => rx + v * W, t0), y: this.prop(clip, 'y', (v) => ry + v * H, t0) },
-      s: clip.keyframes?.scale?.length || exprAffects(clip, 'scale')
+      s: clip.keyframes?.scaleY?.length || (scaleSplit(clip) && (clip.keyframes?.scale?.length || exprAffects(clip, 'scale')))
+        ? this.bake(clip, (lt) => [valueAt(clip, 'scale', lt) * 100 * fx, valueAt(clip, 'scaleY', lt) * 100 * fy, 100], t0)
+        : clip.keyframes?.scale?.length || exprAffects(clip, 'scale')
         ? this.prop(clip, 'scale', (v) => [v * 100 * fx, v * 100 * fy, 100], t0)
-        : { a: 0, k: r3([valueAt(clip, 'scale', 0) * 100 * fx, valueAt(clip, 'scale', 0) * 100 * fy, 100]) },
+        : { a: 0, k: r3([valueAt(clip, 'scale', 0) * 100 * fx, valueAt(clip, 'scaleY', 0) * 100 * fy, 100]) },
       // a rigged limb turns to its controller: its own rotation, worked out for each frame
       r: this.clips && limbTurn(this.clips, clip, clip.start, W, H) != null
         ? this.bake(clip, (lt) => limbTurn(this.clips, clip, clip.start + lt, W, H), t0)

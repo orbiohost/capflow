@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
+  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
 } from 'lucide-react';
 import { EXPRESSION_PRESETS, checkExpression, exprError } from '../engine/expressions';
 import { useShownTime, useStudio } from '../store';
@@ -43,6 +43,7 @@ export function LayerRow({ row, ctx }) {
   const matte = clip.matte && comp.clips.find((c) => c.id === clip.matte.id);
   const nameOf = (c) => `${layers.find((l) => l.clip.id === c.id)?.index ?? '?'}. ${c.name || c.kind}`;
   const audio = clip.kind === 'audio';
+  const hasFx = !!(clip.effects?.length || clip.gfx?.length);
   const S2 = useStudio.getState;
 
   const twirl = (e) => {
@@ -86,7 +87,7 @@ export function LayerRow({ row, ctx }) {
   const left = xOf(clip.start);
   const width = Math.max(2, clip.duration * pps);
   return (
-    <div className={`ae-row layer ${selected ? 'sel' : ''} ${clip.hidden ? 'off' : ''}`} data-layer={clip.id} data-layer-row={clip.id} onContextMenu={(e) => ctx.layerMenu(e, layer)}>
+    <div data-dragging={ctx.drop?.ids?.includes(clip.id) || undefined} className={`ae-row layer ${selected ? 'sel' : ''} ${clip.hidden ? 'off' : ''}`} data-layer={clip.id} data-layer-row={clip.id} onContextMenu={(e) => ctx.layerMenu(e, layer)}>
       <div className="ae-cell" style={{ width: outlineW }}>
         <span className="ae-col-sw">
           {!audio ? (
@@ -120,8 +121,8 @@ export function LayerRow({ row, ctx }) {
           </button>
           {!audio ? (
             <>
-              <button type="button" className="ae-sw" aria-pressed={!clip.fxOff} disabled={!clip.effects?.length} onClick={() => ctx.toggleSwitch(clip, 'fxOff')} title={clip.fxOff ? 'Turn effects on' : 'Turn effects off'}>
-                <Sparkles className={`w-3 h-3 ${clip.effects?.length && !clip.fxOff ? '' : 'opacity-25'}`} />
+              <button type="button" className="ae-sw" aria-pressed={!clip.fxOff} disabled={!hasFx} onClick={() => ctx.toggleSwitch(clip, 'fxOff')} title={clip.fxOff ? 'Turn effects on' : 'Turn effects off'}>
+                <Sparkles className={`w-3 h-3 ${hasFx && !clip.fxOff ? '' : 'opacity-25'}`} />
               </button>
               <button type="button" className="ae-sw" aria-pressed={!!clip.motionBlur} onClick={() => ctx.toggleSwitch(clip, 'motionBlur')} title={clip.motionBlur ? 'Motion blur on (needs the motion blur switch in the toolbar too)' : 'Motion blur'}>
                 <Wind className={`w-3 h-3 ${clip.motionBlur ? '' : 'opacity-25'}`} />
@@ -307,13 +308,15 @@ function ValueRow({ clip, prop, ctx }) {
   const exprOn = !!expr?.code && expr.on !== false;
   const inGraph = ctx.graphSel?.id === clip.id && ctx.graphSel?.prop === prop.id;
 
-  const setValue = (key, v, mode) => {
+  const change = (fn, mode) => {
     if (clip.locked) return;
     if (mode === 'start') S().checkpoint();
-    const fn = (cd) => ops.setAnimated(cd, clip.id, key, v, lt);
     if (mode === 'commit') commitComp(path, fn);
     else mutateComp(path, fn);
   };
+  const setValue = (key, v, mode) => change((cd) => ops.setAnimated(cd, clip.id, key, v, lt), mode);
+  const linked = clip.scaleLink !== false;
+  const setScale = (axis, v, mode) => change((cd) => ops.setScale(cd, clip.id, axis, v, lt, linked), mode);
 
   return (
     <div className="ae-row prop" data-prop-ref={clip.id} data-prop-id={prop.id}>
@@ -337,6 +340,17 @@ function ValueRow({ clip, prop, ctx }) {
           {prop.sourceText ? <span className="ae-src-text" title="Alt+click the stopwatch to drive the text with an expression">{(exprOn ? exprText(clip, lt) : null) ?? clip.text?.content ?? ''}</span> : prop.path ? <MaskControls clip={clip} mask={prop.mask} ctx={ctx} /> : prop.paint ? (
             <PaintButton value={valueAt(clip, prop.keys[0], lt)} label={prop.label} allowNone={prop.keys[0] === 'shape.fill'} width={44} height={14}
               onChange={(v) => !clip.locked && commitComp(path, (cd) => ops.setAnimated(cd, clip.id, prop.keys[0], v, lt), `${clip.id}:${prop.keys[0]}`)} />
+          ) : prop.id === 'scale' ? (
+            <>
+              <button type="button" className="ae-link" aria-pressed={linked} disabled={clip.locked || exprOn} aria-label="Link Scale X and Y"
+                onClick={(e) => commitComp(path, (cd) => ops.linkScale(cd.clips.find((x) => x.id === clip.id), e.altKey || !linked, e.altKey))}
+                title={linked ? 'Scale X and Y are linked: they change together and keep their proportions. Click to unlink them. Alt+click: make them equal' : 'Scale X and Y are set apart. Click to link them. Alt+click: link them and make them equal'}>
+                {linked ? <Link2 className="w-3 h-3" /> : <Link2Off className="w-3 h-3" />}
+              </button>
+              {[['scale', 'x'], ['scaleY', 'y']].map(([key, axis]) => (
+                <Scrub key={key} label={`Scale ${axis.toUpperCase()}`} value={valueAt(clip, key, lt)} units={units('scale', frame, prop)} disabled={clip.locked || exprOn} expr={exprOn} onChange={(v, mode) => setScale(axis, v, mode)} />
+              ))}
+            </>
           ) : prop.keys.map((key) => (
             <Scrub key={key} value={valueAt(clip, key, lt)} units={units(key, frame, prop)} disabled={clip.locked || exprOn} expr={exprOn} onChange={(v, mode) => setValue(key, v, mode)} />
           ))}

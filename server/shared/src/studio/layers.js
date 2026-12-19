@@ -3,7 +3,7 @@
  * operators, expressions, masks, new cameras and lights. Used by the editor (advanced/comp.js) and
  * by the API (the MCP connector), so both edit projects the same way.
  */
-import { SHAPE_OPERATORS, clipEnd, shapeOperatorOf, valueAt } from './model.js';
+import { SHAPE_OPERATORS, clipEnd, scaleSplit, shapeOperatorOf, splitScale, valueAt } from './model.js';
 import { IDENTITY, apply, decompose, invert, makesCycle, mul, parentMatrix } from './layerMath.js';
 import * as ops from './ops.js';
 
@@ -40,7 +40,13 @@ export function setParent(cd, id, parentId, t, W, H) {
   c.transform.x = bx;
   c.transform.y = by;
   const dRot = (k.rot * 180) / Math.PI;
-  const dScale = Math.abs(k.sx);
+  const dScale = Math.abs(k.sx), dScaleY = Math.abs(k.sy);
+  // an unevenly scaled parent: the layer needs its own Y scale to look the same
+  if (Math.abs(dScale - dScaleY) > 1e-6) splitScale(c);
+  if (scaleSplit(c)) {
+    c.transform.scaleY = (c.transform.scaleY ?? c.transform.scale) * dScaleY;
+    kf.scaleY?.forEach((f) => (f.v *= dScaleY));
+  }
   c.transform.rotation += dRot;
   c.transform.scale *= dScale;
   kf.rotation?.forEach((f) => (f.v += dRot));
@@ -97,7 +103,9 @@ const DEFAULT_T = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false,
 export function placeOnTop(cd, clip) {
   const videos = cd.tracks.filter((t) => t.type === 'video');
   const topTrack = videos[0];
-  const free = topTrack && !topTrack.main && !topTrack.locked && !ops.overlaps(cd, topTrack.id, clip.start, clipEnd(clip));
+  // a track lists its layers by time, earliest on top: sharing it only puts this one on top when it comes first
+  const first = topTrack && cd.clips.every((c) => c.trackId !== topTrack.id || c.start >= clipEnd(clip) - 1e-4);
+  const free = topTrack && !topTrack.main && !topTrack.locked && !topTrack.hidden && first;
   const track = free ? topTrack : ops.addTrack(cd, 'video', Math.max(0, cd.tracks.indexOf(topTrack)));
   clip.trackId = track.id;
   cd.clips.push(clip);

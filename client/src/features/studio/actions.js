@@ -16,6 +16,7 @@ import { downloadBlob, exportFrame } from './engine/export';
 import { fillPlaceholder } from './templates';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
 import { findClip, localTime } from './scope';
+import { duplicateLayers } from './advanced/order';
 import { askConfirm, askText } from './components/ui';
 import { setParent } from '@framity/shared/studio/layers';
 import { compAt, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
@@ -97,7 +98,8 @@ function applyTransform(c, d, cmd) {
   const recentre = () => {
     tr.x = tr.y = 0;
     tr.scale = 1;
-    drop('x', 'y', 'scale');
+    delete tr.scaleY;
+    drop('x', 'y', 'scale', 'scaleY');
   };
   const fits = { fitFrame: 'contain', fillFrame: 'cover', fitWidth: 'width', fitHeight: 'height', stretch: 'fill' };
   if (fits[cmd]) {
@@ -125,7 +127,8 @@ function applyTransform(c, d, cmd) {
     drop('rotation');
   } else if (cmd === 'reset') {
     Object.assign(tr, { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false });
-    drop('x', 'y', 'scale', 'rotation', 'opacity');
+    delete tr.scaleY;
+    drop('x', 'y', 'scale', 'scaleY', 'rotation', 'opacity');
     if (FITTABLE.includes(c.kind)) c.fit = 'contain';
   }
 }
@@ -174,7 +177,8 @@ export const edit = {
   duplicate: () => {
     const ids = withGroups(sel());
     if (!ids.length) return;
-    S().select(S().commit((d) => ops.duplicateClips(d, ids)));
+    // Advanced mode: like After Effects, the copy sits right above the layer, at the same time
+    S().select(S().commit((d) => (S().prefs.editorMode === 'advanced' ? duplicateLayers(d, ids) : ops.duplicateClips(d, ids))));
   },
   selectAll: () => S().select(S().doc.clips.map((c) => c.id)),
   group: () => sel().length > 1 && S().commit((d) => ops.groupClips(d, sel())),
@@ -256,6 +260,7 @@ export const edit = {
       // over what is on the main track, like a title; on it when it is empty or asked for
       const main = d.tracks.find((t) => t.main);
       const over = !opts.trackId && main && d.clips.some((c) => c.trackId === main.id);
+      if (advanced() && !opts.trackId && d.clips.length) return onTop(d, (trackId) => ops.placeClip(d, clip, { start, trackId }).id);
       return ops.placeClip(d, clip, { start, trackId: over ? ops.trackWithRoom(d, 'video', start, start + clip.duration).id : opts.trackId }).id;
     });
     S().select([id]);
@@ -383,6 +388,12 @@ export const edit = {
     if (c) fn(c, d);
   }, key, fn.length < 2 ? { clips: [id] } : undefined),
   setProp: (clip, key, value) => S().commit((d) => ops.setAnimated(d, clip.id, key, value, localT(clip)), `${clip.id}:${key}`, { clips: [clip.id] }),
+  /** Scale X or Y ('x' | 'y'); with the link on, the other axis keeps the proportions. */
+  setScale: (clip, axis, value) => S().commit((d) => ops.setScale(d, clip.id, axis, value, localT(clip), clip.scaleLink !== false), `${clip.id}:scale:${axis}`, { clips: [clip.id] }),
+  /** The chain icon: Scale X and Y change together (keeping their proportions), or each on its own. */
+  linkScale: (clip, on) => S().commit((d) => ops.linkScale(findClip(d, clip.id), on), undefined, { clips: [clip.id] }),
+  /** Same width and height scale again (Y follows X). */
+  evenScale: (clip) => S().commit((d) => ops.linkScale(findClip(d, clip.id), true, true), undefined, { clips: [clip.id] }),
   toggleKeyframe: (clip, key) => S().commit((d) => ops.toggleKeyframe(d, clip.id, key, localT(clip)), undefined, { clips: [clip.id] }),
   copyKeyframes: () => {
     const c = selectedClip();
@@ -609,10 +620,35 @@ export async function generateProxy(mediaId) {
   }
 }
 
+const advanced = () => S().prefs.editorMode === 'advanced';
+
+/** Advanced mode: what `place(trackId)` adds becomes the top layer, on a track of its own (sound: where it fits). */
+function onTop(d, place) {
+  const track = ops.addTrack(d, 'video', Math.max(0, d.tracks.findIndex((t) => t.type === 'video')));
+  const out = place(track.id);
+  if (!d.clips.some((c) => c.trackId === track.id)) d.tracks = d.tracks.filter((t) => t !== track && t.id !== track.id);
+  return out;
+}
+
+// made in the editor, with no length of their own: in Advanced mode they last as long as the composition
+const SPANS = ['text', 'shape', 'color', 'adjustment', 'null'];
+/** Where a new layer sits in time in Advanced mode, as After Effects does: the work area, or all of it. */
+export function layerSpan() {
+  const { doc, compPath } = useProject.getState();
+  const comp = compAt(doc, compPath);
+  const w = comp.root ? doc.workArea : comp.holder.workArea;
+  return w?.end > w?.start ? { start: w.start, duration: w.end - w.start } : { start: 0, duration: Math.max(0.1, comp.duration) };
+}
+
 /** Put media on the timeline at the playhead (or at `start` on `trackId`). */
 export function addMedia(media, opts = {}) {
   const start = opts.start ?? S().time;
-  const id = S().commit((d) => ops.addMediaToTimeline(d, media, { ...opts, start }).id);
+  const id = S().commit((d) => {
+    const add = (trackId) => ops.addMediaToTimeline(d, media, { ...opts, trackId, start }).id;
+    // the first footage goes on the main track; after that, Advanced mode stacks it on top
+    const stacked = advanced() && !opts.trackId && d.clips.some((c) => c.kind !== 'audio');
+    return stacked ? onTop(d, add) : add(opts.trackId);
+  });
   S().select([id]);
   return id;
 }
@@ -639,8 +675,10 @@ export function editTextOnCanvas(id) {
 export function addClip(kind, fields = {}, opts = {}) {
   // new plain text has no shadow (styles and templates that want one say so)
   if (kind === 'text' && fields.text?.shadow === undefined) fields = { ...fields, text: { ...(fields.text || {}), shadow: false } };
-  const clip = makeClip(kind, { duration: 4, ...fields });
-  const id = S().commit((d) => ops.placeClip(d, clip, { start: opts.start ?? S().time, trackId: opts.trackId }).id);
+  const span = advanced() && opts.start == null && SPANS.includes(kind) ? layerSpan() : null;
+  const clip = makeClip(kind, { duration: 4, ...fields, ...(span && { duration: span.duration }) });
+  const add = (d, trackId) => ops.placeClip(d, clip, { start: span?.start ?? opts.start ?? S().time, trackId }).id;
+  const id = S().commit((d) => (advanced() && !opts.trackId ? onTop(d, (trackId) => add(d, trackId)) : add(d, opts.trackId)));
   S().select([id]);
   return id;
 }
@@ -650,7 +688,8 @@ export function addClips(clips, at = S().time) {
   const ids = S().commit((d) =>
     clips.map((c) => {
       c.groupId = group;
-      return ops.placeClip(d, c, { start: at + (c.start || 0) }).id;
+      const add = (trackId) => ops.placeClip(d, c, { start: at + (c.start || 0), trackId }).id;
+      return advanced() ? onTop(d, add) : add();
     }),
   );
   S().select(ids);

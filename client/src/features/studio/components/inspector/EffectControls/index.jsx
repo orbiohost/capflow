@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../../store';
-import { baseValue, setBaseValue, uid } from '../../../model';
+import { baseValue, joinScale, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { Popover } from '../../Popover';
@@ -42,7 +42,7 @@ const LANES_MIN_WIDTH = 460;
 // copied section (Copy / Paste in a section's ⋯ menu); one per session, like the keyframe clipboard
 let clipboard = null;
 
-const MOTION_DEFAULTS = { x: 0, y: 0, scale: 1, rotation: 0, ax: 0, ay: 0 };
+const MOTION_DEFAULTS = { x: 0, y: 0, scale: 1, scaleY: 1, rotation: 0, ax: 0, ay: 0 };
 const FIXED_KEYS = {
   motion: Object.keys(MOTION_DEFAULTS),
   opacity: ['opacity'],
@@ -421,6 +421,7 @@ function resetSection(clip, sec) {
       delete c.keyframes[k];
       setBaseValue(c, k, FIXED_DEFAULTS[k]);
     }
+    if (sec.id === 'motion') joinScale(c);
     if (sec.id === 'opacity') c.blend = 'normal';
   });
 }

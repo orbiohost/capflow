@@ -1475,6 +1475,10 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 
 /* ---- keyframes on timeline clips (ClipKeys.jsx) -------------------------------------------------- */
 .st-keyrow { position: absolute; bottom: 2px; z-index: 7; background: color-mix(in srgb, var(--s-panel) 72%, transparent); cursor: ew-resize; touch-action: none; }
+.st-scale-link { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; color: var(--s-faint); flex: none; }
+.st-scale-link[aria-pressed='true'] { color: var(--s-accent); }
+.st-scale-link:hover { background: var(--s-hover); }
+@media (pointer: coarse) { .st-scale-link { width: 32px; height: 32px; } }
 .st-kfmark { flex-shrink: 0; margin-right: 3px; font-size: 7px; line-height: 1; color: var(--kf); pointer-events: none; }
 .st-vline { position: absolute; left: 0; z-index: 7; pointer-events: none; overflow: visible; }
 .st-vline-path { fill: none; stroke: var(--kf-selected); stroke-width: 1.5; }

@@ -156,7 +156,7 @@ export async function contentAwareFill(clipId, maskId, { method = 'object', from
       });
       fill.audio = { ...fill.audio, volume: 0 };
       // the same transform animation, from the fill's own start
-      for (const k of ['x', 'y', 'scale', 'rotation', 'opacity', 'ax', 'ay', 'z', 'rx', 'ry']) {
+      for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'opacity', 'ax', 'ay', 'z', 'rx', 'ry']) {
         if (src.keyframes?.[k]) fill.keyframes[k] = src.keyframes[k].map((kf) => ({ ...kf, t: kf.t - a }));
       }
       // only the hole shows (with a soft edge), so the rest stays the original footage
@@ -168,7 +168,7 @@ export async function contentAwareFill(clipId, maskId, { method = 'object', from
       // right above the source, not above everything
       const order = layerOrder(cd).filter((id) => id !== fill.id);
       order.splice(Math.max(0, order.indexOf(src.id)), 0, fill.id);
-      restack(cd, order, c.magnetic);
+      restack(cd, order, [fill.id]);
     });
     const share = emitted ? filledFromTime / emitted : 0;
     S().notify(`Content-Aware Fill done (${emitted} frames). ${method === 'object' ? `${Math.round(share * 100)}% came from other frames` : 'Edge blend'}; the fill layer sits right above the clip.`);

@@ -213,8 +213,8 @@ export async function trackCornerPin(clipId, targetId) {
       // the pinned layer fills the frame; the Corner Pin bends that frame onto the surface
       target.fit = 'fill';
       target.box = { x: 0, y: 0, w: 1, h: 1 };
-      target.transform = { ...target.transform, x: 0, y: 0, scale: 1, rotation: 0, ax: 0, ay: 0 };
-      for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) delete target.keyframes?.[k];
+      target.transform = { ...target.transform, x: 0, y: 0, scale: 1, scaleY: undefined, rotation: 0, ax: 0, ay: 0 };
+      for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete target.keyframes?.[k];
       const e = makeEffect('cornerPin');
       target.gfx = [...(target.gfx || []), e];
       target.keyframes ||= {};
@@ -238,14 +238,16 @@ export async function warpStabilize(clipId, smoothness = 50) {
     const { W, H, media } = fresh;
     commitComp(fresh.path, (cd) => {
       const c = cd.clips.find((x) => x.id === clipId);
-      const base = { x: valueAt(c, 'x', 0), y: valueAt(c, 'y', 0), r: valueAt(c, 'rotation', 0), s: valueAt(c, 'scale', 0) };
+      const base = { x: valueAt(c, 'x', 0), y: valueAt(c, 'y', 0), r: valueAt(c, 'rotation', 0), s: valueAt(c, 'scale', 0), sy: valueAt(c, 'scaleY', 0) };
+      const uneven = base.s !== base.sy;
       const { dw, dh } = drawnSize(c, media, W, H);
-      for (const k of ['x', 'y', 'rotation', 'scale']) delete c.keyframes?.[k];
+      for (const k of ['x', 'y', 'rotation', 'scale', 'scaleY']) delete c.keyframes?.[k];
       c.keyframes ||= {};
       c.keyframes.x = keysOf(data.map(([lt, dx]) => [lt, base.x + (dx * dw * base.s * zoom) / W]));
-      c.keyframes.y = keysOf(data.map(([lt, , dy]) => [lt, base.y + (dy * dh * base.s * zoom) / H]));
+      c.keyframes.y = keysOf(data.map(([lt, , dy]) => [lt, base.y + (dy * dh * base.sy * zoom) / H]));
       c.keyframes.rotation = keysOf(data.map(([lt, , , dr]) => [lt, base.r + dr]), 0.01);
       c.keyframes.scale = keysOf(data.map(([lt, , , , ds]) => [lt, base.s * zoom * ds]));
+      if (uneven) c.keyframes.scaleY = keysOf(data.map(([lt, , , , ds]) => [lt, base.sy * zoom * ds]));
     });
     S().notify(`Stabilized (scaled ${Math.round((zoom - 1) * 100)}% to hide the moving edges)`);
   });

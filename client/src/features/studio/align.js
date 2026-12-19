@@ -15,6 +15,7 @@ import { useOpenStudio as useStudio } from './store';
 import * as ops from './ops';
 import { valueAt } from './model';
 import { getPlayer } from './engine/player';
+import { toFrame } from './layoutSpace';
 import { CAPTIONS_ID } from './captions';
 import { activeGuide, safeRect } from '@framity/shared/studio/guides';
 
@@ -23,12 +24,9 @@ const S = () => useStudio.getState();
 /** Axis-aligned bounds of a layout entry, in frame pixels. */
 export function boundsOf(e) {
   const pts = [[e.x0, e.y0], [e.x1, e.y0], [e.x1, e.y1], [e.x0, e.y1]];
-  const cos = Math.cos(e.rot || 0), sin = Math.sin(e.rot || 0);
   let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
   for (const [x, y] of pts) {
-    const sx = x * (e.sx ?? 1), sy = y * (e.sy ?? 1);
-    const px = e.cx + sx * cos - sy * sin;
-    const py = e.cy + sx * sin + sy * cos;
+    const [px, py] = toFrame(e, x, y);
     l = Math.min(l, px); r = Math.max(r, px); t = Math.min(t, py); b = Math.max(b, py);
   }
   return { l, t, r, b, cx: (l + r) / 2, cy: (t + b) / 2, w: r - l, h: b - t };

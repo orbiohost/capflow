@@ -10,7 +10,7 @@ import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } 
 import { EFFECTS } from '../engine/catalog';
 import { GFX_BY_TYPE, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
-import { SHAPE_OPERATORS, TEXT_PATH_KEYS } from '../model';
+import { SHAPE_OPERATORS, TEXT_PATH_KEYS, scaleSplit } from '../model';
 import { LIGHT_TYPES } from './comp';
 
 // the Transform group, with the After Effects shortcut that reveals each property
@@ -21,9 +21,11 @@ export const TRANSFORM = [
   { id: 'rotation', label: 'Rotation', keys: ['rotation'], short: 'KeyR' },
   { id: 'opacity', label: 'Opacity', keys: ['opacity'], short: 'KeyT' },
 ];
+// Scale with X and Y set apart (or the link off): one property, two values
+const SCALE_XY = { ...TRANSFORM[2], keys: ['scale', 'scaleY'] };
 export const VOLUME = { id: 'volume', label: 'Audio Levels', keys: ['volume'] };
 // what "modified" compares with: the defaults of the Transform and audio properties
-export const DEFAULTS = { x: 0, y: 0, z: 0, ax: 0, ay: 0, scale: 1, rotation: 0, rx: 0, ry: 0, opacity: 1, volume: 1 };
+export const DEFAULTS = { x: 0, y: 0, z: 0, ax: 0, ay: 0, scale: 1, scaleY: 1, rotation: 0, rx: 0, ry: 0, opacity: 1, volume: 1 };
 
 // 3D layers (the 3D switch): Position gets Z, and X / Y rotations join Z
 export const POS3 = { id: 'position', label: 'Position', keys: ['x', 'y', 'z'], short: 'KeyP' };
@@ -189,7 +191,7 @@ export function propsFor(clip, media) {
   if (audio) return [...list, VOLUME];
   if (clip.kind === 'text') list.push(SOURCE_TEXT);
   const three = clip.threeD || clip.kind === 'model';
-  list.push(...(three ? TRANSFORM3 : TRANSFORM));
+  list.push(...(three ? TRANSFORM3 : TRANSFORM).map((p) => (p.id === 'scale' && scaleSplit(clip) ? SCALE_XY : p)));
   if (three) list.push(...materialProps(clip));
   if (clip.kind === 'shape') list.push(SHAPE_SIZE);
   if (clip.kind === 'text') for (const k of TEXT_PATH_KEYS[clip.text?.path] || []) list.push(TEXT_PATH_PROPS[k](clip.text.path));
@@ -270,7 +272,7 @@ export function units(key, frame, prop) {
 }
 
 /** A value you drag left / right to change (Shift: faster, Ctrl: finer), or click to type. */
-export function Scrub({ value, units: u, onChange, disabled, expr }) {
+export function Scrub({ value, units: u, onChange, disabled, expr, label }) {
   const [editing, setEditing] = useState(false);
   const shown = u.to(value);
   const text = `${Math.round(shown * 10) / 10}${u.suffix || ''}`;
@@ -297,7 +299,7 @@ export function Scrub({ value, units: u, onChange, disabled, expr }) {
   return (
     <span
       className={`ae-num ${expr ? 'expr' : disabled ? 'disabled' : ''}`}
-      title={expr ? 'Set by an expression' : undefined}
+      title={expr ? 'Set by an expression' : label}
       onPointerDown={(e) => {
         if (e.button !== 0 || disabled) return;
         e.preventDefault();

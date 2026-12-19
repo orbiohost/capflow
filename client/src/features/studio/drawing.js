@@ -8,8 +8,9 @@ import { CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } f
 import { useOpenStudio, useStudio } from './store';
 import { frameSize, makeClip, setBaseValue, valueAt } from './model';
 import { placeOnTop } from '@framity/shared/studio/layers';
-import { edit } from './actions';
+import { edit, layerSpan } from './actions';
 import { findClip, localTime } from './scope';
+import { dirToLocal, toFrame } from './layoutSpace';
 import { fitStroke } from './engine/freehand';
 
 const S = useOpenStudio.getState;
@@ -60,6 +61,7 @@ export function addPencilLine(raw, k, layout) {
     const box = { x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2, w, h };
     const clip = makeClip('shape', {
       duration: 4, start: S().time,
+      ...(S().prefs.editorMode === 'advanced' && layerSpan()),
       name: 'Drawing',
       shape: { type: 'vector', drawing: true, parts: [{ contours: intoBox([line], box), ...part((width * unit) / Math.max(w, h)) }], fill: 'transparent', stroke: color, strokeWidth: 0, cap: 'round', w: w / unit, h: h / unit, anim: 'none' },
       transform: { x: (box.x + w / 2) / layout.w - 0.5, y: (box.y + h / 2) / layout.h - 0.5, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false },
@@ -72,8 +74,8 @@ export function addPencilLine(raw, k, layout) {
   }
   const { clip, entry: e } = cur;
   // into the layer's own pixels, around the middle of its box
-  const mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2, co = Math.cos(e.rot), si = Math.sin(e.rot);
-  const dir = (x, y) => [(x * co + y * si) / e.sx, (y * co - x * si) / e.sy];
+  const mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+  const dir = (x, y) => dirToLocal(e, x, y);
   const local = { closed: line.closed, points: line.points.map((p) => {
     const [x, y] = dir(p.x - e.cx, p.y - e.cy), [ix, iy] = dir(p.ix, p.iy), [ox, oy] = dir(p.ox, p.oy);
     return { x: x - mx, y: y - my, ix, iy, ox, oy };
@@ -98,8 +100,8 @@ export function addPencilLine(raw, k, layout) {
     // the box has a new middle: move the layer so what was drawn stays where it is
     const bx = box.x + box.w / 2, by = box.y + box.h / 2;
     const lt = Math.max(0, Math.min(c.duration, localTime(c, S().time, d)));
-    const rot = (valueAt(c, 'rotation', lt) * Math.PI) / 180, sc = valueAt(c, 'scale', lt);
-    const sx = bx * sc * (c.transform.flipH ? -1 : 1), sy = by * sc * (c.transform.flipV ? -1 : 1);
+    const rot = (valueAt(c, 'rotation', lt) * Math.PI) / 180, sc = valueAt(c, 'scale', lt), scY = valueAt(c, 'scaleY', lt);
+    const sx = bx * sc * (c.transform.flipH ? -1 : 1), sy = by * scY * (c.transform.flipV ? -1 : 1);
     for (const [key, dv] of [['x', (sx * Math.cos(rot) - sy * Math.sin(rot)) / layout.w], ['y', (sx * Math.sin(rot) + sy * Math.cos(rot)) / layout.h]]) {
       if (c.keyframes[key]?.length) c.keyframes[key].forEach((f) => (f.v += dv));
       else setBaseValue(c, key, c.transform[key] + dv);
@@ -165,8 +167,7 @@ export function addRigJoint(x, y, layout) {
   const { width: W, height: H } = frameSize(st.doc.settings);
   const middle = (id) => {
     const e = layout.entries.find((v) => v.id === id);
-    const mx = ((e.x0 + e.x1) / 2) * e.sx, my = ((e.y0 + e.y1) / 2) * e.sy;
-    return [e.cx + mx * Math.cos(e.rot) - my * Math.sin(e.rot), e.cy + mx * Math.sin(e.rot) + my * Math.cos(e.rot)];
+    return toFrame(e, (e.x0 + e.x1) / 2, (e.y0 + e.y1) / 2);
   };
   if (tool.ids.some((id) => !layout.entries.some((v) => v.id === id))) return st.notify('Move the playhead to where all parts of the limb are on screen', 'error');
   // which part is which: the one nearest to the middle of each bone

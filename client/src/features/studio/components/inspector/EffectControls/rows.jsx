@@ -16,6 +16,7 @@ import { PaintButton } from '../../../ui-kit/paint';
 import { compAt, layersOf, setEffect, toggleStopwatch } from '../../../advanced/comp';
 import { CurveEditor } from '../../../advanced/CurveEditor';
 import { upd } from '../common';
+import { ScaleLink } from '../controls';
 import { rowAnimated, rowEdited, rowTimes } from './sections';
 import { findClip, projectTimeOf } from '../../../scope';
 
@@ -53,7 +54,12 @@ function toggleKey(clip, row, local) {
 }
 
 /** Back to the default (at the playhead, as a keyframe, when animated). */
-const resetRow = (clip, row, local) => commitClip(clip, (d) => row.keys.forEach((k, i) => ops.setAnimated(d, clip.id, k, row.def[i], local)));
+const resetRow = (clip, row, local) => commitClip(clip, (d) => (row.id === 'scale' ? resetScale : resetKeys)(d, clip, row, local));
+function resetScale(d, clip, row, local) {
+  if (!rowAnimated(clip, row)) ops.linkScale(findClip(d, clip.id), clip.scaleLink !== false, true);
+  ops.setScaleXY(d, clip.id, 1, 1, local);
+}
+const resetKeys = (d, clip, row, local) => (row.keys.forEach((k, i) => ops.setAnimated(d, clip.id, k, row.def[i], local)));
 
 /** A keyframable property row. */
 export function PropRow({ clip, row, local, lane }) {
@@ -68,7 +74,8 @@ export function PropRow({ clip, row, local, lane }) {
   const seek = (x) => S().scrubTo(projectTimeOf(clip, x));
   const slider = !row.paint && row.keys.length === 1 && Number.isFinite(u.min) && Number.isFinite(u.max);
   const value = (k) => valueAt(clip, k, local);
-  const set = (k, shownValue) => edit.setProp(clip, k, shownValue / u.scale);
+  const isScale = row.id === 'scale';
+  const set = (k, shownValue) => (isScale && row.keys.length > 1 ? edit.setScale(clip, k === 'scaleY' ? 'y' : 'x', shownValue / u.scale) : edit.setProp(clip, k, shownValue / u.scale));
   const name = t(row.label);
 
   return (
@@ -85,6 +92,7 @@ export function PropRow({ clip, row, local, lane }) {
               <ScrubbyNumber value={value(k) * u.scale} onChange={(v) => set(k, v)} min={u.min} max={u.max} step={u.step} precision={u.step < 1 ? 1 : 0} suffix={u.suffix} ariaLabel={row.axes ? `${name} ${row.axes[n]}` : name} />
             </span>
           ))}
+          {isScale && <ScaleLink clip={clip} />}
           {slider && (
             <input type="range" className="ec-slider st-range" min={u.min} max={u.max} step={u.step} value={Math.max(u.min, Math.min(u.max, value(row.keys[0]) * u.scale))} onChange={(e) => set(row.keys[0], Number(e.target.value))} aria-label={name} tabIndex={-1} />
           )}

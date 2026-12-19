@@ -59,7 +59,7 @@ function boxAt(doc, c, lt, W, H) {
   const size = contentSize(doc, c, W, H, lt);
   if (!size) return null;
   const v = (k) => valueAt(c, k, lt);
-  const scale = v('scale'), rot = (v('rotation') * Math.PI) / 180;
+  const sx = v('scale'), sy = v('scaleY'), rot = (v('rotation') * Math.PI) / 180;
   const cell = c.box || { x: 0, y: 0, w: 1, h: 1 };
   const px = (cell.x + cell.w / 2 + v('x')) * W, py = (cell.y + cell.h / 2 + v('y')) * H;
   const crop = ['image', 'video', 'gif', 'lottie'].includes(c.kind) ? c.crop || {} : {};
@@ -68,8 +68,8 @@ function boxAt(doc, c, lt, W, H) {
   const y0 = -size.h / 2 + (crop.t || 0) * size.h - ay, y1 = size.h / 2 - (crop.b || 0) * size.h - ay;
   const xs = [], ys = [];
   for (const [x, y] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) {
-    xs.push(px + scale * (x * Math.cos(rot) - y * Math.sin(rot)));
-    ys.push(py + scale * (x * Math.sin(rot) + y * Math.cos(rot)));
+    xs.push(px + sx * x * Math.cos(rot) - sy * y * Math.sin(rot));
+    ys.push(py + sx * x * Math.sin(rot) + sy * y * Math.cos(rot));
   }
   return { box: { l: Math.min(...xs) / W, r: Math.max(...xs) / W, t: Math.min(...ys) / H, b: Math.max(...ys) / H }, pivot: { x: px / W, y: py / H } };
 }
@@ -79,7 +79,7 @@ const union = (a, b) => ({ l: Math.min(a.l, b.l), t: Math.min(a.t, b.t), r: Math
 /** Everywhere a clip goes while it plays: its box at the start and at every movement keyframe. */
 function clipBounds(doc, c, W, H) {
   const times = new Set([0]);
-  for (const k of ['x', 'y', 'scale', 'rotation']) for (const f of c.keyframes?.[k] || []) times.add(f.t);
+  for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation']) for (const f of c.keyframes?.[k] || []) times.add(f.t);
   let out = null, pivot = null;
   for (const t of times) {
     const at = boxAt(doc, c, t, W, H);

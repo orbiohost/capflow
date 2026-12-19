@@ -191,7 +191,7 @@ function inside(pt, poly) {
 
 // ---- the renderer --------------------------------------------------------------------------
 
-const TRANSFORM_KEYS = ['x', 'y', 'z', 'scale', 'rotation', 'rx', 'ry', 'opacity', 'ax', 'ay'];
+const TRANSFORM_KEYS = ['x', 'y', 'z', 'scale', 'scaleY', 'rotation', 'rx', 'ry', 'opacity', 'ax', 'ay'];
 
 /**
  * A copy of a layer drawn as itself, untransformed (its 3D transform is applied by the scene).
@@ -203,7 +203,7 @@ export function flatLayer(clip) {
   const expr = clip.expr ? Object.fromEntries(Object.entries(clip.expr).filter(([k]) => !['position', 'anchor', 'scale', 'rotation', 'opacity', 'z', 'rx', 'ry'].includes(k))) : null;
   return {
     ...clip,
-    transform: { ...clip.transform, x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, ax: 0, ay: 0, flipH: false, flipV: false },
+    transform: { ...clip.transform, x: 0, y: 0, scale: 1, scaleY: undefined, rotation: 0, opacity: 1, ax: 0, ay: 0, flipH: false, flipV: false },
     keyframes: kf,
     expr,
     parentId: null,
@@ -311,7 +311,8 @@ export class Renderer3D {
       const is3 = c.threeD || c.kind === 'model' || c.kind === 'camera' || c.kind === 'light';
       outer.rotation.set(is3 ? rad(valueAt(c, 'rx', lt)) : 0, is3 ? -rad(valueAt(c, 'ry', lt)) : 0, -rad(limbTurn(all, c, t, PW, PH) ?? valueAt(c, 'rotation', lt)), 'XYZ');
       const s = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scale', lt);
-      outer.scale.set(s * (c.transform.flipH ? -1 : 1), s * (c.transform.flipV ? -1 : 1), s);
+      const sy = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scaleY', lt);
+      outer.scale.set(s * (c.transform.flipH ? -1 : 1), sy * (c.transform.flipV ? -1 : 1), s);
       const inner = new THREE.Object3D();
       inner.position.set(-(valueAt(c, 'ax', lt) * PW) - (restX - PW / 2), valueAt(c, 'ay', lt) * PH + (restY - PH / 2), 0);
       outer.add(inner);

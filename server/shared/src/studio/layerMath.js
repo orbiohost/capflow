@@ -27,10 +27,14 @@ export function trs(x, y, rot, sx, sy) {
   return [c * sx, s * sx, -s * sy, c * sy, x, y];
 }
 
-/** Back to translate / rotate / scale. Exact here because layers only scale uniformly (flips aside). */
+/**
+ * Back to translate · rotate · scale · skew. sh is the skew a turned layer gets from a parent that is
+ * scaled unevenly: the matrix [1, 0, sh, 1, 0, 0] after the scale. 0 everywhere else.
+ */
 export function decompose(m) {
   const sx = Math.hypot(m[0], m[1]) || 1e-9;
-  return { x: m[4], y: m[5], rot: Math.atan2(m[1], m[0]), sx, sy: (m[0] * m[3] - m[1] * m[2]) / sx };
+  const sh = (m[0] * m[2] + m[1] * m[3]) / (sx * sx);
+  return { x: m[4], y: m[5], rot: Math.atan2(m[1], m[0]), sx, sy: (m[0] * m[3] - m[1] * m[2]) / sx, sh: Math.abs(sh) < 1e-9 ? 0 : sh };
 }
 
 /** A layer's pose in comp pixels at clip-local time lt. rx / ry is where its centre sits untouched. */
@@ -45,7 +49,7 @@ export function layerPose(clip, lt, W, H, turn) {
     cy: ry + tr.y * H,
     rot: (tr.rotation * Math.PI) / 180,
     sx: tr.scale * (tr.flipH ? -1 : 1),
-    sy: tr.scale * (tr.flipV ? -1 : 1),
+    sy: tr.scaleY * (tr.flipV ? -1 : 1),
     ax: (tr.ax || 0) * W,
     ay: (tr.ay || 0) * H,
   };

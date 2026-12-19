@@ -7,7 +7,7 @@
 import { col, group, row } from './dock';
 
 // the bottom row every Basic workspace shares: bins | tools | timeline | meters
-const editBottom = (left = ['project', 'effects', 'libraries'], leftSize = 0.27) =>
+const editBottom = (left = ['project', 'effects', 'transitions', 'libraries'], leftSize = 0.27) =>
   row([
     group(left),
     group(['tools'], { bare: true, fixed: 34 }),
@@ -25,16 +25,16 @@ const tallViewer = (left, right) => () => row([
 ], [0.32, 0.68]);
 
 export const BASIC_PRESETS = {
-  'Vertical Video': tallViewer(['project', 'libraries', 'effects', 'text'], ['properties', 'color', 'align', 'effectControls']),
+  'Vertical Video': tallViewer(['project', 'libraries', 'effects', 'transitions', 'text'], ['properties', 'color', 'align', 'effectControls']),
   'Vertical Captions': tallViewer(['text', 'project'], ['captionStyle', 'properties', 'align']),
   Essentials: () => col([
-    row([group(['project', 'libraries', 'effects', 'text']), group(['program']), group(['properties'])], [0.27, 0.47, 0.26]),
+    row([group(['project', 'libraries', 'effects', 'transitions', 'text']), group(['program']), group(['properties'])], [0.27, 0.47, 0.26]),
     group(['timeline']),
   ], [0.6, 0.4]),
   Focus: () => col([group(['program']), group(['timeline'])], [0.72, 0.28]),
   'Dual Monitor': () => col([
     row([group(['source']), group(['program'])], [0.5, 0.5]),
-    editBottom(['project', 'properties', 'effects', 'libraries'], 0.3),
+    editBottom(['project', 'properties', 'effects', 'transitions', 'libraries'], 0.3),
   ], [0.62, 0.38]),
   Editing: () => col([
     row([group(['source', 'effectControls', 'audioClip', 'text']), group(['program']), group(['properties', 'color', 'align'])], [0.3, 0.45, 0.25]),
@@ -49,23 +49,23 @@ export const BASIC_PRESETS = {
   ], [0.36, 0.64]),
   Color: () => col([
     row([group(['scopes']), group(['program']), group(['color', 'properties'])], [0.25, 0.47, 0.28]),
-    editBottom(['project', 'effects']),
+    editBottom(['project', 'effects', 'transitions']),
   ], [0.6, 0.4]),
   Effects: () => col([
-    row([group(['effectControls', 'source']), group(['program']), group(['effects', 'properties'])], [0.3, 0.44, 0.26]),
+    row([group(['effectControls', 'source']), group(['program']), group(['effects', 'transitions', 'properties'])], [0.3, 0.44, 0.26]),
     editBottom(['project', 'libraries']),
   ], [0.58, 0.42]),
   Audio: () => col([
     row([group(['mixer', 'audioClip', 'effectControls'], { active: 'mixer' }), group(['program']), group(['essentialSound', 'libraries', 'properties'], { active: 'essentialSound' })], [0.32, 0.4, 0.28]),
-    editBottom(['project', 'effects']),
+    editBottom(['project', 'effects', 'transitions']),
   ], [0.5, 0.5]),
   'Captions & Graphics': () => col([
     row([group(['text']), group(['program']), group(['properties', 'align', 'libraries'])], [0.3, 0.44, 0.26]),
-    editBottom(['project', 'effects', 'motion']),
+    editBottom(['project', 'effects', 'transitions', 'motion']),
   ], [0.58, 0.42]),
   Creator: () => col([
     row([group(['ai', 'templates', 'brand', 'record']), group(['program']), group(['properties'])], [0.3, 0.45, 0.25]),
-    editBottom(['project', 'libraries', 'effects', 'motion']),
+    editBottom(['project', 'libraries', 'effects', 'transitions', 'motion']),
   ], [0.56, 0.44]),
 };
 
@@ -133,8 +133,9 @@ export const PRESET_INFO = {
 
 // When a built-in preset changes: bump this and note the new number for that preset below, so
 // layouts saved from the old one are rebuilt once and the other presets keep the user's changes.
-export const PRESETS_VERSION = 3;
+export const PRESETS_VERSION = 4;
 const CHANGED_IN = { 'Vertical Video': 3, 'Vertical Captions': 3 };
+// 4: the Transitions tab, added to saved layouts as they are (see withTransitions in workspaces.js)
 export const isStalePreset = (name, v) => (v || 0) < (CHANGED_IN[name] || 2);
 
 export const presetsFor = (mode) => (mode === 'advanced' ? ADVANCED_PRESETS : BASIC_PRESETS);

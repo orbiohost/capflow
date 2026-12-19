@@ -92,6 +92,12 @@
 .ae-stopwatch[aria-pressed='true'] { color: var(--s-accent-text); }
 .ae-prop-label { width: 96px; flex-shrink: 0; color: var(--s-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ae-prop-values { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ae-link { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; color: var(--s-dim); flex: none; }
+.ae-link[aria-pressed='true'] { color: #5ab0ff; }
+.studio[data-theme='light'] .ae-link[aria-pressed='true'] { color: #0a6cd6; }
+.ae-link:hover:not(:disabled) { background: var(--s-hover); }
+.ae-link:disabled { opacity: .5; }
+.ae-row[data-dragging] .ae-col-name { opacity: .55; }
 .ae-num { color: #5ab0ff; cursor: ew-resize; font-variant-numeric: tabular-nums; border-bottom: 1px dotted rgba(90, 176, 255, 0.5); white-space: nowrap; }
 .studio[data-theme='light'] .ae-num { color: #0a6cd6; }
 .ae-num.disabled { cursor: default; opacity: .5; }

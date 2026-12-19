@@ -13,7 +13,7 @@ import { ChevronLeft, Eye, EyeOff, Layers, Link2, Lock, MoreHorizontal, Plus, Un
 import { useShownTime, useStudio } from '../store';
 import { ANIMATABLE, formatTime } from '../model';
 import * as ops from '../ops';
-import { commitComp, compAt, compSize, layerOrder, layersOf, mutateComp, newLayer, NEW_LAYERS, restack, setParent, toCompTime, toProjectTime } from '../advanced/comp';
+import { commitComp, compAt, compSize, duplicateLayers, layersOf, mutateComp, newLayer, NEW_LAYERS, stepInOrder, setParent, toCompTime, toProjectTime } from '../advanced/comp';
 import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { applyAssist, assistOf } from '../components/inspector/keyframes/ease';
 import { KeyframeIcon } from '../components/inspector/keyframes/KeyframeIcon';
@@ -48,15 +48,9 @@ export function MotionLayers({ openInspector }) {
     const c = cd.clips.find((x) => x.id === clip.id);
     if (c) c[field] = !c[field];
   });
-  const move = (clip, dir) => commitComp(path, (cd, c) => {
-    const order = layerOrder(cd);
-    const i = order.indexOf(clip.id);
-    const j = dir === 'top' ? 0 : dir === 'bottom' ? order.length - 1 : i + dir;
-    if (i < 0 || j < 0 || j >= order.length || i === j) return;
-    order.splice(i, 1);
-    order.splice(j, 0, clip.id);
-    restack(cd, order, c.magnetic);
-  });
+  const move = (clip, dir) => {
+    if (commitComp(path, (cd) => stepInOrder(cd, [clip.id], dir))) S().notify('Magnetic main track is off now, so footage can be stacked freely. Undo brings it back.');
+  };
   const parentMenu = (e, clip) => openMenu(e, [
     { label: `${!clip.parentId ? '✓  ' : '    '}No parent`, onClick: () => commitComp(path, (cd) => setParent(cd, clip.id, null, ct(), W, H)) },
     '-',
@@ -71,13 +65,13 @@ export function MotionLayers({ openInspector }) {
     { label: 'Properties', onClick: () => (S().select([clip.id]), openInspector()) },
     '-',
     { label: 'Bring to front', onClick: () => move(clip, 'top') },
-    { label: 'Bring forward', onClick: () => move(clip, -1) },
-    { label: 'Send backward', onClick: () => move(clip, 1) },
+    { label: 'Bring forward', onClick: () => move(clip, 'up') },
+    { label: 'Send backward', onClick: () => move(clip, 'down') },
     { label: 'Send to back', onClick: () => move(clip, 'bottom') },
     '-',
     { label: 'Parent to…', onClick: (ev) => parentMenu(ev || e, clip) },
     ...(clip.kind === 'compound' ? [{ label: 'Open composition', onClick: () => S().setCompPath([...path, clip.id]) }] : []),
-    { label: 'Duplicate', onClick: () => S().select(commitComp(path, (cd) => ops.duplicateClips(cd, [clip.id]))) },
+    { label: 'Duplicate', onClick: () => S().select(commitComp(path, (cd) => duplicateLayers(cd, [clip.id]))) },
     { label: 'Delete', danger: true, onClick: () => (commitComp(path, (cd) => ops.deleteClips(cd, [clip.id])), S().select([])) },
   ]);
   const addMenu = (e) => openMenu(e, NEW_LAYERS.map(([kind, label]) => ({

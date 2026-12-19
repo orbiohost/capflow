@@ -29,7 +29,7 @@ import { upd, useLocal } from './common';
 import { perfProfile } from '../../engine/perf';
 import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
 import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
-import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
+import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 import { findClip, localTime } from '../../scope';
 
 const S = () => useStudio.getState();
@@ -103,10 +103,10 @@ export function VideoBasicTab({ clip, local }) {
         defaultOpen
         actions={<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
           c.transform = { ...DEFAULT_TRANSFORM, opacity: c.transform.opacity };
-          for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) delete c.keyframes[k];
+          for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete c.keyframes[k];
         })}><ResetIcon className="w-3.5 h-3.5" /></CardAction>}
       >
-        <KRow clip={clip} k="scale" label="Scale" min={5} max={500} scale={100} suffix="%" local={local} />
+        <ScaleRows clip={clip} local={local} />
         <KRow clip={clip} k="x" label="Position X" min={-100} max={100} step={0.1} scale={100} local={local} />
         <KRow clip={clip} k="y" label="Position Y" min={-100} max={100} step={0.1} scale={100} local={local} />
         <KRow clip={clip} k="rotation" label="Rotate" min={-360} max={360} step={0.5} suffix="°" local={local} />

@@ -4,7 +4,7 @@
  */
 import {
   clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
-  setBaseValue, sourceLength, trackKind, trackTypeFor, uid, valueAt,
+  joinScale, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
 } from './model.js';
 
 const EPS = 1e-4;
@@ -252,6 +252,7 @@ export function splitAt(doc, time, ids) {
     }
     clip.keyframes = kfLeft;
     right.keyframes = kfRight;
+    shiftPaint(right, -local);
     if (clip.kind === 'motion' && clip.motion) {
       // the second half carries on where the first stopped, instead of starting over
       const len = clip.motion.len || clip.duration;
@@ -274,6 +275,11 @@ export function splitAt(doc, time, ids) {
     created.push(right.id);
   }
   return created;
+}
+
+/** Paint strokes appear at a time of their own in the layer: move them when its in point moves. */
+export function shiftPaint(clip, dt) {
+  if (clip.paint?.strokes) clip.paint = { ...clip.paint, strokes: clip.paint.strokes.map((s) => ({ ...s, t0: (s.t0 || 0) + dt })) };
 }
 
 function valueSource(clip, local) {
@@ -562,6 +568,7 @@ export function applySplitLayout(doc, ids, layout) {
     clip.box = { x, y, w, h };
     clip.fit = layout === 'pip' && i === 1 ? 'contain' : 'cover';
     clip.transform = { ...clip.transform, x: 0, y: 0, scale: 1, rotation: 0 };
+    delete clip.transform.scaleY;
     if (i > 0) {
       // stack the others above the first one, at the same time range
       const track = trackWithRoom(doc, 'video', start, end, null, [clip.id]);
@@ -575,6 +582,49 @@ export function applySplitLayout(doc, ids, layout) {
 export function setAnimated(doc, id, key, value, localT) {
   const clip = propClip(doc, id);
   if (!clip) return;
+  // "scale" on a clip with its own Y scale: both axes, in proportion
+  if (key === 'scale' && scaleSplit(clip)) return setScale(doc, id, 'x', value, localT, true);
+  if (key === 'scaleY') splitScale(clip);
+  writeAnimated(clip, key, value, localT);
+}
+
+/**
+ * Set one axis of the scale ('x' | 'y') at the playhead. linked: the other axis changes by the same
+ * factor, so the proportions stay (the chain icon); otherwise it keeps its value.
+ */
+export function setScale(doc, id, axis, value, localT, linked) {
+  const clip = propClip(doc, id);
+  if (!clip) return;
+  const t = Math.max(0, Math.min(clip.duration, localT));
+  const now = { x: rawValueAt(clip, 'scale', t), y: rawValueAt(clip, 'scaleY', t) };
+  const other = axis === 'x' ? 'y' : 'x';
+  // linked and uneven: never quite 0, or the proportions would be gone for good
+  if (linked && !value && Math.abs(now.x - now.y) > 1e-9) value = 1e-4;
+  const next = { ...now, [axis]: value };
+  if (linked) next[other] = Math.abs(now.x - now.y) < 1e-9 ? value : now[axis] ? now[other] * (value / now[axis]) : now[other];
+  setScaleXY(doc, id, next.x, next.y, localT);
+}
+
+/** Set both axes of the scale at the playhead. A clip that is scaled evenly stays a one-value clip. */
+export function setScaleXY(doc, id, x, y, localT) {
+  const clip = propClip(doc, id);
+  if (!clip) return;
+  if (!scaleSplit(clip) && Math.abs(x - y) < 1e-9) return writeAnimated(clip, 'scale', x, localT);
+  splitScale(clip);
+  writeAnimated(clip, 'scale', x, localT);
+  writeAnimated(clip, 'scaleY', y, localT);
+}
+
+/** The chain icon of the scale: on = both axes change together. even: also give Y the scale of X. */
+export function linkScale(clip, on, even = false) {
+  if (!clip) return;
+  if (on) delete clip.scaleLink;
+  else clip.scaleLink = false;
+  const same = () => (clip.transform.scaleY ?? clip.transform.scale) === clip.transform.scale && JSON.stringify(clip.keyframes?.scaleY || []) === JSON.stringify(clip.keyframes?.scale || []);
+  if (even || (on && same())) joinScale(clip);
+}
+
+function writeAnimated(clip, key, value, localT) {
   const frames = clip.keyframes[key];
   if (frames?.length) {
     const t = Math.max(0, Math.min(clip.duration, localT));
@@ -591,6 +641,12 @@ export function setAnimated(doc, id, key, value, localT) {
 export function toggleKeyframe(doc, id, key, localT) {
   const clip = propClip(doc, id);
   if (!clip) return;
+  // the two axes of an uneven scale are one property: keyed together
+  if (key === 'scale' && scaleSplit(clip)) {
+    const t = Math.max(0, Math.min(clip.duration, localT));
+    const at = (k) => !!clip.keyframes[k]?.some((f) => Math.abs(f.t - t) < 1 / 60);
+    if (at('scale') === at('scaleY')) toggleKeyframe(doc, id, 'scaleY', localT);
+  }
   const t = Math.max(0, Math.min(clip.duration, localT));
   const frames = (clip.keyframes[key] ||= []);
   const at = frames.findIndex((f) => Math.abs(f.t - t) < 1 / 60);

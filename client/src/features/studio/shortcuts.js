@@ -58,6 +58,7 @@ export const SHORTCUTS = [
     ['U / UU', 'Show only animated properties / every modified property'],
     ['E / M / F / L', 'Show effects / mask paths / mask feather / audio levels'],
     ['J / K', 'Previous / next keyframe or layer edge'],
+    ['Drag a layer name', 'Move layers up / down in the stack (Shift / Ctrl + click: select several first)'],
     ['B / N', 'Work area start / end at the playhead'],
     ['I / O', 'Go to the layer in / out point'],
     ['[ / ]', 'Move the layer so its in / out point is at the playhead'],
@@ -67,7 +68,9 @@ export const SHORTCUTS = [
     ['Ctrl + Shift + C', 'Precompose'],
     ['Esc / Alt + ↑', 'Leave the open composition (back to its parent)'],
     ['Ctrl + Shift + D', 'Split layer'],
-    ['Ctrl + ] / [', 'Bring forward / send backward (Shift: to front / back)'],
+    ['Ctrl + Alt + ↑ / ↓', 'Move the layers up / down one step (Shift: to the top / bottom). Ctrl + ] / [ does the same'],
+    ['Ctrl + D', 'Duplicate the layers, each copy right above its original'],
+    ['Ctrl + C / Ctrl + V', 'With keyframes selected: copy them, paste at the playhead (onto the selected layers)'],
   ]],
   ['Tools (Advanced)', [
     ['V', 'Selection tool'], ['H', 'Hand tool (drag to pan the viewer)'], ['Z', 'Zoom tool (click: in, Alt+click: out)'],

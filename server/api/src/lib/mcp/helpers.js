@@ -38,7 +38,7 @@ export const projectId = (args) => {
 };
 
 // clip fields an assistant may set, by group (merged into the clip)
-export const TRANSFORM_KEYS = ['x', 'y', 'scale', 'rotation', 'opacity', 'flipH', 'flipV'];
+export const TRANSFORM_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation', 'opacity', 'flipH', 'flipV'];
 export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength'];
 export const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
 const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 } };
@@ -77,7 +77,10 @@ export function applyClipChanges(doc, clip, a) {
     if (t.scale !== undefined) t.scale = num(t.scale, 'transform.scale', { min: 0.01, max: 50 });
     if (t.rotation !== undefined) t.rotation = num(t.rotation, 'transform.rotation');
     if (t.opacity !== undefined) t.opacity = num(t.opacity, 'transform.opacity', { min: 0, max: 1 });
+    if (t.scaleY !== undefined) t.scaleY = num(t.scaleY, 'transform.scaleY', { min: 0.01, max: 50 });
     clip.transform = { ...clip.transform, ...t };
+    // scale on its own sets both axes
+    if (t.scale !== undefined && t.scaleY === undefined) delete clip.transform.scaleY;
   }
   if (a.text) {
     if (clip.kind !== 'text') throw badRequest('text changes only apply to text clips');
@@ -160,7 +163,7 @@ export const TEXT_STYLE = {
 export const TEXT_ANIMATION = { type: 'object', description: 'list_catalog kind "text_animations" has the ids', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } };
 export const CLIP_CHANGES = {
   name: { type: 'string' },
-  transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
+  transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted, both axes); scaleY (only to stretch: the height on its own, scale is then the width); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
   text: { type: 'object', description: 'Text clips: the words and how they look', properties: { content: { type: 'string' }, ...TEXT_STYLE, animation: TEXT_ANIMATION } },
   audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
   color: { type: 'object', description: 'Colour correction, each -100..100', properties: Object.fromEntries(COLOR_KEYS.map((k) => [k, { type: 'number' }])) },

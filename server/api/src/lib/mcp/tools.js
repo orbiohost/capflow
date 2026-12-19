@@ -80,7 +80,7 @@ function describe(doc, version) {
         if (c.in) out.source_in = round(c.in);
         if (c.speed !== 1) out.speed = c.speed;
         const tr = c.transform || {};
-        if (tr.x || tr.y || tr.scale !== 1 || tr.rotation || tr.opacity !== 1) out.transform = { x: tr.x, y: tr.y, scale: tr.scale, rotation: tr.rotation, opacity: tr.opacity };
+        if (tr.x || tr.y || tr.scale !== 1 || (tr.scaleY ?? 1) !== 1 || tr.rotation || tr.opacity !== 1) out.transform = { x: tr.x, y: tr.y, scale: tr.scale, ...(tr.scaleY != null ? { scaleY: tr.scaleY } : {}), rotation: tr.rotation, opacity: tr.opacity };
         if (c.transitionIn) out.transition_in = c.transitionIn;
         if (c.transitionOut) out.transition_out = c.transitionOut;
         if (c.effects?.length) out.effects = c.effects.map((e) => ({ id: e.id, type: e.type, intensity: e.intensity }));

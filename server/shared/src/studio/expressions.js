@@ -409,7 +409,7 @@ const lazyBag = (getters) => {
 
 // ---- units ---------------------------------------------------------------------------------
 /** The property a key belongs to (Position X and Y are one property, as in After Effects). */
-export const exprProp = (key) => (key === 'x' || key === 'y' ? 'position' : key === 'ax' || key === 'ay' ? 'anchor' : key === 'shape.w' || key === 'shape.h' ? 'shape.size' : key);
+export const exprProp = (key) => (key === 'x' || key === 'y' ? 'position' : key === 'ax' || key === 'ay' ? 'anchor' : key === 'scaleY' ? 'scale' : key === 'shape.w' || key === 'shape.h' ? 'shape.size' : key);
 const PCT = (k) => k === 'opacity' || k === 'volume' || k.startsWith('fx.') || k.startsWith('shape.trim') || k === 'shape.repScale' || k === 'shape.repOpacity' || k === 'shape.puAmount' || k === 'shape.taStart' || k === 'shape.taEnd';
 
 function present(clip, prop, t) {
@@ -420,8 +420,7 @@ function present(clip, prop, t) {
   if (prop === 'shape.size') return [rawValueAt(clip, 'shape.w', t), rawValueAt(clip, 'shape.h', t)];
   if (prop === 'text') return clip.text?.content ?? '';
   if (prop === 'scale') {
-    const s = rawValueAt(clip, 'scale', t) * 100;
-    return [s, s];
+    return [rawValueAt(clip, 'scale', t) * 100, rawValueAt(clip, 'scaleY', t) * 100];
   }
   const v = rawValueAt(clip, prop, t);
   return PCT(prop) ? v * 100 : v;
@@ -438,6 +437,7 @@ function unpresent(clip, key, r) {
   if (key === 'shape.w') return pick(0);
   if (key === 'shape.h') return pick(1);
   if (key === 'scale') return pick(0) / 100;
+  if (key === 'scaleY') return pick(1) / 100;
   const v = Array.isArray(r) ? r[0] : r;
   if (typeof v === 'boolean') return v ? 1 : 0;
   return PCT(key) ? v / 100 : v;

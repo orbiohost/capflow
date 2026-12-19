@@ -2,10 +2,11 @@
 
 /* Inspector building blocks shared by the text and video inspectors (CapCut-style cards). */
 import { useEffect, useState } from 'react';
-import { ChevronDown, Minus, Plus, RotateCcw } from 'lucide-react';
+import { ChevronDown, Link2, Link2Off, Minus, Plus, RotateCcw } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { brandColors, useBrand } from '@/features/brand/store';
-import { valueAt } from '../../model';
+import { scaleSplit, valueAt } from '../../model';
+import { useT } from '../../i18n';
 import { edit } from '../../actions';
 import { InfoTip, KeyframeNav, NumberBox } from '../ui';
 import { keyframeNav } from './common';
@@ -188,6 +189,37 @@ export function KRow({ clip, k, label, min, max, step = 1, scale = 1, suffix, lo
       <KeyframeNav kf={keyframeNav(clip, k, local)} />
     </div>
   );
+}
+
+/** The chain between Scale X and Y: linked, they change together and keep their proportions. */
+export function ScaleLink({ clip }) {
+  const t = useT();
+  const on = clip.scaleLink !== false;
+  const title = on ? t('Scale X and Y are linked. Click to set them apart') : t('Scale X and Y are set apart. Click to link them');
+  return (
+    <button type="button" className="st-scale-link" aria-pressed={on} onClick={(e) => (e.altKey ? edit.evenScale(clip) : edit.linkScale(clip, !on))} title={`${title}. ${t('Alt+click: make them equal')}`} aria-label={t('Link Scale X and Y')}>
+      {on ? <Link2 className="w-3.5 h-3.5" /> : <Link2Off className="w-3.5 h-3.5" />}
+    </button>
+  );
+}
+
+/** Scale in the inspector: one slider while X and Y are the same, one each once they are set apart. */
+export function ScaleRows({ clip, local }) {
+  const t = useT();
+  const apart = clip.scaleLink === false || scaleSplit(clip);
+  const row = (k, axis, label) => {
+    const value = valueAt(clip, k, local) * 100;
+    const set = (v) => (axis ? edit.setScale(clip, axis, v / 100) : edit.setProp(clip, 'scale', v / 100));
+    return (
+      <div key={label} className="flex items-center gap-2.5 min-h-[28px]">
+        <span className="text-[12px] w-[70px] shrink-0 flex items-center justify-between" style={{ color: 'var(--s-dim)' }}>{t(label)}{axis !== 'y' && <ScaleLink clip={clip} />}</span>
+        <input type="range" className="st-range flex-1" min={5} max={500} step={1} value={Math.max(5, Math.min(500, value))} onChange={(e) => set(Number(e.target.value))} onDoubleClick={() => set(100)} aria-label={t(label)} />
+        <NumberBox value={Math.round(value * 100) / 100} onChange={set} suffix="%" width={54} />
+        {axis === 'y' ? <span className="invisible" aria-hidden="true"><KeyframeNav kf={keyframeNav(clip, 'scale', local)} /></span> : <KeyframeNav kf={keyframeNav(clip, 'scale', local)} />}
+      </div>
+    );
+  };
+  return apart ? <>{row('scale', 'x', 'Scale X')}{row('scaleY', 'y', 'Scale Y')}</> : row('scale', null, 'Scale');
 }
 
 /**

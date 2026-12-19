@@ -455,6 +455,7 @@ export class Compositor {
       c.translate(e.cx, e.cy);
       c.rotate(e.rot);
       c.scale(e.sx, e.sy);
+      if (e.sh) c.transform(1, 0, e.sh, 1, 0, 0);
     };
     let snapshot = null;
     for (const s of clip.paint.strokes) {
@@ -549,6 +550,7 @@ export class Compositor {
       c.translate(e.cx, e.cy);
       c.rotate(e.rot);
       c.scale(e.sx, e.sy);
+      if (e.sh) c.transform(1, 0, e.sh, 1, 0, 0);
       if (feather > 0.3) c.filter = `blur(${feather / 2}px)`;
       c.beginPath();
       tracePath(c, pts, true, w, h, mx, my);
@@ -608,7 +610,7 @@ export class Compositor {
 
   /** Does the layer (or a parent) move between comp times a and b? */
   moving(clip, a, b, depth) {
-    for (const k of ['x', 'y', 'scale', 'rotation', 'ax', 'ay']) {
+    for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) {
       if (Math.abs(valueAt(clip, k, a - clip.start) - valueAt(clip, k, b - clip.start)) > 1e-6) return true;
     }
     if (this.clips && depth < 8) {
@@ -626,7 +628,7 @@ export class Compositor {
     const P = parentMatrix(this.clips, clip, t, W, H);
     if (P === IDENTITY) return { cx, cy, rot, sx, sy };
     const w = decompose(mul(P, trs(cx, cy, rot, sx, sy)));
-    return { cx: w.x, cy: w.y, rot: w.rot, sx: w.sx, sy: w.sy };
+    return { cx: w.x, cy: w.y, rot: w.rot, sx: w.sx, sy: w.sy, sh: w.sh || undefined };
   }
 
   /** Adjustment layer: grade / effect everything drawn so far. */
@@ -749,17 +751,19 @@ export class Compositor {
     const unit = H / 1080;
     const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
     const bx = box.x * W, by = box.y * H, bw = box.w * W, bh = box.h * H;
-    let scale = tr.scale;
+    let { scale, scaleY } = tr;
     let ox = tr.x * W, oy = tr.y * H;
     if (clip.kenBurns) {
       const k = ease('easeInOut', Math.max(0, Math.min(1, lt / clip.duration)));
       const { from, to } = clip.kenBurns;
-      scale *= from.scale + (to.scale - from.scale) * k;
+      const zoom = from.scale + (to.scale - from.scale) * k;
+      scale *= zoom;
+      scaleY *= zoom;
       ox += (from.x + (to.x - from.x) * k) * W;
       oy += (from.y + (to.y - from.y) * k) * H;
     }
     const effects = effectMap(clip, lt);
-    const { cx, cy, rot, sx, sy } = this.pose(clip, t, bx + bw / 2 + ox, by + bh / 2 + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scale * (tr.flipV ? -1 : 1), W, H);
+    const { cx, cy, rot, sx, sy, sh } = this.pose(clip, t, bx + bw / 2 + ox, by + bh / 2 + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scaleY * (tr.flipV ? -1 : 1), W, H);
     // anchor point: the spot of the layer that sits at its position and that it turns around
     const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
 
@@ -791,6 +795,7 @@ export class Compositor {
       ctx.translate(cx, cy);
       ctx.rotate(rot);
       ctx.scale(sx, sy);
+      if (sh) ctx.transform(1, 0, sh, 1, 0, 0);
       ctx.translate(-ax, -ay);
       shakeOffset(ctx, effects, lt, unit);
       if (effects.blur?.intensity) ctx.filter = `blur(${effects.blur.intensity * 20 * unit}px)`;
@@ -831,7 +836,7 @@ export class Compositor {
           ctx.restore();
         }
       }
-      if (layout && size) layout.push({ id: clip.id, cx, cy, rot, sx, sy, x0: -size.w / 2 - ax, y0: -size.h / 2 - ay, x1: size.w / 2 - ax, y1: size.h / 2 - ay, null: clip.kind === 'null' || undefined });
+      if (layout && size) layout.push({ id: clip.id, cx, cy, rot, sx, sy, sh, x0: -size.w / 2 - ax, y0: -size.h / 2 - ay, x1: size.w / 2 - ax, y1: size.h / 2 - ay, null: clip.kind === 'null' || undefined });
       return;
     }
 
@@ -875,7 +880,7 @@ export class Compositor {
     const mosaic = mosaicAt(clip, lt);
     const needsGL = this.fx && (glFx || !colorIsNeutral(color) || clip.chroma?.enabled || (clip.mask && clip.mask.type !== 'none') || seg || mosaic.length);
     if (needsGL) {
-      const k = Math.min(1, Math.max(0.1, (Math.max(dw, dh) * Math.abs(scale)) / Math.max(s.w, s.h)));
+      const k = Math.min(1, Math.max(0.1, (Math.max(dw * Math.abs(scale), dh * Math.abs(scaleY))) / Math.max(s.w, s.h)));
       pw = Math.max(16, Math.round(s.w * k));
       ph = Math.max(16, Math.round(s.h * k));
       const lut = color.lutId ? this.luts(color.lutId, doc) : null;
@@ -885,6 +890,7 @@ export class Compositor {
     ctx.translate(cx, cy);
     ctx.rotate(rot);
     ctx.scale(sx, sy);
+    if (sh) ctx.transform(1, 0, sh, 1, 0, 0);
     shakeOffset(ctx, effects, lt, unit);
     if (effects.blur?.intensity) ctx.filter = `blur(${effects.blur.intensity * 30 * unit}px)`;
     const cl = Math.max(0, Math.min(0.95, crop.l)), ct = Math.max(0, Math.min(0.95, crop.t));

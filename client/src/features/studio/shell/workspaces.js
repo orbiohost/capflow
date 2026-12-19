@@ -16,12 +16,24 @@ function clean(tree) {
   return tree ? normalize(strip(structuredClone(tree))) : null;
 }
 
+/** Layouts saved before Transitions had a tab of its own (v4): it joins the Effects tab's group. Closing it later sticks. */
+function withTransitions(tree) {
+  if (!tree || allPanels(tree).includes('transitions')) return tree;
+  const add = (n) => {
+    if (n.type !== 'group') return { ...n, children: n.children.map(add) };
+    const i = n.panels.indexOf('effects');
+    return i < 0 ? n : { ...n, panels: [...n.panels.slice(0, i + 1), 'transitions', ...n.panels.slice(i + 1)] };
+  };
+  return add(tree);
+}
+
 export function currentLayout(mode) {
   const saved = S().prefs.dock?.[mode];
   // a built-in preset arranged by an older build: start again from the new preset (it may hold
   // panels the old one didn't). The user's own saved workspaces are never replaced.
   const stale = saved && presetsFor(mode)[saved.name] && isStalePreset(saved.name, saved.v);
-  const tree = stale ? null : clean(saved?.tree);
+  let tree = stale ? null : clean(saved?.tree);
+  if (mode === 'basic' && (saved?.v || 0) < 4) tree = withTransitions(tree);
   if (tree && allPanels(tree).includes('program') && allPanels(tree).includes('timeline')) return { name: saved.name, tree };
   const name = stale ? saved.name : defaultPreset(mode);
   return { name, tree: presetsFor(mode)[name]() };
@@ -44,12 +56,12 @@ export const customWorkspaces = (mode) => (S().prefs.workspaces || []).filter((w
 
 export function applyCustom(mode, name) {
   const w = customWorkspaces(mode).find((x) => x.name === name);
-  if (w) saveLayout(mode, { name, tree: clean(w.tree) });
+  if (w) saveLayout(mode, { name, tree: mode === 'basic' && (w.v || 0) < 4 ? withTransitions(clean(w.tree)) : clean(w.tree) });
 }
 
 export function saveCustom(mode, name, tree) {
   const rest = (S().prefs.workspaces || []).filter((w) => !(w.tree && w.mode === mode && w.name === name));
-  S().setPref('workspaces', [...rest, { name, mode, tree }]);
+  S().setPref('workspaces', [...rest, { name, mode, tree, v: PRESETS_VERSION }]);
   saveLayout(mode, { name, tree });
 }
 

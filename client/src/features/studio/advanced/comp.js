@@ -8,31 +8,24 @@
  */
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { clipEnd, frameSize, makeClip, makeTrack, setBaseValue, sourceLength, valueAt } from '../model';
+import { clipEnd, frameSize, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
 import { placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
 import { compAt, compDraft } from '@framity/shared/studio/comps';
+import { keepOrder } from './order';
 
 export { compAt };
+
+// the stacking order: drag, arrange, duplicate
+export { dropEmptyTracks, duplicateLayers, layerOrder, layersOf, moveInOrder, restack, stepInOrder } from './order';
 
 // parenting, mattes, masks, expressions, shape operators: shared with the API
 export * from '@framity/shared/studio/layers';
 
 const S = useStudio.getState;
-const EPS = 1e-4;
 
 export const toCompTime = (comp, t) => (t - comp.offset) * comp.rate;
 export const toProjectTime = (comp, t) => comp.offset + t / comp.rate;
-
-/** Every layer of a composition, top first, numbered like After Effects (1 = top). */
-export function layersOf(comp) {
-  const out = [];
-  for (const track of comp.tracks) {
-    const onTrack = comp.clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
-    for (const clip of onTrack) out.push({ clip, track, index: out.length + 1 });
-  }
-  return out;
-}
 
 /** A pinned layer can't be moved in time freely: it sits on the magnetic main track. */
 export const isPinned = (comp, layer) => comp.magnetic && !!layer.track.main;
@@ -52,59 +45,26 @@ export const mutateComp = (path, fn) => S().mutate((d) => run(d, path, fn));
 
 const byId = (cd, id) => cd.clips.find((c) => c.id === id);
 
-/**
- * Put the video layers back on tracks in the order given (top first). Layers that overlap in time
- * keep that order; the rest share tracks, so Basic mode doesn't fill up with one track per layer.
- * Layers on the magnetic main track stay where they are, at the bottom; the others go above it.
- */
-export function restack(cd, orderIds, magnetic) {
-  const videos = cd.tracks.filter((t) => t.type === 'video');
-  const main = magnetic ? videos.find((t) => t.main) : null;
-  const above = (main ? videos.slice(0, videos.indexOf(main)) : videos).slice().reverse(); // bottom up
-  const placed = [];
-  let top = -1;
-  for (const id of [...orderIds].reverse()) {
-    const c = byId(cd, id);
-    if (!c || c.kind === 'audio' || (main && c.trackId === main.id)) continue;
-    let level = 0;
-    for (const p of placed) if (p.c.start < clipEnd(c) - EPS && clipEnd(p.c) > c.start + EPS) level = Math.max(level, p.level + 1);
-    placed.push({ c, level });
-    top = Math.max(top, level);
-  }
-  while (above.length < top + 1) {
-    const highest = above[above.length - 1];
-    const at = highest ? cd.tracks.indexOf(highest) : main ? cd.tracks.indexOf(main) : 0;
-    const track = makeTrack('video', { name: `Video ${videos.length + above.length}` });
-    cd.tracks.splice(Math.max(0, at), 0, track);
-    above.push(track);
-  }
-  for (const p of placed) p.c.trackId = above[p.level].id;
-}
-
-/** Order of the video layers now (top first). */
-export const layerOrder = (cd) => layersOf({ tracks: cd.tracks, clips: cd.clips }).filter((l) => l.clip.kind !== 'audio').map((l) => l.clip.id);
-
-/** Re-pack only if a move left two layers on one track overlapping. */
-function settle(cd, magnetic) {
-  const clash = cd.clips.some((a) => cd.clips.some((b) => a !== b && a.trackId === b.trackId && a.start < clipEnd(b) - EPS && clipEnd(a) > b.start + EPS));
-  if (clash) restack(cd, layerOrder(cd), magnetic);
-}
-
-/** Move layers in time by `dt` (from their positions in `orig`). */
+/** Move layers in time by `dt` (from their positions in `orig`); they keep their place in the stack. */
 export function moveLayers(cd, comp, orig, dt) {
-  for (const [id, start] of Object.entries(orig)) {
-    const c = byId(cd, id);
-    if (c) c.start = Math.max(0, start + dt);
-  }
-  settle(cd, comp.magnetic);
+  keepOrder(cd, Object.keys(orig), () => {
+    for (const [id, start] of Object.entries(orig)) {
+      const c = byId(cd, id);
+      if (c) c.start = Math.max(0, start + dt);
+    }
+  });
 }
 
 /** Trim a layer's in or out point to comp time `time`, without stopping at its neighbours. */
 export function trimLayer(cd, comp, id, edge, time) {
   const c = byId(cd, id);
-  if (!c) return;
+  if (!c) return undefined;
+  return keepOrder(cd, [id], () => trimTo(cd, comp, c, edge, time));
+}
+
+function trimTo(cd, comp, c, edge, time) {
   const track = cd.tracks.find((t) => t.id === c.trackId);
-  if (comp.magnetic && track?.main) return ops.trimClip(cd, id, edge, time, mediaResolver(), false);
+  if (comp.magnetic && track?.main) return void ops.trimClip(cd, c.id, edge, time, mediaResolver(), false);
   const media = mediaResolver()(c.mediaId);
   const min = 1 / 30;
   const end = clipEnd(c);
@@ -120,12 +80,12 @@ export function trimLayer(cd, comp, id, edge, time) {
     // where it was in the comp, as trimming does in After Effects
     const shift = start - c.start;
     if (shift) for (const frames of Object.values(c.keyframes || {})) for (const f of frames) f.t -= shift;
+    if (shift) ops.shiftPaint(c, -shift);
     c.duration = end - start;
     c.start = start;
   } else {
     c.duration = Math.max(min, Math.min(ops.maxDurationFor(c, media), time - c.start));
   }
-  settle(cd, comp.magnetic);
 }
 
 /** New solid / null / text / shape / adjustment layer at the top, spanning the work area or the comp. */

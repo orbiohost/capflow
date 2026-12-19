@@ -1,6 +1,5 @@
 import { useEffect } from 'react';
 import { queueItemFor, useRenderQueue } from './renderQueue';
-import * as ops from '../ops';
 import { clipEnd } from '../model';
 import { commitComp, moveLayers, setWorkArea, splitLayers, trimLayer } from './comp';
 import { toggleAnchorTool } from './AnchorAligner';
@@ -11,7 +10,7 @@ import { S } from './compShared';
 let lastU = 0;
 
 /** The Advanced timeline's After Effects keyboard shortcuts (Space, arrows, undo... stay with Basic mode's handler). */
-export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, moveInStack, newMask, ramPreview, toggleRemap }) {
+export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap }) {
   useEffect(() => {
     const onKey = (e) => {
       const tg = e.target;
@@ -21,12 +20,16 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
       const ids = selLayers();
       let fn = null;
       // leave a nested composition: Alt+Up, or Esc with nothing selected
-      if (!comp.root && ((e.altKey && e.code === 'ArrowUp') || (e.code === 'Escape' && !mod && !ids.length && !keySelRef.current.length))) fn = () => S().setCompPath(path.slice(0, -1));
+      if (!comp.root && ((e.altKey && !mod && e.code === 'ArrowUp') || (e.code === 'Escape' && !mod && !ids.length && !keySelRef.current.length))) fn = () => S().setCompPath(path.slice(0, -1));
+      else if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyC' && keySelRef.current.length) fn = () => copyKeys(keySelRef.current);
+      else if (mod && !e.shiftKey && !e.altKey && e.code === 'KeyV' && canPasteKeys()) fn = pasteKeys;
       else if (mod && e.altKey && e.code === 'KeyA') fn = toggleAnchorTool;
       else if (mod && e.shiftKey && e.code === 'KeyC') fn = doPrecompose;
       else if (mod && e.shiftKey && e.code === 'KeyD') fn = () => ids.length && commitComp(path, (cd) => splitLayers(cd, t, ids));
-      else if (mod && !e.shiftKey && e.code === 'KeyD') fn = () => ids.length && S().select(commitComp(path, (cd) => ops.duplicateClips(cd, ids)));
-      else if (mod && e.code === 'KeyA') fn = () => S().select(layers.map((l) => l.clip.id));
+      else if (mod && !e.shiftKey && e.code === 'KeyD') fn = () => duplicate(ids);
+      else if (mod && !e.shiftKey && e.code === 'KeyA') fn = () => S().select(layers.filter((l) => !l.clip.locked).map((l) => l.clip.id));
+      // After Effects: Ctrl+Alt+Up / Down moves the layers one step, with Shift all the way
+      else if (mod && e.altKey && (e.code === 'ArrowUp' || e.code === 'ArrowDown')) fn = () => moveInStack(e.code === 'ArrowUp' ? (e.shiftKey ? 'top' : 'up') : e.shiftKey ? 'bottom' : 'down');
       else if (mod && e.code === 'BracketRight') fn = () => moveInStack(e.shiftKey ? 'top' : 'up');
       else if (mod && e.code === 'BracketLeft') fn = () => moveInStack(e.shiftKey ? 'bottom' : 'down');
       else if (mod && e.shiftKey && e.code === 'KeyN') fn = () => {
@@ -75,7 +78,7 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
         }
       } else {
         const prop = TRANSFORM.find((p) => p.short === e.code);
-        if (prop) fn = () => reveal(selectedOrAll(), [prop.id], e.shiftKey);
+        if (prop) fn = () => reveal(selectedOrAll(), prop.id === 'rotation' ? ['rotation', 'rx', 'ry'] : [prop.id], e.shiftKey);
         else if (e.code === 'KeyU') {
           const double = Date.now() - lastU < 450;
           lastU = double ? 0 : Date.now();
@@ -106,10 +109,11 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
         } else if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
           // [ / ]: move the layer so its in / out point sits at the playhead
           fn = () => ids.length && commitComp(path, (cd, c) => {
-            const orig = Object.fromEntries(ids.map((id) => [id, cd.clips.find((x) => x.id === id).start]));
-            const first = cd.clips.find((x) => x.id === ids[0]);
-            const dt = e.code === 'BracketLeft' ? t - first.start : t - clipEnd(first);
-            moveLayers(cd, c, orig, dt);
+            // each layer's own in / out point goes to the playhead
+            for (const id of ids) {
+              const x = cd.clips.find((y) => y.id === id);
+              if (!x.locked) moveLayers(cd, c, { [id]: x.start }, e.code === 'BracketLeft' ? t - x.start : t - clipEnd(x));
+            }
           });
         } else if ((e.code === 'Delete' || e.code === 'Backspace') && (keySelRef.current.length || ids.length)) {
           fn = () => (keySelRef.current.length ? deleteKeys(keySelRef.current) : deleteLayers(ids));

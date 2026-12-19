@@ -130,7 +130,10 @@ export function nudgeClip(clip, { k = 1, dx = 0, dy = 0 }) {
   };
   if (dx) change('x', (v) => v + dx);
   if (dy) change('y', (v) => v + dy);
-  if (k !== 1) change('scale', (v) => v * k);
+  if (k !== 1) {
+    if (clip.transform.scaleY != null || clip.keyframes?.scaleY?.length) change('scaleY', (v) => v * k);
+    change('scale', (v) => v * k);
+  }
 }
 
 /** The same for captions: one place and size for all of them (percent of the frame, px). */

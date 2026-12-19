@@ -15,7 +15,7 @@ import * as ops from '../ops';
 import { baseValue, frameSize, setBaseValue, valueAt } from '../model';
 import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { timelineWords } from '@framity/shared/studio/transcript';
-import { addEffect, compAt, layersOf, mutateComp, newLayer, run, setExpression, setParent, toCompTime, toProjectTime } from './comp';
+import { addEffect, compAt, duplicateLayers, layersOf, mutateComp, newLayer, run, setExpression, setParent, toCompTime, toProjectTime } from './comp';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 
@@ -146,7 +146,7 @@ export function makeApi(path, host = openProject(path)) {
     },
     duplicate(id) {
       need(id);
-      return mutate((cd) => ops.duplicateClips(cd, [id])[0]);
+      return mutate((cd) => duplicateLayers(cd, [id])[0]);
     },
     remove(id) {
       need(id);

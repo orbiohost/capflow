@@ -72,9 +72,9 @@ export function snapSpot(b, ax, ay, W, H, px) {
 }
 
 /** The scale the layer is drawn at: its own, times Pan & zoom (kenBurns). */
-function drawnScale(clip, lt) {
+function drawnScale(clip, lt, key = 'scale') {
   const k = clip.kenBurns;
-  const own = valueAt(clip, 'scale', lt);
+  const own = valueAt(clip, key, lt);
   if (!k) return own;
   const p = ease('easeInOut', Math.max(0, Math.min(1, lt / clip.duration)));
   return own * (k.from.scale + (k.to.scale - k.from.scale) * p);
@@ -94,10 +94,10 @@ export function writeAnchor(d, id, from, { ax, ay, lt, W, H, keep = true }) {
   ops.setAnimated(d, id, 'ay', ay, lt);
   if (!keep) return;
   // what the anchor change does on screen: R · S · Δanchor
-  const sc = drawnScale(from, lt);
+  const sc = drawnScale(from, lt), scY = drawnScale(from, lt, 'scaleY');
   const rot = (valueAt(from, 'rotation', lt) * Math.PI) / 180;
   const vx = (ax - valueAt(from, 'ax', lt)) * W * sc * (from.transform?.flipH ? -1 : 1);
-  const vy = (ay - valueAt(from, 'ay', lt)) * H * sc * (from.transform?.flipV ? -1 : 1);
+  const vy = (ay - valueAt(from, 'ay', lt)) * H * scY * (from.transform?.flipV ? -1 : 1);
   const move = { x: (vx * Math.cos(rot) - vy * Math.sin(rot)) / W, y: (vx * Math.sin(rot) + vy * Math.cos(rot)) / H };
   for (const key of ['x', 'y']) {
     const frames = from.keyframes?.[key];

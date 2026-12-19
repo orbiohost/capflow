@@ -2,7 +2,7 @@
  * Motion presets: chips at the top of the Motion section. Each writes ordinary keyframes on the
  * clip (scale, x, y), so the result can be edited like any other animation.
  */
-import { baseValue, setBaseValue } from '../../../model';
+import { baseValue, scaleSplit, setBaseValue, writeScaleFrames } from '../../../model';
 
 const MEDIA = ['video', 'image', 'gif', 'compound', 'lottie', 'placeholder'];
 
@@ -58,8 +58,14 @@ export function applyPreset(c, id) {
     // one keyframe only: a static value, not an animation
     if (list.length === 1) {
       delete c.keyframes[k];
+      // an uneven scale keeps its proportions
+      if (k === 'scale' && scaleSplit(c)) {
+        delete c.keyframes.scaleY;
+        c.transform.scaleY = (c.transform.scaleY ?? c.transform.scale) * (c.transform.scale ? list[0].v / c.transform.scale : 1);
+      }
       setBaseValue(c, k, list[0].v);
-    } else c.keyframes[k] = list;
+    } else if (k === 'scale') writeScaleFrames(c, list);
+    else c.keyframes[k] = list;
   }
 }
 

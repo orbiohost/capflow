@@ -11,6 +11,7 @@ import { getAudioBuffer, getImage } from '../../media';
 import { detectBeats } from '../../engine/audio';
 import { analyzeShake, autoColor, detectScenes, loadSegmenter, scoreHighlights, trackFaces, trackObject } from '../../engine/ai';
 import { getPlayer } from '../../engine/player';
+import { toFrame } from '../../layoutSpace';
 import { db } from '../../db';
 import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';
@@ -163,7 +164,8 @@ export function AiPanel({ openTab }) {
         S().commit((d) => {
           const c = d.clips.find((x) => x.id === clip.id);
           c.fit = 'cover';
-          c.transform = { ...c.transform, scale: 1 };
+          c.transform = { ...c.transform, scale: 1, scaleY: undefined };
+          delete c.keyframes?.scaleY;
           const xs = [], ys = [];
           let prevX = null, prevY = null;
           for (const [lt, u, v] of smooth) {
@@ -216,8 +218,10 @@ export function AiPanel({ openTab }) {
         const base = { x: c.transform.x, y: c.transform.y };
         c.keyframes.x = offsets.filter((_, i) => i % 2 === 0).map(([src, dx]) => ({ t: (src - c.in) / c.speed, v: base.x + (dx * media.width * k * zoom) / W, ease: 'linear' }));
         c.keyframes.y = offsets.filter((_, i) => i % 2 === 0).map(([src, , dy]) => ({ t: (src - c.in) / c.speed, v: base.y + (dy * media.height * k * zoom) / H, ease: 'linear' }));
+        if (c.transform.scaleY != null) c.transform.scaleY = Math.max(c.transform.scaleY, zoom);
         c.transform.scale = Math.max(c.transform.scale, zoom);
         delete c.keyframes.scale;
+        delete c.keyframes.scaleY;
       });
       S().notify(`Stabilised (zoomed ${Math.round((zoom - 1) * 100)}% to hide the edges)`);
     });
@@ -245,8 +249,8 @@ export function AiPanel({ openTab }) {
           const toFrame = (u, v) => {
             const lx = entry.x0 + ((u - c.l) / (1 - c.l - c.r)) * (entry.x1 - entry.x0);
             const ly = entry.y0 + ((v - c.t) / (1 - c.t - c.b)) * (entry.y1 - entry.y0);
-            const X = lx * entry.sx, Y = ly * entry.sy, co = Math.cos(entry.rot), si = Math.sin(entry.rot);
-            return [(entry.cx + X * co - Y * si - PW / 2) / PW, (entry.cy + X * si + Y * co - PH / 2) / PH];
+            const [X, Y] = toFrame(entry, lx, ly);
+            return [(X - PW / 2) / PW, (Y - PH / 2) / PH];
           };
           const tgt = S().doc.clips.find((x) => x.id === target.id);
           const [fx0, fy0] = toFrame(points[0][1], points[0][2]);
