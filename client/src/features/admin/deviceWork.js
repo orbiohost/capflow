@@ -32,7 +32,7 @@ export const DEVICE_WORK = [
         uses: ['gpu', 'cpu', 'memory'],
         tech: 'WebCodecs (hardware decoder when available) via mediabunny',
         fallback: 'Software decoding if the hardware decoder fails (Settings: hardware video off).',
-        code: 'studio/engine/frames.js, retime.js',
+        code: 'studio/engine/frames.js, scrub.js, retime.js',
       },
       {
         name: 'Optimized copies for smooth editing',
@@ -40,7 +40,7 @@ export const DEVICE_WORK = [
         uses: ['gpu', 'cpu', 'storage'],
         tech: 'WebCodecs encode',
         fallback: 'Optional; editing uses the original file when optimized playback is off.',
-        code: 'studio/media.js (makeProxy)',
+        code: 'studio/media.js (makeProxy), proxyPieces.js',
       },
       {
         name: 'Waveforms & filmstrips',

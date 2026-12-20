@@ -13,6 +13,7 @@ import { isLowEnd, maxImageSide } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { decodeAnyImage, isHeicFile as isHeic } from './heic';
 import { isDeepColor, openVideoTrack } from './videoTrack';
+import { dropPieces, makeInPieces } from './proxyPieces';
 import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
 
 export function mediaTypeOf(file) {
@@ -352,6 +353,10 @@ export function invalidateMedia(mediaId) {
 }
 
 let decodeCtx = null;
+let quiet = null;
+/** fn() -> a promise while the playhead is being dragged, else null: reading a long file's sound waits for it. */
+export const setQuietWhile = (fn) => (quiet = fn);
+
 /** Decoded audio of a media item, or null if it has none. Shared by preview, export and analysis. */
 export function getAudioBuffer(mediaId) {
   if (!audioCache.has(mediaId)) {
@@ -402,6 +407,7 @@ async function soundOf(blob) {
     const end = await track.computeDuration();
     let out = null;
     let at = 0; // where the next samples go
+    let n = 0;
     for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers()) {
       const rate = buffer.sampleRate;
       out ||= decodeCtx.createBuffer(buffer.numberOfChannels, Math.max(1, Math.ceil(end * rate)), rate);
@@ -416,6 +422,7 @@ async function soundOf(blob) {
         }
       }
       at += buffer.length;
+      if (++n % 8 === 0) await quiet?.();
     }
     if (!out || out.sampleRate === 48000) return out;
     const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
@@ -555,6 +562,7 @@ function proxyBudget() {
   return { side: 1080, bitrate: 8_000_000 };
 }
 
+const PIECES_FROM = 15; // seconds
 const TEMP_DIR = 'studio-optimize';
 /**
  * A file in the browser's private storage to write a copy into, so a long one never has to fit in
@@ -592,8 +600,9 @@ async function tempFile() {
  * "<id>:proxy".
  * `pause()`: a promise to wait for before the next frame (while the preview plays), or null.
  * `signal`: aborting it stops the conversion; the promise then rejects with an AbortError.
+ * `focus()`: where in the file the user works now (seconds) or null; a long video starts there.
  */
-export async function makeProxy(mediaId, onProgress, pause, signal) {
+export async function makeProxy(mediaId, onProgress, pause, signal, focus) {
   const blob = await getBlob(mediaId);
   if (!blob) throw new Error('Media is missing');
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
@@ -617,9 +626,39 @@ export async function makeProxy(mediaId, onProgress, pause, signal) {
     const bitrate = (outFps || fps) > 31 ? budget.bitrate * 1.5 : budget.bitrate;
     // a short clip's copy fits in memory. The disk is slower: right after a big import it is still
     // busy writing the original, which holds the copy up for seconds
-    const bytes = (bitrate / 8) * (await input.computeDuration().catch(() => Infinity));
-    temp = bytes > (perfProfile().mobile ? 32 : 200) * 1024 * 1024 ? await tempFile() : null;
-    const target = temp?.target || new BufferTarget();
+    const duration = await input.computeDuration().catch(() => Infinity);
+    const bytes = (bitrate / 8) * duration;
+    const MB = 1024 * 1024;
+    const newTarget = async () => {
+      await temp?.remove();
+      temp = bytes > (perfProfile().mobile ? 32 : 200) * MB ? await tempFile() : null;
+      return temp?.target || new BufferTarget();
+    };
+    let target = await newTarget();
+    // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
+    const keyFrameInterval = 10 / Math.max(10, outFps || fps);
+    const store = async () => {
+      if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+      await db.putBlob(`${mediaId}:proxy`, temp ? await temp.blob() : new Blob([target.buffer], { type: 'video/mp4' }));
+      // (storing it dropped the cached copy and its URL; the original's stay, it may be playing)
+      // sound the browser couldn't read from the original can now come from the copy
+      const sound = audioCache.get(mediaId);
+      if (sound && !(await sound.catch(() => null))) audioCache.delete(mediaId);
+    };
+    // long: in pieces, the one the user is at first (they are held next to the result until it is done)
+    if (duration > PIECES_FROM && bytes < (perfProfile().mobile ? 256 : 1024) * MB) {
+      try {
+        const work = makeInPieces({ input, track, mediaId, duration, width, height, encoding: { codec, bitrate, keyFrameInterval }, fps: outFps, target, fastStart: temp ? false : 'in-memory', pause, signal, focus, onProgress });
+        // (a stop doesn't wait for a slow disk: what is still running ends by itself)
+        work.catch(() => {});
+        await Promise.race([work, stopped.then(() => Promise.reject(new DOMException('Stopped', 'AbortError')))]);
+        return await store();
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        console.warn('[studio] optimizing in pieces failed, trying in one go', e);
+        target = await newTarget();
+      }
+    }
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: temp ? false : 'in-memory' }), target });
     const conversion = await Conversion.init({
       input,
@@ -630,8 +669,7 @@ export async function makeProxy(mediaId, onProgress, pause, signal) {
         fit: 'fill',
         codec,
         bitrate,
-        // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
-        keyFrameInterval: 10 / Math.max(10, outFps || fps),
+        keyFrameInterval,
         ...(outFps ? { frameRate: outFps } : {}),
         ...(pause ? { process: async (sample) => (await Promise.race([pause(), stopped]), sample) } : {}),
         forceTranscode: true,
@@ -648,15 +686,11 @@ export async function makeProxy(mediaId, onProgress, pause, signal) {
     } finally {
       signal?.removeEventListener('abort', stop);
     }
-    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-    await db.putBlob(`${mediaId}:proxy`, temp ? await temp.blob() : new Blob([target.buffer], { type: 'video/mp4' }));
-    // (storing it dropped the cached copy and its URL; the original's stay, it may be playing)
-    // sound the browser couldn't read from the original can now come from the copy
-    const sound = audioCache.get(mediaId);
-    if (sound && !(await sound.catch(() => null))) audioCache.delete(mediaId);
+    await store();
   } catch (e) {
     throw signal?.aborted ? new DOMException('Stopped', 'AbortError') : e;
   } finally {
+    dropPieces(mediaId);
     input.dispose?.();
     await temp?.remove();
   }

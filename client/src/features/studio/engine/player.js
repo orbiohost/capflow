@@ -113,7 +113,12 @@ export class Player {
       if (state.prefs.previewFps !== prev.prefs.previewFps) this.rateCap = Infinity;
       if (state.compPath !== prev.compPath || state.prefs.editorMode !== prev.prefs.editorMode || state.prefs.view3d !== prev.prefs.view3d || state.prefs.channel !== prev.prefs.channel || state.prefs.transparencyGrid !== prev.prefs.transparencyGrid) this.invalidate();
       // paused and the playhead moved: a scrub (cached frames show at once while it goes on)
-      if (state.time !== prev.time && !state.playing) this.lastScrub = performance.now();
+      if (state.time !== prev.time && !state.playing) {
+        const now = performance.now();
+        // one step (an arrow key, a click) asks for that very frame; a drag moves it again and again
+        this.dragging = !prev.playing && now - (this.lastScrub || 0) < 150;
+        this.lastScrub = now;
+      }
       if ((state.time !== prev.time && !state.playing) || state.prefs.quality !== prev.prefs.quality || state.prefs.pausedQuality !== prev.prefs.pausedQuality || state.prefs.hqPlayback !== prev.prefs.hqPlayback || state.prefs.proxies !== prev.prefs.proxies || state.prefs.previewFps !== prev.prefs.previewFps) this.invalidate();
     });
     // entering / leaving full screen, or moving the window to a screen with another pixel density:
@@ -483,6 +488,8 @@ export class Player {
     // paused at Full: exact frames come from the original files, not the proxies
     // (while scrubbing the proxy answers faster; the original follows once the playhead rests)
     const scrubbing = !playing && performance.now() - (this.lastScrub || 0) < 220;
+    this.frames.scrubbing = scrubbing;
+    this.frames.loose = scrubbing && !!this.dragging;
     this.frames.originalsWhenPaused = (prefs.pausedQuality ?? 1) >= 1 && !scrubbing;
     if (scrubbing) {
       clearTimeout(this.refineTimer);
@@ -507,6 +514,11 @@ export class Player {
       this.layoutSize = { w: width, h: height };
       return;
     }
+    // dragged onto a clip that has no picture yet: leave the last frame up rather than flash black
+    if (scrubbing && this.frames.waiting()) {
+      this.waitFrom ||= t0;
+      if (t0 - this.waitFrom < 250) return this.invalidate();
+    } else this.waitFrom = 0;
     try {
       // full-quality scaling unless the device is already on reduced resolution, or is a phone
       // (moving frames on a small screen look the same; paused ones stay at full quality)

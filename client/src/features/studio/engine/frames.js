@@ -1,7 +1,7 @@
 /*
  * Where video frames come from.
  *  PreviewFrames: one muted <video> per nearby clip for playback, plus exact WebCodecs frames
- *                 while paused / scrubbing. Clips the element can't follow (speed ramps,
+ *                 while paused / scrubbing (see scrub.js). Clips the element can't follow (speed ramps,
  *                 reverse, extreme speeds, frame blending / optical flow) play from a
  *                 decode-ahead FrameStream instead (see retime.js).
  *  ExportFrames:  mediabunny decodes exactly the frames each clip needs, in order (two per
@@ -10,10 +10,12 @@
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getMediaUrl } from '../media';
+import { pieceAt } from '../proxyPieces';
 import { openVideoTrack } from '../videoTrack';
 import { clipEnd, rateAt, sourceTimeAt } from '../model';
-import { decoderOptionsFor, perfProfile } from './perf';
+import { perfProfile } from './perf';
 import { FrameStream, composePair, createRetimer, getRetimer, needsStream, retimeMode } from './retime';
+import { FrameDecoder, onHeldFrames } from './scrub';
 
 /** Every video clip in the document, including those inside compound clips (with timeline offsets). */
 export function flattenVideoClips(clips, offset = 0, out = [], path = '', from = -Infinity, to = Infinity) {
@@ -58,82 +60,6 @@ export function onVideoLate(fn) {
 // seek a hair past the frame's start: an exact boundary can round down to the previous frame
 const EPS = 0.001;
 
-/**
- * Exact frames for a paused / scrubbed clip, decoded with WebCodecs. Only the newest request is
- * kept, so dragging the playhead never queues up stale decodes.
- */
-class FrameDecoder {
-  constructor(blob, maxSide, onFail, key = 'm') {
-    this.key = key;
-    // the longest side this decoder outputs (re-created when the viewer needs more)
-    this.decodeSide = maxSide;
-    this.want = null;
-    this.busy = false;
-    this.failed = false;
-    this.ready = this.init(blob, maxSide).catch(() => {
-      this.failed = true;
-      onFail?.();
-    });
-  }
-
-  async init(blob, maxSide) {
-    if (typeof VideoDecoder === 'undefined' || !blob) throw new Error('no decoder');
-    this.input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-    const track = await openVideoTrack(this.input);
-    if (!track || !(await track.canDecode())) throw new Error('cannot decode');
-    const k = Math.min(1, maxSide / Math.max(track.displayWidth, track.displayHeight));
-    const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
-    this.size = `${even(track.displayWidth)}x${even(track.displayHeight)}`;
-    // scrubbing wants each frame as soon as possible: low-latency decode, on the GPU when it can
-    const decoderOptions = await decoderOptionsFor(track, { latency: true });
-    // the frame (or pair) on screen while the next one is drawn
-    this.sink = new CanvasSink(track, { width: even(track.displayWidth), height: even(track.displayHeight), fit: 'fill', poolSize: 4, decoderOptions });
-  }
-
-  /** done(canvas, time, pair): pair = { a, b, k, ka, kb } when `pair` is asked for (interpolation). */
-  request(time, done, pair = false) {
-    this.want = { time, done, pair };
-    if (!this.busy) this.pump();
-  }
-
-  frameKey(r) {
-    return `${this.key}:${this.size}:${r.timestamp.toFixed(5)}`;
-  }
-
-  async pump() {
-    this.busy = true;
-    await this.ready;
-    while (this.want && !this.failed && !this.closed) {
-      const { time, done, pair } = this.want;
-      this.want = null;
-      try {
-        const r = await this.sink.getCanvas(time + EPS);
-        let p = null;
-        if (r && pair) {
-          // the next frame, to draw the in-between one
-          const rb = await this.sink.getCanvas(r.timestamp + Math.max(r.duration, 1e-3) + EPS);
-          const ok = rb && rb.timestamp > r.timestamp + 1e-6;
-          p = { a: r.canvas, b: ok ? rb.canvas : null, k: ok ? Math.max(0, Math.min(1, (time - r.timestamp) / (rb.timestamp - r.timestamp))) : 0, ka: this.frameKey(r), kb: ok ? this.frameKey(rb) : null };
-        }
-        if (r && !this.closed) done(r.canvas, time, p);
-      } catch {
-        this.failed = true;
-        this.onFail?.();
-      }
-    }
-    this.busy = false;
-  }
-
-  get idle() {
-    return !this.busy && !this.want;
-  }
-
-  close() {
-    this.closed = true;
-    this.input?.dispose?.();
-  }
-}
-
 export class PreviewFrames {
   constructor(onFrame) {
     this.els = new Map(); // key -> { el, mediaId, proxy, still, stillTime, dec, broken }
@@ -143,6 +69,13 @@ export class PreviewFrames {
     this.maxSide = Math.min(1920, perfProfile().previewMax);
     // paused exact frames from the original file even when the element plays a proxy
     this.originalsWhenPaused = true;
+    this.scrubbing = false; // the playhead moves while paused: no <video> work until it rests
+    this.loose = false; // ... and keeps moving: quick, near frames are fine
+    this.offHeld = onHeldFrames(() => {
+      const out = [];
+      for (const e of this.els.values()) out.push(e.still, e.pair?.a, e.pair?.b);
+      return out;
+    });
     this.lastResize = 0;
     this.seekMs = 150; // how long a seek takes on this device (running average)
     this.startMs = 40; // and a parked video's play() until it moves
@@ -266,7 +199,8 @@ export class PreviewFrames {
     } catch {}
   }
 
-  async ensure(key, mediaId, proxy) {
+  /** The clip's entry, with a new <video> when its file changed. The video loads now, or in `load` later. */
+  ensure(key, mediaId, proxy) {
     let e = this.els.get(key);
     if (e && e.mediaId === mediaId && e.proxy === proxy) return e;
     // keep the old frame on screen until the new source has one
@@ -279,13 +213,6 @@ export class PreviewFrames {
     el.crossOrigin = 'anonymous';
     e = { el, mediaId, proxy, still: keep || null, stillTime: -1, dec: null, broken: false, stream: null, pair: null, mode: null };
     this.els.set(key, e);
-    const url = await getMediaUrl(mediaId, proxy);
-    if (this.els.get(key) !== e) return e;
-    if (!url) {
-      e.broken = true;
-      return e;
-    }
-    el.src = url;
     const notify = () => {
       // without an exact decoder the element's own frame is the best we have
       if (el.paused && (!e.dec || e.dec.failed)) this.grab(e);
@@ -305,47 +232,93 @@ export class PreviewFrames {
     return e;
   }
 
-  decoderFor(e, media) {
+  /** Open the clip's <video>. Not while scrubbing: the frames come from the decoder, and opening takes a while. */
+  load(e) {
+    if (e.loaded) return;
+    e.loaded = true;
+    getMediaUrl(e.mediaId, e.proxy).then((url) => {
+      if (e.released) return;
+      if (url) e.el.src = url;
+      else {
+        e.broken = true;
+        this.onFrame?.();
+      }
+    });
+  }
+
+  /** Scrubbed onto a clip whose first picture is still being decoded (the frame before stays up meanwhile). */
+  waiting() {
+    for (const e of this.els.values()) {
+      if (e.active && !e.still && !e.pair && e.dec && !e.dec.failed && !(e.el.readyState >= 2 && !e.el.seeking)) return true;
+    }
+    return false;
+  }
+
+  /** Which file the paused frame at source time t comes from: { key, proxy, offset, blob }. */
+  sourceOf(e, media, t) {
+    const bad = (key) => e.bad?.has(key);
+    const light = `${e.mediaId}:proxy`;
+    const useOriginal = media?.playable !== false && !bad(e.mediaId);
     // paused at Full: decode the original even when playback uses the proxy (unless the browser
     // can't decode the original at all)
-    const proxy = e.proxy && !(this.originalsWhenPaused && media?.playable !== false && !e.origFailed);
+    if (this.originalsWhenPaused && useOriginal) return { key: e.mediaId, proxy: false, offset: 0 };
+    // scrubbing: the light copy answers faster, also when playback doesn't use it
+    if ((e.proxy || (this.scrubbing && media?.proxy === 'ready')) && !bad(light)) return { key: light, proxy: true, offset: 0 };
+    // ... or the part of it that is done
+    const piece = this.scrubbing || !useOriginal ? pieceAt(e.mediaId, t) : null;
+    if (piece) {
+      const key = `${e.mediaId}:piece:${piece.from}`;
+      if (!bad(key)) return { key, proxy: true, offset: piece.from, blob: piece.blob };
+    }
+    return { key: e.mediaId, proxy: false, offset: 0 };
+  }
+
+  decoderFor(e, media, t) {
+    const src = this.sourceOf(e, media, t);
     // scrubbing shows the proxy and the original follows when the playhead rests: keep both open
-    if (e.dec && !e.dec.pending && e.dec.proxy !== proxy) {
-      const other = e.alt?.proxy === proxy ? e.alt : null;
+    if (e.dec && e.dec.srcKey !== src.key) {
+      const other = e.alt?.srcKey === src.key ? e.alt : null;
       if (e.alt && !other) e.alt.close();
-      e.alt = e.dec;
+      e.alt = e.dec.pending ? null : e.dec;
       e.dec = other;
       e.stillTime = -1;
       e.reqTime = null;
     }
     if (!e.dec) {
-      // stand-in while the file is read; the element shows frames meanwhile
-      const stand = { pending: true, failed: false, idle: true, proxy, close() {} };
-      e.dec = stand;
-      const key = proxy ? `${e.mediaId}:proxy` : e.mediaId;
-      getBlob(key).then((blob) => {
-        if (e.released || e.dec !== stand) return;
-        if (!blob && !proxy && e.proxy) {
-          // the original isn't on this device: stay on the proxy
-          e.origFailed = true;
-          e.dec = null;
-          this.onFrame?.();
-          return;
-        }
+      const give = (blob) => {
         const dec = new FrameDecoder(blob, this.maxSide, () => {
-          if (!proxy && e.proxy && !e.released) {
-            e.origFailed = true;
+          // can't be read: another file of this clip, if there is one
+          if (src.key !== e.mediaId || e.proxy) (e.bad ||= new Set()).add(src.key);
+          if (e.bad?.has(src.key) && !(e.bad.has(e.mediaId) && e.bad.has(`${e.mediaId}:proxy`))) {
             if (e.dec === dec) e.dec = null;
             if (e.alt === dec) e.alt = null;
+            dec.close();
           }
           this.onFrame?.();
-        }, key);
-        dec.proxy = proxy;
+        }, src.key, src.offset);
+        dec.proxy = src.proxy;
+        dec.srcKey = src.key;
+        // the <video> follows once the decoder is done (see the end of sync)
+        dec.onIdle = () => !this.scrubbing && this.onFrame?.();
         e.dec = dec;
         // a new (sharper / original) decoder: decode the frame on screen again
         e.stillTime = -1;
         e.reqTime = null;
-        e.dec.onFail = () => this.onFrame?.();
+      };
+      if (src.blob) {
+        give(src.blob);
+        return e.dec;
+      }
+      // stand-in while the file is read; the element shows frames meanwhile
+      const stand = { pending: true, failed: false, idle: true, proxy: src.proxy, srcKey: src.key, close() {} };
+      e.dec = stand;
+      getBlob(src.key).then((blob) => {
+        if (e.released || e.dec !== stand) return;
+        if (!blob && (src.proxy || e.proxy)) {
+          // not on this device: use the other one
+          (e.bad ||= new Set()).add(src.key);
+          e.dec = null;
+        } else give(blob);
         this.onFrame?.();
       });
     }
@@ -432,14 +405,12 @@ export class PreviewFrames {
       this.keyOf.set(clip, key);
       // a file the browser can't play itself always previews from its proxy once there is one
       const useProxy = media.proxy === 'ready' && (proxies || media.playable === false);
-      const e = this.els.get(key);
+      let e = this.els.get(key);
       // a light copy that got ready while its clip plays well takes over at the next pause: swapping
       // files under a moving picture would freeze it for a moment
       const keepPlaying = playing && e?.live && e.active && !e.broken && !(e.watch?.bad >= 2);
-      if (!e || e.mediaId !== clip.mediaId || (e.proxy !== useProxy && !keepPlaying)) {
-        this.ensure(key, clip.mediaId, useProxy);
-        continue;
-      }
+      if (!e || e.mediaId !== clip.mediaId || (e.proxy !== useProxy && !keepPlaying)) e = this.ensure(key, clip.mediaId, useProxy);
+      if (!e.loaded && (!this.scrubbing || e.dec?.failed)) this.load(e);
       const el = e.el;
       const srcEnd = (el.duration || media.duration) - 0.001;
       const active = t >= start - lead && t < end + lead;
@@ -535,26 +506,40 @@ export class PreviewFrames {
       }
       // the exact frame comes from the decoder; the element follows once it's done, so it is
       // parked on the right spot when playback starts
-      const dec = active ? this.decoderFor(e, media) : null;
+      // (scrubbing towards a cut: the clip behind it opens now, not when it shows)
+      const near = this.scrubbing && (t < start ? start - lead - t : t - end - lead) < 1;
+      const dec = active || near ? this.decoderFor(e, media, target) : null;
       const exact = dec && !dec.failed && !dec.pending;
       const wantPair = !!mode;
-      if (exact && (Math.abs(e.stillTime - target) > 1e-4 || e.stillPair !== wantPair) && (e.reqTime !== target || e.reqPair !== wantPair)) {
+      const loose = this.loose;
+      const right = Math.abs(e.stillTime - target) <= 1e-4 && e.stillPair === wantPair && (loose || !e.stillSoft);
+      const asked = e.reqTime === target && e.reqPair === wantPair && (loose || !e.reqLoose);
+      if (exact && !right && !asked) {
         e.reqTime = target;
         e.reqPair = wantPair;
-        dec.request(target, (canvas, time, pair) => {
+        e.reqLoose = loose;
+        dec.request(target, (canvas, time, pair, how) => {
           if (e.dec !== dec) return; // the proxy's answer after the original took over (or the other way round)
           e.still = canvas;
+          if (how?.part) {
+            // a frame near it, until the right one is there
+            e.stillTime = -1;
+            e.pair = null;
+            this.onFrame?.();
+            return;
+          }
           e.stillTime = time;
+          e.stillSoft = !!how?.soft || (loose && wantPair);
           e.stillPair = wantPair;
           e.pair = wantPair && pair ? pair : null;
           if (e.reqTime === time) e.reqTime = null;
           this.onFrame?.();
-        }, wantPair);
+        }, wantPair, loose);
       }
       if (el.readyState < 1 || el.seeking) continue;
       // no exact decoder (old browser, odd codec): the element's frame is what we show
       if (!exact && el.readyState >= 2 && Math.abs(e.stillTime - el.currentTime) > 1e-4) this.grab(e);
-      if ((exact && !dec.idle) || e.parked === target) continue;
+      if ((exact && (!dec.idle || this.scrubbing)) || e.parked === target) continue;
       e.parked = target;
       el.currentTime = target + EPS;
     }
@@ -586,6 +571,7 @@ export class PreviewFrames {
 
   destroy() {
     clearTimeout(this.sizeTimer);
+    this.offHeld();
     for (const key of [...this.els.keys()]) this.release(key);
   }
 }

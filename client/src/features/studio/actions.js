@@ -2,10 +2,10 @@
  * Editor commands. Keyboard shortcuts, menus and panels all go through these, so behaviour is
  * the same wherever a command is triggered from.
  */
-import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, whenNotPlaying, workRange } from './store';
+import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, whenNotPlaying, whenNotScrubbing, workRange } from './store';
 import * as ops from './ops';
-import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, uid } from './model';
-import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
+import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, sourceTimeAt, uid } from './model';
+import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
 import { isLowEnd } from './engine/device';
 import { onPerfChange, perfProfile } from './engine/perf';
 import { flattenVideoClips, onVideoLate } from './engine/frames';
@@ -524,6 +524,7 @@ if (typeof window !== 'undefined') {
 }
 
 // one light copy at a time: several conversions at once can run a small device out of memory
+setQuietWhile(whenNotScrubbing);
 const proxyQueue = [];
 let proxyNow = null; // the media id being converted
 let proxyBusy = false;
@@ -573,14 +574,27 @@ function nextProxy() {
   return proxyQueue.splice(best, 1)[0];
 }
 
+/** Where in a video the playhead is (seconds in the file), or the nearest place the timeline uses; null if none. */
+function playheadIn(mediaId) {
+  const { doc, time } = useProject.getState();
+  let best = null;
+  for (const { clip, offset } of flattenVideoClips(doc?.clips || [])) {
+    if (clip.mediaId !== mediaId) continue;
+    const local = time - offset - clip.start;
+    const away = local < 0 ? -local : Math.max(0, local - clip.duration);
+    if (!best || away < best.away) best = { away, t: sourceTimeAt(clip, Math.max(0, Math.min(clip.duration, local))) };
+  }
+  return best ? best.t : null;
+}
+
 /**
  * A conversion uses the same video decoder / encoder and CPU as playback. Strong computers have room
  * for both; elsewhere (or when the video on screen falls behind) it waits, also half way through a
- * file, until the preview is paused.
+ * file, until the preview is paused. Dragging the playhead always comes first.
  */
 function roomToConvert() {
   const { mobile, tier } = perfProfile();
-  if (!mobile && (tier === 'high' || tier === 'ultra') && !getPlayer()?.frames.late) return null;
+  if (!mobile && (tier === 'high' || tier === 'ultra') && !getPlayer()?.frames.late) return whenNotScrubbing();
   return whenNotPlaying();
 }
 
@@ -657,7 +671,7 @@ async function generateProxy(mediaId) {
     useStudio.setState((s) => ({ doc: s.doc && { ...s.doc, media: s.doc.media.map((m) => (m.id === mediaId ? { ...m, proxy } : m)) }, dirty: true }));
   const taskId = `proxy_${mediaId}`;
   proxyNow = mediaId;
-  proxyStop = new AbortController();
+  const stop = (proxyStop = new AbortController());
   document.documentElement.dataset.optimizing = ''; // see studio.css
   S().addTask({ id: taskId, label: `Optimizing ${media.name}`, progress: 0, cancel: () => cancelProxy(mediaId) });
   markOptimize(mediaId, 0);
@@ -667,11 +681,11 @@ async function generateProxy(mediaId) {
     await makeProxy(mediaId, (p) => {
       // (whole percents: every change redraws the tiles and clips that show it)
       const pct = Math.floor(p * 100) / 100;
-      if (pct === shown) return;
+      if (pct === shown || stop.signal.aborted) return;
       shown = pct;
       S().updateTask(taskId, { progress: pct });
       markOptimize(mediaId, pct);
-    }, roomToConvert, proxyStop.signal);
+    }, roomToConvert, proxyStop.signal, () => playheadIn(mediaId));
     setStatus('ready');
   } catch (e) {
     if (e.name === 'AbortError') setStatus(had ? 'ready' : 'none');

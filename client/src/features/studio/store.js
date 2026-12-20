@@ -470,17 +470,36 @@ export const useOpenStudio = Object.assign((sel, eq) => useStudio((s) => sel(ope
   subscribe: (fn) => useStudio.subscribe((s, prev) => fn(openScope(s), openScope(prev))),
 });
 
+let movedAt = -1e9; // when the paused playhead last moved
+useStudio.subscribe((s, prev) => {
+  if (s.time !== prev.time && !s.playing) movedAt = performance.now();
+});
+const REST_MS = 350;
+
+/** For background jobs: null when nobody is dragging the playhead, else a promise for when it rests. */
+export function whenNotScrubbing() {
+  if (performance.now() - movedAt >= REST_MS) return null;
+  return new Promise((resolve) => {
+    const look = () => {
+      const left = REST_MS - (performance.now() - movedAt);
+      if (left > 0) setTimeout(look, left + 5);
+      else resolve();
+    };
+    look();
+  });
+}
+
 /**
  * For background jobs that use the video decoder (light copies, thumbnails): null when the preview is
- * paused, else a promise for when it next is, so they never compete with playback.
+ * paused and the playhead rests, else a promise for when that is so, so they never compete with it.
  */
 export function whenNotPlaying() {
-  if (!useStudio.getState().playing) return null;
+  if (!useStudio.getState().playing) return whenNotScrubbing();
   return new Promise((resolve) => {
     const unsub = useStudio.subscribe((st) => {
       if (st.playing) return;
       unsub();
-      resolve();
+      resolve(whenNotPlaying());
     });
   });
 }

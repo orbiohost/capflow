@@ -10,6 +10,12 @@
  *   blockedP95 how long a touch would have waited for the page, 95th percentile
  *   picture    new video pictures shown a second, all clips together
  *
+ * Then the playhead is dragged over one clip, from the original file and from its light copy:
+ *
+ *   pictures   new pictures shown a second while dragging
+ *   freeze     the longest time one picture stayed up
+ *   settle     how long after letting go the exact frame was there (median of a few stops)
+ *
  * Nothing is saved: preferences are changed in memory only, and the test clip is deleted at the end.
  */
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, getFirstEncodableVideoCodec } from 'mediabunny';
@@ -194,6 +200,76 @@ async function playAndMeasure(player) {
   }
 }
 
+export const DRAGS = [
+  ['drag-slow', 'Dragging slowly', 1],
+  ['drag-fast', 'Dragging fast', 4],
+];
+const DRAG_SECONDS = 4;
+
+const frameLoop = (fn) => new Promise((resolve, reject) => {
+  const step = () => {
+    try {
+      if (fn() === false) return resolve();
+      requestAnimationFrame(step);
+    } catch (e) {
+      reject(e);
+    }
+  };
+  requestAnimationFrame(step);
+});
+
+/** Drag the playhead back and forth at `speed` seconds a second, as a finger on the timeline does. */
+async function dragAndMeasure(player, media, speed) {
+  const S = useStudio.getState;
+  const entry = () => [...player.frames.els.values()].find((e) => e.active);
+  const from = 0.5, to = Math.min(media.duration - 0.5, CLIP_SECONDS - 0.5);
+  const at = (secs) => {
+    const span = to - from;
+    const d = (secs * speed) % (2 * span);
+    return from + (d < span ? d : 2 * span - d);
+  };
+  S().setTime(from);
+  await sleep(1200);
+  let last = entry()?.still, shownAt = performance.now(), count = 0, freeze = 0, frames = 0;
+  const t0 = performance.now();
+  await frameLoop(() => {
+    const now = performance.now();
+    if (now - t0 > DRAG_SECONDS * 1000) return false;
+    frames++;
+    const still = entry()?.still;
+    if (still && still !== last) {
+      last = still;
+      count++;
+      shownAt = now;
+    }
+    freeze = Math.max(freeze, now - shownAt);
+    S().scrubTo(at((now - t0) / 1000));
+    return true;
+  });
+  const secs = (performance.now() - t0) / 1000;
+  // let go at a few places: how soon is the right frame there?
+  const stops = [];
+  for (const spot of [0.3, 0.8, 0.45, 0.7]) {
+    const goal = from + (to - from) * spot;
+    const start = S().time;
+    const d0 = performance.now();
+    await frameLoop(() => {
+      const k = Math.min(1, (performance.now() - d0) / 250);
+      S().scrubTo(start + (goal - start) * k);
+      return k < 1;
+    });
+    const s0 = performance.now();
+    await frameLoop(() => {
+      const e = entry();
+      const right = e && Math.abs(e.stillTime - Math.floor(S().time * FPS + 1e-6) / FPS) < 1e-3;
+      return !right && performance.now() - s0 < 4000;
+    });
+    stops.push(performance.now() - s0);
+    await sleep(400);
+  }
+  return { pictures: round(count / secs), freeze: round(freeze, 0), settle: round(percentile(stops, 50), 0), screen: round(frames / secs, 0) };
+}
+
 const WAYS = [
   ['before', 'Before', { proxies: false, previewFps: 'smooth', quality: 'auto' }],
   ['now', 'Now', { proxies: 'auto', previewFps: 'auto', quality: 'auto' }],
@@ -250,6 +326,29 @@ export async function runPreviewBench(canvas, { file = null, onStatus, onResult,
         onResult?.(row);
       }
       await sleep(300);
+    }
+    if (!stopped()) {
+      if (!light) await makeProxy(media.id, (p) => onStatus?.(`Making the light copy ${Math.round(p * 100)}%`));
+      for (const [way, wayName, proxy] of [['original', 'the original file', 'none'], ['copy', 'the light copy', 'ready']]) {
+        for (const [id, name, speed] of DRAGS) {
+          if (stopped()) break;
+          onStatus?.(`${name}: ${wayName}`);
+          // (Full paused picture off: otherwise the light copy would hand over to the original on every stop)
+          useStudio.setState((s) => ({ prefs: { ...s.prefs, proxies: proxy === 'ready', pausedQuality: proxy === 'ready' ? 0.5 : 1 } }));
+          load(buildDoc({ ...media, proxy }, SCENES[0][2]));
+          await sleep(900);
+          let r;
+          try {
+            r = await dragAndMeasure(player, media, speed);
+          } catch (e) {
+            r = { error: String(e?.message || e) };
+          }
+          if (stopped()) break;
+          const row = { scene: id, name, way, ...r };
+          results.push(row);
+          onResult?.(row);
+        }
+      }
     }
     return { at: new Date().toISOString(), device: describePerf(), mobile, clip: file ? `${media.width}x${media.height} own file` : 'test clip', light, results };
   } finally {
