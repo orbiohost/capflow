@@ -35,11 +35,11 @@ export const DEVICE_WORK = [
         code: 'studio/engine/frames.js, retime.js',
       },
       {
-        name: 'Proxies for smooth editing',
-        what: 'Heavy 4K / HEVC clips are re-encoded into light 720p copies (480p on weak devices) for editing.',
+        name: 'Optimized copies for smooth editing',
+        what: 'Videos above 1080p, 10-bit and ProRes files are re-encoded into light copies for editing: 1080p on strong computers, 720p to 360p on weaker ones and phones.',
         uses: ['gpu', 'cpu', 'storage'],
         tech: 'WebCodecs encode',
-        fallback: 'Optional; editing uses the original file when proxies are off.',
+        fallback: 'Optional; editing uses the original file when optimized playback is off.',
         code: 'studio/media.js (makeProxy)',
       },
       {
@@ -198,7 +198,7 @@ export const DEVICE_WORK = [
     items: [
       {
         name: 'Studio projects & media',
-        what: 'Projects, imported videos, proxies and waveforms are stored on the device (each file once, however many projects use it).',
+        what: 'Projects, imported videos, optimized copies and waveforms are stored on the device (each file once, however many projects use it).',
         uses: ['storage'],
         tech: 'IndexedDB',
         fallback: 'The installed app asks for protected storage so the browser does not clear it.',

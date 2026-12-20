@@ -3,15 +3,16 @@
  *
  * A media entry (stored in project.media) is metadata only:
  *   { id, name, type: 'video' | 'audio' | 'image' | 'gif' | 'lottie' | 'model', mime, size, duration, width, height,
- *     hasAudio, fps, thumb (small data URL), folder, createdAt, proxy: 'none' | 'making' | 'ready' | 'failed' }
+ *     hasAudio, fps, deep (10-bit colour), thumb (small data URL), folder, createdAt, proxy: 'none' | 'making' | 'ready' | 'failed' }
  * Its bytes live in IndexedDB under the same id.
  */
-import { ALL_FORMATS, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, getFirstEncodableVideoCodec } from 'mediabunny';
+import { ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, StreamTarget, getFirstEncodableVideoCodec } from 'mediabunny';
 import { db, onBlobStored } from './db';
 import { uid } from './model';
 import { isLowEnd, maxImageSide } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { decodeAnyImage, isHeicFile as isHeic } from './heic';
+import { isDeepColor, openVideoTrack } from './videoTrack';
 import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
 
 export function mediaTypeOf(file) {
@@ -87,6 +88,7 @@ async function probeVideo(file) {
     const thumb = v.videoWidth ? thumbFrom(v, v.videoWidth, v.videoHeight) : null;
     let hasAudio = true;
     let fps = 30;
+    let deep = false;
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     try {
       hasAudio = !!(await input.getPrimaryAudioTrack());
@@ -94,12 +96,13 @@ async function probeVideo(file) {
       if (vt) {
         const stats = await vt.computePacketStats(60).catch(() => null);
         if (stats?.averagePacketRate) fps = Math.round(stats.averagePacketRate);
+        deep = await isDeepColor(vt);
       }
     } catch {
     } finally {
       input.dispose?.();
     }
-    return { duration, width: v.videoWidth, height: v.videoHeight, thumb, hasAudio, fps, ...(stored ? { blob: stored } : {}) };
+    return { duration, width: v.videoWidth, height: v.videoHeight, thumb, hasAudio, fps, ...(deep ? { deep } : {}), ...(stored ? { blob: stored } : {}) };
   } finally {
     v.removeAttribute('src');
     v.load();
@@ -114,7 +117,7 @@ async function probeVideo(file) {
 async function probeWithDecoder(file) {
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
   try {
-    const vt = await input.getPrimaryVideoTrack().catch(() => null);
+    const vt = await openVideoTrack(input).catch(() => null);
     // a "video" file with sound only (voice notes, audio-only WebM / MP4 / MOV)
     if (!vt && (await input.getPrimaryAudioTrack().catch(() => null))) return { audioOnly: true };
     if (!vt) throw new Error(`${file.name}: no video found in this file. It may be damaged, or in a format the browser can't open (${extOf(file.name).toUpperCase() || 'unknown'}). Try converting it to MP4 (H.264).`);
@@ -264,7 +267,7 @@ export async function inspectMedia(entry) {
   const meta = read ? await read(file) : {};
   const out = {};
   // (the duration stays: clips were already cut to it)
-  for (const k of ['thumb', 'hasAudio', 'fps', 'playable']) if (meta[k] !== undefined && meta[k] !== null) out[k] = meta[k];
+  for (const k of ['thumb', 'hasAudio', 'fps', 'playable', 'deep']) if (meta[k] !== undefined && meta[k] !== null) out[k] = meta[k];
   // a photo's rotation is only known here; a scaled-down size is not the file's own size
   if (meta.width && !(entry.type === 'image' && meta.blob)) Object.assign(out, { width: meta.width, height: meta.height });
   // a MOV this browser only plays when it is called MP4: same bytes, other label
@@ -359,10 +362,19 @@ export function getAudioBuffer(mediaId) {
         // not on this device yet: don't remember "no audio", ask again once the file arrives
         if (!blob) return forgetMissing(audioCache, mediaId);
         decodeCtx ||= new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, 1, 48000);
+        // a big file: read only its sound, not gigabytes of picture
+        const big = blob.size > 48 * 1024 * 1024;
+        if (big) {
+          const sound = await soundOf(blob).catch(() => undefined);
+          if (sound !== undefined) return sound;
+        }
         try {
           return await decodeCtx.decodeAudioData(await blob.arrayBuffer());
         } catch {
-          // a container the browser can't decode (MKV, some MOVs): the proxy's AAC track will do
+          // a container or sound the browser can't decode whole (MKV, MOV with PCM)
+          const sound = big ? null : await soundOf(blob).catch(() => null);
+          if (sound) return sound;
+          // the proxy's AAC track will do
           const proxy = await getBlob(`${mediaId}:proxy`);
           if (!proxy) return null;
           try {
@@ -375,6 +387,47 @@ export function getAudioBuffer(mediaId) {
     );
   }
   return audioCache.get(mediaId);
+}
+
+/**
+ * The decoded sound of a file, reading only its audio track: an AudioBuffer at 48 kHz, null when it
+ * has no sound, undefined when this browser can't decode it this way.
+ */
+async function soundOf(blob) {
+  const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
+  try {
+    const track = await input.getPrimaryAudioTrack();
+    if (!track) return null;
+    if (!(await track.canDecode())) return undefined;
+    const end = await track.computeDuration();
+    let out = null;
+    let at = 0; // where the next samples go
+    for await (const { buffer, timestamp } of new AudioBufferSink(track).buffers()) {
+      const rate = buffer.sampleRate;
+      out ||= decodeCtx.createBuffer(buffer.numberOfChannels, Math.max(1, Math.ceil(end * rate)), rate);
+      // packets follow each other exactly, though containers round their times: only a real gap moves the position
+      const due = Math.round(timestamp * rate);
+      if (Math.abs(due - at) > rate * 0.02) at = due;
+      const skip = Math.max(0, -at); // before zero: the encoder's lead-in
+      const room = out.length - Math.max(0, at);
+      if (skip < buffer.length && room > 0) {
+        for (let c = 0; c < out.numberOfChannels; c++) {
+          out.getChannelData(c).set(buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)).subarray(skip, skip + room), Math.max(0, at));
+        }
+      }
+      at += buffer.length;
+    }
+    if (!out || out.sampleRate === 48000) return out;
+    const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const ctx = new Ctx(out.numberOfChannels, Math.ceil(out.duration * 48000), 48000);
+    const src = ctx.createBufferSource();
+    src.buffer = out;
+    src.connect(ctx.destination);
+    src.start();
+    return await ctx.startRendering();
+  } finally {
+    input.dispose?.();
+  }
 }
 
 /** Use an already-decoded buffer for a media id (voiceovers, TTS, generated audio). */
@@ -491,66 +544,127 @@ export function computePeaks(buffer, perSecond) {
   return out;
 }
 
-// ---- proxies --------------------------------------------------------------------------------
+// ---- proxies (the app calls them optimized copies) -------------------------------------------
+
+/** Size and data rate of the light copy for this device. The short side in pixels, never upscaled. */
+function proxyBudget() {
+  const { mobile, tier } = perfProfile();
+  if (tier === 'low') return { side: mobile ? 360 : 480, bitrate: 1_600_000 };
+  if (mobile && tier === 'medium') return { side: 540, bitrate: 2_400_000 };
+  if (mobile || tier === 'medium') return { side: 720, bitrate: 3_500_000 };
+  return { side: 1080, bitrate: 8_000_000 };
+}
+
+const TEMP_DIR = 'studio-optimize';
+/**
+ * A file in the browser's private storage to write a copy into, so a long one never has to fit in
+ * memory. null where the browser can't (older Safari, private windows): it is built in memory there.
+ */
+async function tempFile() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle(TEMP_DIR, { create: true });
+    // left behind by a tab that closed half way (a day old: another tab may be writing one now)
+    for await (const name of dir.keys()) if (Date.now() - Number.parseInt(name, 10) > 864e5) await dir.removeEntry(name).catch(() => {});
+    const name = `${Date.now()}_${uid('o_')}.mp4`;
+    const handle = await dir.getFileHandle(name, { create: true });
+    const file = await handle.createWritable();
+    // (a stream of our own in between: the output keeps hold of the one it is given, also after a cancel)
+    const writable = new WritableStream({ write: (chunk) => file.write(chunk), close: () => file.close() });
+    return {
+      target: new StreamTarget(writable, { chunked: true, chunkSize: 4 * 1024 * 1024 }),
+      blob: async () => {
+        const done = await handle.getFile();
+        return done.slice(0, done.size, 'video/mp4');
+      },
+      remove: async () => {
+        await file.abort().catch(() => {}); // still open after a cancel or an error
+        await dir.removeEntry(name).catch(() => {});
+      },
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Make a low-resolution H.264 copy for smooth preview of large files.
- * Returns the proxy blob (also stored in IndexedDB under "<id>:proxy").
+ * Make a low-resolution H.264 copy for smooth preview of large files, stored in IndexedDB under
+ * "<id>:proxy".
  * `pause()`: a promise to wait for before the next frame (while the preview plays), or null.
+ * `signal`: aborting it stops the conversion; the promise then rejects with an AbortError.
  */
-export async function makeProxy(mediaId, onProgress, pause) {
+export async function makeProxy(mediaId, onProgress, pause, signal) {
   const blob = await getBlob(mediaId);
   if (!blob) throw new Error('Media is missing');
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-  const track = await input.getPrimaryVideoTrack();
-  if (!track) throw new Error('No video in this file');
-  // 720 px on the short side (540 on mid-range phones, 480 on weak devices, 360 on weak phones), never upscaled, so portrait
-  // clips stay sharp too
-  const short = Math.min(track.displayWidth, track.displayHeight);
-  const low = isLowEnd();
-  const { mobile, tier } = perfProfile();
-  const mid = mobile && tier === 'medium';
-  const side = Math.min(short, low ? (mobile ? 360 : 480) : mid ? 540 : 720);
-  const k = side / short;
-  const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
-  const width = even(track.displayWidth), height = even(track.displayHeight);
-  const codec = await getFirstEncodableVideoCodec(['avc', 'vp9', 'av1'], { width, height });
-  if (!codec) throw new Error('This browser has no video encoder for proxies');
-  const stats = await track.computePacketStats(60).catch(() => null);
-  const fps = stats?.averagePacketRate || 30;
-  // keep the clip's motion: 60 fps stays 60 (only weak devices, or above 60, get 30)
-  const outFps = low && fps > 31 ? 30 : fps > 61 ? 60 : null;
-  const output = new Output({ format: new Mp4OutputFormat({ fastStart: 'in-memory' }), target: new BufferTarget() });
-  const conversion = await Conversion.init({
-    input,
-    output,
-    video: {
-      width,
-      height,
-      fit: 'fill',
-      codec,
-      bitrate: low ? 1_600_000 : mid ? 2_400_000 : 3_500_000,
-      // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
-      keyFrameInterval: 10 / Math.max(10, outFps || fps),
-      ...(outFps ? { frameRate: outFps } : {}),
-      ...(pause ? { process: async (sample) => (await pause(), sample) } : {}),
-      forceTranscode: true,
-    },
-    audio: { codec: 'aac', bitrate: 96_000 },
-  });
-  if (!conversion.isValid) throw new Error('This video cannot be converted in the browser');
-  conversion.onProgress = (p) => onProgress?.(p);
-  await conversion.execute();
-  const proxy = new Blob([output.target.buffer], { type: 'video/mp4' });
-  input.dispose?.();
-  await db.putBlob(`${mediaId}:proxy`, proxy);
-  invalidateMedia(mediaId);
-  return proxy;
+  let temp = null;
+  try {
+    const track = await openVideoTrack(input);
+    if (!track) throw new Error('No video in this file');
+    const short = Math.min(track.displayWidth, track.displayHeight);
+    const low = isLowEnd();
+    const budget = proxyBudget();
+    const k = Math.min(short, budget.side) / short;
+    const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
+    const width = even(track.displayWidth), height = even(track.displayHeight);
+    const codec = await getFirstEncodableVideoCodec(['avc', 'vp9', 'av1'], { width, height });
+    if (!codec) throw new Error('This browser has no video encoder for light copies');
+    const stats = await track.computePacketStats(60).catch(() => null);
+    const fps = stats?.averagePacketRate || 30;
+    // keep the clip's motion: 60 fps stays 60 (only weak devices, or above 60, get 30)
+    const outFps = low && fps > 31 ? 30 : fps > 61 ? 60 : null;
+    const stopped = new Promise((r) => signal?.addEventListener('abort', r, { once: true }));
+    const bitrate = (outFps || fps) > 31 ? budget.bitrate * 1.5 : budget.bitrate;
+    // a short clip's copy fits in memory. The disk is slower: right after a big import it is still
+    // busy writing the original, which holds the copy up for seconds
+    const bytes = (bitrate / 8) * (await input.computeDuration().catch(() => Infinity));
+    temp = bytes > (perfProfile().mobile ? 32 : 200) * 1024 * 1024 ? await tempFile() : null;
+    const target = temp?.target || new BufferTarget();
+    const output = new Output({ format: new Mp4OutputFormat({ fastStart: temp ? false : 'in-memory' }), target });
+    const conversion = await Conversion.init({
+      input,
+      output,
+      video: {
+        width,
+        height,
+        fit: 'fill',
+        codec,
+        bitrate,
+        // a key frame every 10 frames: scrubbing and jumping only ever decode a few frames
+        keyFrameInterval: 10 / Math.max(10, outFps || fps),
+        ...(outFps ? { frameRate: outFps } : {}),
+        ...(pause ? { process: async (sample) => (await Promise.race([pause(), stopped]), sample) } : {}),
+        forceTranscode: true,
+      },
+      audio: { codec: 'aac', bitrate: 96_000 },
+    });
+    if (!conversion.isValid) throw new Error('This video cannot be converted in the browser');
+    conversion.onProgress = (p) => onProgress?.(p);
+    const stop = () => conversion.cancel().catch(() => {});
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+    try {
+      await conversion.execute();
+    } finally {
+      signal?.removeEventListener('abort', stop);
+    }
+    if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
+    await db.putBlob(`${mediaId}:proxy`, temp ? await temp.blob() : new Blob([target.buffer], { type: 'video/mp4' }));
+    // (storing it dropped the cached copy and its URL; the original's stay, it may be playing)
+    // sound the browser couldn't read from the original can now come from the copy
+    const sound = audioCache.get(mediaId);
+    if (sound && !(await sound.catch(() => null))) audioCache.delete(mediaId);
+  } catch (e) {
+    throw signal?.aborted ? new DOMException('Stopped', 'AbortError') : e;
+  } finally {
+    input.dispose?.();
+    await temp?.remove();
+  }
 }
 
-/** Files that play noticeably better from a proxy: above 1080p, above 30 fps at 1080p, or > 150 MB. */
+/** Files that play noticeably better from a proxy: above 1080p, above 30 fps at 1080p, 10-bit, or > 150 MB. */
 export const wantsProxy = (m) =>
-  m.type === 'video' && (Math.min(m.width, m.height) > 1100 || Math.max(m.width, m.height) > 1950 || (m.fps > 31 && Math.min(m.width, m.height) >= 1080) || m.size > 150 * 1024 * 1024);
+  m.type === 'video' && (m.deep || Math.min(m.width, m.height) > 1100 || Math.max(m.width, m.height) > 1950 || (m.fps > 31 && Math.min(m.width, m.height) >= 1080) || m.size > 150 * 1024 * 1024);
 
 export function formatBytes(n) {
   if (!n) return '0 B';

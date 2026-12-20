@@ -4,13 +4,13 @@ import { useBack } from '../mobile/back';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Camera, Eye, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
-  Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical,
+  Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical, Loader2,
 } from 'lucide-react';
 import { PhoneKeys } from './ClipKeys';
 import { RenderButton } from './CacheSettings';
 import { create } from 'zustand';
 import { useOpenStudio as useStudio, useShownTime } from '../store';
-import { DEFAULT_MASK, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
+import { DEFAULT_MASK, clipEnd, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { limbOf } from '@framity/shared/studio/rig';
 import { anchorToSpot, entryBounds, hasAnchor, snapSpot, writeAnchor } from '../advanced/anchor';
@@ -26,6 +26,7 @@ import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
 import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
 import { Player, getPlayer } from '../engine/player';
+import { flattenVideoClips } from '../engine/frames';
 import { describePerf, perfProfile } from '../engine/perf';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
@@ -273,6 +274,7 @@ export function Preview({ bare = false } = {}) {
           onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
           <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
           <ViewerBadges />
+          <OptimizePill />
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide />}
           <SocialGuide />
@@ -290,8 +292,27 @@ export function Preview({ bare = false } = {}) {
   );
 }
 
+/** While the video under the playhead is still getting its light copy: says why it may not be smooth yet. */
+function OptimizePill() {
+  const progress = useStudio((s) => {
+    if (!s.doc) return null;
+    for (const id in s.optimize) {
+      const here = flattenVideoClips(s.doc.clips).some(({ clip, offset, from, to }) => clip.mediaId === id && s.time >= Math.max(from, clip.start + offset) && s.time < Math.min(to, clipEnd(clip) + offset));
+      if (here) return s.optimize[id];
+    }
+    return null;
+  });
+  if (progress === null) return null;
+  return (
+    <div className="st-opt-pill" role="status">
+      <Loader2 className="w-3 h-3 animate-spin" />
+      {progress === 'wait' ? 'Waiting to optimize' : `Optimizing for smooth playback ${Math.round(progress * 100)}%`}
+    </div>
+  );
+}
+
 /**
- * Viewer corner badges: "Proxy" whenever a proxy frame is on screen, and on hover the size the
+ * Viewer corner badges: "Optimized" whenever a light copy's frame is on screen, and on hover the size the
  * frame is rendered at (e.g. 1080x1920), like a pro viewer's resolution readout.
  */
 function ViewerBadges() {
@@ -316,7 +337,7 @@ function ViewerBadges() {
   }, []);
   return (
     <div className="st-viewer-badges" aria-hidden>
-      {st.proxy && <span className="st-viewer-badge st-viewer-badge-proxy" title="A proxy (light copy) is on screen. Paused at Full resolution shows the original.">Proxy</span>}
+      {st.proxy && <span className="st-viewer-badge st-viewer-badge-proxy" title="A light copy is on screen. Paused at Full resolution shows the original.">Optimized</span>}
       {st.w > 0 && <span className="st-viewer-badge st-viewer-res">{st.w}×{st.h}</span>}
     </div>
   );
@@ -1992,8 +2013,8 @@ function Timecode() {
   );
 }
 
-/** Proxy playback settings: [value, label, what it does]. */
-const PROXY_MODES = [['auto', 'Auto', 'light copies where they help'], [true, 'On', 'light copies of every video'], [false, 'Off', 'the original files']];
+/** Optimized (proxy) playback settings: [value, label, what it does]. */
+const PROXY_MODES = [['auto', 'Auto', 'light copies of big videos'], [true, 'On', 'light copies of every video'], [false, 'Off', 'the original files']];
 
 function Transport({ fitScale }) {
   const basicMode = useStudio((s) => s.prefs.editorMode !== 'advanced');
@@ -2009,13 +2030,13 @@ function Transport({ fitScale }) {
   const media = useStudio((s) => s.doc.media);
   const videos = media.filter((m) => m.type === 'video');
   const proxiesReady = videos.filter((m) => m.proxy === 'ready').length;
-  const proxiesMaking = videos.some((m) => m.proxy === 'making');
+  const proxiesMaking = useStudio((s) => Object.keys(s.optimize).length > 0);
   const proxyState = `${proxiesReady}/${videos.length} ready${proxiesMaking ? ', making more' : ''}`;
   const proxyTitle = prefs.proxies === 'auto'
-    ? `Proxy auto: plays light copies of your videos where that is smoother (${proxyState}). The export always uses the originals.`
+    ? `Optimized playback, auto: plays light copies of big videos (${proxyState}). The export always uses the originals.`
     : prefs.proxies
-      ? `Proxy on: plays light copies of your videos (${proxyState}). The export always uses the originals.`
-      : 'Proxy off: playing the original files. Light copies are smoother on slower devices.';
+      ? `Optimized playback, on: plays light copies of your videos (${proxyState}). The export always uses the originals.`
+      : 'Optimized playback, off: playing the original files. Light copies are smoother on slower devices.';
   const proxyItems = PROXY_MODES.map(([v, l, hint]) => ({ label: `${prefs.proxies === v ? '✓  ' : '    '}${l} · ${hint}`, onClick: () => setProxies(v) }));
   const proxyMenu = (e) => openMenu(e, proxyItems);
 
@@ -2078,7 +2099,7 @@ function Transport({ fitScale }) {
     { label: 'Zoom', disabled: true },
     ...zoomItems,
     '-',
-    { label: `Proxy playback${proxiesMaking ? ' (making…)' : ''}`, items: proxyItems },
+    { label: `Optimized playback${proxiesMaking ? ' (making…)' : ''}`, items: proxyItems },
   ]);
 
   return (
@@ -2145,12 +2166,12 @@ function Transport({ fitScale }) {
             <button type="button" className="st-htool st-menu-btn" title={`${t('Quality')}: playback resolution (lower plays smoother). Paused frames and the export are always full quality.`} onClick={qualityMenu}><Gauge className="w-3.5 h-3.5 opacity-70" />{qualityLabel}<ChevronDown className="w-3 h-3 opacity-60" /></button>
             <span className="st-hsep" />
             <button type="button" className="st-htool st-menu-btn" aria-pressed={!!prefs.proxies && (prefs.proxies === true || proxiesReady > 0)} title={proxyTitle} onClick={proxyMenu}>
-              Proxy{proxiesMaking && <span className="st-proxy-dot" aria-hidden />}<ChevronDown className="w-3 h-3 opacity-60" />
+              Optimized{proxiesMaking && <span className="st-proxy-dot" aria-hidden />}<ChevronDown className="w-3 h-3 opacity-60" />
             </button>
           </div>
           <div className="st-htools st-hide-sm st-tx-view" role="group" aria-label="Viewer">
-            <button type="button" className="st-htool st-menu-btn" title={`Zoom, ${t('Quality')} (${qualityLabel}) and proxy${prefs.proxies ? ` (${prefs.proxies === true ? 'on' : 'auto'})` : ''}`} onClick={viewMenu}>
-              {zoomLabel}{prefs.proxies && (prefs.proxies === true || proxiesReady > 0) && <span className="st-tx-badge">P</span>}<ChevronDown className="w-3 h-3 opacity-60" />
+            <button type="button" className="st-htool st-menu-btn" title={`Zoom, ${t('Quality')} (${qualityLabel}) and optimized playback${prefs.proxies ? ` (${prefs.proxies === true ? 'on' : 'auto'})` : ''}`} onClick={viewMenu}>
+              {zoomLabel}{prefs.proxies && (prefs.proxies === true || proxiesReady > 0) && <span className="st-tx-badge">O</span>}<ChevronDown className="w-3 h-3 opacity-60" />
             </button>
           </div>
           <div className="st-htools" role="group" aria-label="Output">

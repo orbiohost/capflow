@@ -71,6 +71,8 @@ export const useStudio = create((set, get) => ({
   colorClipboard: null,
   // background tasks shown in the status bar: { id, label, progress, cancel }
   tasks: [],
+  // videos getting their light copy on this device: media id -> progress 0..1, or 'wait' (in the queue)
+  optimize: {},
   toast: null,
   // an interaction on the preview canvas: { type: 'box' | 'brush' | 'pick', clipId, ... }
   canvasTool: null,

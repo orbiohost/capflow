@@ -21,11 +21,15 @@
 const CACHE_KEY = 'studio.perf.v1';
 const TIERS = ['low', 'medium', 'high', 'ultra'];
 
-/** Budgets per tier. Sides are the longest side in pixels. */
+/**
+ * Budgets per tier. Sides are the longest side in pixels. proxyPixels: bigger videos play from a light
+ * copy. That includes 4K on the fastest GPUs: they play one 4K file well, but every jump (a scrub, a
+ * cut) has to decode from the last key frame, 60-300 ms against 2-10 ms in a copy.
+ */
 const PROFILES = {
-  ultra: { previewMax: 3840, dprCap: 2, startScale: 1, minScale: 0.5, streamSide: 1920, reverseSide: 1280, forwardBuffer: 10, flowBase: 512, flowPlaying: 'full', proxyPixels: 3840 * 2160 },
-  high: { previewMax: 2560, dprCap: 2, startScale: 1, minScale: 0.375, streamSide: 1600, reverseSide: 1080, forwardBuffer: 8, flowBase: 384, flowPlaying: 'full', proxyPixels: 2560 * 1440 },
-  medium: { previewMax: 1920, dprCap: 1.75, startScale: 0.75, minScale: 0.25, streamSide: 1280, reverseSide: 854, forwardBuffer: 6, flowBase: 320, flowPlaying: 'half', proxyPixels: 1920 * 1080 },
+  ultra: { previewMax: 3840, dprCap: 2, startScale: 1, minScale: 0.5, streamSide: 1920, reverseSide: 1280, forwardBuffer: 10, flowBase: 512, flowPlaying: 'full', proxyPixels: 1920 * 1088 },
+  high: { previewMax: 2560, dprCap: 2, startScale: 1, minScale: 0.375, streamSide: 1600, reverseSide: 1080, forwardBuffer: 8, flowBase: 384, flowPlaying: 'full', proxyPixels: 1920 * 1088 },
+  medium: { previewMax: 1920, dprCap: 1.75, startScale: 0.75, minScale: 0.25, streamSide: 1280, reverseSide: 854, forwardBuffer: 6, flowBase: 320, flowPlaying: 'half', proxyPixels: 1920 * 1088 },
   low: { previewMax: 1280, dprCap: 1.25, startScale: 0.5, minScale: 0.25, streamSide: 854, reverseSide: 640, forwardBuffer: 5, flowBase: 224, flowPlaying: 'blend', proxyPixels: 1280 * 720 },
 };
 
@@ -544,9 +548,9 @@ export function gpuAdvice(p = perfProfile()) {
 
   if (perfSettings().gpu === 'battery') tips.push({ title: 'Battery mode is on', steps: ['Switch GPU to "Fast" here for full speed (the editor reloads)'] });
   if (p.battery) tips.push({ title: 'Battery saver is lowering quality', steps: ['Plug in the charger for full speed', 'Or turn off "Battery saver" here'] });
-  if (p.hwDecode === false && perfSettings().hwVideo) tips.push({ title: 'No hardware video decoding', steps: ['Update the graphics driver / OS', 'Turn on Proxy playback for big files'] });
-  if (android) tips.push({ title: 'Phone tips', steps: ['Keep the phone charging for full GPU clocks', 'Battery saver / power saving mode slows the GPU: turn it off while editing', 'Close other apps to free memory', 'Proxy playback keeps 4K clips smooth'] });
-  if (ios) tips.push({ title: 'iPhone / iPad tips', steps: ['Low Power Mode slows the GPU: turn it off while editing', 'Safari limits memory per tab: keep Proxy playback on for 4K clips', 'Keep the device cool: it slows down when hot'] });
+  if (p.hwDecode === false && perfSettings().hwVideo) tips.push({ title: 'No hardware video decoding', steps: ['Update the graphics driver / OS', 'Turn on Optimized playback for big files'] });
+  if (android) tips.push({ title: 'Phone tips', steps: ['Keep the phone charging for full GPU clocks', 'Battery saver / power saving mode slows the GPU: turn it off while editing', 'Close other apps to free memory', 'Optimized playback keeps 4K clips smooth'] });
+  if (ios) tips.push({ title: 'iPhone / iPad tips', steps: ['Low Power Mode slows the GPU: turn it off while editing', 'Safari limits memory per tab: keep Optimized playback on for 4K clips', 'Keep the device cool: it slows down when hot'] });
   const strong = p.tier === 'ultra' || p.tier === 'high';
   return { state: strong ? 'fast' : 'ok', message: strong ? 'Running on the fast GPU with full-quality preview.' : 'Running on the GPU; preview quality is tuned to this device.', tips };
 }

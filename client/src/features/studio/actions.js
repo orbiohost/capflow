@@ -8,7 +8,8 @@ import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuratio
 import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer } from './media';
 import { isLowEnd } from './engine/device';
 import { onPerfChange, perfProfile } from './engine/perf';
-import { onVideoLate } from './engine/frames';
+import { flattenVideoClips, onVideoLate } from './engine/frames';
+import { getPlayer } from './engine/player';
 import { db } from './db';
 import { isHidden } from './agent/hidden';
 import { encodeWav } from './engine/audio';
@@ -481,16 +482,16 @@ export function autoProxy(m) {
 const lateMedia = new Set();
 
 // phones: a longer 1080p file gets its light copy only once it has fallen behind. Converting it takes
-// minutes of battery, and the copy is built in memory.
+// minutes of battery.
 const PHONE_PROXY_SECONDS = 300;
 
 /**
- * Proxies are made where they help: every video on a weak device, files above what this device's
- * tier plays smoothly (see engine/perf.js), videos that fell behind while playing, and always for
+ * Light copies (proxies) are made where they help: every video on a weak device, files above 1080p or
+ * with 10-bit colour, videos that fell behind while playing, and always for
  * files the browser can't play itself (they preview from it). With proxies On: any big file too.
  */
 function shouldAutoProxy(m) {
-  if (m.type !== 'video' || isHidden()) return false;
+  if (m.type !== 'video' || isHidden() || proxyDeclined.has(m.id)) return false;
   if (m.playable === false) return true;
   const { proxies } = S().prefs;
   if (!proxies) return false;
@@ -498,7 +499,7 @@ function shouldAutoProxy(m) {
   const px = (m.width || 0) * (m.height || 0);
   const fast = prof.tier === 'medium' && m.fps > 31 && px >= 1920 * 1080;
   const long = prof.mobile && px <= 1920 * 1088 && m.duration > PHONE_PROXY_SECONDS;
-  return isLowEnd() || (px > prof.proxyPixels && !long) || fast || lateMedia.has(m.id) || (proxies === true && wantsProxy(m));
+  return isLowEnd() || ((px > prof.proxyPixels || m.deep) && !long) || fast || lateMedia.has(m.id) || (proxies === true && wantsProxy(m));
 }
 
 /** Proxy playback: 'auto' (light copies where they help), true (of every video), false (the originals). */
@@ -522,28 +523,83 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// one proxy at a time: several conversions at once can run a small device out of memory
+// one light copy at a time: several conversions at once can run a small device out of memory
 const proxyQueue = [];
 let proxyNow = null; // the media id being converted
 let proxyBusy = false;
+let proxyStop = null; // stops the conversion that is running
+const proxyDeclined = new Set(); // cancelled by the user: not started by itself again this session
 
-export function queueProxy(mediaId) {
-  if (proxyQueue.includes(mediaId)) return;
-  proxyQueue.push(mediaId);
+/** What the media panel, the timeline and the viewer show: 0..1, 'wait', or null when it is over. */
+function markOptimize(mediaId, value) {
+  useStudio.setState((s) => {
+    if ((s.optimize[mediaId] ?? null) === value) return s;
+    const { [mediaId]: _, ...rest } = s.optimize;
+    return { optimize: value === null ? rest : { ...rest, [mediaId]: value } };
+  });
+}
+
+/** Queue a light copy. `again`: make it even if there is one; also clears an earlier cancel. */
+export function queueProxy(mediaId, again = false) {
+  proxyDeclined.delete(mediaId);
+  if (proxyNow === mediaId || proxyQueue.some((q) => q.id === mediaId)) return;
+  proxyQueue.push({ id: mediaId, again });
+  markOptimize(mediaId, 'wait');
   if (!proxyBusy) runProxyQueue();
 }
 
-// a proxy conversion uses the same video decoder / encoder and CPU as playback: it waits
-// (also half way through a file) until the preview is paused, so playback stays smooth
+/** Stop making (or waiting to make) the light copy of a video. The original plays instead. */
+export function cancelProxy(mediaId) {
+  proxyDeclined.add(mediaId);
+  const i = proxyQueue.findIndex((q) => q.id === mediaId);
+  if (i >= 0) proxyQueue.splice(i, 1);
+  if (proxyNow === mediaId) proxyStop?.abort();
+  else markOptimize(mediaId, null);
+}
+
+/** The most useful one first: the video under the playhead, then those on the timeline (nearest first). */
+function nextProxy() {
+  const { doc, time } = useProject.getState();
+  const away = new Map();
+  for (const { clip, offset } of flattenVideoClips(doc?.clips || [])) {
+    const from = clip.start + offset, to = clipEnd(clip) + offset;
+    const d = time < from ? from - time : time >= to ? (time - to) * 2 : 0; // what comes next matters more
+    away.set(clip.mediaId, Math.min(d, away.get(clip.mediaId) ?? Infinity));
+  }
+  let best = 0;
+  proxyQueue.forEach((q, i) => {
+    if ((away.get(q.id) ?? Infinity) < (away.get(proxyQueue[best].id) ?? Infinity)) best = i;
+  });
+  return proxyQueue.splice(best, 1)[0];
+}
+
+/**
+ * A conversion uses the same video decoder / encoder and CPU as playback. Strong computers have room
+ * for both; elsewhere (or when the video on screen falls behind) it waits, also half way through a
+ * file, until the preview is paused.
+ */
+function roomToConvert() {
+  const { mobile, tier } = perfProfile();
+  if (!mobile && (tier === 'high' || tier === 'ultra') && !getPlayer()?.frames.late) return null;
+  return whenNotPlaying();
+}
+
 async function runProxyQueue() {
   proxyBusy = true;
-  while (proxyQueue.length) {
-    await whenNotPlaying();
-    const id = proxyQueue.shift();
-    const m = S().doc?.media.find((x) => x.id === id);
-    if (m && m.proxy !== 'ready' && m.proxy !== 'making') await generateProxy(id);
+  try {
+    // files imported together are all queued before the first is picked
+    await Promise.resolve();
+    while (proxyQueue.length) {
+      await roomToConvert();
+      if (!proxyQueue.length) break;
+      const { id, again } = nextProxy();
+      const m = S().doc?.media.find((x) => x.id === id);
+      if (m && (again || m.proxy !== 'ready')) await generateProxy(id);
+      markOptimize(id, null);
+    }
+  } finally {
+    proxyBusy = false;
   }
-  proxyBusy = false;
 }
 
 /** After a project opens: fix stale proxy states and queue the proxies this device should have. */
@@ -594,22 +650,40 @@ export function finishMedia() {
   return finishing;
 }
 
-export async function generateProxy(mediaId) {
+async function generateProxy(mediaId) {
+  const media = S().doc.media.find((m) => m.id === mediaId);
+  const had = media.proxy === 'ready'; // made again: the old copy stays if this stops
   const setStatus = (proxy) =>
     useStudio.setState((s) => ({ doc: s.doc && { ...s.doc, media: s.doc.media.map((m) => (m.id === mediaId ? { ...m, proxy } : m)) }, dirty: true }));
   const taskId = `proxy_${mediaId}`;
-  const media = S().doc.media.find((m) => m.id === mediaId);
-  S().addTask({ id: taskId, label: `Proxy: ${media?.name || ''}`, progress: 0 });
-  setStatus('making');
   proxyNow = mediaId;
+  proxyStop = new AbortController();
+  document.documentElement.dataset.optimizing = ''; // see studio.css
+  S().addTask({ id: taskId, label: `Optimizing ${media.name}`, progress: 0, cancel: () => cancelProxy(mediaId) });
+  markOptimize(mediaId, 0);
+  if (!had) setStatus('making');
+  let shown = 0;
   try {
-    await makeProxy(mediaId, (p) => S().updateTask(taskId, { progress: p }), whenNotPlaying);
+    await makeProxy(mediaId, (p) => {
+      // (whole percents: every change redraws the tiles and clips that show it)
+      const pct = Math.floor(p * 100) / 100;
+      if (pct === shown) return;
+      shown = pct;
+      S().updateTask(taskId, { progress: pct });
+      markOptimize(mediaId, pct);
+    }, roomToConvert, proxyStop.signal);
     setStatus('ready');
   } catch (e) {
-    setStatus('failed');
-    S().notify(`Proxy failed: ${e.message}`, 'error');
+    if (e.name === 'AbortError') setStatus(had ? 'ready' : 'none');
+    else {
+      console.warn('[studio] optimizing failed', e);
+      setStatus(had ? 'ready' : 'failed');
+      S().notify(`${media.name} could not be optimized: ${e.message}`, 'error');
+    }
   } finally {
     proxyNow = null;
+    proxyStop = null;
+    delete document.documentElement.dataset.optimizing;
     S().removeTask(taskId);
   }
 }

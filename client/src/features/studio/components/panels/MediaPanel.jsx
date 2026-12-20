@@ -12,7 +12,7 @@ import { LinkImportDialog } from './LinkImport';
 import { useAuth } from '@/components/AuthProvider';
 import { useStudio } from '../../store';
 import { formatTime } from '../../model';
-import { addMedia, edit, generateProxy, importFiles, queueProxy } from '../../actions';
+import { addMedia, cancelProxy, edit, importFiles, queueProxy } from '../../actions';
 import { eachClipList } from '@framity/shared/studio/comps';
 import { formatBytes, invalidateMedia, wantsProxy } from '../../media';
 import { forgetAsset } from '../../engine/assets';
@@ -69,35 +69,56 @@ const TYPES = [
 const TYPE_ICON = { video: Film, audio: FileAudio, image: ImageIcon, gif: ImagePlay, lottie: Sparkles };
 const TYPE_NAME = { video: 'Video', audio: 'Audio', image: 'Image', gif: 'GIF', lottie: 'Lottie' };
 
-/** Proxy state of a video: ready / being made / failed / none. Click it to make (or retry) the proxy. */
+/** A video's light copy: ready / being made / failed / none. Click it to make (or retry) one. */
 function ProxyBadge({ m, proxiesOn }) {
+  const progress = useStudio((s) => s.optimize[m.id]);
   if (m.type !== 'video') return null;
-  const state = m.proxy || 'none';
   const heavy = wantsProxy(m);
-  const make = (e) => {
-    e.stopPropagation();
-    if (state !== 'making') queueProxy(m.id);
-  };
-  if (state === 'ready') {
+  if (progress !== undefined) {
+    const waiting = progress === 'wait';
     return (
-      <span className="st-proxy-tag" data-state={proxiesOn ? 'ready' : 'off'} title={proxiesOn ? 'Proxy ready: the preview plays a light copy (paused frames and the export use the original)' : 'Proxy ready, but proxy playback is off (turn it on from Proxy under the preview)'}>
-        Proxy{!proxiesOn && ' · off'}
+      <span className="st-proxy-tag" data-state="making" title="Making a light copy so this video plays smoothly. You can keep editing.">
+        <span className="st-proxy-dot" aria-hidden />{waiting ? 'Waiting' : `${Math.round(progress * 100)}%`}
       </span>
     );
   }
-  if (state === 'making') return <span className="st-proxy-tag" data-state="making" title="Making a proxy…"><span className="st-proxy-dot" aria-hidden />Proxy</span>;
+  if (m.proxy === 'ready') {
+    return (
+      <span className="st-proxy-tag" data-state={proxiesOn ? 'ready' : 'off'} title={proxiesOn ? 'Optimized: the preview plays a light copy (paused frames and the export use the original)' : 'Optimized, but optimized playback is off (turn it on from Optimized under the preview)'}>
+        <span aria-hidden>⚡</span><span className="sr-only">Optimized</span>{!proxiesOn && ' off'}
+      </span>
+    );
+  }
+  const failed = m.proxy === 'failed';
   return (
     <button
       type="button"
       className="st-proxy-tag"
-      data-state={state === 'failed' ? 'failed' : heavy ? 'wanted' : 'none'}
-      title={state === 'failed' ? 'Proxy failed: click to try again' : heavy ? 'No proxy yet. This file is heavy, so a proxy will make the preview smoother: click to make one' : 'No proxy (plays the original). Click to make one'}
-      onClick={make}
+      data-state={failed ? 'failed' : heavy ? 'wanted' : 'none'}
+      title={failed ? 'This video could not be optimized: click to try again' : heavy ? 'This file is heavy: click to make a light copy that plays smoothly' : 'Plays the original. Click to make a light copy'}
+      onClick={(e) => {
+        e.stopPropagation();
+        queueProxy(m.id);
+      }}
       onPointerDown={(e) => e.stopPropagation()}
       draggable={false}
     >
-      {state === 'failed' ? 'Proxy failed' : 'No proxy'}
+      {failed ? 'Try again' : 'Optimize'}
     </button>
+  );
+}
+
+/** Over a video's thumbnail while its light copy is made: "Optimizing 43%", a bar, and a stop button. */
+function OptimizeOverlay({ id }) {
+  const progress = useStudio((s) => s.optimize[id]);
+  if (progress === undefined) return null;
+  const pct = progress === 'wait' ? 0 : Math.round(progress * 100);
+  return (
+    <div className="st-opt-over">
+      <span>{progress === 'wait' ? 'Waiting to optimize' : `Optimizing ${pct}%`}</span>
+      <button type="button" title="Stop optimizing" aria-label="Stop optimizing" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); cancelProxy(id); }}><X className="w-3 h-3" /></button>
+      <span className="st-opt-bar" role="progressbar" aria-label="Optimizing" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></span>
+    </div>
   );
 }
 const SORTS = [['date', 'Date added', 'Date'], ['name', 'Name', 'Name'], ['duration', 'Duration', 'Length'], ['size', 'File size', 'Size']];
@@ -212,8 +233,10 @@ export function MediaPanel() {
         const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });
         if (name) S().commit((d) => (d.media.find((x) => x.id === m.id).name = name));
       } },
-      m.type === 'video' && { label: m.proxy === 'ready' ? 'Rebuild proxy' : t('Make proxy'), disabled: m.proxy === 'making', onClick: () => generateProxy(m.id) },
-      m.type === 'video' && { label: 'Make proxies for all videos', onClick: () => S().doc.media.forEach((x) => x.type === 'video' && x.proxy !== 'ready' && x.proxy !== 'making' && queueProxy(x.id)) },
+      m.type === 'video' && (S().optimize[m.id] !== undefined
+        ? { label: 'Stop optimizing', onClick: () => cancelProxy(m.id) }
+        : { label: m.proxy === 'ready' ? 'Optimize again' : t('Optimize for smooth playback'), onClick: () => queueProxy(m.id, true) }),
+      m.type === 'video' && { label: 'Optimize all videos', onClick: () => S().doc.media.forEach((x) => x.type === 'video' && x.proxy !== 'ready' && queueProxy(x.id)) },
       sourceOf(m) && { label: 'Open the page it came from', onClick: () => window.open(sourceOf(m), '_blank', 'noopener,noreferrer') },
       { label: 'Label colour', swatches: LABEL_COLORS, value: m.label ?? null, onPick: (c) => S().commit((d) => (d.media.find((x) => x.id === m.id).label = c)) },
       '-',
@@ -357,6 +380,7 @@ export function MediaPanel() {
                 <div key={m.id} className="st-media-tile group" {...itemProps(m)}>
                   <div className="st-media-thumb aspect-video">
                     {m.thumb ? <img src={m.thumb} alt="" draggable={false} /> : <Icon className="w-7 h-7 opacity-50" />}
+                    {m.type === 'video' && <OptimizeOverlay id={m.id} />}
                     <PreviewBtn m={m} />
                     <span className="st-media-badge left"><Icon className="w-3 h-3" /></span>
                     {usage[m.id] > 0 && <span className="st-media-used" title={`Used ${usage[m.id]}× on the timeline`} />}

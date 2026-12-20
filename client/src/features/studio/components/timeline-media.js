@@ -1,6 +1,7 @@
 /* Filmstrip thumbnails for video clips on the timeline (decoded once per media item). */
 import { useEffect, useState } from 'react';
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
+import { openVideoTrack } from '../videoTrack';
 import { getBlob, getPeaks, onMediaArrived } from '../media';
 import { useOpenStudio as useStudio, whenNotPlaying } from '../store';
 import { perfProfile } from '../engine/perf';
@@ -30,9 +31,27 @@ let phoneQueue = Promise.resolve();
 function build(media) {
   const entry = { times: [], frames: [], done: false };
   cache.set(media.id, entry);
-  const go = () => decode(media, entry);
-  if (perfProfile().mobile) phoneQueue = phoneQueue.then(go);
-  else go();
+  const go = () => decode(useStudio.getState().doc?.media.find((m) => m.id === media.id) || media, entry);
+  const start = () => (perfProfile().mobile ? (phoneQueue = phoneQueue.then(go)) : go());
+  if (useStudio.getState().optimize[media.id] === undefined) return void start();
+  // its light copy is being made: the strip comes from that (decoding the original at the same time
+  // slows both down), and until then the clip repeats the media's thumbnail
+  if (media.thumb) {
+    const img = new Image();
+    img.onload = () => {
+      if (entry.frames.length) return;
+      entry.stand = true;
+      entry.times.push(0);
+      entry.frames.push(img);
+      ping(media.id);
+    };
+    img.src = media.thumb;
+  }
+  const unsub = useStudio.subscribe((s) => {
+    if (s.optimize[media.id] !== undefined) return;
+    unsub();
+    start();
+  });
 }
 
 async function decode(media, entry) {
@@ -44,7 +63,7 @@ async function decode(media, entry) {
     if (!blob) return; // not here yet: rebuilt when it arrives
     if (!(media.duration > 0)) return;
     input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-    const track = await input.getPrimaryVideoTrack();
+    const track = await openVideoTrack(input);
     if (!track) return;
     const width = Math.max(2, Math.round((THUMB_H * track.displayWidth) / track.displayHeight));
     const sink = new CanvasSink(track, { width, height: THUMB_H, fit: 'fill' });
@@ -58,6 +77,7 @@ async function decode(media, entry) {
         c.width = width;
         c.height = THUMB_H;
         c.getContext('2d').drawImage(wc.canvas, 0, 0);
+        if (entry.stand) entry.stand = entry.times.length = entry.frames.length = 0;
         entry.times.push(times[i]);
         entry.frames.push(c);
       }
@@ -71,7 +91,7 @@ async function decode(media, entry) {
     input?.dispose?.();
     entry.done = true;
     // nothing decoded (no file yet, unknown length, a failed read): let the next look try again
-    if (!entry.frames.length && cache.get(media.id) === entry) entry.retry = true;
+    if ((entry.stand || !entry.frames.length) && cache.get(media.id) === entry) entry.retry = true;
     ping(media.id);
   }
 }

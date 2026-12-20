@@ -14,7 +14,7 @@ const HI = {
   'Media': 'मीडिया', 'Audio': 'ऑडियो', 'Text': 'टेक्स्ट', 'Stickers': 'स्टिकर', 'Effects': 'इफ़ेक्ट', 'Transitions': 'ट्रांज़िशन', 'Filters': 'फ़िल्टर',
   'Captions': 'कैप्शन', 'Motion': 'मोशन', 'Record': 'रिकॉर्ड', 'AI tools': 'AI टूल्स', 'Overlays': 'ओवरले', 'Inspector': 'इंस्पेक्टर',
   'Import': 'इम्पोर्ट', 'Search': 'खोजें', 'Folder': 'फ़ोल्डर', 'All': 'सभी', 'New folder': 'नया फ़ोल्डर', 'Sort': 'क्रम', 'Name': 'नाम', 'Date': 'तारीख़', 'Duration': 'अवधि', 'Size': 'साइज़',
-  'Drop files here or click to import': 'फ़ाइलें यहाँ छोड़ें या इम्पोर्ट के लिए क्लिक करें', 'Make proxy': 'प्रॉक्सी बनाएँ', 'Add to timeline': 'टाइमलाइन में जोड़ें',
+  'Drop files here or click to import': 'फ़ाइलें यहाँ छोड़ें या इम्पोर्ट के लिए क्लिक करें', 'Optimize for smooth playback': 'स्मूद प्लेबैक के लिए ऑप्टिमाइज़ करें', 'Add to timeline': 'टाइमलाइन में जोड़ें',
   'Add text': 'टेक्स्ट जोड़ें', 'Title templates': 'टाइटल टेम्पलेट', 'Emoji': 'इमोजी', 'Shapes': 'आकृतियाँ', 'Social': 'सोशल', 'Import PNG / GIF / Lottie': 'PNG / GIF / Lottie इम्पोर्ट करें',
   'Music': 'संगीत', 'Sound effects': 'साउंड इफ़ेक्ट', 'Voiceover': 'वॉइसओवर', 'Apply to all cuts': 'सभी कट पर लगाएँ', 'Adjustment layer': 'एडजस्टमेंट लेयर',
   // inspector

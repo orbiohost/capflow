@@ -221,7 +221,7 @@ function StorageCard() {
             </div>
           )}
           <p className="text-[11px]" style={{ color: 'var(--s-faint)' }}>
-            {rep.files} file{rep.files === 1 ? '' : 's'} stored once, used {rep.uses}× across your projects · {rep.proxies} prox{rep.proxies === 1 ? 'y' : 'ies'}
+            {rep.files} file{rep.files === 1 ? '' : 's'} stored once, used {rep.uses}× across your projects · {rep.proxies} optimized cop{rep.proxies === 1 ? 'y' : 'ies'}
             {rep.oldFiles ? ` · ${rep.oldFiles} older cop${rep.oldFiles === 1 ? 'y' : 'ies'} to merge` : ''}
           </p>
           <div className="flex items-center gap-1.5">
@@ -229,7 +229,7 @@ function StorageCard() {
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
               {busy || 'Free up space'}
             </button>
-            <InfoTip>Removes files no project uses, merges duplicate copies, and drops proxies of other projects (remade when needed). Nothing in your projects is lost.</InfoTip>
+            <InfoTip>Removes files no project uses, merges duplicate copies, and drops optimized copies of other projects (remade when needed). Nothing in your projects is lost.</InfoTip>
           </div>
           {msg && <p className="text-[11px]" style={{ color: 'var(--s-dim)' }}>{msg}</p>}
         </>

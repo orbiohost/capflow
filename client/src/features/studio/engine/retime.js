@@ -16,6 +16,7 @@
  *               them backwards, prefetching the next window while the current one plays.
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
+import { openVideoTrack } from '../videoTrack';
 import { decoderOptionsFor, glPowerPreference, markActivity, perfProfile } from './perf';
 
 // ---- GPU interpolation ---------------------------------------------------------------------
@@ -475,7 +476,7 @@ export class FrameStream {
   async init(blob, maxSide) {
     if (typeof VideoDecoder === 'undefined' || !blob) throw new Error('no decoder');
     this.input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-    const track = await this.input.getPrimaryVideoTrack();
+    const track = await openVideoTrack(this.input);
     if (!track || !(await track.canDecode())) throw new Error('cannot decode');
     // reverse keeps whole windows of frames in memory: smaller frames
     const prof = perfProfile();

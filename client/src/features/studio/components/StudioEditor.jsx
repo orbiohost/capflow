@@ -1209,7 +1209,7 @@ function StatusBar() {
       <PageBar />
       {/* phones show it floating over the picture instead */}
       <span className="contents ag-in-bar"><AgentChip /></span>
-      {/* running jobs (import, proxies, analysis…): they shrink to fit, phones show the first one + a count */}
+      {/* running jobs (import, optimizing, analysis…): they shrink to fit, phones show the first one + a count */}
       <div className="st-tasks flex-1 min-w-0 flex items-center justify-end gap-3 overflow-hidden">
         {tasks.map((task) => (
           <span key={task.id} className="st-task flex items-center gap-1.5 min-w-0" title={task.detail ? `${task.label} · ${task.detail}` : task.label}>

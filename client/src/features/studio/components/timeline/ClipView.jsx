@@ -121,7 +121,10 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
     : clip.kind === 'adjustment' ? 'Adjustment layer'
     : clip.kind === 'overlay' ? `Overlay: ${clip.overlay}`
     : clip.name || media?.name || clip.kind;
+  // the light copy of this clip's video being made: 0..1 or 'wait'
+  const optimizing = useStudio((s) => (clip.kind === 'video' ? s.optimize[clip.mediaId] : undefined));
   const badges = [];
+  if (optimizing !== undefined) badges.push(optimizing === 'wait' ? 'waiting to optimize' : `optimizing ${Math.round(optimizing * 100)}%`);
   if (clip.speed !== 1 && !clip.freeze) badges.push(`${Math.round(clip.speed * 100) / 100}x`);
   if (clip.ramp) badges.push('ramp');
   if (!clip.freeze && clip.interp === 'flow') badges.push('flow');
@@ -131,7 +134,7 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
   if (clip.color?.filter || clip.color?.lutId) badges.push('🎨');
   if (clip.groupId) badges.push('⛓');
   // the preview plays a light copy of this clip
-  if (media?.type === 'video' && media.proxy === 'ready') badges.push('proxy');
+  if (media?.type === 'video' && media.proxy === 'ready' && optimizing === undefined) badges.push('⚡');
   if (clip.cutout) badges.push('AI');
   // Resolve-style layout: a name bar on top, the picture under it, the sound in its own strip at the bottom
   const H = height - 6;
@@ -196,6 +199,7 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
       {(clip.kind === 'image' || clip.kind === 'gif') && media?.thumb && (
         <div className="absolute left-0 right-0 bottom-0" style={{ top: headH, backgroundImage: `url(${media.thumb})`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} />
       )}
+      {optimizing !== undefined && <span className="st-clip-opt" aria-hidden><span style={{ width: `${optimizing === 'wait' ? 0 : optimizing * 100}%` }} /></span>}
       {hasWave && waveH >= 6 && (
         <div className="clip-wave" style={{ height: waveH }}>
           <Waveform clip={clip} zoom={zoom} left={left} width={w} height={waveH} />

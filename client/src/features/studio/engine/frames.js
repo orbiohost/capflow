@@ -10,6 +10,7 @@
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getMediaUrl } from '../media';
+import { openVideoTrack } from '../videoTrack';
 import { clipEnd, rateAt, sourceTimeAt } from '../model';
 import { decoderOptionsFor, perfProfile } from './perf';
 import { FrameStream, composePair, createRetimer, getRetimer, needsStream, retimeMode } from './retime';
@@ -31,7 +32,7 @@ async function canPlay(mediaId, blob) {
   if (!blob) return false;
   if (!playable.has(mediaId)) {
     const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-    playable.set(mediaId, await input.getPrimaryVideoTrack().then((t) => !!t && t.canDecode()).catch(() => false));
+    playable.set(mediaId, await openVideoTrack(input).then((t) => !!t && t.canDecode()).catch(() => false));
     input.dispose?.();
   }
   return playable.get(mediaId);
@@ -78,7 +79,7 @@ class FrameDecoder {
   async init(blob, maxSide) {
     if (typeof VideoDecoder === 'undefined' || !blob) throw new Error('no decoder');
     this.input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
-    const track = await this.input.getPrimaryVideoTrack();
+    const track = await openVideoTrack(this.input);
     if (!track || !(await track.canDecode())) throw new Error('cannot decode');
     const k = Math.min(1, maxSide / Math.max(track.displayWidth, track.displayHeight));
     const even = (v) => Math.max(2, Math.round((v * k) / 2) * 2);
@@ -432,7 +433,10 @@ export class PreviewFrames {
       // a file the browser can't play itself always previews from its proxy once there is one
       const useProxy = media.proxy === 'ready' && (proxies || media.playable === false);
       const e = this.els.get(key);
-      if (!e || e.mediaId !== clip.mediaId || e.proxy !== useProxy) {
+      // a light copy that got ready while its clip plays well takes over at the next pause: swapping
+      // files under a moving picture would freeze it for a moment
+      const keepPlaying = playing && e?.live && e.active && !e.broken && !(e.watch?.bad >= 2);
+      if (!e || e.mediaId !== clip.mediaId || (e.proxy !== useProxy && !keepPlaying)) {
         this.ensure(key, clip.mediaId, useProxy);
         continue;
       }
@@ -623,7 +627,7 @@ export class ExportFrames {
       if (this.lenient && !(await canPlay(clip.mediaId, blob))) continue;
       const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
       this.inputs.push(input);
-      const track = await input.getPrimaryVideoTrack();
+      const track = await openVideoTrack(input);
       if (!track) continue;
       const big = Math.max(track.displayWidth, track.displayHeight);
       const k = Math.min(1, maxSize / big);

@@ -5,6 +5,7 @@
  *  - Tracking, stabilisation, scene detection and auto colour are plain JS on sampled frames.
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
+import { openVideoTrack } from '../videoTrack';
 import { getBlob } from '../media';
 
 const SEG_MODEL = 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
@@ -344,7 +345,7 @@ export async function* sampleFrames(mediaId, times, width = 320) {
   if (!blob) return;
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   try {
-    const track = await input.getPrimaryVideoTrack();
+    const track = await openVideoTrack(input);
     if (!track) return;
     const height = Math.max(2, Math.round((width * track.displayHeight) / track.displayWidth / 2) * 2);
     const sink = new CanvasSink(track, { width, height, fit: 'fill' });
