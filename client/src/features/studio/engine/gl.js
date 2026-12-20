@@ -6,7 +6,7 @@
 import { DEFAULT_COLOR } from '../model';
 import { FILTERS } from './catalog';
 import { tracePath } from './draw';
-import { glPowerPreference } from './perf';
+import { glPowerPreference, reportContextLost } from './perf';
 
 const VERT = `#version 300 es
 in vec2 a_pos;
@@ -632,6 +632,7 @@ class GLFx {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.lost = true;
+      reportContextLost(this);
     });
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.lost = true; // its programs and textures are gone; a fresh instance replaces it
@@ -844,12 +845,25 @@ class GLFx {
     return c;
   }
 
+  /** Read a small copy of `canvas`: a fence after this also waits for what was drawn on it. */
+  probe(canvas) {
+    const gl = this.gl;
+    // (Chrome keeps canvases smaller than this off the GPU, and copying there would stall)
+    const c = (this.probeCanvas ||= Object.assign(document.createElement('canvas'), { width: 256, height: 256 }));
+    c.getContext('2d').drawImage(canvas, 0, 0, 256, 256);
+    this.probeTex ||= this.makeTex();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.probeTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+
   /**
    * Run the pass. `source` is any drawable, (w, h) the processing size.
    * opts: { color, effects (type -> intensity / params), chroma, mask, mosaic, lut, seg, time, smoothing }
    */
   process(source, w, h, opts) {
     const gl = this.gl;
+    this.ran = true;
     const u = this.u;
     if (this.canvas.width !== w || this.canvas.height !== h) {
       this.canvas.width = w;

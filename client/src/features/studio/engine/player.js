@@ -13,6 +13,8 @@ import { on3DReady } from './three/scene3d';
 import { channelFilter } from './layerMath';
 import { PreviewFrames } from './frames';
 import { getFx } from './gl';
+import { gfxEngine } from './gfx/engine';
+import { GpuGuard } from './gpuGuard';
 import { onAiModelReady, segmentFrame } from './ai';
 import { onPerfChange, perfProfile, probePerformance } from './perf';
 
@@ -40,6 +42,8 @@ export class Player {
     this.listeners = new Set();
     this.raf = 0;
     this.dirty = true;
+    // phones: heavy effects only as fast, and as sharp, as the GPU can take
+    this.guard = new GpuGuard(() => this.invalidate());
     this.lastSetTime = -1;
     this.restartTimer = 0;
     this.fontsKey = '';
@@ -139,6 +143,8 @@ export class Player {
   destroy() {
     cancelAnimationFrame(this.raf);
     clearTimeout(this.refineTimer);
+    clearTimeout(this.prepareTimer);
+    this.guard.destroy();
     this.unsub?.();
     this.off3d?.();
     this.offPerf?.();
@@ -156,6 +162,8 @@ export class Player {
 
   onDoc(doc, prev) {
     if (!doc) return;
+    this.guard.setDoc(useStudio.getState().doc?.id);
+    if (prev) this.lastEdit = performance.now();
     ensureAssets(doc, () => this.invalidate());
     const fontsKey = JSON.stringify(doc.fonts || []);
     if (fontsKey !== this.fontsKey) {
@@ -227,9 +235,9 @@ export class Player {
    * Render size. The canvas matches the pixels it covers on screen (CSS size x devicePixelRatio,
    * never more than the project), so text and edges stay crisp instead of being stretched or
    * squashed by the browser. A paused frame is always full; the quality setting only lowers
-   * the resolution while playing.
+   * the resolution while playing. `most`: an upper limit to that factor (phones, heavy effects).
    */
-  renderSize(playing) {
+  renderSize(playing, most = 1) {
     const { doc } = useStudio.getState();
     const full = frameSize(doc.settings);
     const prof = perfProfile();
@@ -241,8 +249,9 @@ export class Player {
     // while playing on Auto, never more pixels than this device's tier handles smoothly
     if (playing && !sharp) shown = Math.min(shown, prof.previewMax / Math.max(full.width, full.height));
     const paused = useStudio.getState().prefs.pausedQuality ?? 1;
-    const k = shown * (playing ? this.playbackScale() : Math.min(1, paused));
-    return { width: Math.max(2, Math.round(full.width * k)), height: Math.max(2, Math.round(full.height * k)), full };
+    const own = playing ? this.playbackScale() : Math.min(1, paused);
+    const k = shown * Math.min(own, most);
+    return { width: Math.max(2, Math.round(full.width * k)), height: Math.max(2, Math.round(full.height * k)), full, own };
   }
 
   /** The size of the frame currently on the canvas (the layout is in these pixels). */
@@ -399,6 +408,7 @@ export class Player {
     const state = useOpenStudio.getState();
     const { doc, playing, prefs } = state;
     if (!doc) return;
+    let due = false; // playing: a new frame is due on this tick
     if (playing) {
       const range = workRange(state);
       const from = range ? range.start : 0;
@@ -432,11 +442,11 @@ export class Player {
         const missed = !stalled && dt > (1500 / this.hz) ? Math.round((dt * this.hz) / 1000) - 1 : 0;
         this.pendingDrop = this.lastFrameIdx >= 0 ? missed : 0;
         this.lastFrameIdx = fi;
-        this.dirty = true;
+        this.dirty = due = true;
       } else if (fi !== this.lastFrameIdx) {
         this.pendingDrop = this.lastFrameIdx >= 0 && !stalled && fi > this.lastFrameIdx + 1 ? fi - this.lastFrameIdx - 1 : 0;
         this.lastFrameIdx = fi;
-        this.dirty = true;
+        this.dirty = due = true;
       }
       // the sound is about to start: let the videos set off with it
       const going = this.audio.running(this.frames.startMs / 1000);
@@ -450,7 +460,15 @@ export class Player {
       }
     } else this.lastTick = 0;
     if (!this.dirty) return;
+    // the GPU is still on the last frame: sending more would pile up and freeze the phone. Whatever
+    // is newest when it is done gets drawn
+    if (this.guard.busy) {
+      if (due) this.heldFrames = (this.heldFrames || 0) + 1;
+      return;
+    }
     this.dirty = false;
+    if (playing && this.heldFrames) this.pendingDrop = (this.pendingDrop || 0) + this.heldFrames - (due ? 0 : 1);
+    this.heldFrames = 0;
     this.draw();
   }
 
@@ -473,25 +491,32 @@ export class Player {
     // a trial (hovering an effect): drawn live, never from the cache
     const trial = !!this.trial;
     if (trial) doc = this.trial(doc);
-    const { width, height } = this.renderSize(playing);
-    if (this.canvas.width !== width || this.canvas.height !== height) {
-      this.canvas.width = width;
-      this.canvas.height = height;
-    }
     // paused, show exactly the frame the playhead is on (the one the timecode names and the
     // export renders), not a point somewhere inside it
     const fps = doc.settings.fps || 30;
     const t = playing ? time : Math.floor(time * fps + 1e-6) / fps;
+    // phones: the size this frame's effects allow (null: a light frame, or a computer)
+    const size = this.renderSize(playing);
+    const noFx = this.guard.effectsOff;
+    const moving = !playing && performance.now() - Math.max(this.lastScrub || 0, this.lastEdit || 0) < 220;
+    const mode = playing ? 'play' : moving ? 'drag' : 'still';
+    const plan = noFx ? null : this.guard.plan(doc, t, mode, (size.width * size.height) / (size.own * size.own) / 1e6, size.own, 1000 / this.drawRate(doc));
+    const { width, height } = plan ? this.renderSize(playing, plan.level.canvas) : size;
+    if (this.canvas.width !== width || this.canvas.height !== height) {
+      this.canvas.width = width;
+      this.canvas.height = height;
+    }
     // decode at the size shown (Full / paused: no tier cap, so full screen on a big monitor is sharp)
     const sharp = this.sharp(playing);
-    this.frames.maxSide = Math.max(640, Math.min(sharp ? 3840 : perfProfile().previewMax, Math.max(width, height)));
+    this.frames.maxSide = Math.max(640, Math.min(sharp ? 3840 : perfProfile().previewMax, Math.max(size.width, size.height)));
     // paused at Full: exact frames come from the original files, not the proxies
     // (while scrubbing the proxy answers faster; the original follows once the playhead rests)
     const scrubbing = !playing && performance.now() - (this.lastScrub || 0) < 220;
     this.frames.scrubbing = scrubbing;
     this.frames.loose = scrubbing && !!this.dragging;
     this.frames.originalsWhenPaused = (prefs.pausedQuality ?? 1) >= 1 && !scrubbing;
-    if (scrubbing) {
+    // (so is a lighter frame drawn while something moves)
+    if (scrubbing || (plan && moving)) {
       clearTimeout(this.refineTimer);
       this.refineTimer = setTimeout(() => this.invalidate(), 240);
     }
@@ -519,18 +544,29 @@ export class Player {
       this.waitFrom ||= t0;
       if (t0 - this.waitFrom < 250) return this.invalidate();
     } else this.waitFrom = 0;
+    const g0 = plan ? this.guard.begin() : 0;
+    const gfx = this.guard.on ? gfxEngine() : null;
+    if (gfx) gfx.waiting = false;
     try {
       // full-quality scaling unless the device is already on reduced resolution, or is a phone
       // (moving frames on a small screen look the same; paused ones stay at full quality)
       const prof = perfProfile();
       const smoothing = !playing || sharp || (this.playbackScale() >= 0.75 && prof.tier !== 'low' && !prof.mobile) ? 'high' : 'medium';
-      this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid });
+      this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid,
+        ...(this.guard.on && { noFx, lazy: true, fxScale: plan?.level.fx, lite: !!plan?.lite }) });
       if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
       if (nested) for (const e of this.layout) e.nested = true;
       // how long a full preview frame takes on this device: decides if the timeline is "heavy"
       if (!playing && !nested && !trial) reportRenderCost(performance.now() - t0);
     } catch (e) {
       console.error('[studio] render failed', e);
+    }
+    if (plan) this.guard.end(g0, plan, [this.compositor.fx, gfx], this.canvas);
+    if (this.guard.on) {
+      // an effect used for the first time shows as soon as its shaders are built
+      this.guard.preparing(gfx?.waiting);
+      clearTimeout(this.prepareTimer);
+      if (gfx?.waiting) this.prepareTimer = setTimeout(() => this.invalidate(), 60);
     }
     if (playing) {
       const now = performance.now();

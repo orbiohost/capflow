@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardCopy, Loader2, Play, Square } from 'lucide-react';
-import { DRAGS, SCENES, runPreviewBench } from './previewBench';
+import { DRAGS, HEAVY, SCENES, runPreviewBench } from './previewBench';
 
 const COLUMNS = [
   ['fps', 'Frames a second', (r) => (r.fps == null ? '—' : `${r.fps} / ${r.target}`)],
@@ -20,6 +20,12 @@ const DRAG_COLUMNS = [
   ['pictures', 'New pictures a second', (r) => (r.pictures == null ? '—' : r.pictures)],
   ['freeze', 'Longest freeze', (r) => (r.freeze == null ? '—' : `${r.freeze} ms`)],
   ['settle', 'Exact frame after stopping', (r) => (r.settle == null ? '—' : `${r.settle} ms`)],
+];
+
+const HEAVY_COLUMNS = [
+  ['updates', 'Pictures a second', (r) => (r.updates == null ? '—' : r.updates)],
+  ['freeze', 'Longest freeze', (r) => (r.freeze == null ? '—' : `${r.freeze} ms`)],
+  ['behind', 'Caught up after letting go', (r) => (r.behind == null ? '—' : `${r.behind} ms`)],
 ];
 
 function Compare({ name, heads, rows: [a, b], columns }) {
@@ -94,8 +100,8 @@ export function PreviewLab() {
     <div className="font-apple mx-auto max-w-2xl px-4 py-8 text-white">
       <h1 className="text-2xl font-semibold tracking-tight">Preview speed test</h1>
       <p className="mt-2 text-[14px] text-white/60">
-        Plays five short test projects in the editor’s preview, with the old settings and the new ones, then drags the
-        playhead over a clip. It takes about three minutes. Keep this page open and don’t touch the screen. Nothing is uploaded.
+        Plays five short test projects in the editor’s preview, with the old settings and the new ones, then drags
+        the slider of heavy effects and the playhead over a clip. It takes about four minutes. Keep this page open and don’t touch the screen. Nothing is uploaded.
       </p>
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
@@ -135,6 +141,9 @@ export function PreviewLab() {
           <p className="text-[12px] text-white/45">
             Frames a second shows what was drawn and what the settings asked for. “Now” asks for 30 on phones, the project’s own rate, so look for fewer late frames, less drawing work and a lower touch delay.
           </p>
+          {HEAVY.filter(([id]) => at(id, 'before')).map(([id, name]) => (
+            <Compare key={id} name={name} heads={['Before', 'Now']} rows={[at(id, 'before'), at(id, 'now')]} columns={HEAVY_COLUMNS} />
+          ))}
           {DRAGS.filter(([id]) => at(id, 'original')).map(([id, name]) => (
             <Compare key={id} name={name} heads={['Original file', 'Light copy']} rows={[at(id, 'original'), at(id, 'copy')]} columns={DRAG_COLUMNS} />
           ))}

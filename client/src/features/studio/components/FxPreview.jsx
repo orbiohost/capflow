@@ -8,20 +8,24 @@
  * Tiles ask with requestThumb(): one thumbnail is drawn per idle moment, cached by item and base
  * frame. A hovered tile animates by calling renderThumb() itself.
  */
-import { createFx, effectiveColor } from '../engine/gl';
-import { createGfxEngine } from '../engine/gfx/engine';
+import { createFx, effectiveColor, getFx } from '../engine/gl';
+import { createGfxEngine, gfxEngine } from '../engine/gfx/engine';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
 import { drawLensFlare, drawOverlay } from '../engine/draw';
 import { getPlayer } from '../engine/player';
+import { perfProfile } from '../engine/perf';
+import { useStudio } from '../store';
 import { DEFAULT_COLOR } from '../model';
 import { GL_EFFECTS, effectDefaults } from '../engine/catalog';
 
 export const THUMB_W = 160;
 export const THUMB_H = 90;
 
-// a WebGL context of its own, so thumbnails never disturb the preview's
+// a WebGL context of its own, so thumbnails never disturb the preview's. Phones share the preview's:
+// another context costs memory, and every shader would have to be built twice
 let thumbFx;
-const fx = () => (thumbFx === undefined ? (thumbFx = createFx()) : thumbFx);
+const phone = () => perfProfile().mobile;
+const fx = () => phone() ? getFx() : (thumbFx === undefined ? (thumbFx = createFx()) : thumbFx);
 
 const NEUTRAL = effectiveColor(DEFAULT_COLOR);
 
@@ -99,18 +103,22 @@ export function onBaseChange(fn) {
   return () => listeners.delete(fn);
 }
 
-/** Draw one preview: kind is 'effect' | 'filter' | 'overlay'; t is the animation time. */
+/**
+ * Draw one preview: kind is 'effect' | 'filter' | 'overlay'; t is the animation time.
+ * Returns false when the effect's shaders are still being built (phones): ask again in a moment.
+ */
 export function renderThumb(ctx, kind, id, t) {
   if (!base) captureBase();
   const W = THUMB_W, H = THUMB_H;
   ctx.save();
   ctx.clearRect(0, 0, W, H);
+  let done = true;
   const p = fx();
   if (kind === 'filter') {
     if (p) ctx.drawImage(p.process(base, W, H, { color: effectiveColor({ ...DEFAULT_COLOR, filter: id, filterIntensity: 1 }), effects: {}, time: t }), 0, 0);
     else ctx.drawImage(base, 0, 0);
   } else if (kind === 'gfx') {
-    drawGfx(ctx, id, t);
+    done = drawGfx(ctx, id, t) !== false;
   } else if (kind === 'overlay') {
     ctx.drawImage(base, 0, 0);
     drawOverlay(ctx, id, t, W, H);
@@ -138,14 +146,15 @@ export function renderThumb(ctx, kind, id, t) {
     ctx.drawImage(base, 0, 0);
   }
   ctx.restore();
+  return done;
 }
 
 // Advanced effects run on an engine of their own (the preview's keeps its frame size)
 let thumbGfx;
 function drawGfx(ctx, type, t) {
   const def = GFX_BY_TYPE[type];
-  thumbGfx ||= createGfxEngine();
-  const engine = def && !def.audio && thumbGfx();
+  if (!phone()) thumbGfx ||= createGfxEngine();
+  const engine = def && !def.audio && (phone() ? gfxEngine() : thumbGfx());
   if (!engine) return ctx.drawImage(base, 0, 0);
   try {
     if (def.draw) {
@@ -153,6 +162,7 @@ function drawGfx(ctx, type, t) {
       def.draw(ctx, { ...makeEffect(type).params }, { time: t, unit: THUMB_H / 1080, depth: 8 });
       return;
     }
+    if (phone() && !engine.ready(def)) return false;
     const out = engine.run(base, [{ def, values: { ...makeEffect(type).params } }], { time: t, unit: THUMB_H / 1080, depth: 8 });
     ctx.drawImage(out, 0, 0, THUMB_W, THUMB_H);
   } catch {
@@ -167,8 +177,12 @@ const queue = [];
 let scheduled = false;
 const idle = (fn) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 400 }) : setTimeout(fn, 30));
 
+// phones: the preview goes first (playing, or a heavy frame still on the GPU)
+const previewBusy = () => phone() && (useStudio.getState().playing || getPlayer()?.guard.busy);
+
 function pump() {
   scheduled = false;
+  if (previewBusy()) return schedule(250);
   let job;
   while ((job = queue.shift()) && job.cancelled);
   if (!job) return;
@@ -178,16 +192,20 @@ function pump() {
     img = document.createElement('canvas');
     img.width = THUMB_W;
     img.height = THUMB_H;
-    renderThumb(img.getContext('2d'), job.kind, job.id, 0.6);
+    if (renderThumb(img.getContext('2d'), job.kind, job.id, 0.6) === false) {
+      queue.unshift(job);
+      return schedule(80);
+    }
     cache.set(key, img);
   }
   job.done(img);
   if (queue.length) schedule();
 }
-function schedule() {
+function schedule(wait = 0) {
   if (scheduled) return;
   scheduled = true;
-  idle(pump);
+  if (wait) setTimeout(pump, wait);
+  else idle(pump);
 }
 
 /** The still thumbnail of an item: `done(canvas)` now if cached, else when drawn. Returns cancel(). */

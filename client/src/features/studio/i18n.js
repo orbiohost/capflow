@@ -30,6 +30,9 @@ const HI = {
   'Fit': 'फ़िट', 'Snapping': 'स्नैपिंग', 'Ripple': 'रिपल', 'Magnetic main track': 'मैग्नेटिक मेन ट्रैक', 'Move up': 'ऊपर ले जाएँ', 'Move down': 'नीचे ले जाएँ', 'Remove track': 'ट्रैक हटाएँ',
   // preview
   'Play': 'चलाएँ', 'Pause': 'रोकें', 'Loop': 'लूप', 'Fullscreen': 'फ़ुलस्क्रीन', 'Safe area': 'सेफ़ एरिया', 'Grid': 'ग्रिड', 'Quality': 'क्वालिटी', 'Export frame': 'फ़्रेम एक्सपोर्ट करें',
+  'Preparing effect': 'इफ़ेक्ट तैयार हो रहा है', 'Show effects': 'इफ़ेक्ट दिखाएँ', 'Your export keeps them.': 'एक्सपोर्ट में ये रहेंगे।',
+  'This project froze last time, so the preview hides its effects.': 'पिछली बार यह प्रोजेक्ट अटक गया था, इसलिए प्रीव्यू में इफ़ेक्ट छिपे हैं।',
+  'These effects are too heavy for this phone, so the preview hides them.': 'ये इफ़ेक्ट इस फ़ोन के लिए बहुत भारी हैं, इसलिए प्रीव्यू में छिपे हैं।',
   // export
   'Format': 'फ़ॉर्मेट', 'Bitrate': 'बिटरेट', 'Preset': 'प्रीसेट', 'Range': 'रेंज', 'Whole timeline': 'पूरी टाइमलाइन', 'Selected range': 'चयनित रेंज', 'Start export': 'एक्सपोर्ट शुरू करें',
   'Run in background': 'बैकग्राउंड में चलाएँ', 'Download': 'डाउनलोड', 'Exporting': 'एक्सपोर्ट हो रहा है',

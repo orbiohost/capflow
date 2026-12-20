@@ -23,9 +23,10 @@ void main() {
   float r = max(0.0, ${radiusExpr.expr});
   if (r < 0.5) { o = texture(u_tex, v_uv); return; }
   float sigma = r / 2.0;
-  float stepPx = max(1.0, r / 24.0);
+  int n = u_lite > 0.5 ? 12 : 24;
+  float stepPx = max(1.0, r / float(n));
   vec4 sum = vec4(0.0); float wsum = 0.0;
-  for (int i = -24; i <= 24; i++) {
+  for (int i = -n; i <= n; i++) {
     float x = float(i) * stepPx;
     if (abs(x) > r * 1.5) continue;
     float w = exp(-0.5 * x * x / (sigma * sigma));
@@ -44,9 +45,10 @@ const boxPass = (dir) => ({
 uniform vec2 u_dir;
 void main() {
   float r = max(1.0, u_radius * u_unit);
-  float stepPx = max(1.0, r / 16.0);
+  int taps = u_lite > 0.5 ? 8 : 16;
+  float stepPx = max(1.0, r / float(taps));
   vec4 sum = vec4(0.0); float n = 0.0;
-  for (int i = -16; i <= 16; i++) {
+  for (int i = -taps; i <= taps; i++) {
     float x = float(i) * stepPx;
     if (abs(x) > r) continue;
     sum += texture(u_tex, v_uv + u_dir * x / u_res);
@@ -107,8 +109,9 @@ void main() {
   float a = radians(u_direction);
   vec2 d = vec2(sin(a), -cos(a)) * u_length * u_unit;
   vec4 sum = vec4(0.0);
-  for (int i = 0; i < 48; i++) sum += at(u_tex, pxOf() + d * (float(i) / 47.0 - 0.5));
-  o = sum / 48.0;
+  int n = u_lite > 0.5 ? 20 : 48;
+  for (int i = 0; i < n; i++) sum += at(u_tex, pxOf() + d * (float(i) / float(n - 1) - 0.5));
+  o = sum / float(n);
 }`) }],
   },
   {
@@ -119,14 +122,15 @@ void main() {
   vec2 c = vec2(u_centerX, u_centerY) * u_unit;
   vec2 p = pxOf() - c;
   vec4 sum = vec4(0.0);
-  for (int i = 0; i < 48; i++) {
-    float k = float(i) / 47.0 - 0.5;
+  int n = u_lite > 0.5 ? 20 : 48;
+  for (int i = 0; i < n; i++) {
+    float k = float(i) / float(n - 1) - 0.5;
     vec2 q;
     if (u_kind < 0.5) { float a = k * radians(u_amount); q = vec2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)); }
     else q = p * (1.0 + k * u_amount / 100.0);
     sum += at(u_tex, c + q);
   }
-  o = sum / 48.0;
+  o = sum / float(n);
 }`) }],
   },
   {
@@ -486,8 +490,9 @@ void main() {
   vec2 p = pxOf();
   float r = abs(u_choke) * u_unit;
   float a = texture(u_tex, v_uv).a;
-  for (int i = -6; i <= 6; i++) for (int j = -6; j <= 6; j++) {
-    vec2 d = vec2(float(i), float(j)) / 6.0 * r;
+  int n = u_lite > 0.5 ? 3 : 6;
+  for (int i = -n; i <= n; i++) for (int j = -n; j <= n; j++) {
+    vec2 d = vec2(float(i), float(j)) / float(n) * r;
     if (length(d) > r) continue;
     float s = at(u_tex, p + d).a;
     a = u_choke > 0.0 ? min(a, s) : max(a, s);
@@ -708,8 +713,9 @@ void main() {
   vec2 p = pxOf();
   vec4 sum = vec4(0.0); float wsum = 0.0;
   // a disc of samples on a golden-angle spiral: round bokeh; bright samples weigh more (highlights bloom)
-  for (int i = 0; i < 96; i++) {
-    float k = (float(i) + 0.5) / 96.0;
+  int n = u_lite > 0.5 ? 40 : 96;
+  for (int i = 0; i < n; i++) {
+    float k = (float(i) + 0.5) / float(n);
     float a = float(i) * 2.39996;
     vec4 c = at(u_tex, p + vec2(cos(a), sin(a)) * sqrt(k) * r);
     float w = 1.0 + u_gain * smoothstep(u_threshold / 100.0, 1.0, luma(unp(c).rgb)) * 4.0;
@@ -739,8 +745,9 @@ void main() {
   float r = u_size * u_unit;
   float a = c.a;
   if (r >= 0.5) {
-    for (int i = 0; i < 24; i++) {
-      float t = float(i) / 24.0 * 2.0 * PI;
+    int n = u_lite > 0.5 ? 12 : 24;
+    for (int i = 0; i < n; i++) {
+      float t = float(i) / float(n) * 2.0 * PI;
       vec2 d = vec2(cos(t), sin(t));
       a = max(a, at(u_tex, p + d * r).a);
       a = max(a, at(u_tex, p + d * r * 0.55).a);
@@ -762,8 +769,9 @@ void main() {
   vec2 d = vec2(sin(a), -cos(a));
   float L = u_length * u_unit;
   float s = 0.0;
-  for (int i = 1; i <= 48; i++) {
-    float k = float(i) / 48.0;
+  int n = u_lite > 0.5 ? 24 : 48;
+  for (int i = 1; i <= n; i++) {
+    float k = float(i) / float(n);
     s = max(s, at(u_tex, p - d * L * k).a * (1.0 - k * u_fade / 100.0));
   }
   s *= u_opacity / 100.0;
@@ -877,6 +885,19 @@ void main() {
 ];
 
 export const GFX_BY_TYPE = Object.fromEntries(GFX.map((d) => [d.type, d]));
+
+/**
+ * Texture reads a pixel (all passes) of the effects that make many, for the phone preview's budget
+ * (gpuGuard.js); the noise ones count their arithmetic. Anything not listed makes a few.
+ */
+const COST = {
+  gaussianBlur: 98, directionalBlur: 48, radialBlur: 48, glow: 102, dropShadow: 102, lensBlur: 110, refineEdge: 280,
+  simpleChoker: 170, stroke: 49, longShadow: 49, fractalNoise: 50, turbulentDisplace: 60, findEdges: 14, lumetri: 14, particles: 20,
+};
+export const fxCost = (type) => COST[type] ?? 4;
+/** A layer's effects that together cost no more than this always run at the frame's own size. */
+export const LIGHT_COST = 16;
+
 export const GFX_GROUPS = [...new Set(GFX.map((d) => d.group))];
 
 /** The keys an effect's parameter is stored / keyframed under (points have two). */
@@ -916,12 +937,14 @@ function drawParticles(ctx, v, info) {
   // only the particles still alive can show: born in (time - life, time]
   const first = Math.max(0, Math.floor((time - life) * rate)), last = Math.floor(time * rate);
   if (last - first > 20000) return;
+  // a phone's preview while something moves: a share of them, spread evenly
+  const every = info.lite ? Math.max(1, Math.ceil((last - first) / 2500)) : 1;
   const c0 = hx(v.color), c1 = hx(v.colorEnd);
   const dir = ((v.direction - 90) * Math.PI) / 180;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
-  for (let i = first; i <= last; i++) {
+  for (let i = Math.ceil(first / every) * every; i <= last; i += every) {
     const born = i / rate;
     const age = time - born;
     if (age < 0 || age > life) continue;

@@ -9,11 +9,14 @@
  * Pixels stay premultiplied the whole way, which is what makes blurs keep clean edges. With a
  * 16 / 32 bit project the framebuffers are float, so glows can go past white before the end.
  *
+ * u_lite is 1 in a phone's preview while something moves or the phone struggles: effects that read
+ * the picture many times then read it less often. Everywhere else (export, computers) it is 0.
+ *
  * Coordinates in shaders: `px` is the pixel position with (0, 0) at the top left, like the comp;
  * at(tex, px) samples there. Pixel-sized parameters are in project pixels: multiply by u_unit.
  */
 
-import { glPowerPreference } from '../perf';
+import { glPowerPreference, reportContextLost } from '../perf';
 
 const VS = `#version 300 es
 in vec2 a_pos;
@@ -27,7 +30,7 @@ export const COMMON = `#version 300 es
 precision highp float;
 uniform sampler2D u_tex, u_in, u_map, u_lut;
 uniform vec2 u_res;
-uniform float u_time, u_unit;
+uniform float u_time, u_unit, u_lite;
 in vec2 v_uv;
 out vec4 o;
 #define PI 3.14159265359
@@ -46,7 +49,7 @@ float vnoise(vec2 p) {
 float fbm(vec2 p, float octaves, float evo) {
   float sum = 0.0, amp = 0.5, norm = 0.0;
   for (int i = 0; i < 10; i++) {
-    if (float(i) >= octaves) break;
+    if (float(i) >= octaves || (u_lite > 0.5 && i >= 5)) break;
     float e = evo + float(i) * 13.7;
     sum += amp * mix(vnoise(p + floor(e) * 17.13), vnoise(p + (floor(e) + 1.0) * 17.13), smoothstep(0.0, 1.0, fract(e)));
     norm += amp;
@@ -106,12 +109,17 @@ class GfxEngine {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.lost = true;
+      reportContextLost(this);
     });
     this.gl = gl;
     this.float = !!gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('OES_texture_float_linear');
     this.programs = new Map();
     this.failed = new Set();
+    // shaders compiling in the background (phones), and whether the last run had to skip one
+    this.parallel = gl.getExtension('KHR_parallel_shader_compile');
+    this.compiling = new Map();
+    this.waiting = false;
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -167,23 +175,48 @@ class GfxEngine {
     this.size = { w, h, depth };
   }
 
-  program(fs) {
-    let p = this.programs.get(fs);
-    if (p) return p;
+  /** Start compiling. Asking for the result (program()) is what waits for it. */
+  compile(fs) {
     const gl = this.gl;
     const sh = (type, src) => {
       const s = gl.createShader(type);
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
       return s;
     };
-    const prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
-    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
-    gl.bindAttribLocation(prog, 0, 'a_pos');
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    const job = { prog: gl.createProgram(), vs: sh(gl.VERTEX_SHADER, VS), fs: sh(gl.FRAGMENT_SHADER, fs), at: performance.now() };
+    gl.attachShader(job.prog, job.vs);
+    gl.attachShader(job.prog, job.fs);
+    gl.bindAttribLocation(job.prog, 0, 'a_pos');
+    gl.linkProgram(job.prog);
+    return job;
+  }
+
+  /** Can this effect run without waiting for its shaders? Starts compiling them if not. */
+  ready(def) {
+    if (!this.parallel || !def.passes) return true;
+    let ok = true;
+    for (const { fs } of def.passes) {
+      if (this.programs.has(fs)) continue;
+      let job = this.compiling.get(fs);
+      if (!job) this.compiling.set(fs, (job = this.compile(fs)));
+      // (a driver that never answers: wait for it the old way after a while)
+      if (!this.gl.getProgramParameter(job.prog, this.parallel.COMPLETION_STATUS_KHR) && performance.now() - job.at < 15000) ok = false;
+    }
+    return ok;
+  }
+
+  program(fs) {
+    let p = this.programs.get(fs);
+    if (p) return p;
+    const gl = this.gl;
+    const job = this.compiling.get(fs) || this.compile(fs);
+    this.compiling.delete(fs);
+    const { prog } = job;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getShaderInfoLog(job.fs) || gl.getProgramInfoLog(prog) || 'the shader did not compile');
+    gl.deleteShader(job.vs);
+    gl.deleteShader(job.fs);
+    this.fresh = true;
     const uniforms = new Map();
     const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
     for (let i = 0; i < n; i++) {
@@ -206,9 +239,12 @@ class GfxEngine {
   /**
    * Run effects on `source` (a canvas) and return the engine canvas with the result.
    * items: [{ def, values: { param: number | string }, map?: canvas }]
+   * lite: fewer reads of the picture. lazy: leave out effects whose shaders are still compiling
+   * (`waiting` is then true: draw again in a moment) instead of stopping the page for them.
    */
-  run(source, items, { time = 0, unit = 1, depth = 8 } = {}) {
+  run(source, items, { time = 0, unit = 1, depth = 8, lite = false, lazy = false } = {}) {
     const gl = this.gl;
+    this.ran = true;
     const w = source.width, h = source.height;
     // some effects keep values outside 0..1 between passes (Refine Edge): they need float buffers
     if (items.some((i) => i.def.float)) depth = Math.max(depth, 16);
@@ -222,6 +258,10 @@ class GfxEngine {
     for (const item of items) {
       const { def } = item;
       if (this.failed.has(def.type)) continue;
+      if (lazy && !this.ready(def)) {
+        this.waiting = true;
+        continue;
+      }
       if (item.map) this.upload(this.map, item.map);
       // lookup tables an effect computes from its settings (Curves)
       const textures = def.textures?.(item.values);
@@ -257,6 +297,7 @@ class GfxEngine {
           set(gl, uniforms, 'u_res', [w, h]);
           set(gl, uniforms, 'u_time', time);
           set(gl, uniforms, 'u_unit', unit);
+          set(gl, uniforms, 'u_lite', lite ? 1 : 0);
           for (const p of def.params) {
             if (p.type === 'point') {
               set(gl, uniforms, `u_${p.key}X`, Number(item.values[`${p.key}X`]) || 0);

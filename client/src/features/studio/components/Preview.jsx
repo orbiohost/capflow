@@ -28,6 +28,7 @@ import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
 import { Player, getPlayer } from '../engine/player';
 import { flattenVideoClips } from '../engine/frames';
 import { describePerf, perfProfile } from '../engine/perf';
+import { usePreviewGuard } from '../engine/gpuGuard';
 import { useT } from '../i18n';
 import { openMenu } from './ui';
 import { AlignViewerButton } from './AlignTools';
@@ -275,6 +276,7 @@ export function Preview({ bare = false } = {}) {
           <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
           <ViewerBadges />
           <OptimizePill />
+          <EffectsGuard />
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide />}
           <SocialGuide />
@@ -288,6 +290,30 @@ export function Preview({ bare = false } = {}) {
         </div>
       </div>
       {!bare && <Transport fitScale={box.fit} />}
+    </div>
+  );
+}
+
+/**
+ * Phones: an effect is being prepared for its first use, or effects were too much for this phone and
+ * the preview leaves them out (engine/gpuGuard.js). The project and the export keep them.
+ */
+function EffectsGuard() {
+  const t = useT();
+  const { preparing, off } = usePreviewGuard();
+  if (off) {
+    return (
+      <div className="st-fx-off" role="status" onPointerDown={(e) => e.stopPropagation()}>
+        <span>{off === 'reopened' ? t('This project froze last time, so the preview hides its effects.') : t('These effects are too heavy for this phone, so the preview hides them.')} {t('Your export keeps them.')}</span>
+        <button type="button" onClick={() => getPlayer()?.guard.showEffects()}>{t('Show effects')}</button>
+      </div>
+    );
+  }
+  if (!preparing) return null;
+  return (
+    <div className="st-opt-pill" role="status">
+      <Loader2 className="w-3 h-3 animate-spin" />
+      {t('Preparing effect')}
     </div>
   );
 }

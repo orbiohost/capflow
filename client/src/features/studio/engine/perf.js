@@ -50,6 +50,16 @@ export function isMobileDevice() {
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform || '')) || !!navigator.userAgentData?.mobile;
 }
 
+// ---- lost GPU contexts ---------------------------------------------------------------------
+
+const lostListeners = new Set();
+/** fn(engine): the browser took the GPU context of this WebGL engine away. Returns unsubscribe(). */
+export function onContextLost(fn) {
+  lostListeners.add(fn);
+  return () => lostListeners.delete(fn);
+}
+export const reportContextLost = (engine) => lostListeners.forEach((fn) => fn(engine));
+
 // ---- user settings (the footer's performance panel) ---------------------------------------
 
 const SETTINGS_KEY = 'studio.perf.settings';

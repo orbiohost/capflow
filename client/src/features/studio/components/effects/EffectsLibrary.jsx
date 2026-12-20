@@ -231,7 +231,7 @@ function Tile({ item, fav, applied, hovered, onHover, onPick }) {
 
 /**
  * A tile's picture: drawn once it scrolls into view, one tile per idle moment (cached); animated
- * only while hovered or focused, and not on low-end devices.
+ * only while hovered or focused, and not on phones (a tap leaves the tile focused) or low-end devices.
  */
 function Thumb({ kind, id, playing }) {
   const ref = useRef(null);
@@ -255,7 +255,7 @@ function Thumb({ kind, id, playing }) {
       });
     };
     const off = onBaseChange(still);
-    if (!playing || perfProfile().tier === 'low') {
+    if (!playing || perfProfile().tier === 'low' || perfProfile().mobile) {
       still();
       return () => (cancel(), off());
     }

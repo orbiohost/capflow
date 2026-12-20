@@ -101,6 +101,9 @@ html[data-optimizing] *, html[data-optimizing] *::before, html[data-optimizing] 
 .st-opt-bar > span, .st-clip-opt > span { display: block; height: 100%; background: #f5a524; }
 .st-clip-opt { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; z-index: 3; background: rgba(0, 0, 0, 0.45); pointer-events: none; }
 .st-opt-pill { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 6px; max-width: calc(100% - 16px); padding: 4px 10px; border-radius: 999px; background: rgba(0, 0, 0, 0.72); color: #fff; font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; pointer-events: none; font-variant-numeric: tabular-nums; }
+/* phones: effects left out of the preview because they froze it */
+.st-fx-off { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 6; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; padding: 8px 10px; border-radius: 10px; background: rgba(0, 0, 0, 0.82); color: #fff; font-size: 12px; line-height: 1.35; text-align: center; }
+.st-fx-off button { min-height: 36px; padding: 0 14px; border-radius: 8px; background: #fff; color: #000; font-weight: 600; }
 /* timecode: click to type a time */
 .st-tc { display: inline-flex; align-items: baseline; gap: 6px; height: 32px; padding: 0 10px; border-radius: 8px; background: var(--s-bg); border: 1px solid var(--s-line);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; align-items: center; min-width: 0; }

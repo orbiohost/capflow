@@ -12,6 +12,7 @@ import { drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash,
 import { drawCaptions, drawWatermark } from './captionRender';
 import { drawMotion } from './motion';
 import { perfProfile } from './perf';
+import { LITE_ECHOES, LITE_SHUTTER, SAMPLED_FX } from './gpuGuard';
 import { CAPTIONS_ID } from '../captions';
 import { colorIsNeutral, createFx, effectiveColor } from './gl';
 import { IDENTITY, decompose, limbTurn, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
@@ -35,7 +36,7 @@ function animatedPaints(clip, prefix, obj, fields, t) {
 }
 import { withEssentials } from '../advanced/essentials';
 import { gfxEngine } from './gfx/engine';
-import { GFX_BY_TYPE, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
+import { GFX_BY_TYPE, LIGHT_COST, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
 import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
 
 const MEDIA_KINDS = ['video', 'image', 'gif', 'lottie', 'compound', 'placeholder', 'color', 'overlay'];
@@ -106,11 +107,15 @@ export class Compositor {
   /**
    * Draw `doc` at time `t`. Returns hit-test layout for the preview's handles:
    * [{ id, cx, cy, rot (rad), sx, sy, x0, y0, x1, y1 }] (local rect around the pivot).
+   * Only the phone preview (gpuGuard.js) sets: fxScale (the size heavy effects run at), lite
+   * (fewer reads and copies), lazy (don't wait for shaders), noFx (leave effects out).
    */
   render(ctx, doc, t, W, H, opts = {}) {
     const layout = [];
     // big video frames scaled down to the canvas: 'low' smoothing makes them shimmer and alias
     this.smoothing = opts.smoothing || 'high';
+    this.noFx = !!opts.noFx;
+    this.fxScale = opts.fxScale || 1;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -299,7 +304,7 @@ export class Compositor {
     const blur = clip.motionBlur && doc?.settings?.motionBlur && this.shutter(clip, t, doc);
     const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
     if (matte === 'hide') return;
-    const live = clip.fxOff ? [] : (clip.gfx || []).filter((e) => e.enabled !== false && GFX_BY_TYPE[e.type]);
+    const live = clip.fxOff || opts.noFx ? [] : (clip.gfx || []).filter((e) => e.enabled !== false && GFX_BY_TYPE[e.type]);
     const gfx = live.some((e) => isPictureFx(GFX_BY_TYPE[e.type]));
     // time effects draw the layer at other moments: Posterize Time holds frames, Echo adds trails
     const lt0 = Math.max(0, Math.min(clip.duration, t - clip.start));
@@ -344,7 +349,7 @@ export class Compositor {
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
     const size = doc?.settings ? frameSize(doc.settings) : { height: H };
     const unit = H / size.height;
-    const info = { time: lt, unit, depth: doc?.settings?.bitDepth || 8, adjustment };
+    const info = { time: lt, unit, depth: doc?.settings?.bitDepth || 8, adjustment, lite: !!opts.lite, lazy: !!opts.lazy };
     let batch = [];
     const flush = () => {
       if (!batch.length) return;
@@ -352,16 +357,19 @@ export class Compositor {
       if (engine) {
         // playing: heavy effects (blurs, glows, shadows) run on a half-size copy, 4x less GPU
         // work; paused frames and the export always run at full size
-        const draft = opts.playing && batch.some((b) => b.def.heavy);
+        let k = opts.playing && batch.some((b) => b.def.heavy) ? 0.5 : 1;
+        // the phone preview sets its own size, also while paused
+        if (opts.fxScale && batch.reduce((sum, b) => sum + fxCost(b.def.type), 0) > LIGHT_COST) k = Math.min(k, opts.fxScale);
+        const draft = k < 1;
         let src = lctx.canvas;
         if (draft) {
-          const half = this.layer(slot(depth, 14), Math.max(2, Math.round(W / 2)), Math.max(2, Math.round(H / 2)));
+          const half = this.layer(slot(depth, 14), Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)));
           half.ctx.drawImage(lctx.canvas, 0, 0, half.canvas.width, half.canvas.height);
           src = half.canvas;
         }
         // mesh effects (Puppet) place themselves with the layer's pose, at the canvas's scale
         const items = draft ? batch.map((b) => ({ ...b, k: src.width / W })) : batch;
-        const out = engine.run(src, items, draft ? { ...info, unit: info.unit / 2 } : info);
+        const out = engine.run(src, items, draft ? { ...info, unit: info.unit * k } : info);
         lctx.save();
         lctx.setTransform(1, 0, 0, 1, 0, 0);
         lctx.globalCompositeOperation = 'copy';
@@ -399,7 +407,7 @@ export class Compositor {
   drawEcho(lctx, clip, e, t, W, H, layout, opts, depth, doc) {
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
     const v = (k) => valueAt(clip, `gfx.${e.id}.${k}`, lt);
-    const step = v('echoTime'), n = Math.max(0, Math.min(30, Math.round(v('echoes'))));
+    const step = v('echoTime'), n = Math.max(0, Math.min(opts.lite ? LITE_ECHOES : 30, Math.round(v('echoes'))));
     const intensity = v('intensity'), decay = v('decay');
     const op = e.params.operator || 0;
     const order = op === 3 ? [...Array(n + 1).keys()].reverse() : [...Array(n + 1).keys()];
@@ -595,7 +603,7 @@ export class Compositor {
    * Shutter angle 180° = open for half a frame, as in After Effects.
    */
   drawBlurred(lctx, clip, sh, W, H, layout, opts, depth, doc) {
-    const n = opts.playing ? 4 : Math.max(2, Math.min(32, doc.settings.shutterSamples || 12));
+    const n = opts.playing || opts.lite ? LITE_SHUTTER : Math.max(2, Math.min(32, doc.settings.shutterSamples || 12));
     for (let i = 0; i < n; i++) {
       const one = this.layer(slot(depth, 10), W, H);
       const ti = sh.from + (sh.open * (i + 0.5)) / n;
@@ -635,11 +643,11 @@ export class Compositor {
   applyAdjustment(ctx, clip, local, W, H, doc, opts = {}, depth = 0) {
     const fx = this.fx;
     const color = effectiveColor(clip.color);
-    const effects = effectMap(clip, local);
+    const effects = this.effects(clip, local);
     const opacity = valueAt(clip, 'opacity', local);
     if (opacity <= 0) return;
     // Advanced mode effects on an adjustment layer work on everything below it
-    if (!clip.fxOff && clip.gfx?.some((e) => e.enabled !== false && isPictureFx(GFX_BY_TYPE[e.type]))) {
+    if (!clip.fxOff && !opts.noFx && clip.gfx?.some((e) => e.enabled !== false && isPictureFx(GFX_BY_TYPE[e.type]))) {
       const l = this.layer(slot(depth, 13), W, H);
       l.ctx.drawImage(ctx.canvas, 0, 0);
       this.applyEffects(l.ctx, clip, clip.start + local, W, H, opts, depth, doc, true);
@@ -657,7 +665,8 @@ export class Compositor {
     const snapshot = this.scratchCanvas(W, H);
     snapshot.getContext('2d').drawImage(src, 0, 0);
     const lut = color.lutId ? this.luts(color.lutId, doc) : null;
-    const out = fx.process(snapshot, W, H, { color, effects, lut, time: local });
+    const ps = this.passScale(effects);
+    const out = fx.process(snapshot, Math.round(W * ps), Math.round(H * ps), { color, effects, lut, time: local });
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = opacity;
@@ -666,6 +675,16 @@ export class Compositor {
     ctx.drawImage(out, 0, 0, W, H);
     ctx.restore();
     applyShakeFlare(ctx, effects, local, W, H, null);
+  }
+
+  /** The clip's effects (none while the preview leaves them out). */
+  effects(clip, local) {
+    return this.noFx ? {} : effectMap(clip, local);
+  }
+
+  /** The size of the colour pass: smaller on a phone for effects that read the picture many times. */
+  passScale(effects) {
+    return this.fxScale < 1 && Object.keys(effects).some((k) => SAMPLED_FX.has(k) && effects[k].intensity > 0) ? this.fxScale : 1;
   }
 
   scratchCanvas(W, H) {
@@ -762,7 +781,7 @@ export class Compositor {
       ox += (from.x + (to.x - from.x) * k) * W;
       oy += (from.y + (to.y - from.y) * k) * H;
     }
-    const effects = effectMap(clip, lt);
+    const effects = this.effects(clip, lt);
     const { cx, cy, rot, sx, sy, sh } = this.pose(clip, t, bx + bw / 2 + ox, by + bh / 2 + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scaleY * (tr.flipV ? -1 : 1), W, H);
     // anchor point: the spot of the layer that sits at its position and that it turns around
     const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
@@ -820,7 +839,8 @@ export class Compositor {
         let pic = own.canvas;
         if (graded) {
           const lut = color.lutId ? this.luts(color.lutId, doc) : null;
-          pic = this.fx.process(own.canvas, W, H, { color, effects, lut, time: lt });
+          const ps = this.passScale(effects);
+          pic = this.fx.process(own.canvas, Math.round(W * ps), Math.round(H * ps), { color, effects, lut, time: lt });
         }
         ctx.drawImage(pic, 0, 0, W, H);
         if (glow) {
@@ -880,7 +900,7 @@ export class Compositor {
     const mosaic = mosaicAt(clip, lt);
     const needsGL = this.fx && (glFx || !colorIsNeutral(color) || clip.chroma?.enabled || (clip.mask && clip.mask.type !== 'none') || seg || mosaic.length);
     if (needsGL) {
-      const k = Math.min(1, Math.max(0.1, (Math.max(dw * Math.abs(scale), dh * Math.abs(scaleY))) / Math.max(s.w, s.h)));
+      const k = Math.min(1, Math.max(0.1, (Math.max(dw * Math.abs(scale), dh * Math.abs(scaleY))) / Math.max(s.w, s.h))) * this.passScale(effects);
       pw = Math.max(16, Math.round(s.w * k));
       ph = Math.max(16, Math.round(s.h * k));
       const lut = color.lutId ? this.luts(color.lutId, doc) : null;

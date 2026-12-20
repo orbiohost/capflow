@@ -16,6 +16,12 @@
  *   freeze     the longest time one picture stayed up
  *   settle     how long after letting go the exact frame was there (median of a few stops)
  *
+ * And heavy effects get a slider dragged while paused, without and with the phone guard (gpuGuard.js):
+ *
+ *   updates    frames the GPU finished a second while dragging
+ *   freeze     the longest time the page could not draw anything (a frozen screen)
+ *   behind     how long after the last movement the GPU was done with everything it was sent
+ *
  * Nothing is saved: preferences are changed in memory only, and the test clip is deleted at the end.
  */
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, getFirstEncodableVideoCodec } from 'mediabunny';
@@ -25,6 +31,8 @@ import { importFile, invalidateMedia, makeProxy } from '@/features/studio/media'
 import { Player } from '@/features/studio/engine/player';
 import { describePerf, perfProfile } from '@/features/studio/engine/perf';
 import { useStudio } from '@/features/studio/store';
+import { makeEffect } from '@/features/studio/engine/gfx/effects';
+import { gfxEngine } from '@/features/studio/engine/gfx/engine';
 
 const FPS = 30;
 const CLIP_SECONDS = 8;
@@ -189,6 +197,7 @@ async function playAndMeasure(player) {
       picture: round((pictures(player) - p0) / secs),
       speed: round((S().time - from) / secs, 2),
       size: `${st.width}x${st.height}`,
+      gpu: player.guard.on && player.guard.lastMs ? round(player.guard.lastMs, 0) : undefined,
     };
   } finally {
     measuring = false;
@@ -270,6 +279,75 @@ async function dragAndMeasure(player, media, speed) {
   return { pictures: round(count / secs), freeze: round(freeze, 0), settle: round(percentile(stops, 50), 0), screen: round(frames / secs, 0) };
 }
 
+// ---- heavy effects ----------------------------------------------------------------------------
+
+const stack = (...types) => types.map((type) => makeEffect(type));
+/** [id, name, effects, the parameter of the first one that is dragged, from, to] */
+export const HEAVY = [
+  ['fx-blur', 'Effects: one blur', () => stack('gaussianBlur'), 'blurriness', 10, 80],
+  ['fx-stack', 'Effects: glow, lens blur and shadow', () => stack('glow', 'lensBlur', 'dropShadow'), 'radius', 20, 120],
+  ['fx-matte', 'Effects: choker, outline and refine edge', () => stack('simpleChoker', 'stroke', 'refineEdge'), 'choke', 1, 20],
+];
+const SLIDER_SECONDS = 4;
+
+/** Drag an effect's slider while paused, as a finger in Effect Controls does. */
+async function sliderAndMeasure(player, key, lo, hi) {
+  const S = useStudio.getState;
+  S().setTime(1);
+  // the effect's shaders are built and the first frame is there
+  await sleep(1500);
+  // every frame the player sends gets a fence, in the order they were sent
+  const sent = [];
+  let finished = 0;
+  const draw = player.draw;
+  player.draw = function () {
+    draw.call(this);
+    const gl = gfxEngine()?.gl;
+    if (gl) {
+      sent.push({ gl, sync: gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) });
+      gl.flush();
+    }
+  };
+  const collect = () => {
+    while (sent.length && (sent[0].gl.isContextLost() || sent[0].gl.getSyncParameter(sent[0].sync, sent[0].gl.SYNC_STATUS) === sent[0].gl.SIGNALED)) {
+      const { gl, sync } = sent.shift();
+      gl.deleteSync(sync);
+      finished++;
+    }
+  };
+  try {
+    const t0 = performance.now();
+    let last = t0, freeze = 0;
+    await frameLoop(() => {
+      const now = performance.now();
+      freeze = Math.max(freeze, now - last);
+      last = now;
+      collect();
+      const k = (now - t0) / 1000;
+      if (k > SLIDER_SECONDS) return false;
+      const v = lo + (hi - lo) * (0.5 - 0.5 * Math.cos(k * 3));
+      S().commit((d) => {
+        d.clips[0].gfx[0].params[key] = v;
+      }, 'lab:slider');
+      return true;
+    });
+    const secs = (performance.now() - t0) / 1000;
+    const updates = finished / secs;
+    const st = player.perfStatus();
+    const e0 = performance.now();
+    await frameLoop(() => {
+      const now = performance.now();
+      freeze = Math.max(freeze, now - last);
+      last = now;
+      collect();
+      return sent.length > 0 && now - e0 < 20000;
+    });
+    return { updates: round(updates), freeze: round(freeze, 0), behind: round(performance.now() - e0, 0), size: `${st.width}x${st.height}` };
+  } finally {
+    delete player.draw;
+  }
+}
+
 const WAYS = [
   ['before', 'Before', { proxies: false, previewFps: 'smooth', quality: 'auto' }],
   ['now', 'Now', { proxies: 'auto', previewFps: 'auto', quality: 'auto' }],
@@ -312,6 +390,8 @@ export async function runPreviewBench(canvas, { file = null, onStatus, onResult,
       useStudio.setState((s) => ({ prefs: { ...s.prefs, ...prefs, hqPlayback: false, loop: false, editorMode: 'basic' } }));
       player.autoScale = way === 'before' ? { low: 0.5, medium: 0.75 }[perfProfile().tier] ?? 1 : perfProfile().startScale;
       player.rateCap = perfProfile().tier === 'low' ? 0 : Infinity;
+      player.guard.on = mobile && way !== 'before';
+      player.guard.lastMs = 0;
       load(buildDoc(media, scene));
       await sleep(900); // open the files, draw the first frame
       let r;
@@ -320,12 +400,34 @@ export async function runPreviewBench(canvas, { file = null, onStatus, onResult,
       } catch (e) {
         r = { error: String(e?.message || e) };
       }
+      player.guard.on = mobile;
       if (!warmUp && !stopped()) {
         const row = { scene: id, name, way, ...r };
         results.push(row);
         onResult?.(row);
       }
       await sleep(300);
+    }
+    for (const [id, name, effects, key, lo, hi] of HEAVY) {
+      for (const [way, guarded] of [['before', false], ['now', mobile]]) {
+        if (stopped()) break;
+        onStatus?.(`${name}: ${way}`);
+        useStudio.setState((s) => ({ prefs: { ...s.prefs, proxies: 'auto', quality: 'auto', pausedQuality: 1, editorMode: 'basic' } }));
+        player.guard.on = guarded;
+        load(buildDoc(media, () => [{ track: 2, gfx: effects() }]));
+        let r;
+        try {
+          r = await sliderAndMeasure(player, key, lo, hi);
+        } catch (e) {
+          r = { error: String(e?.message || e) };
+        }
+        player.guard.on = mobile;
+        if (stopped()) break;
+        const row = { scene: id, name, way, ...r };
+        results.push(row);
+        onResult?.(row);
+        await sleep(500);
+      }
     }
     if (!stopped()) {
       if (!light) await makeProxy(media.id, (p) => onStatus?.(`Making the light copy ${Math.round(p * 100)}%`));
