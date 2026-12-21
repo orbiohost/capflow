@@ -22,8 +22,9 @@ import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, cl
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
-import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, readDoc, refusesComp, worksInComps } from './compTools.js';
+import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, makeIndependent, readDoc, refusesComp, worksInComps } from './compTools.js';
 import { HOOK_TOOLS } from './hookTools.js';
+import { TEXT_TOOLS } from './textTools.js';
 import { workTools } from './workTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
@@ -109,7 +110,7 @@ function describe(doc, version) {
 
 const MAX_FRAMES = 12;
 const MAX_BATCH = 100;
-const BATCH_LEAVES_OUT = ['delete_clips', 'remove_effect', 'cut_ranges', 'remove_words', 'remove_silence'];
+const BATCH_LEAVES_OUT = ['delete_clips', 'remove_effect', 'remove_hook', 'cut_ranges', 'remove_words', 'remove_silence'];
 
 /** "$2.clip_id" -> the clip_id the second edit of the batch returned. */
 function fillRefs(value, results) {
@@ -334,13 +335,15 @@ export const TOOLS = [
   {
     name: 'duplicate_clips',
     title: 'Duplicate clips',
-    description: 'Copy clips; the copies go right after the originals.',
+    description: 'Copy clips; the copies go right after the originals. A copied composition clip shares its composition with the original (an edit inside changes both) unless independent: true, which gives each copy a separate composition of its own.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 } }, ['project_id', 'clip_ids']),
+    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1 }, independent: { type: 'boolean', description: 'Copies of composition clips get their own composition (the editor\'s "Duplicate as new pre-comp")' } }, ['project_id', 'clip_ids']),
     apply: (doc, a) => {
       const before = new Set(doc.clips.map((c) => c.id));
       ops.duplicateClips(doc, a.clip_ids || []);
-      return { new_clip_ids: doc.clips.filter((c) => !before.has(c.id)).map((c) => c.id) };
+      const copies = doc.clips.filter((c) => !before.has(c.id));
+      const made = a.independent ? copies.filter((c) => c.kind === 'compound' && c.compId).map((c) => ({ clip_id: c.id, ...makeIndependent(doc, c) })) : [];
+      return { new_clip_ids: copies.map((c) => c.id), ...(made.length ? { new_compositions: made.map(({ note, ...m }) => m) } : {}) };
     },
   },
   {
@@ -630,6 +633,7 @@ export const TOOLS = [
   ...LAYER_TOOLS,
   ...COMP_TOOLS,
   ...HOOK_TOOLS,
+  ...TEXT_TOOLS,
   ...workTools(asPicture),
   {
     name: 'batch_edit',

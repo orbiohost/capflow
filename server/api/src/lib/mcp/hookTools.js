@@ -10,13 +10,14 @@
 // Hooks made in the editor's Essential Graphics (text, colour, visible, a number) are set the same way.
 import { badRequest, notFound } from '../errors.js';
 import { frameSize } from '@framity/shared/studio/model';
-import { compFrame, compOf, eachUse, linkComps } from '@framity/shared/studio/comps';
+import { compFrame, compHolds, compOf, eachUse, linkComps } from '@framity/shared/studio/comps';
 import { loadProject } from '../studioProjects.js';
 import {
-  CONTROL_KINDS, HOOK_MEDIA, MEDIA_FITS, MEDIA_TIMINGS, addPass, createHook, hookFor, hookTargets, innerControls, makeControl,
+  CONTROL_KINDS, HOOK_MEDIA, MEDIA_FITS, MEDIA_TIMINGS, addPass, compHookValue, createHook, hookFor, hookTargets, innerControls, makeControl,
   mediaHooksOf, mediaHookValue, removeHook, resolveEssential, targetLabel,
 } from '@framity/shared/studio/hooks';
 import * as ops from '@framity/shared/studio/ops';
+import { anyOf } from './schema.js';
 import { BASE, P, clipOf, color, editableClip, num, obj, oneOf, projectId, round, str } from './helpers.js';
 
 const FIT_IDS = MEDIA_FITS.map(([id]) => id);
@@ -52,7 +53,7 @@ function describeHook(nested, e, W, H) {
   const out = { hook_id: e.id, name: e.label, type: leaf?.type || 'broken' };
   if (!r) return { ...out, note: 'Its layer was deleted: remove it with remove_hook' };
   if (r.path.length) out.inside = r.path.join(' › ');
-  if (leaf.type === 'media') Object.assign(out, { layer_id: r.layer.id, layer: r.layer.name || r.layer.kind, fit: leaf.fit || 'keep', timing: leaf.timing || 'trim', takes: HOOK_MEDIA });
+  if (leaf.type === 'media') Object.assign(out, { layer_id: r.layer.id, layer: r.layer.name || r.layer.kind, kind: r.layer.kind, fit: leaf.fit || 'keep', timing: leaf.timing || 'trim', takes: [...HOOK_MEDIA, 'composition'] });
   else if (leaf.type === 'control') {
     const c = leaf.control || {};
     out.kind = c.kind;
@@ -68,21 +69,36 @@ function describeHook(nested, e, W, H) {
   return out;
 }
 
-/** A value for hook `e` of `nested`, checked against what it takes. */
-function hookValue(doc, nested, e, a, prev) {
+/**
+ * A pre-comp to fill a media hook of composition `ownId` with: refused when it is that composition
+ * or holds it somewhere inside (it would play itself).
+ */
+function fillComp(doc, id, ownId) {
+  const e = compEntry(doc, id);
+  if (ownId && compHolds(doc, e.id, ownId)) throw badRequest(`“${e.name}” is, or has inside it, the composition this hook belongs to: it would play inside itself`);
+  return e;
+}
+
+/** A value for hook `e` of `nested` (library id `ownId`), checked against what it takes. */
+function hookValue(doc, nested, e, a, prev, ownId = null) {
   const leaf = resolveEssential(nested, e)?.entry;
   if (!leaf) throw badRequest(`“${e.label}” is broken (its layer was deleted): remove it with remove_hook`);
   const v = a.value;
   switch (leaf.type) {
     case 'media': {
-      const id = a.media_id ?? (typeof v === 'string' ? v : v?.media_id);
-      if (!id) throw badRequest(`“${e.label}” is a media hook: give media_id`);
-      const m = mediaOf(doc, id);
-      if (!HOOK_MEDIA.includes(m.type)) throw badRequest(`A media hook takes a video, image or GIF; “${m.name}” is ${m.type}`);
-      return mediaHookValue(m, prev, {
+      const opts = {
         fit: a.fit !== undefined ? oneOf(a.fit, FIT_IDS, 'fit') : undefined,
         timing: a.timing !== undefined ? oneOf(a.timing, TIMING_IDS, 'timing') : undefined,
-      });
+      };
+      if (a.composition_id !== undefined) {
+        if (a.media_id !== undefined) throw badRequest('Give media_id or composition_id, not both');
+        return compHookValue(fillComp(doc, a.composition_id, ownId).id, prev, opts);
+      }
+      const id = a.media_id ?? (typeof v === 'string' ? v : v?.media_id);
+      if (!id) throw badRequest(`“${e.label}” is a media hook: give media_id (a video, image or GIF) or composition_id (a composition)`);
+      const m = mediaOf(doc, id);
+      if (!HOOK_MEDIA.includes(m.type)) throw badRequest(`A media hook takes a video, image, GIF or a composition (composition_id); “${m.name}” is ${m.type}`);
+      return mediaHookValue(m, prev, opts);
     }
     case 'text': return str(v, 'value', 5000);
     case 'color': return color(v, 'value');
@@ -148,29 +164,35 @@ export function describeHooks(doc, a) {
 }
 
 const HOOK_NAME = { type: 'string', description: 'The hook: its name or hook_id (get_hooks)' };
+/** What a hook value can be: a number, true / false, text (#rrggbb, a dropdown choice) or a point. */
+const VALUE_TYPES = [{ type: 'number' }, { type: 'boolean' }, { type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }];
 
 export const HOOK_TOOLS = [
   {
     name: 'replace_media',
     title: 'Replace a clip\'s media',
-    description: `Swap the video, picture or sound a clip plays for another of the project's media, keeping its effects, keyframes, position, timing and name (After Effects' Alt+drag). A shorter video shortens the clip. A placeholder is filled the same way. On a composition clip with media hooks, the media goes into a hook instead (give hook when it has several), only for that use; fit and timing then apply (${FIT_HELP}. Timing: ${TIMING_HELP}).`,
+    description: `Swap the video, picture or sound a clip plays for another of the project's media, keeping its effects, keyframes, position, timing and name (After Effects' Alt+drag). A shorter video shortens the clip. A placeholder is filled the same way. On a composition clip with media hooks, the media goes into a hook instead (give hook when it has several), only for that use; a hook also takes a composition (composition_id instead of media_id), and fit and timing apply (${FIT_HELP}. Timing: ${TIMING_HELP}).`,
     scope: 'write',
     inputSchema: obj({
       ...P, ...BASE, clip_id: { type: 'string' }, media_id: { type: 'string' },
+      composition_id: { type: 'string', description: 'Composition clips: fill the media hook with this composition instead of media_id' },
       hook: { type: 'string', description: 'Composition clips with several media hooks: which one (name or hook_id)' },
       fit: { type: 'string', enum: FIT_IDS }, timing: { type: 'string', enum: TIMING_IDS },
-    }, ['project_id', 'clip_id', 'media_id']),
+    }, ['project_id', 'clip_id']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
-      const media = mediaOf(doc, a.media_id);
+      if ((a.media_id === undefined) === (a.composition_id === undefined)) throw badRequest('Give media_id, or composition_id for a media hook of a composition clip');
+      if (a.composition_id !== undefined && clip.kind !== 'compound') throw badRequest('composition_id fills a media hook: give the clip id of a composition clip that has one');
+      const media = a.media_id !== undefined ? mediaOf(doc, a.media_id) : null;
       if (clip.kind === 'compound') {
         const hooks = mediaHooksOf(clip);
         if (!hooks.length) throw badRequest('This composition has no media hooks. Add one with add_hook (type "media"), or replace the layer inside with comp_id');
         if (hooks.length > 1 && a.hook === undefined) throw badRequest(`It has ${hooks.length} media hooks: give hook, one of ${hooks.map((e) => `"${e.label}"`).join(', ')}`);
         const e = a.hook === undefined ? hooks[0] : hookOf(clip.nested, a.hook);
         const prev = clip.essentialValues?.[e.id];
-        clip.essentialValues = { ...(clip.essentialValues || {}), [e.id]: hookValue(doc, clip.nested, e, { ...a, media_id: media.id }, prev) };
-        return { clip_id: clip.id, hook: e.label, hook_id: e.id, media_id: media.id };
+        const v = hookValue(doc, clip.nested, e, a, prev, clip.compId);
+        clip.essentialValues = { ...(clip.essentialValues || {}), [e.id]: v };
+        return { clip_id: clip.id, hook: e.label, hook_id: e.id, ...(v.compId ? { composition_id: v.compId } : { media_id: v.mediaId }) };
       }
       if (!ops.canReplaceWith(clip, media)) throw badRequest(clip.kind === 'audio' ? 'A sound clip takes audio or video' : `“${media.name}” (${media.type}) can't replace a clip of kind ${clip.kind}`);
       const was = clip.duration;
@@ -195,7 +217,7 @@ export const HOOK_TOOLS = [
   {
     name: 'add_hook',
     title: 'Add a hook to a composition',
-    description: `Expose something of a composition to every clip that uses it, so each use can change it without opening the composition. type media: a video or image layer inside, at any depth (layer_id from get_hooks can_hook_media); every composition on the way passes it up. type control: a custom ${KIND_IDS.join(' / ')} control; expressions inside the composition read this use's value with hook("Name") (set_expression with comp_id). type pass: a hook of a composition inside this one (layer_id and hook_id from can_pass_up). Then set it per use with set_hook, or replace_media.`,
+    description: `Expose something of a composition to every clip that uses it, so each use can change it without opening the composition. type media: a video, image, solid (a stand-in box: what fills it covers the box) or composition layer inside, at any depth (layer_id from get_hooks can_hook_media); every composition on the way passes it up. Each use then fills it with media or another composition. type control: a custom ${KIND_IDS.join(' / ')} control; expressions inside the composition read this use's value with hook("Name") (set_expression with comp_id). type pass: a hook of a composition inside this one (layer_id and hook_id from can_pass_up). Then set it per use with set_hook, or replace_media.`,
     scope: 'write',
     inputSchema: obj({
       ...P, ...BASE, composition_id: { type: 'string' }, type: { type: 'string', enum: ['media', 'control', 'pass'] },
@@ -205,7 +227,7 @@ export const HOOK_TOOLS = [
       fit: { type: 'string', enum: FIT_IDS, description: `media: the default for every use. ${FIT_HELP}` },
       timing: { type: 'string', enum: TIMING_IDS, description: `media: the default. ${TIMING_HELP}` },
       kind: { type: 'string', enum: KIND_IDS, description: CONTROL_KINDS.map(([id, , about]) => `${id}: ${about.toLowerCase()}`).join('; ') },
-      default: { description: 'control: the value a use has until set (slider / angle a number, checkbox true or false, color #rrggbb, point [x, y] pixels, dropdown 1.., text a string)' },
+      default: anyOf('control: the value a use has until set (slider / angle a number, checkbox true or false, color #rrggbb, point [x, y] pixels, dropdown 1.., text a string)', ...VALUE_TYPES),
       min: { type: 'number' }, max: { type: 'number' }, step: { type: 'number', description: 'slider range' },
       options: { type: 'array', items: { type: 'string' }, description: 'dropdown choices' },
     }, ['project_id', 'composition_id', 'type']),
@@ -218,7 +240,7 @@ export const HOOK_TOOLS = [
       let id;
       if (a.type === 'media') {
         const t = hookTargets(nested).find((x) => x.layer.id === a.layer_id);
-        if (!t) throw notFound(`No video or image layer "${String(a.layer_id).slice(0, 40)}" inside it. get_hooks lists them under can_hook_media`);
+        if (!t) throw notFound(`No video, image, solid or composition layer "${String(a.layer_id).slice(0, 40)}" inside it. get_hooks lists them under can_hook_media`);
         const label = name || t.layer.name || 'Media';
         id = createHook(nested, t.trail, t.layer.id, { label, fit: a.fit !== undefined ? oneOf(a.fit, FIT_IDS, 'fit') : undefined, timing: a.timing !== undefined ? oneOf(a.timing, TIMING_IDS, 'timing') : undefined });
         if (!id) throw badRequest('That layer can\'t be hooked');
@@ -240,7 +262,7 @@ export const HOOK_TOOLS = [
         }
         if (kind === 'point' && a.default === undefined) c.default = [Math.round(W / 2), Math.round(H / 2)];
         (nested.essentials ||= []).push(entry);
-        if (a.default !== undefined) c.default = hookValue(doc, nested, entry, { value: a.default }, null);
+        if (a.default !== undefined) c.default = hookValue(doc, nested, entry, { value: a.default }, null, e.id);
         id = entry.id;
       } else {
         const inner = nested.clips.find((c) => c.id === a.layer_id && c.kind === 'compound' && c.nested);
@@ -255,29 +277,29 @@ export const HOOK_TOOLS = [
   {
     name: 'set_hook',
     title: 'Set a hook on one use',
-    description: 'Give one clip that uses a composition its own value for a hook (get_hooks lists them): media_id for a media hook (with fit / timing), or value: a number, true / false, #rrggbb, [x, y] pixels, a dropdown choice (1.. or its text) or text. value null puts it back to the composition\'s own.',
+    description: 'Give one clip that uses a composition its own value for a hook (get_hooks lists them): media_id or composition_id for a media hook (with fit / timing), or value: a number, true / false, #rrggbb, [x, y] pixels, a dropdown choice (1.. or its text) or text. value null puts it back to the composition\'s own.',
     scope: 'write',
     inputSchema: obj({
       ...P, ...BASE, clip_id: { type: 'string', description: 'The composition clip (one use)' }, hook: HOOK_NAME,
-      value: { description: 'The value, or null to reset' }, media_id: { type: 'string' },
+      value: anyOf('The value, or null to reset', ...VALUE_TYPES, { type: 'null' }), media_id: { type: 'string' }, composition_id: { type: 'string', description: 'A media hook: fill it with this composition' },
       fit: { type: 'string', enum: FIT_IDS }, timing: { type: 'string', enum: TIMING_IDS },
     }, ['project_id', 'clip_id', 'hook']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
       if (clip.kind !== 'compound' || !clip.nested) throw badRequest('That clip is not a composition');
       const e = hookOf(clip.nested, a.hook);
-      if (a.value === null && a.media_id === undefined) {
+      if (a.value === null && a.media_id === undefined && a.composition_id === undefined) {
         if (clip.essentialValues && e.id in clip.essentialValues) {
           const { [e.id]: _, ...rest } = clip.essentialValues;
           clip.essentialValues = rest;
         }
         return { clip_id: clip.id, hook: e.label, value: null };
       }
-      if (a.value === undefined && a.media_id === undefined && a.fit === undefined && a.timing === undefined) throw badRequest('Give value (or media_id for a media hook)');
+      if (a.value === undefined && a.media_id === undefined && a.composition_id === undefined && a.fit === undefined && a.timing === undefined) throw badRequest('Give value (or media_id / composition_id for a media hook)');
       const prev = clip.essentialValues?.[e.id];
       let v;
-      if (a.media_id === undefined && a.value === undefined && prev?.mediaId) v = { ...prev, ...(a.fit ? { fit: oneOf(a.fit, FIT_IDS, 'fit') } : {}), ...(a.timing ? { timing: oneOf(a.timing, TIMING_IDS, 'timing') } : {}) };
-      else v = hookValue(doc, clip.nested, e, a, prev);
+      if (a.media_id === undefined && a.composition_id === undefined && a.value === undefined && (prev?.mediaId || prev?.compId)) v = { ...prev, ...(a.fit ? { fit: oneOf(a.fit, FIT_IDS, 'fit') } : {}), ...(a.timing ? { timing: oneOf(a.timing, TIMING_IDS, 'timing') } : {}) };
+      else v = hookValue(doc, clip.nested, e, a, prev, clip.compId);
       clip.essentialValues = { ...(clip.essentialValues || {}), [e.id]: v };
       return { clip_id: clip.id, hook: e.label, hook_id: e.id, value: v };
     },

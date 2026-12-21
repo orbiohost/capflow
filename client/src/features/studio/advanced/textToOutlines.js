@@ -22,23 +22,33 @@ const MAX_MASKS = 400;
 // layers masks can go on
 export const MASKABLE = (c) => !['audio', 'camera', 'light', 'null'].includes(c.kind);
 
-function textLayer(id) {
+/**
+ * The text layer `id` of the open composition (or of `path`). agent: the AI assistant asked, so
+ * what goes wrong is thrown for it to read, and the user's selection and messages are left alone.
+ */
+function textLayer(id, { path, agent } = {}) {
   const st = S();
-  const comp = compAt(st.doc, st.compPath);
+  const at = path || st.compPath;
+  const comp = compAt(st.doc, at);
   const clip = comp.clips.find((c) => c.id === id);
-  if (clip?.kind !== 'text') return null;
-  return { st, comp, clip, path: st.compPath };
+  if (clip?.kind !== 'text') {
+    if (agent) throw new Error('That layer is not a text layer');
+    return null;
+  }
+  return { st, comp, clip, path: at, agent: !!agent };
 }
 
 /** The outlines, or null with a message saying why there are none. */
-async function outlinesOf(st, clip) {
-  st.notify(`Reading the outlines of ${clip.text.font || 'the font'}…`);
+async function outlinesOf(st, clip, agent = false) {
+  if (!agent) st.notify(`Reading the outlines of ${clip.text.font || 'the font'}…`);
   const r = await textOutlines(clip.text, st.doc);
   if (!r.glyphs.length) {
-    st.notify(`Couldn't read the letters of "${clip.text.font}". Fonts from Google Fonts and fonts uploaded to the project work; fonts only on this computer don't.`, 'error');
+    const msg = `Couldn't read the letters of "${clip.text.font}". Fonts from Google Fonts and fonts uploaded to the project work; fonts only on this computer don't.`;
+    if (agent) throw new Error(msg);
+    st.notify(msg, 'error');
     return null;
   }
-  if (r.missing.length) st.notify(`${r.missing.length} letter${r.missing.length === 1 ? '' : 's'} (${[...new Set(r.missing)].slice(0, 6).join(' ')}) had no outline in the font and ${r.missing.length === 1 ? 'was' : 'were'} left out.`, 'error');
+  if (r.missing.length && !agent) st.notify(`${r.missing.length} letter${r.missing.length === 1 ? '' : 's'} (${[...new Set(r.missing)].slice(0, 6).join(' ')}) had no outline in the font and ${r.missing.length === 1 ? 'was' : 'were'} left out.`, 'error');
   return r;
 }
 
@@ -61,15 +71,18 @@ function shiftAnchor(c, dx, dy, W, H) {
   c.keyframes?.ay?.forEach((f) => (f.v -= oy));
 }
 
-/** Create Shapes from Text. perChar: one shape layer per character. Returns the new layers' ids. */
-export async function textToShapes(id, { perChar = false } = {}) {
-  const t0 = textLayer(id);
+/**
+ * Create Shapes from Text. perChar: one shape layer per character. Returns the new layers' ids.
+ * agent (the AI assistant): `path` is the composition, `time` a time in it (default the layer's start).
+ */
+export async function textToShapes(id, { perChar = false, agent = false, path: at, time } = {}) {
+  const t0 = textLayer(id, { path: at, agent });
   if (!t0) return [];
   const { st, comp, clip: src, path } = t0;
-  const r = await outlinesOf(st, src);
+  const r = await outlinesOf(st, src, agent);
   if (!r) return [];
   const { width: W, height: H } = frameSize(st.doc.settings);
-  const lt = Math.max(0, Math.min(src.duration, toCompTime(comp, st.time) - src.start));
+  const lt = Math.max(0, Math.min(src.duration, (agent ? (time ?? src.start) : toCompTime(comp, st.time)) - src.start));
   const pivotAnimated = ['scale', 'scaleY', 'rotation'].some((k) => src.keyframes?.[k]?.length > 1);
   const groups = perChar ? r.glyphs.map((g) => [g]) : [r.glyphs];
   const s = src.text;
@@ -101,7 +114,7 @@ export async function textToShapes(id, { perChar = false } = {}) {
     cd.clips.find((c) => c.id === id).hidden = true;
     return out;
   });
-  if (ids?.length) {
+  if (ids?.length && !agent) {
     st.select(ids);
     st.notify(`${ids.length === 1 ? 'A shape layer' : `${ids.length} shape layers`} from the text; the text layer is hidden.`);
   }
@@ -132,10 +145,12 @@ function maskList(glyphs, map) {
  * Create Masks from Text. targetId: the layer the masks go on (fixed where the text is at the
  * playhead); none: a new solid of the text's colour that moves with the text.
  */
-export async function textToMasks(id, { targetId = null } = {}) {
-  const t0 = textLayer(id);
+export async function textToMasks(id, { targetId = null, agent = false, path: at } = {}) {
+  const t0 = textLayer(id, { path: at, agent });
   if (!t0) return null;
   const { st, comp, clip: src, path } = t0;
+  // the assistant: on a new solid only (a target layer needs the frame the user's viewer drew)
+  if (agent && targetId) throw new Error('Masks from text go on a new solid here');
   const target = targetId && comp.clips.find((c) => c.id === targetId);
   if (targetId && !target) return null;
   // the target's place on screen, from the frame the viewer drew last
@@ -161,10 +176,11 @@ export async function textToMasks(id, { targetId = null } = {}) {
     // a full-frame solid with the text's transform: -0.5..0.5 of the frame around the text's middle
     map = (x, y) => [(x * H) / 1080 / W, y / 1080];
   }
-  const r = await outlinesOf(st, src);
+  const r = await outlinesOf(st, src, agent);
   if (!r) return null;
   const masks = maskList(r.glyphs, map);
   if (masks.length > MAX_MASKS) {
+    if (agent) throw new Error(`That is ${masks.length} masks, more than ${MAX_MASKS}. Make shapes from this much text instead.`);
     st.notify(`That is ${masks.length} masks, more than ${MAX_MASKS}. Use Create Shapes from Text for this much text.`, 'error');
     return null;
   }
@@ -185,7 +201,7 @@ export async function textToMasks(id, { targetId = null } = {}) {
     cd.clips.find((c) => c.id === id).hidden = true;
     return lid;
   });
-  if (layerId) {
+  if (layerId && !agent) {
     st.select([layerId]);
     st.notify(`${masks.length} masks ${target ? `on ${target.name || 'the layer'}` : 'on a new solid'}; the text layer is hidden.`);
   }

@@ -3,7 +3,7 @@
 // project's. A composition is the same thing wherever it is used, so all its uses change together.
 import { badRequest, notFound } from '../errors.js';
 import { clipEnd, frameSize, makeClip } from '@framity/shared/studio/model';
-import { addToLibrary, compBox, compDraft, compDuration, compFrame, compHolds, compOf, compUses, compView, fitFrame, freeCompName, linkComps, newComp, renameComp, setCompFrame } from '@framity/shared/studio/comps';
+import { addToLibrary, compBox, compDraft, compDuration, compFrame, compHolds, compOf, compUses, compView, duplicateComp, fitFrame, freeCompName, linkComps, newComp, renameComp, setCompFrame } from '@framity/shared/studio/comps';
 import { layersBounds } from './safeArea.js';
 import { CHARACTER_COLORS, CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
 import * as ops from '@framity/shared/studio/ops';
@@ -65,6 +65,17 @@ function place(doc, id, a) {
   const clip = makeClip('compound', { name: e.name, compId: e.id, nested: e.nested, box: compBox(e.nested), duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : compDuration(e.nested) });
   if (a.transform) applyClipChanges(doc, clip, { transform: a.transform });
   return { ...placeLayer(doc, clip, a), comp_id: e.id, name: e.name };
+}
+
+/**
+ * Composition clip `c` gets a copy of its composition of its own (the editor's "Make independent").
+ * Its hook values stay: the copy keeps the layer and hook ids they name.
+ */
+export function makeIndependent(doc, c) {
+  const shared = compUses(doc, c.compId);
+  const id = duplicateComp(doc, c.compId, c);
+  if (!id) throw notFound(`The composition of ${c.id} is missing from the project`);
+  return { comp_id: id, name: c.name, ...(shared < 2 ? { note: 'It was the only use, so nothing else shared it' } : {}) };
 }
 
 /** A joint given like a clip's x / y (offset from the centre, fraction of the frame), in frame pixels. */
@@ -153,6 +164,23 @@ export const COMP_TOOLS = [
       if (!name) throw badRequest('name is empty');
       renameComp(doc, e.id, name);
       return { comp_id: e.id, name };
+    },
+  },
+  {
+    name: 'make_composition_independent',
+    title: 'Give a composition clip its own copy',
+    description: 'Every clip that uses a composition shares it, so an edit inside one changes them all. This gives each of clip_ids (composition clips) a separate copy of its composition ("Intro 2"), to change without touching the other uses; it keeps its timing, transform, effects and hook values. Works inside a composition with comp_id. To copy clips and make the copies independent in one go, use duplicate_clips with independent: true.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, minItems: 1, description: 'Composition clips' } }, ['project_id', 'clip_ids']),
+    apply: (doc, a) => {
+      const ids = [...new Set(Array.isArray(a.clip_ids) ? a.clip_ids : [])];
+      if (!ids.length) throw badRequest('clip_ids must list at least one composition clip');
+      const clips = ids.map((id) => {
+        const c = editableClip(doc, id);
+        if (c.kind !== 'compound' || !c.compId) throw badRequest(`${id} is not a composition clip`);
+        return c;
+      });
+      return { made: clips.map((c) => ({ clip_id: c.id, ...makeIndependent(doc, c) })) };
     },
   },
   {

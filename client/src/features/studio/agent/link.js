@@ -69,7 +69,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -115,14 +115,39 @@ const ANSWERS = {
     await current(id, e);
     const { runAssistantScript } = await import('./script');
     const out = await runAssistantScript(e.code, { id, ready: () => handsOff(5000) });
-    // somebody else may save in the same moment: take that in, then save again
-    for (let i = 0; i < 3 && !out.failed && hasUnsynced(); i++) {
-      if (i) await takeEdits(id);
-      await syncCurrent({ auto: true });
-    }
-    return { ...out, version: syncedVersion(id), unsaved: hasUnsynced() };
+    return { ...out, ...(await saveNow(id, !out.failed)) };
+  },
+  // text work that needs the fonts as the browser draws them: explode, shapes or masks from text
+  text: async (id, e) => {
+    await current(id, e);
+    await handsOff(5000);
+    const path = e.comp_id ? [e.comp_id] : [];
+    const opts = { agent: true, path, time: Number.isFinite(e.time) ? e.time : undefined };
+    let ids;
+    if (e.op === 'explode') {
+      const { explodeText } = await import('../advanced/ExplodeText');
+      ids = explodeText(e.clip_id, { ...opts, unit: e.unit, keep: e.keep !== false, parent: !!e.parent, stagger: Math.max(0, Math.min(120, Math.round(e.stagger || 0))) });
+    } else if (e.op === 'shapes') {
+      const { textToShapes } = await import('../advanced/textToOutlines');
+      ids = await textToShapes(e.clip_id, { ...opts, perChar: !!e.per_char });
+    } else if (e.op === 'masks') {
+      const { textToMasks } = await import('../advanced/textToOutlines');
+      const lid = await textToMasks(e.clip_id, opts);
+      ids = lid ? [lid] : [];
+    } else throw new Error(`Unknown text operation ${e.op}`);
+    if (!ids?.length) throw new Error('Nothing was made');
+    return { ids, ...(await saveNow(id, true)) };
   },
 };
+
+/** Save what the assistant's request changed to the account; somebody saving at the same moment is taken in first. */
+async function saveNow(id, ok) {
+  for (let i = 0; i < 3 && ok && hasUnsynced(); i++) {
+    if (i) await takeEdits(id);
+    await syncCurrent({ auto: true });
+  }
+  return { version: syncedVersion(id), unsaved: hasUnsynced() };
+}
 
 const agentUrl = (id, rest) => `/api/studio/projects/${encodeURIComponent(id)}/agent/${rest}`;
 

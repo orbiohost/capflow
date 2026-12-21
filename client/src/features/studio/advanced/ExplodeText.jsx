@@ -43,28 +43,29 @@ const animated = (clip, keys) => keys.some((k) => clip.keyframes?.[k]?.length > 
  * Explode text layer `id` of the open composition. opts: { unit: 'lines' | 'words' | 'chars',
  * keep (hide the original instead of deleting it), parent (parent the pieces to a new null),
  * stagger (frames between one piece's start and the next) }. Returns the new layers' ids.
+ * For the AI assistant (agent: true): `path` is the composition, `time` a time in it (default the
+ * layer's start); the user's selection stays, and what goes wrong is thrown instead of shown.
  */
-export function explodeText(id, { unit = 'words', keep = true, parent = false, stagger = 0 } = {}) {
+export function explodeText(id, { unit = 'words', keep = true, parent = false, stagger = 0, agent = false, path: at, time } = {}) {
   const st = S();
-  const path = st.compPath;
+  const say = (msg, kind) => {
+    if (agent) throw new Error(msg);
+    st.notify(msg, kind);
+    return [];
+  };
+  const path = at || st.compPath;
   const comp = compAt(st.doc, path);
   const src = comp.clips.find((c) => c.id === id);
-  if (src?.kind !== 'text') return [];
+  if (src?.kind !== 'text') return agent ? say('That layer is not a text layer') : [];
   const { size, pieces } = textPieces(src.text, unit);
-  if (pieces.length < 2) {
-    st.notify(pieces.length ? 'There is only one piece: nothing to split.' : 'The layer has no text to split.');
-    return [];
-  }
-  if (pieces.length > MAX_PIECES) {
-    st.notify(`That makes ${pieces.length} layers. Split by words or lines instead (at most ${MAX_PIECES}).`, 'error');
-    return [];
-  }
+  if (pieces.length < 2) return say(pieces.length ? 'There is only one piece: nothing to split.' : 'The layer has no text to split.');
+  if (pieces.length > MAX_PIECES) return say(`That makes ${pieces.length} layers. Split by words or lines instead (at most ${MAX_PIECES}).`, 'error');
   const { width: W, height: H } = frameSize(st.doc.settings);
   const fps = st.doc.settings.fps || 30;
-  const lt = Math.max(0, Math.min(src.duration, toCompTime(comp, st.time) - src.start));
+  const t = agent ? (time ?? src.start) : toCompTime(comp, st.time);
+  const lt = Math.max(0, Math.min(src.duration, t - src.start));
   const keepPivot = animated(src, ['scale', 'scaleY', 'rotation']);
   const onPath = pieces.some((p) => p.a);
-  const t = toCompTime(comp, st.time);
 
   const ids = commitComp(path, (cd, here) => {
     const out = [];
@@ -116,7 +117,7 @@ export function explodeText(id, { unit = 'words', keep = true, parent = false, s
     }
     return out;
   });
-  if (ids?.length) {
+  if (ids?.length && !agent) {
     st.select(ids);
     st.notify(`Split into ${ids.length} layers${keep ? '; the original is hidden below them' : ''}.`);
   }

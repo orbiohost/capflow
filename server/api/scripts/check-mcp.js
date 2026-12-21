@@ -60,6 +60,39 @@ await check('make_composition: empty, with and without clip_ids', () => {
     assert.equal(doc.comps.find((c) => c.id === out.comp_id)?.name, 'Calendar Card Images Pre-Comp');
   }
 });
+await check('make_composition_independent and duplicate_clips independent: separate copies', () => {
+  const doc = reel();
+  const t = run(doc, 'add_text', { text: 'Card' });
+  const c = run(doc, 'make_composition', { clip_ids: [t.clip_id], name: 'Card' });
+  const [dup] = run(doc, 'duplicate_clips', { clip_ids: [c.clip_id] }).new_clip_ids;
+  assert.equal(doc.clips.find((x) => x.id === dup).compId, c.comp_id);
+  const made = run(doc, 'make_composition_independent', { clip_ids: [dup] }).made[0];
+  assert.notEqual(made.comp_id, c.comp_id);
+  assert.equal(doc.clips.find((x) => x.id === dup).compId, made.comp_id);
+  assert.equal(doc.comps.length, 2);
+  const out = run(doc, 'duplicate_clips', { clip_ids: [c.clip_id], independent: true });
+  assert.equal(out.new_compositions.length, 1);
+  assert.equal(doc.comps.length, 3);
+  assert.throws(() => run(doc, 'make_composition_independent', { clip_ids: [t.clip_id] }), /not a composition clip|No clip/);
+});
+await check('hooks: a solid is a stand-in, filled with a composition; loops are refused', () => {
+  const doc = reel();
+  const solid = run(doc, 'add_layer', { kind: 'solid' });
+  const box = run(doc, 'make_composition', { clip_ids: [solid.clip_id], name: 'Frame' });
+  const other = run(doc, 'make_composition', { name: 'Logo' });
+  const hook = run(doc, 'add_hook', { composition_id: box.comp_id, type: 'media', layer_id: solid.clip_id, name: 'Inside' });
+  assert.equal(hook.kind, 'color');
+  assert.ok(hook.takes.includes('composition'));
+  const set = run(doc, 'set_hook', { clip_id: box.clip_id, hook: 'Inside', composition_id: other.comp_id, fit: 'cover' });
+  assert.deepEqual(set.value, { compId: other.comp_id, type: 'comp', fit: 'cover' });
+  assert.throws(() => run(doc, 'set_hook', { clip_id: box.clip_id, hook: 'Inside', composition_id: box.comp_id }), /inside itself/);
+  const r = run(doc, 'replace_media', { clip_id: box.clip_id, composition_id: other.comp_id });
+  assert.equal(r.composition_id, other.comp_id);
+  assert.throws(() => run(doc, 'replace_media', { clip_id: box.clip_id }), /media_id/);
+});
+await check('explode_text and text_to_shapes are offered, with comp_id', () => {
+  for (const name of ['explode_text', 'text_to_shapes', 'text_to_masks']) assert.ok(TOOLS_BY_NAME.get(name)?.inputSchema.properties.comp_id, name);
+});
 await check('add_text: the reported title, weight as number, text and name', () => {
   for (const weight of [700, '700', 'bold', 'Bold']) {
     const doc = reel();

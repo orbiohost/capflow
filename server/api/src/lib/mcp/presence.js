@@ -68,6 +68,10 @@ const LABELS = {
   add_character: 'Adding a character',
   rig_limb: 'Rigging a limb',
   set_limb: 'Changing a limb',
+  make_composition_independent: 'Making a composition independent',
+  explode_text: 'Splitting text into pieces',
+  text_to_shapes: 'Turning text into shapes',
+  text_to_masks: 'Turning text into masks',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
 };
