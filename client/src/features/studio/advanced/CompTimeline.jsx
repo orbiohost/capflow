@@ -23,7 +23,7 @@ import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
 import { SHAPE_OPERATORS, formatTime, frameSize, setBaseValue, splitScale, valueAt } from '../model';
 import { askText, openMenu } from '../components/ui';
-import { compUses } from '@framity/shared/studio/comps';
+import { compUses, duplicateComp } from '@framity/shared/studio/comps';
 import { limbOf } from '@framity/shared/studio/rig';
 import { pickRig, rigMenu } from '../drawing';
 import { LABEL_COLORS, MEDIA_MIME } from '../components/Timeline';
@@ -31,7 +31,7 @@ import { COMP_MIME } from '../components/timeline/shared';
 import { addMedia, edit, importFiles, playback } from '../actions';
 import { applyAssist } from '../components/inspector/keyframes/ease';
 import {
-  commitComp, compAt, dropEmptyTracks, duplicateLayers, isPinned, layersOf, moveInOrder, moveLayers, mutateComp, newLayer, stepInOrder, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
+  commitComp, compAt, run, dropEmptyTracks, duplicateLayers, isPinned, layersOf, moveInOrder, moveLayers, mutateComp, newLayer, stepInOrder, setParent, setWorkArea, splitLayers, toCompTime, toProjectTime, trimLayer, CONTROL_TYPES, addControl, removeControl, setExpression, setShapeOp, setTimeRemap, addMask, maskShape, removeMask, setMaskField, ensurePuppet, clearPaint, addEffect, effectFits,
 } from './comp';
 import { toggleAnchorTool } from './AnchorAligner';
 import { EffectsLibrary } from '../components/effects/EffectsLibrary';
@@ -333,6 +333,33 @@ export function CompTimeline({ mobile = false } = {}) {
     magneticOff(commitComp(path, (cd) => stepInOrder(cd, ids, dir)));
   };
   const duplicate = (ids) => ids.length && S().select(commitComp(path, (cd) => duplicateLayers(cd, ids)));
+  /** Pre-comp layers: give `ids` (in this comp) a composition of their own; each keeps its name. */
+  const ownComps = (cd, draft, ids) => {
+    const made = [];
+    for (const id of ids) {
+      const c = cd.clips.find((x) => x.id === id);
+      if (c?.kind === 'compound' && c.compId && duplicateComp(draft, c.compId, c)) made.push(c.name);
+    }
+    return made;
+  };
+  /** Duplicate, with every pre-comp among them a separate copy: editing it never changes the original. */
+  const duplicateUnique = (ids) => {
+    let made = [];
+    const copies = S().commit((d) => run(d, path, (cd, _comp, draft) => {
+      const out = duplicateLayers(cd, ids);
+      made = ownComps(cd, draft, out);
+      return out;
+    }));
+    if (!copies?.length) return;
+    S().select(copies);
+    if (made.length) S().notify(made.length === 1 ? `Made “${made[0]}”, a separate pre-comp` : `Made ${made.length} separate pre-comps`);
+  };
+  /** "Make independent": this use of a shared pre-comp gets its own copy (works at any depth). */
+  const makeUnique = (id) => {
+    let made = [];
+    S().commit((d) => run(d, path, (cd, _comp, draft) => { made = ownComps(cd, draft, [id]); }));
+    if (made.length) S().notify(`This layer now has its own pre-comp: “${made[0]}”`);
+  };
 
   // ---- pointer helpers ----------------------------------------------------------------------
   const drag = (e, onMove, onUp) => {
@@ -673,7 +700,7 @@ export function CompTimeline({ mobile = false } = {}) {
     const t = compTime();
     openMenu(e, [
       clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => openComp(clip.id) },
-      clip.kind === 'compound' && { label: 'Make independent (a separate copy)', disabled: compUses(doc, clip.compId) < 2, onClick: () => edit.duplicateComp(clip.compId, clip.id) },
+      clip.kind === 'compound' && { label: 'Make independent (a separate copy)', disabled: compUses(doc, clip.compId) < 2, onClick: () => makeUnique(clip.id) },
       clip.kind === 'compound' && { label: 'Show in Media', onClick: () => S().showPanel('media') },
       clip.kind === 'compound' && { label: 'Save as Motion Graphics template…', onClick: () => saveTemplate(clip) },
       !['audio', 'camera', 'light'].includes(clip.kind) && { label: 'Anchor Point…', shortcut: 'Ctrl+Alt+A', onClick: () => (S().select([clip.id]), S().anchorTool || toggleAnchorTool()) },
@@ -723,7 +750,8 @@ export function CompTimeline({ mobile = false } = {}) {
       clip.kind !== 'audio' && { label: `${clip.motionBlur ? '✓  ' : '    '}Motion blur`, onClick: () => toggleSwitch(clip, 'motionBlur') },
       { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: doPrecompose },
       { label: 'Split layer', shortcut: 'Ctrl+Shift+D', onClick: () => commitComp(path, (cd) => splitLayers(cd, t, ids)) },
-      { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: () => duplicate(ids) },
+      { label: ids.some((id) => comp.clips.find((c) => c.id === id)?.kind === 'compound') ? 'Duplicate (shares the pre-comp)' : 'Duplicate', shortcut: 'Ctrl+D', onClick: () => duplicate(ids) },
+      ids.some((id) => comp.clips.find((c) => c.id === id)?.kind === 'compound') && { label: 'Duplicate as new pre-comp (a separate copy)', onClick: () => duplicateUnique(ids) },
       '-',
       { label: 'Arrange', items: [
         { label: 'Bring to front', shortcut: 'Ctrl+Alt+Shift+↑', onClick: () => moveInStack('top', ids) },
