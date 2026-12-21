@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Paperclip, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
+  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
 } from 'lucide-react';
 import { EXPRESSION_PRESETS, checkExpression, exprError } from '../engine/expressions';
 import { useShownTime, useStudio } from '../store';
@@ -23,6 +23,13 @@ import { PaintButton } from '../ui-kit/paint';
 import { MASK_MODES } from '../model';
 import { Scrub, exprRef, propsFor, units } from './layerProps';
 import { S, near } from './compShared';
+
+/** The Parent column's pick whip icon (a spiral), drawn in the button's colour. */
+const ParentIcon = ({ className }) => (
+  <svg className={className} viewBox="0 0 8.78 7.22" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="0.9" aria-hidden>
+    <path d="M8.04.81c.8,2.35-.45,4.91-2.81,5.72-1.88.64-3.93-.36-4.57-2.24C.14,2.78.94,1.14,2.45.62c1.21-.41,2.52.24,2.93,1.44.33.96-.18,2.01-1.15,2.34-.77.27-1.61-.14-1.87-.92-.21-.61.11-1.28.73-1.49.5-.17,1.03.09,1.2.58" />
+  </svg>
+);
 const KIND_ICONS = { camera: Camera, light: Lightbulb, model: Box, video: Film, image: ImageIcon, gif: ImageIcon, audio: Music, text: Type, shape: Shapes, sticker: Sparkles, compound: Layers2, adjustment: SquareStack, null: Crosshair, color: Frame };
 
 /** Times of all keyframes of a property (its keys share one row). */
@@ -145,7 +152,7 @@ export function LayerRow({ row, ctx }) {
             </button>
             <span className="ae-col-parent">
               <button type="button" className="ae-whip-btn" onPointerDown={(e) => ctx.startWhip(e, clip)} title="Pick whip: drag onto a layer to make it this layer's parent" aria-label="Pick whip">
-                <Paperclip className="w-3 h-3" />
+                <ParentIcon className="w-3 h-3" />
               </button>
               <button type="button" className="ae-pick flex-1 min-w-0" data-default={!parent || undefined} onClick={parentMenu} title="Parent layer">
                 <span className="truncate">{parent ? nameOf(parent) : 'None'}</span>
