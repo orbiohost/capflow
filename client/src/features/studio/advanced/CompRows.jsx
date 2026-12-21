@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
+  ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Paperclip, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
 } from 'lucide-react';
 import { EXPRESSION_PRESETS, checkExpression, exprError } from '../engine/expressions';
 import { useShownTime, useStudio } from '../store';
@@ -145,7 +145,7 @@ export function LayerRow({ row, ctx }) {
             </button>
             <span className="ae-col-parent">
               <button type="button" className="ae-whip-btn" onPointerDown={(e) => ctx.startWhip(e, clip)} title="Pick whip: drag onto a layer to make it this layer's parent" aria-label="Pick whip">
-                <Link2 className="w-3 h-3" />
+                <Paperclip className="w-3 h-3" />
               </button>
               <button type="button" className="ae-pick flex-1 min-w-0" data-default={!parent || undefined} onClick={parentMenu} title="Parent layer">
                 <span className="truncate">{parent ? nameOf(parent) : 'None'}</span>
