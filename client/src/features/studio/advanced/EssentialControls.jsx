@@ -10,22 +10,28 @@
  * stand-in box) or pre-comp layer, and be filled with media or a pre-comp of the project.
  */
 import { useState } from 'react';
-import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, Layers, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
+import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, Layers, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, Settings2, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
-import { CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeControl, resolveEssential } from './essentials';
-import { addPass, createHook, hookFor, hookTargets, innerControls, removeHook, targetLabel } from './hooks';
+import { CONTROL_KINDS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeControl, resolveEssential } from './essentials';
+import { addPass, assignTargets, createHook, hookFor, hookTargets, innerControls, joinFit, removeHook, splitFit, targetLabel } from './hooks';
 import { Scrub, propsFor, units } from './layerProps';
 import { pickMedia } from '../components/MediaPicker';
 import { askText, openMenu } from '../components/ui';
 import { COMP_MIME, MEDIA_MIME } from '../components/timeline/shared';
-import { compHookValue } from '@framity/shared/studio/hooks';
+import { compHookValue, mediaHookValue } from '@framity/shared/studio/hooks';
 import { findClip } from '../scope';
 
 const S = useStudio.getState;
 const VISUAL = ['video', 'image', 'gif'];
 const KIND_LABEL = { image: 'Image', gif: 'GIF', color: 'Solid', compound: 'Pre-comp', placeholder: 'Placeholder' };
-const hookLabel = (layer) => layer.name || KIND_LABEL[layer.kind] || 'Video';
+const hookLabel = (layer) => layer.name || KIND_LABEL[layer.kind] || (layer.kind === 'shape' ? 'Rectangle' : 'Video');
+// what the assigner can make of a layer: [item label, icon, hint, group label]
+const ASSIGN = {
+  media: ['Replace (media slot)', ImageIcon, 'Swap it for an image, video or pre-comp', 'Media slots (solids, rectangles, footage)'],
+  text: ['Text', Type, 'Edit its words', 'Texts'],
+  color: ['Color', Palette, 'Change its colour', 'Colors'],
+};
 
 /**
  * Whether filling the hook on `layerId` (inside the comp `ownId`) with the pre-comp `id` would put a
@@ -57,8 +63,8 @@ const resetValue = (clipId, id) =>
     c.essentialValues = rest;
   });
 
-/** The value a media hook stores for a media entry of the project. */
-const mediaValue = (m, prev) => ({ mediaId: m.id, type: m.type, duration: m.duration || 0, ...(prev?.fit ? { fit: prev.fit } : {}), ...(prev?.timing ? { timing: prev.timing } : {}) });
+/** The value a media hook stores for a media entry of the project (keeping how it sat). */
+const mediaValue = (m, prev) => mediaHookValue(m, prev);
 
 /** Edit the comp this use plays (its essentials list), in one undo step. */
 const editComp = (clipId, fn) =>
@@ -72,28 +78,35 @@ export function EssentialControls({ clip, advanced = false }) {
   const list = essentialsOf(clip);
   const values = clip.essentialValues || {};
 
-  const addMediaHook = (e) => {
-    const targets = hookTargets(clip.nested);
-    openMenu(e, targets.length
-      ? targets.map((t) => {
-        const has = hookFor(clip.nested, t.trail, t.layer.id);
-        return {
-          label: `${has ? '✓  ' : '    '}${targetLabel(t)}`,
-          disabled: !!has,
-          onClick: () => {
-            editComp(clip.id, (n) => createHook(n, t.trail, t.layer.id, { label: hookLabel(t.layer) }));
-            S().notify(`Hooked “${targetLabel(t)}”: replace it right here${advanced ? ', or in Basic mode’s Customize tab' : ''}`);
-          },
-        };
-      })
-      : [{ label: 'No video, image, solid or pre-comp layers inside this pre-comp', disabled: true }]);
+  // the assigner: every slot, text and colour inside, at any depth, made editable from here
+  const assign = (ev) => {
+    const targets = assignTargets(clip.nested);
+    if (!targets.length) return openMenu(ev, [{ label: 'Nothing inside to assign: add a solid, a rectangle, an image or a text first', disabled: true }]);
+    const make = (t, type) => {
+      const label = type === 'media' ? hookLabel(t.layer) : `${t.layer.name || (t.layer.kind === 'text' ? 'Text' : KIND_LABEL[t.layer.kind] || 'Layer')}${type === 'color' ? ' color' : ''}`;
+      editComp(clip.id, (n) => createHook(n, t.trail, t.layer.id, { type, label }));
+      S().notify(`“${targetLabel(t)}” is now editable here${advanced ? ' and in Basic mode’s Essential Graphics' : ''}`);
+    };
+    const item = (t, type) => {
+      const has = !!hookFor(clip.nested, t.trail, t.layer.id, type);
+      return { label: `${has ? '✓  ' : ''}${ASSIGN[type][0]}`, icon: ASSIGN[type][1], hint: has ? 'Already here' : ASSIGN[type][2], disabled: has, onClick: () => make(t, type) };
+    };
+    const group = (type) => targets.filter((t) => t.types.includes(type));
+    openMenu(ev, [
+      { heading: 'Make editable from this pre-comp' },
+      ...['media', 'text', 'color'].filter((type) => group(type).length).map((type) => ({
+        label: ASSIGN[type][3],
+        icon: ASSIGN[type][1],
+        items: group(type).map((t) => ({ ...item(t, type), label: `${hookFor(clip.nested, t.trail, t.layer.id, type) ? '✓  ' : ''}${targetLabel(t)}`, hint: KIND_LABEL[t.layer.kind] || (t.layer.kind === 'shape' ? 'Rectangle' : t.layer.kind) })),
+      })),
+    ]);
   };
   const hookAll = () => {
     // footage and stand-in solids; pre-comp layers are hooked one by one (their insides are listed too)
     const targets = hookTargets(clip.nested).filter((t) => t.layer.kind !== 'compound' && !hookFor(clip.nested, t.trail, t.layer.id));
-    if (!targets.length) return S().notify('Every video, image and solid inside is hooked already');
+    if (!targets.length) return S().notify('Every slot inside is replaceable already');
     editComp(clip.id, (n) => targets.forEach((t) => createHook(n, t.trail, t.layer.id, { label: hookLabel(t.layer) })));
-    S().notify(`Hooked ${targets.length} layer${targets.length === 1 ? '' : 's'}`);
+    S().notify(`${targets.length} slot${targets.length === 1 ? '' : 's'} can be replaced now`);
   };
 
   const addControl = (ev) =>
@@ -156,21 +169,21 @@ export function EssentialControls({ clip, advanced = false }) {
     <div className="ae-ec">
       {advanced && (
         <div className="hk-head">
-          <span className="hk-head-title">Hooks</span>
+          <span className="hk-head-title">Essential Graphics</span>
           <span className="flex-1" />
-          <button type="button" className="st-btn sm" onClick={addMediaHook} title="Make a video, image, solid (a stand-in box) or pre-comp inside this pre-comp (at any depth) replaceable from here"><Plus className="w-3.5 h-3.5" />Media hook</button>
+          <button type="button" className="st-btn sm" onClick={assign} title="Make a slot (solid, rectangle, image, video, pre-comp), a text or a colour inside this pre-comp, at any depth, editable from here"><Plus className="w-3.5 h-3.5" />Assign</button>
           <button type="button" className="st-btn sm" onClick={addControl} title="A slider, checkbox, colour… that expressions inside read with hook(&quot;Name&quot;)"><SlidersHorizontal className="w-3.5 h-3.5" />Control</button>
-          <button type="button" className="ec-icon" onClick={(e) => openMenu(e, [{ label: 'Hook every video, image and solid inside', onClick: hookAll }])} aria-label="More hook options" title="More"><MoreHorizontal className="w-4 h-4" /></button>
+          <button type="button" className="ec-icon" onClick={(e) => openMenu(e, [{ label: 'Make every slot inside replaceable', hint: 'Videos, images, solids and rectangles', onClick: hookAll }])} aria-label="More hook options" title="More"><MoreHorizontal className="w-4 h-4" /></button>
         </div>
       )}
       {!list.length && (
         <div className="ae-ec-empty">
           {advanced
-            ? 'Nothing to customize yet. Add a media hook to replace a video, image, solid or pre-comp inside, or right-click a property inside the pre-comp → Add to Essential Graphics.'
-            : 'This pre-comp has nothing to customize yet. In Advanced mode, select it and add a Media hook in Effect Controls.'}
+            ? 'Nothing to customize yet. Use Assign to make a solid, rectangle, image, text or colour inside (at any depth) editable here.'
+            : 'This pre-comp has nothing to customize yet. In Advanced mode, select it and use Assign in Effect Controls.'}
         </div>
       )}
-      {list.map((e) => {
+      {[...list].sort((a, b) => (isMedia(clip, b) ? 1 : 0) - (isMedia(clip, a) ? 1 : 0)).map((e) => {
         const r = resolveEssential(clip.nested, e);
         const type = r?.entry.type;
         const overridden = e.id in values;
@@ -183,6 +196,8 @@ export function EssentialControls({ clip, advanced = false }) {
     </div>
   );
 }
+
+const isMedia = (clip, e) => resolveEssential(clip.nested, e)?.entry.type === 'media';
 
 function ControlRow({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   const type = r?.entry.type;
@@ -212,8 +227,13 @@ function ControlRow({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   );
 }
 
+const HOWS = [['cover', 'Fill', 'Fills the slot, cropping what sticks out'], ['contain', 'Fit', 'All of it shows inside the slot'], ['stretch', 'Stretch', 'Exactly the slot, stretched if needed']];
+const AREAS = [['slot', 'Slot', 'The placeholder’s own rectangle'], ['frame', 'Whole frame', 'The whole composition']];
+const pct = { to: (x) => x * 100, from: (d) => d / 100 };
+
 function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   const [over, setOver] = useState(false);
+  const [open, setOpen] = useState(false);
   if (!r) {
     return (
       <div className="hk-card" data-broken>
@@ -224,8 +244,10 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   }
   const media = doc.media.find((m) => m.id === v?.mediaId) || null;
   const comp = v?.compId ? (doc.comps || []).find((x) => x.id === v.compId) || null : null;
-  const fit = v?.fit || r.entry.fit || 'keep';
+  const { how, area } = splitFit(v?.fit || r.entry.fit || 'keep');
   const timing = v?.timing || r.entry.timing || 'trim';
+  const adjust = { x: 0, y: 0, zoom: 1, ...(v?.adjust || {}) };
+  const adjusted = adjust.x !== 0 || adjust.y !== 0 || adjust.zoom !== 1;
   const isVideo = !!comp || (media?.type || r.layer.kind) === 'video';
   const Icon = comp || (!media && r.layer.kind === 'compound') ? Layers : media?.type === 'image' ? ImageIcon : Film;
   const accept = (m) => VISUAL.includes(m.type);
@@ -235,23 +257,25 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   const comps = (doc.comps || []).filter((x) => x.id !== v?.compId && !wouldLoop(doc, x.id, clip.compId, r.layer.id));
   const replaceWithComp = (id) => setValue(clip.id, e.id, compHookValue(id, prev));
   const pickFile = async () => {
-    const m = await pickMedia({ title: `Replace “${e.label}”`, subtitle: 'It takes this layer’s place inside the pre-comp, with its effects and animation.', accept: (x) => accept(x) && x.id !== v?.mediaId });
+    const m = await pickMedia({ title: `Replace “${e.label}”`, subtitle: 'It fills this slot inside the pre-comp, with its effects and animation.', accept: (x) => accept(x) && x.id !== v?.mediaId });
     if (m) replaceWith(m);
   };
-  const replace = (ev) => openMenu(ev, [
+  const replace = (ev) => (comps.length ? openMenu(ev, [
     { label: 'Video or image…', icon: Film, onClick: pickFile },
-    { label: 'Pre-comp', icon: Layers, items: comps.length ? comps.map((x) => ({ label: x.name, onClick: () => replaceWithComp(x.id) })) : [{ label: 'No other pre-comps in this project', disabled: true }] },
-  ]);
-  const setOpt = (patch) => {
-    // an option on its own (no replacement yet): stored with the layer's own media
-    const base = overridden ? v : media ? mediaValue(media) : r.layer.kind === 'compound' && r.layer.compId ? compHookValue(r.layer.compId) : null;
-    if (!base) return;
-    setValue(clip.id, e.id, { ...base, ...patch });
-  };
+    { label: 'Pre-comp', icon: Layers, items: comps.map((x) => ({ label: x.name, onClick: () => replaceWithComp(x.id) })) },
+  ]) : pickFile());
+  // an option set before anything replaces the layer is stored with the layer's own media
+  const base = overridden ? v : media ? mediaValue(media) : r.layer.kind === 'compound' && r.layer.compId ? compHookValue(r.layer.compId) : null;
+  const setOpt = (patch, coalesce) => base && setValue(clip.id, e.id, { ...base, ...patch }, coalesce);
+  const setAdjust = (patch) => setOpt({ adjust: { ...adjust, ...patch } }, `ess.${clip.id}.${e.id}.adj`);
+  const sub = overridden
+    ? (v?.compId ? (comp ? `${comp.name} · pre-comp` : 'Missing pre-comp') : media?.name || 'Missing media')
+    : `${media?.name || r.layer.name || 'Placeholder'} · original`;
   return (
     <div
       className="hk-card"
       data-over={over || undefined}
+      data-open={open || undefined}
       onDragOver={(ev) => {
         if (![...ev.dataTransfer.types].some((x) => x === MEDIA_MIME || x === COMP_MIME)) return;
         ev.preventDefault();
@@ -276,41 +300,71 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
         ev.preventDefault();
         ev.stopPropagation();
         if (accept(m)) replaceWith(m);
-        else S().notify('A media hook takes a video, an image or a pre-comp', 'error');
+        else S().notify('A media slot takes a video, an image or a pre-comp', 'error');
       }}
     >
       <div className="hk-main">
-        <button type="button" className="hk-thumb" onClick={replace} title="Replace">
+        <button type="button" className="hk-thumb" onClick={replace} title="Replace (or drop media here)">
           {media?.thumb ? <img src={media.thumb} alt="" draggable={false} /> : <Icon className="w-5 h-5 opacity-50" />}
           <span className="hk-thumb-over"><Replace className="w-4 h-4" /></span>
         </button>
         <div className="hk-text">
           <span className="hk-label" title={e.label}>{e.label}</span>
-          <span className="hk-sub" title={comp?.name || media?.name}>{overridden ? (v?.compId ? (comp ? `${comp.name} · pre-comp` : 'Missing pre-comp') : media?.name || 'Missing media') : `${media?.name || r.layer.name || 'Layer media'} · original`}</span>
+          <span className="hk-sub" title={comp?.name || media?.name}>{sub}</span>
           {advanced && r.path.length > 0 && <span className="hk-path">in {r.path.join(' › ')}</span>}
         </div>
         <button type="button" className="st-btn sm hk-replace" onClick={replace}><Replace className="w-3.5 h-3.5" />Replace</button>
-        {overridden && <button type="button" className="ae-sw" title="Back to the original media" aria-label="Back to the original media" onClick={() => resetValue(clip.id, e.id)}><RotateCcw className="w-3 h-3" /></button>}
+        <button type="button" className="ae-sw hk-gear" data-on={open || undefined} aria-expanded={open} aria-label={`${e.label}: fit, position and scale`} title="Fit, position and scale" onClick={() => setOpen((o) => !o)}><Settings2 className="w-3.5 h-3.5" /></button>
         {advanced && <button type="button" className="ae-sw" aria-label={`${e.label}: more`} title="Rename or remove" onClick={(ev) => onMenu(ev, e)}><MoreHorizontal className="w-3 h-3" /></button>}
       </div>
-      <div className="hk-opts">
-        <span className="hk-opt-label">Fit</span>
-        <div className="hk-chips" role="radiogroup" aria-label="Fit">
-          {MEDIA_FITS.map(([id, label, about]) => (
-            <button key={id} type="button" role="radio" aria-checked={fit === id} data-on={fit === id || undefined} title={about} onClick={() => setOpt({ fit: id })}>{label}</button>
-          ))}
-        </div>
-      </div>
-      {isVideo && (
-        <div className="hk-opts">
-          <span className="hk-opt-label">If shorter</span>
-          <div className="hk-chips" role="radiogroup" aria-label="When the new video is shorter">
-            {MEDIA_TIMINGS.map(([id, label, about]) => (
-              <button key={id} type="button" role="radio" aria-checked={timing === id} data-on={timing === id || undefined} title={about} onClick={() => setOpt({ timing: id })}>{label}</button>
-            ))}
+      {open && (
+        <div className="hk-gearbox">
+          {!base && <p className="hk-note">Replace it first: these settings are for the media that fills the slot.</p>}
+          <div className="hk-opts">
+            <span className="hk-opt-label">Fit</span>
+            <Chips value={how} options={HOWS} label="Fit" onPick={(x) => setOpt({ fit: joinFit(x, area) })} />
+          </div>
+          <div className="hk-opts">
+            <span className="hk-opt-label">In</span>
+            <Chips value={area} options={AREAS} label="Fill what" onPick={(x) => setOpt({ fit: joinFit(how, x) })} />
+          </div>
+          <div className="hk-opts">
+            <span className="hk-opt-label">Position</span>
+            <span className="hk-point">
+              <Scrub value={adjust.x} units={{ ...pct, step: 0.5, suffix: '%' }} onChange={(x) => setAdjust({ x })} disabled={!base} label="Left / right, in parts of the slot" />
+              <Scrub value={adjust.y} units={{ ...pct, step: 0.5, suffix: '%' }} onChange={(y) => setAdjust({ y })} disabled={!base} label="Up / down, in parts of the slot" />
+            </span>
+          </div>
+          <div className="hk-opts">
+            <span className="hk-opt-label">Scale</span>
+            <span className="hk-slider">
+              <input type="range" min={0.25} max={4} step={0.01} value={Math.max(0.25, Math.min(4, adjust.zoom))} onChange={(ev) => setAdjust({ zoom: Number(ev.target.value) })} disabled={!base} aria-label="Scale" />
+              <Scrub value={adjust.zoom} units={{ to: (x) => x * 100, from: (d) => Math.max(0.05, d / 100), step: 1, suffix: '%' }} onChange={(zoom) => setAdjust({ zoom })} disabled={!base} label="Scale inside the slot" />
+            </span>
+          </div>
+          {isVideo && (
+            <div className="hk-opts">
+              <span className="hk-opt-label">If shorter</span>
+              <Chips value={timing} options={MEDIA_TIMINGS} label="When the new video is shorter" onPick={(x) => setOpt({ timing: x })} />
+            </div>
+          )}
+          <div className="hk-gear-foot">
+            {adjusted && <button type="button" className="st-btn ghost sm" onClick={() => setOpt({ adjust: undefined })}><RotateCcw className="w-3 h-3" />Reset position & scale</button>}
+            <span className="flex-1" />
+            {overridden && <button type="button" className="st-btn ghost sm" onClick={() => resetValue(clip.id, e.id)}><RotateCcw className="w-3 h-3" />Original media</button>}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function Chips({ value, options, label, onPick }) {
+  return (
+    <div className="hk-chips" role="radiogroup" aria-label={label}>
+      {options.map(([id, text, about]) => (
+        <button key={id} type="button" role="radio" aria-checked={value === id} data-on={value === id || undefined} title={about} onClick={() => onPick(id)}>{text}</button>
+      ))}
     </div>
   );
 }

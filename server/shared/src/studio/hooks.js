@@ -16,12 +16,23 @@
  */
 import { uid } from './model.js';
 
+// 'keep' (the default) fills the slot: the rectangle the replaced layer took (a solid's or a shape
+// rectangle's size, an image's picture), cropped to it, never stretched. The 'slot-' ones also stay
+// in that rectangle; the others fill the whole composition instead.
 export const MEDIA_FITS = [
-  ['keep', 'Keep layer', 'Where and how big the layer was'],
-  ['cover', 'Fill', 'Fill the composition, cropping what sticks out'],
-  ['contain', 'Fit', 'All of it inside the composition'],
-  ['stretch', 'Stretch', 'Exactly the composition, stretched if needed'],
+  ['keep', 'Fill slot', 'Fills the placeholder’s rectangle, cropping what sticks out'],
+  ['slot-contain', 'Fit in slot', 'All of it inside the placeholder’s rectangle'],
+  ['slot-stretch', 'Stretch to slot', 'Exactly the placeholder’s rectangle, stretched if needed'],
+  ['cover', 'Fill frame', 'Fill the whole composition, cropping what sticks out'],
+  ['contain', 'Fit frame', 'All of it inside the whole composition'],
+  ['stretch', 'Stretch to frame', 'Exactly the whole composition, stretched if needed'],
 ];
+/** A fit id as { how: 'cover' | 'contain' | 'stretch', area: 'slot' | 'frame' }, and back. */
+export const splitFit = (fit) => ({
+  how: fit === 'keep' || fit === 'cover' || !fit ? 'cover' : fit.replace('slot-', ''),
+  area: !fit || fit === 'keep' || fit.startsWith('slot-') ? 'slot' : 'frame',
+});
+export const joinFit = (how, area) => (area === 'frame' ? how : how === 'cover' ? 'keep' : `slot-${how}`);
 export const MEDIA_TIMINGS = [
   ['trim', 'Trim', 'A shorter video ends early'],
   ['freeze', 'Hold', 'A shorter video holds its last frame'],
@@ -29,8 +40,9 @@ export const MEDIA_TIMINGS = [
 ];
 // a solid ('color') is a stand-in box: what replaces it fills that box; a pre-comp layer can be
 // swapped for media or another pre-comp
-const REPLACEABLE = ['video', 'image', 'gif', 'placeholder', 'color', 'compound'];
-export const isReplaceable = (c) => !!c && REPLACEABLE.includes(c.kind);
+// a shape layer (a rectangle drawn as a slot) works like a solid
+const REPLACEABLE = ['video', 'image', 'gif', 'placeholder', 'color', 'shape', 'compound'];
+export const isReplaceable = (c) => !!c && REPLACEABLE.includes(c.kind) && (c.kind !== 'shape' || c.shape?.type === 'rect' || c.shape?.type === 'roundRect');
 /** Media types a media hook takes (it also takes a pre-comp: see compHookValue). */
 export const HOOK_MEDIA = ['video', 'image', 'gif'];
 
@@ -101,13 +113,36 @@ export function hookTargets(nested, trail = [], names = [], out = [], depth = 0)
   return out;
 }
 
-/** Whether the comp (nested) already has a hook that ends at this layer, and its id. */
-export function hookFor(nested, trail, layerId) {
+/** What of a layer a hook can control: 'media' (replace it), 'text' (its words), 'color'. */
+export function hookTypes(c) {
+  const out = [];
+  if (isReplaceable(c)) out.push('media');
+  if (c.kind === 'text') out.push('text');
+  if (['text', 'shape', 'color'].includes(c.kind)) out.push('color');
+  return out;
+}
+
+/**
+ * Every layer inside a comp that a hook of any kind can reach, at any depth, with what it can
+ * control: [{ trail, layer, names, types: ['media', 'color'] }].
+ */
+export function assignTargets(nested, trail = [], names = [], out = [], depth = 0) {
+  if (!nested || depth > MAX_DEPTH) return out;
+  for (const c of nested.clips) {
+    const types = hookTypes(c);
+    if (types.length) out.push({ trail, layer: c, names: [...names, c.name || c.kind], types });
+    if (c.kind === 'compound' && c.nested) assignTargets(c.nested, [...trail, c.id], [...names, c.name || 'Pre-comp'], out, depth + 1);
+  }
+  return out;
+}
+
+/** Whether the comp (nested) already has a hook of `type` that ends at this layer, and its id. */
+export function hookFor(nested, trail, layerId, type = 'media') {
   for (const e of nested?.essentials || []) {
     const r = resolveEssential(nested, e);
-    if (!r || r.entry.type !== 'media' || r.layer.id !== layerId) continue;
+    if (!r || r.entry.type !== type || r.layer?.id !== layerId) continue;
     // the same path down: the first pre-comp layer matches (deeper ones are unique below it)
-    if (trail.length ? e.layerId === trail[0] : e.type === 'media') return e.id;
+    if (trail.length ? e.layerId === trail[0] : e.type === type) return e.id;
   }
   return null;
 }
@@ -123,15 +158,17 @@ export function addPass(nested, comp, ref, label) {
 }
 
 /**
- * Make (or find) a media hook for `layerId`, reached from `nested` through the pre-comp layers in
+ * Make (or find) a hook for `layerId`, reached from `nested` through the pre-comp layers in
  * `trail`. Edits the comps in place (a draft). Returns the id of the entry in `nested`.
- * opts: { label, fit, timing }.
+ * opts: { type: 'media' (default) | 'text' | 'color', label, fit, timing }.
  */
 export function createHook(nested, trail, layerId, opts = {}) {
-  const label = opts.label || 'Media';
+  const type = opts.type || 'media';
+  const label = opts.label || (type === 'media' ? 'Media' : type === 'text' ? 'Text' : 'Color');
   if (!trail.length) {
     const layer = nested.clips.find((c) => c.id === layerId);
-    if (!isReplaceable(layer)) return null;
+    if (!layer || !hookTypes(layer).includes(type)) return null;
+    if (type !== 'media') return addEssential(nested, layer, type, null, label);
     const id = addEssential(nested, layer, 'media', null, label);
     const e = nested.essentials.find((x) => x.id === id);
     e.fit ||= opts.fit || 'keep';
@@ -176,16 +213,23 @@ export const targetLabel = (t) => t.names.join(' › ');
 /** The media hooks a compound clip's comp has (entries that end at a media layer). */
 export const mediaHooksOf = (clip) => (clip?.nested?.essentials || []).filter((e) => resolveEssential(clip.nested, e)?.entry.type === 'media');
 
-/** A media hook filled with a pre-comp of the project's library: { compId, type: 'comp', fit?, timing? }. */
-export function compHookValue(compId, prev = null, opts = {}) {
+// what a use chose about how its media sits (kept when the media is replaced again)
+const sitting = (prev, opts) => {
   const fit = opts.fit ?? prev?.fit;
   const timing = opts.timing ?? prev?.timing;
-  return { compId, type: 'comp', ...(fit ? { fit } : {}), ...(timing ? { timing } : {}) };
-}
+  const adjust = opts.adjust ?? prev?.adjust;
+  return { ...(fit ? { fit } : {}), ...(timing ? { timing } : {}), ...(adjust ? { adjust } : {}) };
+};
 
-/** A media hook's value for one use: { mediaId, type, duration, fit?, timing? }. */
-export function mediaHookValue(media, prev = null, opts = {}) {
-  const fit = opts.fit ?? prev?.fit;
-  const timing = opts.timing ?? prev?.timing;
-  return { mediaId: media.id, type: media.type, duration: media.duration || 0, ...(fit ? { fit } : {}), ...(timing ? { timing } : {}) };
-}
+/**
+ * A media hook filled with a pre-comp of the project's library:
+ * { compId, type: 'comp', fit?, timing?, adjust? }.
+ */
+export const compHookValue = (compId, prev = null, opts = {}) => ({ compId, type: 'comp', ...sitting(prev, opts) });
+
+/**
+ * A media hook's value for one use: { mediaId, type, duration, fit?, timing?, adjust? }.
+ * adjust: { x, y, zoom }, the picture moved (x, y: parts of the slot's width and height) and
+ * scaled (zoom, 1 = as fitted) inside its slot.
+ */
+export const mediaHookValue = (media, prev = null, opts = {}) => ({ mediaId: media.id, type: media.type, duration: media.duration || 0, ...sitting(prev, opts) });

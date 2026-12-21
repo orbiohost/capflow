@@ -811,7 +811,9 @@ export class Compositor {
     ctx.globalAlpha *= Math.max(0, Math.min(1, tr.opacity));
     // a box is a split-screen cell the clip stays inside, except for a sized comp: there the box is
     // only where the comp sits, and it moves and scales freely like any layer
-    const fullBox = (box.x === 0 && box.y === 0 && box.w === 1 && box.h === 1) || (clip.kind === 'compound' && !!compFrame(clip.nested));
+    const fullBox = (box.x === 0 && box.y === 0 && box.w === 1 && box.h === 1) || (clip.kind === 'compound' && !!compFrame(clip.nested))
+      // a hook's slot crops in the layer's own space instead (below), so it moves with the layer
+      || !!clip.hookSlot;
     if (!fullBox) {
       ctx.beginPath();
       ctx.rect(bx, by, bw, bh);
@@ -887,14 +889,37 @@ export class Compositor {
       ctx.restore();
       return;
     }
-    // hookFit: a pre-comp a hook put in a layer's place keeps its shape in that box (essentials.js)
+    // hookFit: a pre-comp a hook put in a layer's place keeps its shape in that box (older hooks)
     const fit = clip.hookFit || (['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) ? 'fill' : clip.fit || 'contain');
     let fx = bw / s.w, fy = bh / s.h;
     if (fit === 'contain') fx = fy = Math.min(fx, fy);
     else if (fit === 'cover') fx = fy = Math.max(fx, fy);
     else if (fit === 'width') fy = fx;
     else if (fit === 'height') fx = fy;
-    const dw = s.w * fx, dh = s.h * fy;
+    let dw = s.w * fx, dh = s.h * fy;
+    // a media hook's slot (essentials.js): the picture fills the rectangle the replaced layer showed,
+    // measured as it ends up on screen, so a solid scaled to 3:1 still shows the picture unstretched
+    const hs = clip.hookSlot;
+    let sw = 0, sh2 = 0, offX = 0, offY = 0;
+    if (hs) {
+      sw = hs.w * W;
+      sh2 = hs.h * H;
+      const ax2 = Math.abs(sx) || 1e-6, ay2 = Math.abs(sy) || 1e-6;
+      if (hs.fit === 'stretch') {
+        dw = sw;
+        dh = sh2;
+      } else {
+        const kx = (sw * ax2) / s.w, ky = (sh2 * ay2) / s.h;
+        const k = hs.fit === 'contain' ? Math.min(kx, ky) : Math.max(kx, ky);
+        dw = (s.w * k) / ax2;
+        dh = (s.h * k) / ay2;
+      }
+      const zoom = hs.zoom > 0 ? hs.zoom : 1;
+      dw *= zoom;
+      dh *= zoom;
+      offX = (hs.x || 0) * sw;
+      offY = (hs.y || 0) * sh2;
+    }
 
     // background fill behind the clip (vertical videos in a wide frame and the other way round)
     if (clip.bgFill && clip.bgFill.type !== 'none') {
@@ -935,11 +960,16 @@ export class Compositor {
     ctx.scale(sx, sy);
     if (sh) ctx.transform(1, 0, sh, 1, 0, 0);
     shakeOffset(ctx, effects, lt, unit);
+    if (hs) {
+      ctx.beginPath();
+      ctx.rect(-sw / 2 - ax, -sh2 / 2 - ay, sw, sh2);
+      ctx.clip();
+    }
     if (effects.blur?.intensity) ctx.filter = `blur(${effects.blur.intensity * 30 * unit}px)`;
     const cl = Math.max(0, Math.min(0.95, crop.l)), ct = Math.max(0, Math.min(0.95, crop.t));
     const cr = Math.max(0, Math.min(0.95 - cl, crop.r)), cb = Math.max(0, Math.min(0.95 - ct, crop.b));
     const srcX = cl * pw, srcY = ct * ph, srcW = pw * (1 - cl - cr), srcH = ph * (1 - ct - cb);
-    const x0 = -dw / 2 + cl * dw - ax, y0 = -dh / 2 + ct * dh - ay;
+    const x0 = -dw / 2 + cl * dw - ax + offX, y0 = -dh / 2 + ct * dh - ay + offY;
     const w1 = dw * (1 - cl - cr), h1 = dh * (1 - ct - cb);
     ctx.drawImage(drawable, srcX, srcY, srcW, srcH, x0, y0, w1, h1);
     if (effects.glow?.intensity) {
@@ -954,7 +984,8 @@ export class Compositor {
       drawLensFlare(ctx, cx - (dw * scale) / 3, cy - (dh * scale) / 3, W, H, effects.lensFlare.intensity, lt);
       ctx.restore();
     }
-    if (layout) layout.push({ id: clip.id, cx, cy, rot, sx, sy, x0, y0, x1: x0 + w1, y1: y0 + h1, media: true });
+    // a slot is picked and moved by its rectangle, not by the (cropped) picture inside
+    if (layout) layout.push(hs ? { id: clip.id, cx, cy, rot, sx, sy, x0: -sw / 2 - ax, y0: -sh2 / 2 - ay, x1: sw / 2 - ax, y1: sh2 / 2 - ay, media: true } : { id: clip.id, cx, cy, rot, sx, sy, x0, y0, x1: x0 + w1, y1: y0 + h1, media: true });
   }
 
   drawSticker(ctx, clip, t, unit) {

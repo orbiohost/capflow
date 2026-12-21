@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate,
+  Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, Keyboard, LayoutTemplate, Layers,
   Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
@@ -33,6 +33,7 @@ import { CompTimeline } from '../advanced/LazyCompTimeline';
 import { Inspector } from './inspector/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from './panels/LibraryPanels';
+import { EssentialGraphicsPanel } from './panels/EssentialGraphicsPanel';
 import { CaptionsPanel } from './panels/CaptionsPanel';
 import { MotionPanel } from './panels/MotionPanels';
 import { RecordPanel } from './panels/RecordPanel';
@@ -75,6 +76,7 @@ const TOOLS = [
   ['stickers', 'Stickers', Smile],
   ['effects', 'Effects', Sparkles],
   ['transitions', 'Transitions', ArrowRightLeft],
+  ['essentials', 'Essential Graphics', Layers],
   ['captions', 'Captions', Captions],
   ['motion', 'Motion', Orbit],
   ['record', 'Record', CircleDot],
@@ -845,6 +847,7 @@ function Workspace() {
     stickers: <StickersPanel />,
     effects: <EffectsPanel />,
     transitions: <TransitionsPanel />,
+    essentials: <EssentialGraphicsPanel />,
     captions: <CaptionsPanel />,
     motion: <MotionPanel />,
     record: <RecordPanel />,

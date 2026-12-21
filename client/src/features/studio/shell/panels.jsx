@@ -21,6 +21,7 @@ import { Inspector, CaptionInspector, ClipInspector } from '../components/inspec
 import { EffectControls } from '../components/inspector/EffectControls';
 import { MediaPanel } from '../components/panels/MediaPanel';
 import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
+import { EssentialGraphicsPanel } from '../components/panels/EssentialGraphicsPanel';
 import { CaptionsPanel } from '../components/panels/CaptionsPanel';
 import { MotionPanel } from '../components/panels/MotionPanels';
 import { RecordPanel } from '../components/panels/RecordPanel';
@@ -106,6 +107,8 @@ export const PANELS = {
   meters: { title: 'Audio meters', render: () => <AudioMeters /> },
   // the same library as the Transitions chip in Effects, one click away
   transitions: { title: 'Transitions', render: () => <TransitionsPanel />, near: ['effects', 'project'] },
+  // replace cards, texts and colours of the pre-comps in the timeline (made with Assign)
+  essentials: { title: 'Essential Graphics', render: () => <EssentialGraphicsPanel />, near: ['properties', 'effects'] },
   history: { title: 'History', render: () => <div className="dk-scroll"><HistoryPanel /></div>, near: ['project', 'effects'] },
   markers: { title: 'Markers', render: () => <MarkersPanel />, near: ['project', 'effects'] },
   // After Effects' small panels (Advanced workspace; Align and Preview are in Basic too)
@@ -123,7 +126,7 @@ export const panelInMode = (id, mode) => !!PANELS[id] && (!PANELS[id].modes || P
 
 /** The old icon rail's tools -> the panel that holds them now. */
 export const TOOL_PANEL = {
-  media: 'project', audio: 'libraries', text: 'libraries', stickers: 'libraries', effects: 'effects', transitions: 'transitions',
+  media: 'project', audio: 'libraries', text: 'libraries', stickers: 'libraries', effects: 'effects', transitions: 'transitions', essentials: 'essentials',
   captions: 'text', motion: 'motion', record: 'record', ai: 'ai', templates: 'templates', brand: 'brand',
 };
 
@@ -134,7 +137,7 @@ export const panelTitle = (id, mode) => {
 
 /** Window menu order. */
 export const WINDOW_PANELS = [
-  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'transitions', 'libraries', 'text', 'captionStyle', 'motion', 'tools', 'meters', 'history', 'markers',
+  'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'transitions', 'essentials', 'libraries', 'text', 'captionStyle', 'motion', 'tools', 'meters', 'history', 'markers',
   'info', 'preview', 'align', 'character', 'tracker', 'renderQueue',
   'ai', 'templates', 'brand', 'record',
 ];

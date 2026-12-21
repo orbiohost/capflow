@@ -29,7 +29,7 @@ const S = () => useStudio.getState();
 export function buildCommands({ setTool, openModal, startTour, router, docked }) {
   const tools = [
     ['media', 'Media', Film], ['audio', 'Audio', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
-    ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
+    ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['essentials', 'Essential Graphics', Layers], ['captions', 'Captions', Captions],
     ['record', 'Record screen / webcam', CircleDot], ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
   ];
   const showPanel = (key) => S().setPref(key, true);

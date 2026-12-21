@@ -9,10 +9,12 @@
  *     type 'toggle'   key: none          whether the layer shows
  *     type 'media'    a media hook: what a video / image / solid / pre-comp layer shows, replaceable
  *                     from outside the comp (a solid is a stand-in box: what replaces it fills the box).
- *                     Entry: fit ('keep' | 'cover' | 'contain' | 'stretch') and timing ('trim' |
- *                     'stretch' | 'freeze'), the defaults each use can change.
- *                     Value: { mediaId, type, duration, fit?, timing? }, or a pre-comp of the
- *                     project's library: { compId, type: 'comp', fit?, timing? }.
+ *                     A rectangle shape is a slot too. Entry: fit (MEDIA_FITS: 'keep' fills the
+ *                     slot, the default) and timing ('trim' | 'stretch' | 'freeze'), the defaults
+ *                     each use can change. Value: { mediaId, type, duration, fit?, timing?, adjust? }
+ *                     or a pre-comp of the project's library: { compId, type: 'comp', ... };
+ *                     adjust { x, y, zoom } moves and scales the picture inside its slot.
+ *                     Drawn with clip.hookSlot (compositor): the slot's size, fit and adjust.
  *     type 'pass'     a control of a pre-comp inside this one, passed up (nested hooks): layerId is
  *                     that pre-comp layer, ref the id of its entry. Value: whatever that entry takes.
  *     type 'control'  a custom control of its own, tied to no layer: expressions inside read it with
@@ -25,11 +27,11 @@
  * values applied (withEssentials), always as the same objects for the same values.
  */
 import { paintColor } from '../engine/paint';
-import { baseValue, setBaseValue, uid } from '../model';
+import { baseValue, frameSize, setBaseValue, uid } from '../model';
 import { compBox, compDuration } from '@framity/shared/studio/comps';
 import { useStudio } from '../store';
 // the data rules (shared with the MCP tools): kinds, lists, following and adding entries
-import { CONTROL_DEFAULTS, addEssential, isReplaceable, resolveEssential } from '@framity/shared/studio/hooks';
+import { CONTROL_DEFAULTS, addEssential, isReplaceable, resolveEssential, splitFit } from '@framity/shared/studio/hooks';
 
 export { CONTROL_DEFAULTS, CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, addEssential, essentialType, isReplaceable, makeControl, resolveEssential } from '@framity/shared/studio/hooks';
 
@@ -127,16 +129,48 @@ function holds(inner, nested, ownId, depth = 0) {
   return (inner?.clips || []).some((c) => c.nested && ((ownId && c.compId === ownId) || holds(c.nested, nested, ownId, depth + 1)));
 }
 
+/**
+ * The slot a layer is: the rectangle it shows, in parts of the frame (w, h), centred where the layer
+ * is drawn (before its transform). A solid or a pre-comp: its box; a rectangle shape: its size;
+ * footage: where its picture sits in its box.
+ */
+function slotOf(c) {
+  const box = c.box || { x: 0, y: 0, w: 1, h: 1 };
+  const doc = useStudio.getState().doc;
+  const { width: W, height: H } = frameSize(doc?.settings || {});
+  if (c.kind === 'shape') return { w: ((c.shape?.w || 400) * H) / 1080 / W, h: (c.shape?.h || 400) / 1080 };
+  if (['image', 'gif', 'video'].includes(c.kind)) {
+    const m = doc?.media?.find((x) => x.id === c.mediaId);
+    if (m?.width && m?.height) {
+      const bw = box.w * W, bh = box.h * H;
+      const fit = c.fit || 'contain';
+      let fx = bw / m.width, fy = bh / m.height;
+      if (fit === 'contain') fx = fy = Math.min(fx, fy);
+      else if (fit === 'cover') fx = fy = Math.max(fx, fy);
+      else if (fit === 'width') fy = fx;
+      else if (fit === 'height') fx = fy;
+      return { w: Math.min(bw, m.width * fx) / W, h: Math.min(bh, m.height * fy) / H };
+    }
+  }
+  return { w: box.w, h: box.h };
+}
+
 /** Put a media hook's value on (a copy of) its layer. Returns the pre-comp it now plays, if any. */
 function applyMedia(c, e, v, nested, ownId) {
   if (!(v?.mediaId || v?.compId) || !isReplaceable(c)) return null;
   const inner = v.compId ? hookComp(v.compId) : null;
   if (v.compId && (!inner || v.compId === ownId || holds(inner, nested, ownId))) return null;
-  // a solid is a stand-in box: what replaces it covers the box, whatever its shape
-  const standIn = c.kind === 'color';
-  // what the layer was (a pre-comp's own values, a solid's colour) doesn't come along
+  const { how, area } = splitFit(v.fit || e.fit || 'keep');
+  // the slot is measured on the layer as it was (a solid's box, a rectangle's size)
+  const slot = area === 'slot' ? slotOf(c) : null;
+  // what the layer was (a pre-comp's own values, a solid's colour, a shape) doesn't come along
   delete c.essentialValues;
   delete c.fill;
+  if (c.kind === 'shape') {
+    delete c.shape;
+    for (const k of Object.keys(c.keyframes)) if (k.startsWith('shape.')) delete c.keyframes[k];
+    c.gfx = null;
+  }
   if (inner) {
     c.kind = 'compound';
     c.compId = v.compId;
@@ -151,20 +185,24 @@ function applyMedia(c, e, v, nested, ownId) {
     c.in = Math.max(0, v.in || 0);
   }
   delete c.keyframes.remap;
+  delete c.hookFit;
   c.freeze = false;
-  const fit = v.fit || e.fit || 'keep';
-  // a pre-comp otherwise stretches to the layer's box: 'cover' / 'contain' keep its shape
-  if (inner) c.hookFit = fit === 'contain' ? 'contain' : fit === 'stretch' ? 'fill' : standIn || fit === 'cover' ? 'cover' : null;
-  if (fit === 'keep' && standIn && !inner) c.fit = 'cover';
-  if (fit !== 'keep') {
+  c.crop = { l: 0, t: 0, r: 0, b: 0 };
+  c.kenBurns = null;
+  c.bgFill = null;
+  const adj = v.adjust || {};
+  const adjust = { x: Number(adj.x) || 0, y: Number(adj.y) || 0, zoom: Number(adj.zoom) > 0 ? Number(adj.zoom) : 1 };
+  if (slot) {
+    // in the slot: the layer keeps its place, size and animation; the picture fills its rectangle
+    c.hookSlot = { ...slot, fit: how, ...adjust };
+  } else {
     // fitted to the composition: its window, upright, centred, no position or scale animation
-    c.box = { ...compBox(nested) };
-    c.fit = fit === 'stretch' ? 'fill' : fit;
+    const box = compBox(nested);
+    c.box = { ...box };
     c.transform = { ...c.transform, x: 0, y: 0, scale: 1, rotation: 0, ax: 0, ay: 0 };
     delete c.transform.scaleY;
     for (const k of FIT_KEYS) delete c.keyframes[k];
-    c.kenBurns = null;
-    c.crop = { l: 0, t: 0, r: 0, b: 0 };
+    c.hookSlot = { w: box.w, h: box.h, fit: how, ...adjust };
   }
   if (c.kind !== 'video' && !inner) return null;
   const len = inner ? compDuration(inner) : Math.max(0, (Number(v.duration) || 0) - c.in);
