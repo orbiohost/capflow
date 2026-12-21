@@ -137,17 +137,17 @@ export function LayerRow({ row, ctx }) {
         </span>
         {!audio ? (
           <>
-            <button type="button" className="ae-col-mode ae-pick" onClick={modeMenu} title="Blending mode">
+            <button type="button" className="ae-col-mode ae-pick" data-default={(!clip.blend || clip.blend === 'normal') && !clip.preserve || undefined} onClick={modeMenu} title="Blending mode">
               {clip.preserve ? 'T · ' : ''}{BLEND_MODES.find(([v]) => v === (clip.blend || 'normal'))?.[1] || 'Normal'}
             </button>
-            <button type="button" className="ae-col-mat ae-pick" onClick={matteMenu} title={matte ? `Track matte from ${matte.name || matte.kind}` : 'Track matte'}>
+            <button type="button" className="ae-col-mat ae-pick" data-default={!clip.matte || undefined} onClick={matteMenu} title={matte ? `Track matte from ${matte.name || matte.kind}` : 'Track matte'}>
               {clip.matte ? MATTE_MODES.find(([m]) => m === clip.matte.mode)?.[1].replace(' matte', '').replace('inverted', 'inv.') : 'None'}
             </button>
             <span className="ae-col-parent">
               <button type="button" className="ae-whip-btn" onPointerDown={(e) => ctx.startWhip(e, clip)} title="Pick whip: drag onto a layer to make it this layer's parent" aria-label="Pick whip">
                 <Link2 className="w-3 h-3" />
               </button>
-              <button type="button" className="ae-pick flex-1 min-w-0" onClick={parentMenu} title="Parent layer">
+              <button type="button" className="ae-pick flex-1 min-w-0" data-default={!parent || undefined} onClick={parentMenu} title="Parent layer">
                 <span className="truncate">{parent ? nameOf(parent) : 'None'}</span>
               </button>
             </span>

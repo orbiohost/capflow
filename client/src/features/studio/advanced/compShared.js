@@ -12,3 +12,6 @@ export const OUTLINE_MIN = 530;
 // how much narrower the layer outline gets while Switches / Modes is off (the switch, Mode and TrkMat
 // columns are 246px; the rest of that goes to the layer names)
 export const SWITCH_COLS_W = 120;
+// the width the switch, Mode and TrkMat columns take when shown (72 + 92 + 70 + 3 gaps of 4): the
+// outline grows by this much, so showing them never squeezes the layer names
+export const SWITCH_COLS_SHOWN = 246;

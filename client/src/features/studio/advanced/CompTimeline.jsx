@@ -6,7 +6,7 @@
  * It edits the same project Basic mode does (see comp.js).
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Ghost, Headphones, Lock, Sparkles, Wind, Box } from 'lucide-react';
+import { Eye, Ghost, Headphones, Lock, Sparkles, Wind, Box, Columns3 } from 'lucide-react';
 import { useRamPreview } from '../engine/ramPreview';
 import { renderTimeline } from '../engine/renderTimeline';
 import { RenderBar } from '../components/CacheSettings';
@@ -39,7 +39,7 @@ import { openPopover } from '../components/Popover';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS } from '../engine/gfx/effects';
 import { DEFAULTS, SHAPE_GROUPS, SHAPE_OP_PROPS, propsFor, units } from './layerProps';
 import './advanced.css';
-import { S, near, tickStep, OUTLINE_MIN, SWITCH_COLS_W } from './compShared';
+import { S, near, tickStep, OUTLINE_MIN, SWITCH_COLS_W, SWITCH_COLS_SHOWN } from './compShared';
 import { OutlineResizer, CtiHead, Cti } from './CompRuler';
 import { LayerRow, PropRow, ExprRow } from './CompRows';
 import { useCompKeys } from './useCompKeys';
@@ -78,8 +78,14 @@ export function CompTimeline({ mobile = false } = {}) {
     try { localStorage.setItem('capflow:studio:aeSwitches', v ? '0' : '1'); } catch {}
     return !v;
   });
-  const hiddenW = compact || switches ? 0 : SWITCH_COLS_W;
-  const outlineW = compact ? Math.round(Math.max(150, Math.min(300, (rootW || 400) * 0.42))) : prefOutlineW - hiddenW;
+  // the saved width (prefs.compOutlineW) is the outline's with the switches shown, as before; with
+  // them hidden it is SWITCH_COLS_W narrower. Showing them now adds their whole width (SWITCH_COLS_SHOWN)
+  // to the narrow outline, so layer names keep their room, while leaving the lanes at least 240px.
+  const baseW = prefOutlineW - SWITCH_COLS_W;
+  const shownW = Math.max(baseW, Math.min(baseW + SWITCH_COLS_SHOWN, (rootW || 2000) - 240));
+  const outlineW = compact ? Math.round(Math.max(150, Math.min(300, (rootW || 400) * 0.42))) : switches ? shownW : baseW;
+  // what the resizer adds to the dragged width to get the saved one
+  const hiddenW = compact ? 0 : SWITCH_COLS_W - (switches ? shownW - baseW : 0);
   const comp = useMemo(() => compAt(doc, rawPath), [doc, rawPath]);
   const path = comp.path;
   const fps = doc.settings.fps || 30;
@@ -941,8 +947,10 @@ export function CompTimeline({ mobile = false } = {}) {
           <span className="ae-col-name">
             <span className="truncate">Layer name</span>
             {!compact && (
-              <button type="button" className="ae-swtoggle" aria-pressed={switches} onClick={toggleSwitches} title={switches ? 'Hide the layer switches, blend modes and track mattes' : 'Show the layer switches (solo, shy, effects, motion blur, 3D), blend modes and track mattes'}>
-                Switches / Modes
+              <button type="button" className="ae-swtoggle" aria-pressed={switches} onClick={toggleSwitches}
+                aria-label={switches ? 'Hide switches and modes' : 'Show switches and modes'}
+                title={switches ? 'Switches / Modes: hide the layer switches, blend modes and track mattes' : 'Switches / Modes: show the layer switches (solo, shy, effects, motion blur, 3D), blend modes and track mattes'}>
+                <Columns3 className="w-3 h-3" />
               </button>
             )}
           </span>

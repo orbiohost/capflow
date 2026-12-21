@@ -337,9 +337,18 @@
 /* ---- layer outline: name, eye, lock and parent; the rest behind Switches / Modes --------------- */
 .ae-tl:not([data-switches]) .ae-col-sw2, .ae-tl:not([data-switches]) .ae-col-mode, .ae-tl:not([data-switches]) .ae-col-mat { display: none; }
 .ae-tl:not([data-switches]) .ae-sw.solo { visibility: hidden; }
-.ae-swtoggle { margin-left: auto; flex-shrink: 0; height: 18px; padding: 0 6px; border-radius: var(--s-r-sm); border: 1px solid var(--s-line); color: var(--s-dim); font-size: 11px; cursor: pointer; white-space: nowrap; }
-.ae-swtoggle:hover { color: var(--s-text); border-color: var(--s-line-strong); }
-.ae-swtoggle[aria-pressed='true'] { color: var(--s-accent-text); border-color: color-mix(in srgb, var(--s-accent) 50%, transparent); background: var(--s-accent-soft); }
+/* Switches / Modes: a small icon at the end of the Layer name heading (it was a text button that
+   got cut short) */
+.ae-swtoggle { margin-left: auto; flex-shrink: 0; width: 20px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--s-r-sm); color: var(--s-dim); cursor: pointer; }
+.ae-swtoggle:hover { color: var(--s-text); background: var(--s-hover); }
+.ae-swtoggle[aria-pressed='true'] { color: var(--s-accent-text); background: var(--s-accent-soft); }
+/* the layer rows' Mode, TrkMat and Parent pickers: plain text, a box only on hover; defaults dimmed */
+.ae-row.layer .ae-pick { background: transparent; border-color: transparent; }
+.ae-row.layer .ae-pick:hover, .ae-row.layer .ae-pick:focus-visible { background: var(--s-raised); border-color: var(--s-line); color: var(--s-text); }
+.ae-row.layer .ae-pick[data-default] { color: var(--s-faint); }
+/* the headings over those columns line up with the text in them (5px pick padding + 1px border) */
+.ae-cols .ae-col-mode, .ae-cols .ae-col-mat { padding-left: 6px; }
+.ae-cols .ae-col-parent { padding-left: 26px; }
 .ae-cols .ae-col-name { cursor: default; }
 
 /* media hooks (Customize tab, Effect Controls) */
