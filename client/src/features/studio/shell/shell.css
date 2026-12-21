@@ -133,6 +133,8 @@
 .studio .ae-pnote { color: var(--text-faint); font-size: var(--fs-sm, 11px); line-height: 1.45; }
 .studio .ae-prow { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .studio .ae-prow > .st-dd, .studio .ae-prow > * > .st-dd { flex: 1; min-width: 0; width: 100%; }
+/* a section heading inside a panel (Character → Paragraph) */
+.studio .ae-psec { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--s-line); font-size: var(--fs-sm, 11px); font-weight: 600; color: var(--text-dim); }
 .studio .ae-plbl { color: var(--text-dim); font-size: var(--fs-sm, 11px); white-space: nowrap; }
 .studio .ae-pval { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .studio .ae-btnrow { display: flex; flex-wrap: wrap; gap: 2px; }

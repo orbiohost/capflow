@@ -31,7 +31,7 @@ import { RenderQueuePanel } from '../advanced/RenderQueue';
 import { SegmentedControl } from '../ui-kit';
 import { ToolsPanel } from './ToolsPanel';
 import { SourceMonitor } from './SourceMonitor';
-import { AlignPanel, CharacterPanel, InfoPanel, ParagraphPanel, PreviewPanel, TrackerPanel } from './AePanels';
+import { AlignPanel, CharacterPanel, InfoPanel, PreviewPanel, TrackerPanel } from './AePanels';
 
 /** Panels with sub-sections (Premiere's folders) get a small segmented bar on top. */
 function Sections({ sections }) {
@@ -112,8 +112,8 @@ export const PANELS = {
   info: { title: 'Info', render: () => <InfoPanel />, near: ['preview', 'effects'], modes: ['advanced'] },
   preview: { title: 'Preview', render: () => <PreviewPanel />, near: ['info', 'effects'] },
   align: { title: 'Align', render: () => <AlignPanel />, near: ['character', 'properties', 'effects'] },
-  character: { title: 'Character', render: () => <CharacterPanel />, near: ['paragraph', 'effects'], modes: ['advanced'] },
-  paragraph: { title: 'Paragraph', render: () => <ParagraphPanel />, near: ['character', 'effects'], modes: ['advanced'] },
+  // Character holds Paragraph too (it was a panel of its own: saved layouts drop it)
+  character: { title: 'Character', render: () => <CharacterPanel />, near: ['align', 'effects'], modes: ['advanced'] },
   tracker: { title: 'Tracker', render: () => <TrackerPanel />, near: ['align', 'effects'], modes: ['advanced'] },
   renderQueue: { title: 'Render Queue', render: () => <RenderQueuePanel />, near: ['timeline'], modes: ['advanced'] },
 };
@@ -135,6 +135,6 @@ export const panelTitle = (id, mode) => {
 /** Window menu order. */
 export const WINDOW_PANELS = [
   'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'color', 'scopes', 'audioClip', 'essentialSound', 'mixer', 'effects', 'transitions', 'libraries', 'text', 'captionStyle', 'motion', 'tools', 'meters', 'history', 'markers',
-  'info', 'preview', 'align', 'character', 'paragraph', 'tracker', 'renderQueue',
+  'info', 'preview', 'align', 'character', 'tracker', 'renderQueue',
   'ai', 'templates', 'brand', 'record',
 ];

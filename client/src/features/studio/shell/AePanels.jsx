@@ -1,7 +1,7 @@
 'use client';
 /*
- * Panels of the Advanced workspace (After Effects' small panels): Info, Align, Character,
- * Paragraph, Tracker and Preview. They act on the open composition's selected layers and reuse
+ * Panels of the Advanced workspace (After Effects' small panels): Info, Align, Character (with
+ * Paragraph), Tracker and Preview. They act on the open composition's selected layers and reuse
  * the editor's own operations (align.js, the text style helpers, the trackers, playback).
  */
 import { useEffect, useState } from 'react';
@@ -161,17 +161,16 @@ export function CharacterPanel() {
         <IconButton icon={Italic} label="Italic" active={!!s.italic} onClick={() => set('italic', !s.italic)} />
         <IconButton icon={CaseUpper} label="All caps" active={!!s.uppercase} onClick={() => set('uppercase', !s.uppercase)} />
       </div>
+      {/* Paragraph: once a panel of its own, now part of Character */}
+      <div className="ae-psec">Paragraph</div>
+      <Paragraph s={s} set={set} />
     </div>
   );
 }
 
-export function ParagraphPanel() {
-  const clip = useTextLayer();
-  if (!clip) return <NoText />;
-  const s = clip.text;
-  const set = (k, v) => updText(clip, (c) => (c.text[k] = v), `text.${k}`);
+function Paragraph({ s, set }) {
   return (
-    <div className="ae-panel">
+    <>
       <div className="ae-btnrow" role="group" aria-label="Alignment">
         <IconButton icon={AlignLeft} label="Left align text" active={s.align === 'left'} onClick={() => set('align', 'left')} />
         <IconButton icon={AlignCenter} label="Centre text" active={s.align === 'center'} onClick={() => set('align', 'center')} />
@@ -200,7 +199,7 @@ export function ParagraphPanel() {
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }
 

@@ -77,7 +77,7 @@ const aeBottom = () => group(['timeline', 'renderQueue'], { active: 'timeline' }
 
 export const ADVANCED_PRESETS = {
   Default: () => col([
-    row([group(['project', 'effectControls']), group(['program']), aeRight(['info', 'preview'], ['effects', 'align', 'character', 'paragraph', 'tracker', 'properties'])], [0.22, 0.56, 0.22]),
+    row([group(['project', 'effectControls']), group(['program']), aeRight(['info', 'preview'], ['effects', 'properties', 'character', 'align'])], [0.22, 0.56, 0.22]),
     aeBottom(),
   ], [0.58, 0.42]),
   Animation: () => col([
@@ -93,7 +93,7 @@ export const ADVANCED_PRESETS = {
     aeBottom(),
   ], [0.58, 0.42]),
   Text: () => col([
-    row([group(['project', 'effectControls']), group(['program']), aeRight(['character', 'paragraph'], ['align', 'properties', 'libraries', 'effects'], 0.5)], [0.2, 0.56, 0.24]),
+    row([group(['project', 'effectControls']), group(['program']), aeRight(['character'], ['align', 'properties', 'libraries', 'effects'], 0.5)], [0.2, 0.56, 0.24]),
     aeBottom(),
   ], [0.58, 0.42]),
   '3D': () => col([
@@ -125,7 +125,7 @@ export const PRESET_INFO = {
     Animation: { about: 'A tall timeline for keyframes' },
     'Motion Tracking': { about: 'Tracker beside the composition' },
     Effects: { about: 'Effect Controls and the library' },
-    Text: { about: 'Character and Paragraph panels' },
+    Text: { about: 'Character (with Paragraph) beside the composition' },
     '3D': { about: 'Layer controls beside a wide view' },
     Minimal: { about: 'Composition and timeline only' },
   },
@@ -133,9 +133,10 @@ export const PRESET_INFO = {
 
 // When a built-in preset changes: bump this and note the new number for that preset below, so
 // layouts saved from the old one are rebuilt once and the other presets keep the user's changes.
-export const PRESETS_VERSION = 4;
-const CHANGED_IN = { 'Vertical Video': 3, 'Vertical Captions': 3 };
+export const PRESETS_VERSION = 5;
+const CHANGED_IN = { 'Vertical Video': 3, 'Vertical Captions': 3, Default: 5, Text: 5 };
 // 4: the Transitions tab, added to saved layouts as they are (see withTransitions in workspaces.js)
+// 5: Advanced Default and Text: Paragraph merged into Character, Tracker out of Default
 export const isStalePreset = (name, v) => (v || 0) < (CHANGED_IN[name] || 2);
 
 export const presetsFor = (mode) => (mode === 'advanced' ? ADVANCED_PRESETS : BASIC_PRESETS);
