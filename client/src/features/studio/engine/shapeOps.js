@@ -191,6 +191,14 @@ function drawOne(ctx, shape, w, h, unit, time) {
 
 /** Fill and stroke outlines given as points. */
 function paintPieces(ctx, shape, w, h, pieces, unit, fills) {
+  // outline behind the fill (shapes made from text: half of it shows, as on the text)
+  if (fills && shape.strokeBehind && shape.strokeWidth > 0 && !isEmptyPaint(shape.fill)) {
+    paintPieces(ctx, shape, w, h, pieces, unit, false);
+    tracePieces(ctx, pieces);
+    ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
+    ctx.fill(shape.rule === 'evenodd' ? 'evenodd' : 'nonzero');
+    return undefined;
+  }
   tracePieces(ctx, pieces);
   if (fills && !isEmptyPaint(shape.fill)) {
     ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);

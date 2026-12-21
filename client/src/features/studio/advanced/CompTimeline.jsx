@@ -46,6 +46,7 @@ import { useCompKeys } from './useCompKeys';
 import { makeCompTools } from './compTools';
 import { CompToolbar } from './CompToolbar';
 import { askExplodeText } from './ExplodeText';
+import { MASKABLE, textToMasks, textToShapes } from './textToOutlines';
 
 // keyframes copied with Ctrl+C; a layer copied later takes over Ctrl+V again
 let keyClip = null;
@@ -674,6 +675,14 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => rename(clip) },
       clip.kind === 'text' && ids.length === 1 && { label: 'Text', items: [
         { label: 'Explode text (lines, words, characters)…', onClick: () => (S().select([clip.id]), askExplodeText()) },
+        '-',
+        { label: 'Create shapes from text', onClick: () => textToShapes(clip.id) },
+        { label: 'Create shapes from text, one layer per character', onClick: () => textToShapes(clip.id, { perChar: true }) },
+        '-',
+        { label: 'Create masks from text (on a new solid)', onClick: () => textToMasks(clip.id) },
+        { label: 'Create masks from text on', items: comp.clips.filter((c) => c.id !== clip.id && MASKABLE(c)).map((c) => ({
+          label: c.name || c.kind, onClick: () => textToMasks(clip.id, { targetId: c.id }),
+        })), disabled: !comp.clips.some((c) => c.id !== clip.id && MASKABLE(c)) },
       ] },
       ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && ids.length === 1 && { label: 'Replace layer source…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {

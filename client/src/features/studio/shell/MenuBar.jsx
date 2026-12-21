@@ -24,6 +24,7 @@ import { CompSettingsDialog } from './CompSettings';
 import { currentLayout } from './workspaces';
 import { workspaceMenu, workspacePicker } from './WorkspacePicker';
 import { askExplodeText, explodableText } from '../advanced/ExplodeText';
+import { textToMasks, textToShapes } from '../advanced/textToOutlines';
 
 const S = () => useStudio.getState();
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
@@ -78,6 +79,8 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', disabled: !hasSel, onClick: edit.ungroup },
       { label: 'Pre-compose (nest)…', shortcut: 'Ctrl+Shift+C', disabled: !hasSel, onClick: edit.precompose },
       mode === 'advanced' && { label: 'Explode text…', disabled: !explodableText(), onClick: askExplodeText },
+      mode === 'advanced' && { label: 'Create shapes from text', disabled: !explodableText(), onClick: () => textToShapes(explodableText().id) },
+      mode === 'advanced' && { label: 'Create masks from text', disabled: !explodableText(), onClick: () => textToMasks(explodableText().id) },
       '-',
       { label: 'Speed / duration…', disabled: !hasSel, onClick: () => (S().showPanel('properties'), useStudio.setState({ inspectorTabReq: { tab: 'speed', at: Date.now() } })) },
       { label: 'Apply default transition', shortcut: 'T', onClick: edit.defaultTransition },

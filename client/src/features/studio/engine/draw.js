@@ -362,8 +362,9 @@ export function measureTextClip(s) {
  * (design units, from the clip's middle) where the piece, drawn as text of its own, sits exactly
  * on its letters as they are drawn now. Text on a path is cut into characters, each turned with
  * the path (a: degrees).
- * Returns { size, pieces: [{ text, x, y, a, line }] }; size is the font size the pieces use (a
- * shrink-to-fit box may draw smaller than s.size).
+ * Returns { size, pieces: [{ text, x, y, a, line, gx, gy, pw }] }; size is the font size the pieces
+ * use (a shrink-to-fit box may draw smaller than s.size). gx, gy: where the piece's letters are
+ * drawn in the whole (the middle of its width, on the middle line), pw: its width as measured.
  */
 export function textPieces(s, unit = 'words') {
   if (typeof document === 'undefined') return { size: s.size, pieces: [] };
@@ -380,7 +381,11 @@ export function textPieces(s, unit = 'words') {
   if (onPath(s)) {
     const along = layTextPath(s, { units, widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, px: 1 });
     const shiftX = (L.pad.left - L.pad.right) / 2, shiftY = (L.pad.top - L.pad.bottom) / 2;
-    for (const l of along.letters) if (l.text.trim()) pieces.push({ text: l.text, x: l.x + shiftX, y: l.y + shiftY, a: (l.a * 180) / Math.PI, line: l.line });
+    for (const l of along.letters) {
+      if (!l.text.trim()) continue;
+      const x = l.x + shiftX, y = l.y + shiftY;
+      pieces.push({ text: l.text, x, y, a: (l.a * 180) / Math.PI, line: l.line, gx: x, gy: y, pw: ctx.measureText(l.text).width });
+    }
     resetSpacing(ctx);
     return { size, pieces };
   }
@@ -390,6 +395,7 @@ export function textPieces(s, unit = 'words') {
   const dy = capShift(ctx, s, content);
   const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
   const X = (li) => lineXOf(L.widths[li] + L.leads[li], 0) + L.leads[li];
+  const shiftX = (L.pad.left - L.pad.right) / 2, shiftY = (L.pad.top - L.pad.bottom) / 2;
   units.forEach((u, li) => {
     // runs of clusters [from, to]: a character, a word, or the line without its outer spaces
     const runs = [];
@@ -413,13 +419,8 @@ export function textPieces(s, unit = 'words') {
       const text = u.cl.slice(a, b + 1).join('');
       // drawn on its own the piece is centred on its full width (letter spacing included)
       const pw = ctx.measureText(text).width;
-      pieces.push({
-        text,
-        x: X(li) + u.xs[a].x + pw / 2,
-        y: top + L.ys[li] + lineH / 2 + dy - capShift(ctx, s, text),
-        a: 0,
-        line: li,
-      });
+      const x = X(li) + u.xs[a].x + pw / 2, mid = top + L.ys[li] + lineH / 2 + dy;
+      pieces.push({ text, x, y: mid - capShift(ctx, s, text), a: 0, line: li, gx: x + shiftX, gy: mid + shiftY, pw });
     }
   });
   resetSpacing(ctx);
@@ -1041,16 +1042,26 @@ export function drawShape(ctx, shape, w, h) {
     case 'contours': for (const c of shape.contours || []) tracePath(ctx, c.points, c.closed, w, h); break;
     default: ctx.rect(-hw, -hh, w, h);
   }
-  if (!isEmptyPaint(shape.fill) && !(shape.type === 'path' && shape.closed === false)) {
+  const fill = () => {
+    if (isEmptyPaint(shape.fill) || (shape.type === 'path' && shape.closed === false)) return;
     ctx.fillStyle = canvasPaint(ctx, shape.fill, -hw, -hh, w, h);
     if (shape.rule === 'evenodd') ctx.fill('evenodd');
     else ctx.fill();
-  }
-  if (shape.strokeWidth > 0) {
+  };
+  const stroke = () => {
+    if (!(shape.strokeWidth > 0)) return;
     if (shape.cap) ctx.lineCap = ctx.lineJoin = shape.cap;
     ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -hw, -hh, w, h);
     ctx.lineWidth = shape.strokeWidth;
     ctx.stroke();
+  };
+  // strokeBehind: the outline under the fill (shapes made from text, which draws it that way)
+  if (shape.strokeBehind) {
+    stroke();
+    fill();
+  } else {
+    fill();
+    stroke();
   }
 }
 
