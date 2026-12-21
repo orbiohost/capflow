@@ -19,6 +19,7 @@ import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
 import { findClip, localTime } from './scope';
 import { duplicateLayers } from './advanced/order';
 import { askConfirm, askText } from './components/ui';
+import { pickMedia } from './components/MediaPicker';
 import { setParent } from '@framity/shared/studio/layers';
 import { compAt, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
 
@@ -184,6 +185,51 @@ export const edit = {
   selectAll: () => S().select(S().doc.clips.map((c) => c.id)),
   group: () => sel().length > 1 && S().commit((d) => ops.groupClips(d, sel())),
   ungroup: () => S().commit((d) => ops.ungroupClips(d, sel())),
+  /**
+   * Replace a clip's media, keeping everything done to it (After Effects: Alt+drag onto a layer).
+   * clipId: the clip, or the selected one. Placeholders are filled the same way.
+   */
+  replaceMedia: (mediaId, clipId = sel().length === 1 ? sel()[0] : null) => {
+    const s = S();
+    const media = s.doc.media.find((m) => m.id === mediaId);
+    const clip = clipId && s.doc.clips.find((c) => c.id === clipId);
+    if (!media) return false;
+    if (!clip) {
+      s.notify(sel().length > 1 ? 'Select one clip to replace' : 'Select the clip to replace first', 'error');
+      return false;
+    }
+    if (clip.locked || s.doc.tracks.find((t) => t.id === clip.trackId)?.locked) {
+      s.notify('That clip is locked', 'error');
+      return false;
+    }
+    if (clip.kind === 'placeholder') {
+      const ok = s.commit((d) => fillPlaceholder(d, clipId, media));
+      if (ok) s.select([clipId]);
+      return !!ok;
+    }
+    if (!ops.canReplaceWith(clip, media)) {
+      s.notify(clip.kind === 'audio' ? 'A sound clip can only take audio or video' : `“${media.name}” can’t replace this kind of clip`, 'error');
+      return false;
+    }
+    const was = clip.duration;
+    const oldMedia = s.doc.media.find((m) => m.id === clip.mediaId) || null;
+    s.commit((d) => ops.replaceSource(d, clipId, media, oldMedia));
+    s.select([clipId]);
+    const now = S().doc.clips.find((c) => c.id === clipId)?.duration ?? was;
+    s.notify(now + 1e-3 < was ? `Replaced with “${media.name}” (shortened to its ${formatTime(now, s.doc.settings.fps, false)})` : `Replaced with “${media.name}”`);
+    return true;
+  },
+  /** Replace a clip's media with one picked from the project (or imported): phones, clip menus. */
+  replaceMediaPick: async (clipId = sel().length === 1 ? sel()[0] : null) => {
+    const clip = clipId && S().doc.clips.find((c) => c.id === clipId);
+    if (!clip) return S().notify('Select the clip to replace first', 'error');
+    const m = await pickMedia({
+      title: `Replace “${clip.name || clip.kind}”`,
+      subtitle: 'Its effects, keyframes, position and timing stay. Tip: on a computer, Alt+drag media onto a clip.',
+      accept: (x) => x.id !== clip.mediaId && (clip.kind === 'placeholder' ? ['video', 'image', 'gif'].includes(x.type) : ops.canReplaceWith(clip, x)),
+    });
+    if (m) edit.replaceMedia(m.id, clipId);
+  },
   /**
    * Pre-compose (Premiere: nest): the selected clips move into a composition of their own, which
    * takes their place as one clip. The same command, dialog and result in Basic and Advanced

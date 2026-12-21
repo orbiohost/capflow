@@ -10,10 +10,11 @@
 import { useBack } from '../../mobile/back';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, SkipBack, Volume2, VolumeX, X } from 'lucide-react';
-import { useStudio } from '../../store';
+import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, Replace, SkipBack, Volume2, VolumeX, X } from 'lucide-react';
+import { useOpenStudio, useStudio } from '../../store';
 import { formatTime } from '../../model';
-import { addMedia } from '../../actions';
+import { canReplaceWith } from '../../ops';
+import { addMedia, edit } from '../../actions';
 import { formatBytes, getMediaUrl } from '../../media';
 
 const TIMED = new Set(['video', 'audio']);
@@ -102,6 +103,16 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
     else addMedia(m);
     onClose();
   }, [m, timed, hasRange, rangeLen, range.a, onClose]);
+
+  // one clip selected that this media can stand in for: offer to replace it (phones: the main way)
+  const replaceable = useOpenStudio((s) => {
+    if (s.selection.length !== 1) return null;
+    const c = s.doc.clips.find((x) => x.id === s.selection[0]);
+    return c && canReplaceWith(c, m) ? c.name || c.kind : null;
+  });
+  const replace = () => {
+    if (edit.replaceMedia(m.id)) onClose();
+  };
 
   const idx = list.findIndex((x) => x.id === m.id);
   const go = useCallback((d) => {
@@ -283,6 +294,11 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
                 : 'Tip: mark In and Out to add only part of the clip'
               : 'Added at the playhead'}
           </span>
+          {replaceable && (
+            <button type="button" className="st-btn" onClick={replace} title={`Replace the media of “${replaceable}”, keeping its effects, keyframes and position (Alt+drag onto a clip does the same)`}>
+              <Replace className="w-4 h-4" />Replace selected
+            </button>
+          )}
           <button type="button" className="st-btn primary" onClick={add} title="Add to timeline (Enter)">
             <Plus className="w-4 h-4" />{timed && hasRange ? 'Add range' : 'Add to timeline'}
           </button>

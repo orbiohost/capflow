@@ -85,6 +85,53 @@ export function clipFromMedia(media, fields = {}) {
   return makeClip(kind, { mediaId: media.id, duration, name: media.name, fit: 'contain', ...fields });
 }
 
+/** Which media can stand in for a clip of this kind (After Effects' "replace layer source"). */
+const VISUAL_SOURCES = ['video', 'image', 'gif'];
+export function canReplaceWith(clip, media) {
+  if (!clip || !media) return false;
+  if (clip.kind === 'audio') return media.type === 'audio' || media.type === 'video';
+  if (['video', 'image', 'gif', 'placeholder'].includes(clip.kind)) return VISUAL_SOURCES.includes(media.type);
+  if (clip.kind === 'lottie') return media.type === 'lottie' || VISUAL_SOURCES.includes(media.type);
+  return false;
+}
+
+/**
+ * Swap the media a clip plays, keeping everything done to it: position, scale, keyframes, effects,
+ * masks, mattes, parent, grade, crop, speed and its place in time. Returns false when the media
+ * can't go there (a sound onto a picture). `media`: the project's media entry.
+ *
+ * A clip longer than the new footage is shortened to it (on the magnetic main track the clips
+ * after it close up). The clip's name follows the media unless it was renamed.
+ */
+export function replaceSource(doc, clipId, media, oldMedia = null) {
+  const clip = byId(doc, clipId);
+  if (!canReplaceWith(clip, media)) return false;
+  const renamed = clip.name && clip.name !== (oldMedia?.name ?? clip.name);
+  clip.kind = clip.kind === 'audio' ? 'audio' : media.type === 'lottie' ? 'lottie' : media.type;
+  clip.mediaId = media.id;
+  if (!renamed) clip.name = media.name || clip.name;
+  clip.in = 0;
+  if (clip.keyframes?.remap) {
+    // a time remap belongs to the old footage's timing
+    const { remap: _, ...rest } = clip.keyframes;
+    clip.keyframes = rest;
+  }
+  if (clip.kind === 'image') {
+    clip.freeze = false;
+    return true;
+  }
+  const len = Number(media.duration) || 0;
+  if (len > 0 && !clip.freeze) {
+    const fits = durationForSource(clip, len);
+    if (fits + EPS < clip.duration) {
+      clip.duration = Math.max(0.1, fits);
+      const track = trackOf(doc, clip.trackId);
+      if (track?.main && doc.settings?.magnetic) compactTrack(doc, track.id);
+    }
+  }
+  return true;
+}
+
 /**
  * Put a new clip on the timeline. On the magnetic main track it is inserted at the cut nearest
  * `start` and the track is closed up; elsewhere it goes on the requested track if there is room.

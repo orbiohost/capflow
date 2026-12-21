@@ -8,7 +8,7 @@
  */
 import { useEffect } from 'react';
 import {
-  AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Pencil, Rewind, Scissors, Shapes, SlidersHorizontal,
+  AlignCenterVertical, AudioLines, Blend, ChevronDown, Copy, Crop, Gauge, Layers, Move, Palette, Pencil, Replace, Rewind, Scissors, Shapes, SlidersHorizontal,
   ListChecks, MoreHorizontal, Snowflake, BoxSelect, Sparkles, Trash2, Type, Volume2, Wand2,
 } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
@@ -43,6 +43,7 @@ export function ContextBar({ clip, openInspector }) {
     k === 'compound' && ['open', 'Open', Layers, () => edit.openCompound(clip.id)],
     ['edit', 'Edit', SlidersHorizontal, tab(tabs[0])],
     ['split', 'Split', Scissors, () => (edit.split(), haptic(12))],
+    ['video', 'image', 'gif', 'audio', 'placeholder'].includes(k) && ['replace', 'Replace', Replace, () => edit.replaceMediaPick(clip.id)],
     has('text') && ['text', 'Text', Type, tab('text')],
     has('element') && ['style', k === 'shape' ? 'Fill' : 'Style', k === 'shape' ? Shapes : Palette, tab('element')],
     has('speed') && ['speed', 'Speed', Gauge, tab('speed')],

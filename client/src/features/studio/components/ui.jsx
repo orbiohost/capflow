@@ -8,6 +8,7 @@ import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, 
 import { TRANSITIONS, TRANSITION_CATEGORIES } from '../engine/catalog';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { usePhoneSheet } from '@/components/phoneSheet';
+import { MediaPickerHost } from './MediaPicker';
 
 /** Transition choices for a Dropdown, grouped by pack. */
 export const transitionOptions = () =>
@@ -461,6 +462,7 @@ export function ContextMenuHost() {
     <>
       <MenuHost />
       <DialogHost />
+      <MediaPickerHost />
     </>
   );
 }

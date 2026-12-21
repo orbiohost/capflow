@@ -76,6 +76,7 @@ export function clipMenu(e, clip) {
     sel.length > 1 && { label: 'Group', shortcut: 'Ctrl+G', onClick: edit.group },
     clip.groupId && { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', onClick: edit.ungroup },
     { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: edit.precompose },
+    sel.length <= 1 && ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && { label: 'Replace media…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
     clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
     S().selection.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },
     ...(limbOf(S().doc, clip.id) ? [{ label: 'Limb', items: rigMenu(clip.id) }] : []),

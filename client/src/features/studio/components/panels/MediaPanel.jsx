@@ -10,8 +10,9 @@ import { CompRow, CompTile, compItems } from './Compositions';
 import { StorageImportDialog } from './StorageImport';
 import { LinkImportDialog } from './LinkImport';
 import { useAuth } from '@/components/AuthProvider';
-import { useStudio } from '../../store';
+import { useOpenStudio, useStudio } from '../../store';
 import { formatTime } from '../../model';
+import { canReplaceWith } from '../../ops';
 import { addMedia, cancelProxy, edit, importFiles, queueProxy } from '../../actions';
 import { eachClipList } from '@framity/shared/studio/comps';
 import { formatBytes, invalidateMedia, wantsProxy } from '../../media';
@@ -224,11 +225,19 @@ export function MediaPanel() {
     S().showPanel('source');
   };
 
+  // the one selected clip, when this media can stand in for it
+  const replaceTarget = (m) => {
+    const st = useOpenStudio.getState();
+    if (st.selection.length !== 1) return null;
+    const c = st.doc.clips.find((x) => x.id === st.selection[0]);
+    return c && canReplaceWith(c, m) ? c : null;
+  };
   const itemMenu = (e, m) =>
     openMenu(e, [
       { label: 'Preview', onClick: () => setPreviewId(m.id) },
       S().dockActive && { label: 'Open in Source monitor', onClick: () => openInSource(m) },
       { label: t('Add to timeline'), onClick: () => addMedia(m) },
+      replaceTarget(m) && { label: 'Replace selected clip', shortcut: 'Alt+drag', onClick: () => edit.replaceMedia(m.id) },
       { label: t('Rename'), onClick: async () => {
         const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });
         if (name) S().commit((d) => (d.media.find((x) => x.id === m.id).name = name));

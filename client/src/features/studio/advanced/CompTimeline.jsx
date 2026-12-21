@@ -400,16 +400,37 @@ export function CompTimeline({ mobile = false } = {}) {
 
   // media, compositions and files dropped on the timeline: new layers from the time they land on
   // (over the layer names: from the playhead)
+  // Alt + media: replace the layer under the pointer, or the selected layer (After Effects)
+  const replaceRow = useRef(null);
+  const markReplace = (el) => {
+    if (replaceRow.current === el) return;
+    replaceRow.current?.classList.remove('drop-replace');
+    el?.classList.add('drop-replace');
+    replaceRow.current = el;
+  };
+  const replaceTarget = (e) => {
+    const row = e.target.closest?.('[data-layer-row]');
+    if (row) return row;
+    const ids = S().selection;
+    return ids.length === 1 ? rootRef.current?.querySelector(`[data-layer-row="${CSS.escape(ids[0])}"]`) || null : null;
+  };
   const onDragOver = (e) => {
     if (![MEDIA_MIME, COMP_MIME, 'Files'].some((x) => e.dataTransfer.types.includes(x))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
+    markReplace(e.altKey && e.dataTransfer.types.includes(MEDIA_MIME) ? replaceTarget(e) : null);
+  };
+  const onDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) markReplace(null);
   };
   const onDropMedia = async (e) => {
     const mediaId = e.dataTransfer.getData(MEDIA_MIME), compId = e.dataTransfer.getData(COMP_MIME);
     const files = [...(e.dataTransfer.files || [])];
+    const target = replaceRow.current;
+    markReplace(null);
     if (!mediaId && !compId && !files.length) return;
     e.preventDefault();
+    if (mediaId && e.altKey) return edit.replaceMedia(mediaId, target?.dataset.layerRow || replaceTarget(e)?.dataset.layerRow);
     const overLanes = laneX(e) >= 0;
     const start = overLanes ? snapT(Math.max(0, tOf(laneX(e)))) : compTime();
     if (compId) return edit.addComp(compId, { start });
@@ -649,6 +670,7 @@ export function CompTimeline({ mobile = false } = {}) {
       !['audio', 'camera', 'light'].includes(clip.kind) && { label: 'Anchor Point…', shortcut: 'Ctrl+Alt+A', onClick: () => (S().select([clip.id]), S().anchorTool || toggleAnchorTool()) },
       owner && clip.kind !== 'audio' && { label: 'Add to Essential Graphics', items: exposable(clip).map((x) => ({ label: x.label, onClick: () => expose(clip, x.type, null, `${clip.name || clip.kind} ${x.label}`) })) },
       { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => rename(clip) },
+      ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && ids.length === 1 && { label: 'Replace layer source…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {
         label: clip.keyframes?.remap?.length ? 'Disable time remapping' : 'Enable time remapping',
         shortcut: 'Ctrl+Alt+T',
@@ -894,7 +916,7 @@ export function CompTimeline({ mobile = false } = {}) {
   const wa = comp.holder.workArea || null;
 
   return (
-    <div className="ae-tl" ref={rootRef} onWheel={onWheel} onDragOver={onDragOver} onDrop={onDropMedia} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
+    <div className="ae-tl" ref={rootRef} onWheel={onWheel} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDropMedia} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
       <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
 
       <div className="ae-head">

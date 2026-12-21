@@ -25,6 +25,7 @@ import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, rem
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
 import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
+import { MEDIA_MIME } from './timeline/shared';
 import { Player, getPlayer } from '../engine/player';
 import { flattenVideoClips } from '../engine/frames';
 import { describePerf, perfProfile } from '../engine/perf';
@@ -1490,6 +1491,16 @@ function Interaction({ cssW, cssH }) {
         setPen((cur) => cur && { ...cur, hover: h });
       } : undefined}
       onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        // Alt + media from the Media panel onto a layer: replace that layer's media (After Effects)
+        const mediaId = e.altKey && e.dataTransfer.getData(MEDIA_MIME);
+        if (!mediaId) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const [px, py] = toCanvas(e);
+        const target = [...layout.entries].reverse().find((x) => x.id !== CAPTIONS_ID && hit(x, px, py) && findClip(S().doc, x.id));
+        edit.replaceMedia(mediaId, target?.id);
+      }}
     >
       <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
         {sel.map(({ e, pts }) => (

@@ -115,6 +115,8 @@
 .ae-bar::after { right: 0; }
 .ae-bar:hover::before, .ae-bar:hover::after { background: rgba(255, 255, 255, 0.18); }
 .ae-bar.sel { opacity: 1; box-shadow: inset 0 0 0 1.5px var(--s-accent-text); }
+.ae-row.layer.drop-replace { box-shadow: inset 0 0 0 2px #f59e0b; background: rgba(245, 158, 11, 0.12); }
+.ae-row.layer.drop-replace .ae-bar { box-shadow: inset 0 0 0 2px #f59e0b; }
 .ae-bar.locked { cursor: not-allowed; background-image: repeating-linear-gradient(135deg, transparent 0 6px, rgba(0, 0, 0, 0.25) 6px 9px); }
 .ae-bar-name { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 11px; color: rgba(255, 255, 255, 0.9); white-space: nowrap; overflow: hidden; pointer-events: none; }
 .ae-span { position: absolute; top: 9px; height: 3px; background: var(--s-line); border-radius: 2px; }

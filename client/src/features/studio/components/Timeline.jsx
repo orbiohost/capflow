@@ -673,6 +673,11 @@ export function Timeline({ mobile = false, bare = false } = {}) {
     }
     return snap(time, snapTargets([])).value;
   };
+  // the selected clip's element, when exactly one clip is selected (Alt+drag replaces it)
+  const selectedClipEl = () => {
+    const ids = S().selection;
+    return ids.length === 1 ? scrollRef.current?.querySelector(`.st-clip[data-clip-id="${CSS.escape(ids[0])}"]`) || null : null;
+  };
   const onDragOver = (e) => {
     const types = [...e.dataTransfer.types];
     if (![MEDIA_MIME, COMP_MIME, TRANSITION_MIME, EFFECT_MIME, FILTER_MIME, 'Files'].some((x) => types.includes(x))) return;
@@ -680,21 +685,29 @@ export function Timeline({ mobile = false, bare = false } = {}) {
     const row = e.target.closest?.('[data-track-id]');
     const trackId = row?.dataset.trackId;
     const placing = types.includes(MEDIA_MIME) || types.includes(COMP_MIME) || types.includes('Files');
+    // Alt + media: replace the clip under the pointer, or the selected one (After Effects)
+    const replacing = e.altKey && types.includes(MEDIA_MIME);
     // an effect or filter: the clip it would land on lights up
-    if (types.includes(EFFECT_MIME) || types.includes(FILTER_MIME)) {
-      const el = e.target.closest?.('.st-clip') || null;
-      if (dropClip.current !== el) {
-        dropClip.current?.classList.remove('drop-over');
-        el?.classList.add('drop-over');
-        dropClip.current = el;
-      }
+    let el = null;
+    if (types.includes(EFFECT_MIME) || types.includes(FILTER_MIME)) el = e.target.closest?.('.st-clip') || null;
+    else if (replacing) el = e.target.closest?.('.st-clip') || selectedClipEl();
+    if (dropClip.current !== el) {
+      dropClip.current?.classList.remove('drop-over', 'drop-replace');
+      el?.classList.add('drop-over');
+      dropClip.current = el;
+    }
+    el?.classList.toggle('drop-replace', replacing);
+    if (replacing) {
+      e.dataTransfer.dropEffect = 'copy';
+      return setDropHint(null);
     }
     setDropHint({ time: placing ? dropLanding(e.clientX, trackId) : timeAt(e.clientX), trackId, newTrack: !!e.target.closest?.('[data-new-track]') });
   };
   const onDrop = async (e) => {
     e.preventDefault();
     setDropHint(null);
-    dropClip.current?.classList.remove('drop-over');
+    const replaceEl = dropClip.current?.classList.contains('drop-replace') ? dropClip.current : null;
+    dropClip.current?.classList.remove('drop-over', 'drop-replace');
     dropClip.current = null;
     const s = S();
     const time = timeAt(e.clientX);
@@ -708,7 +721,9 @@ export function Timeline({ mobile = false, bare = false } = {}) {
     const effect = e.dataTransfer.getData(EFFECT_MIME);
     const filter = e.dataTransfer.getData(FILTER_MIME);
     const landing = dropLanding(e.clientX, trackId);
-    if (mediaId) {
+    if (mediaId && e.altKey) {
+      edit.replaceMedia(mediaId, clipId || replaceEl?.dataset.clipId || undefined);
+    } else if (mediaId) {
       const media = s.doc.media.find((m) => m.id === mediaId);
       if (!media) return;
       const target = clipId && s.doc.clips.find((c) => c.id === clipId);
@@ -799,7 +814,7 @@ export function Timeline({ mobile = false, bare = false } = {}) {
         onDragLeave={(e) => {
           if (e.currentTarget.contains(e.relatedTarget)) return;
           setDropHint(null);
-          dropClip.current?.classList.remove('drop-over');
+          dropClip.current?.classList.remove('drop-over', 'drop-replace');
           dropClip.current = null;
         }}
         onDrop={onDrop}
