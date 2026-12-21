@@ -37,7 +37,7 @@ import { findClip, projectTimeOf } from '../../../scope';
 
 const S = useStudio.getState;
 const NONE = {};
-// below this width the mini timeline is hidden unless asked for
+// hidden unless asked for (the timeline button); 'auto' (older setting): shown from this width
 const LANES_MIN_WIDTH = 460;
 
 // copied section (Copy / Paste in a section's ⋯ menu); one per session, like the keyframe clipboard
@@ -63,7 +63,7 @@ export function EffectControls({ clip, onBack }) {
   const media = useStudio((s) => (clip.mediaId ? s.doc.media.find((m) => m.id === clip.mediaId) : null));
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const opened = useStudio((s) => s.prefs.ecOpen?.[clip.kind]) || NONE;
-  const lanesPref = useStudio((s) => s.prefs.ecLanes || 'auto');
+  const lanesPref = useStudio((s) => s.prefs.ecLanes || 'off');
   const linked = useStudio((s) => s.prefs.kfLinked ?? true);
   const [filter, setFilter] = useState('all');
   // the "+ Add effect" button the popover hangs from (null: closed)

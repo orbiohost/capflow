@@ -225,7 +225,7 @@ export const useStudio = create((set, get) => ({
     // Effect Controls: open / closed sections per clip kind ({ video: { motion: true } }), and the
     // mini timeline ('auto' = shown when the panel is wide enough, 'on', 'off')
     ecOpen: readPref('ecOpen', {}),
-    ecLanes: readPref('ecLanes', 'auto'),
+    ecLanes: readPref('ecLanes', 'off'), // the keyframe timeline in Effect Controls: shown only when asked for
     // the effects library: starred items and the last ones used (keys such as 'effect:glow')
     fxFavs: readPref('fxFavs', []),
     fxRecent: readPref('fxRecent', []),
