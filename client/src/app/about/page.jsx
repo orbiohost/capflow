@@ -1,10 +1,12 @@
 import { About } from '@/features/landing/About';
 import { Footer, PageHero } from '@/features/landing/sections';
+import { pageMeta } from '@/lib/seo';
 
-export const metadata = {
-  title: 'About - Framity, a product of Orbio',
-  description: 'Framity is a product of Orbio: animated, word-by-word captions for Reels and Shorts in Hindi, Hinglish and English.',
-};
+export const metadata = pageMeta({
+  title: 'About Framity, the AI caption app made in India | Orbio',
+  description: 'Framity is a product of Orbio: animated, word-by-word captions for Reels and Shorts in Hindi, Hinglish, English and more, built in India for creators everywhere.',
+  path: '/about',
+});
 
 export default function AboutPage() {
   return (

@@ -49,6 +49,12 @@ if (process.env.NODE_ENV === 'production' && (process.env.APP_URL || '').startsW
   securityHeaders.push({ key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' });
 }
 
+const NOINDEX_PATHS = [
+  '/admin/:path*', '/lab/:path*', '/connect/:path*', '/editor/:path*', '/studio/:path*',
+  '/dashboard/:path*', '/projects/:path*', '/account/:path*', '/billing/:path*', '/brand/:path*',
+  '/connectors/:path*', '/reel-templates/:path*', '/storage/:path*', '/tools/:path*', '/usage/:path*',
+];
+
 const nextConfig = {
   reactStrictMode: false,
   poweredByHeader: false,
@@ -80,6 +86,8 @@ const nextConfig = {
   async headers() {
     return [
       { source: '/:path*', headers: securityHeaders },
+      // signed-in and internal pages: never in search results (public pages are listed in app/sitemap.js)
+      ...NOINDEX_PATHS.map((source) => ({ source, headers: [{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }] })),
       // the installable app's service worker (public/sw.js): always re-checked, scoped to the whole site
       {
         source: '/sw.js',

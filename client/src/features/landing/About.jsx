@@ -115,7 +115,7 @@ export function About() {
       {/* CTA */}
       <section className="text-center">
         <h2 className="text-[32px] sm:text-[44px] leading-[1.05] font-bold tracking-[-0.035em] text-white">See it on your own video</h2>
-        <p className="mt-4 text-[17px] text-white/55">7 days free, no credit card required.</p>
+        <p className="mt-4 text-[17px] text-white/55">2 free minutes, no credit card required.</p>
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
           <Link
             href="/register"

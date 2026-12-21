@@ -1,9 +1,11 @@
 import { FinalCta, Footer, PageHero, Pricing } from '@/features/landing/sections';
+import { pageMeta } from '@/lib/seo';
 
-export const metadata = {
-  title: 'Pricing - Framity',
-  description: 'Simple Framity plans priced in rupees. Start free with 2 minutes of captions, no credit card required. GST invoice with every payment.',
-};
+export const metadata = pageMeta({
+  title: 'Framity Pricing: Free AI Caption Generator, Plans from ₹99',
+  description: 'Simple Framity plans priced in rupees. Start free with 2 minutes of captions, no credit card required. Pay with UPI or cards, GST invoice with every payment.',
+  path: '/pricing',
+});
 
 export default function PricingPage() {
   return (

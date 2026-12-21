@@ -86,7 +86,7 @@ export function FinalCta() {
           Your next Reel deserves <span className="text-brand-gradient">better captions.</span>
         </h2>
         <p className="mt-5 text-[17px] text-white/65 max-w-xl mx-auto">
-          Try every template free for 7 days. No credit card required.
+          Start free with 2 minutes of captions. No credit card required.
         </p>
         <Link
           href="/register"
@@ -103,12 +103,23 @@ export function FinalCta() {
 export function Footer() {
   const cols = [
     { title: 'Product', links: [['Templates', '/templates'], ['Pricing', '/pricing'], ['Guides', '/guides'], ['FAQ', '/faq']] },
+    {
+      title: 'Caption generator',
+      links: [
+        ['Hindi captions', '/caption-generator/hindi'],
+        ['Hinglish captions', '/caption-generator/hinglish'],
+        ['Instagram Reels', '/caption-generator/instagram-reels'],
+        ['YouTube Shorts', '/caption-generator/youtube-shorts'],
+        ['TikTok', '/caption-generator/tiktok'],
+        ['Auto subtitles (SRT)', '/caption-generator/auto-subtitles'],
+      ],
+    },
     { title: 'Company', links: [['About Framity', '/about'], ['Orbio', '/about#orbio']] },
     { title: 'Account', links: [['Log in', '/login'], ['Start for free', '/register'], ['Dashboard', '/dashboard'], ['Billing', '/billing']] },
   ];
   return (
     <footer className="border-t border-white/[0.06] font-apple">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid gap-10 sm:grid-cols-2 md:grid-cols-[1.6fr_1fr_1fr_1fr]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid gap-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr]">
         <div className="sm:col-span-2 md:col-span-1">
           <Brand />
           <p className="mt-4 text-[14px] text-white/45 max-w-xs leading-relaxed">

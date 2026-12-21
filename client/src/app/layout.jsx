@@ -3,13 +3,28 @@ import { Providers } from '@/components/Providers';
 import { Navbar } from '@/components/Navbar';
 import { PWA_BOOT_SCRIPT } from '@/features/install/bootScript';
 import { NativeBridge } from '@/features/platform/NativeBridge';
+import { JsonLd } from '@/components/JsonLd';
+import { organizationLd, SEO_YEAR, SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_URL, websiteLd } from '@/lib/seo';
 
+// Defaults for every page. Public pages override title, description and canonical with pageMeta()
+// (lib/seo.js); there is deliberately no canonical here, or every page would point at the home page.
 export const metadata = {
-  title: 'Framity - Free AI Caption Generator for Reels & Shorts',
-  description:
-    'Generate viral word-by-word animated captions for TikTok, YouTube Shorts, and Instagram Reels. Runs fully offline with the Framity Studio and Framity Nova speech engines.',
-  keywords: ['AI captions', 'lyric video captions', 'reels subtitles', 'shorts captions', 'hindi caption generator', 'caption translator'],
-  applicationName: 'Framity',
+  metadataBase: new URL(SITE_URL),
+  title: `Framity: Best AI Caption Generator App ${SEO_YEAR} for Reels, Shorts & TikTok`,
+  description: SITE_DESCRIPTION,
+  keywords: SITE_KEYWORDS,
+  applicationName: SITE_NAME,
+  creator: 'Orbio',
+  publisher: 'Orbio',
+  category: 'video editing',
+  openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_IN', title: `${SITE_NAME}: AI Caption Generator`, description: SITE_DESCRIPTION },
+  twitter: { card: 'summary_large_image', title: `${SITE_NAME}: AI Caption Generator`, description: SITE_DESCRIPTION },
+  robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
+  // Search Console / Bing Webmaster ownership: set these env vars at build time once you have the codes
+  verification: {
+    ...(process.env.GOOGLE_SITE_VERIFICATION ? { google: process.env.GOOGLE_SITE_VERIFICATION } : {}),
+    ...(process.env.BING_SITE_VERIFICATION ? { other: { 'msvalidate.01': process.env.BING_SITE_VERIFICATION } } : {}),
+  },
   // the installable app: app/manifest.js, public/sw.js, features/install
   icons: { apple: '/icons/apple-touch-icon.png' },
   appleWebApp: { capable: true, title: 'Framity', statusBarStyle: 'black' },
@@ -26,6 +41,7 @@ export default function RootLayout({ children }) {
     <html lang="en" className="dark" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: PWA_BOOT_SCRIPT }} />
+        <JsonLd data={[organizationLd(), websiteLd()]} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

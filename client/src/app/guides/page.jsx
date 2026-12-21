@@ -1,10 +1,12 @@
 import { GuideList } from '@/features/guides/GuideViews';
 import { Footer, PageHero } from '@/features/landing/sections';
+import { pageMeta } from '@/lib/seo';
 
-export const metadata = {
-  title: 'Guides - Framity',
-  description: 'Step-by-step guides for Framity: caption your first video, Hindi and Hinglish, editing, styling, exporting and billing.',
-};
+export const metadata = pageMeta({
+  title: 'How to Add Captions to Videos: Framity Guides',
+  description: 'Step-by-step guides for Framity: caption your first video, Hindi and Hinglish subtitles, editing, styling, exporting SRT and transparent captions, and billing.',
+  path: '/guides',
+});
 
 export default function GuidesPage() {
   return (

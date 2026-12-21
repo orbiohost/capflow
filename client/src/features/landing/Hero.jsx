@@ -275,8 +275,8 @@ export function Hero() {
           </h1>
 
           <p className="mt-7 text-[17px] sm:text-[19px] leading-relaxed text-white/60 max-w-xl mx-auto lg:mx-0">
-            Upload a Reel or Short and get word-by-word animated captions in minutes. Hindi, Hinglish and English,
-            styled, timed and ready to post.
+            The AI caption generator for Reels, Shorts and TikTok. Upload a video and get word-by-word animated
+            captions in minutes: Hindi, Hinglish and English, styled, timed and ready to post.
           </p>
 
           <div className="mt-10 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3">
@@ -284,7 +284,7 @@ export function Hero() {
               href="/register"
               className="group w-full sm:w-auto h-12 px-7 rounded-full bg-brand-gradient shadow-brand text-white font-semibold text-[15px] flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition-all"
             >
-              Start free, 7 days
+              Start for free
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
             <a
