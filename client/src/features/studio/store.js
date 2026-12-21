@@ -221,6 +221,7 @@ export const useStudio = create((set, get) => ({
     // the layout the page bar's Edit page opens, and whether the vertical-video tip was answered
     editWorkspace: readPref('editWorkspace', null),
     verticalTipSeen: readPref('verticalTipSeen', false),
+    verticalTipSeenAdvanced: readPref('verticalTipSeenAdvanced', false),
     // Effect Controls: open / closed sections per clip kind ({ video: { motion: true } }), and the
     // mini timeline ('auto' = shown when the panel is wide enough, 'on', 'off')
     ecOpen: readPref('ecOpen', {}),
@@ -237,7 +238,7 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
   },
 
   load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),

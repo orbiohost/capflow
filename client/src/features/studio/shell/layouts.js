@@ -76,6 +76,14 @@ const aeRight = (top, bottom, split = 0.36) => col([group(top), group(bottom)], 
 const aeBottom = () => group(['timeline', 'renderQueue'], { active: 'timeline' });
 
 export const ADVANCED_PRESETS = {
+  // the composition takes the full height on the left; panels and the layer timeline sit beside it
+  'Vertical Video': () => row([
+    group(['program']),
+    col([
+      row([group(['project', 'effectControls']), group(['properties', 'character', 'align', 'effects', 'transitions', 'info', 'preview'])], [0.5, 0.5]),
+      aeBottom(),
+    ], [0.5, 0.5]),
+  ], [0.32, 0.68]),
   Default: () => col([
     row([group(['project', 'effectControls']), group(['program']), aeRight(['info', 'preview'], ['effects', 'transitions', 'properties', 'character', 'align'])], [0.22, 0.56, 0.22]),
     aeBottom(),
@@ -121,6 +129,7 @@ export const PRESET_INFO = {
     Creator: { group: 'By task', about: 'AI tools, templates, brand kit, recording' },
   },
   advanced: {
+    'Vertical Video': { group: 'Vertical video', about: 'Tall composition for Reels, Shorts and TikTok' },
     Default: { about: 'Project, composition and effects' },
     Animation: { about: 'A tall timeline for keyframes' },
     'Motion Tracking': { about: 'Tracker beside the composition' },

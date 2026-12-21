@@ -96,14 +96,17 @@ export function VerticalTip() {
     const [w, h] = s.doc ? aspectOf(s.doc.settings) : [1, 1];
     return h / w > 1.3;
   });
-  const ready = useStudio((s) => s.prefs.toured && !s.prefs.verticalTipSeen && s.prefs.editorMode !== 'advanced');
-  const name = useStudio((s) => s.prefs.dock?.basic?.name);
-  if (!tall || !ready || PRESET_INFO.basic[name]?.group === 'Vertical video') return null;
-  const done = () => S().setPref('verticalTipSeen', true);
+  const mode = useStudio((s) => (s.prefs.editorMode === 'advanced' ? 'advanced' : 'basic'));
+  // each mode offers its own tall layout once
+  const seenKey = mode === 'advanced' ? 'verticalTipSeenAdvanced' : 'verticalTipSeen';
+  const ready = useStudio((s) => s.prefs.toured && !s.prefs[seenKey]);
+  const name = useStudio((s) => s.prefs.dock?.[mode]?.name);
+  if (!tall || !ready || PRESET_INFO[mode][name]?.group === 'Vertical video') return null;
+  const done = () => S().setPref(seenKey, true);
   return (
     <div className="dk-tip" role="status">
       <span>This is a vertical video. Want a taller preview?</span>
-      <button type="button" className="st-btn primary sm" onClick={() => (done(), applyPreset('basic', 'Vertical Video'))}>Use Vertical Video</button>
+      <button type="button" className="st-btn primary sm" onClick={() => (done(), applyPreset(mode, 'Vertical Video'))}>Use Vertical Video</button>
       <button type="button" className="uk-icon-btn" title="No thanks" aria-label="No thanks" onClick={done}><X className="uk-icon" strokeWidth={1.5} /></button>
     </div>
   );
