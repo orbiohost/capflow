@@ -21,7 +21,7 @@ import { expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler }
 import { exposable } from './essentials';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { SHAPE_OPERATORS, formatTime, frameSize, setBaseValue, splitScale, valueAt } from '../model';
+import { SHAPE_OPERATORS, clipEnd, formatTime, frameSize, setBaseValue, splitScale, valueAt } from '../model';
 import { askText, openMenu } from '../components/ui';
 import { compUses, duplicateComp } from '@framity/shared/studio/comps';
 import { limbOf } from '@framity/shared/studio/rig';
@@ -157,6 +157,42 @@ export function CompTimeline({ mobile = false } = {}) {
       if (clip.expr?.[prop.id]) rows.push({ type: 'expr', layer, prop });
     }
   }
+
+  /**
+   * Shift + drag snaps, as in After Effects: to the layers' in and out points, the keyframes on
+   * screen (the properties that are open), markers, the work area, the composition's ends and the
+   * playhead, whichever is within a few pixels. skipEdges: layers whose in / out points don't count
+   * (the ones being moved); skipKeys: their keyframes don't either (they move along); keys: the
+   * keyframes being dragged ({ id, prop, t }); cti: false when the playhead is what is dragged.
+   */
+  const snapPoints = ({ skipEdges = [], skipKeys = [], keys = [], cti = true } = {}) => {
+    const out = [0, comp.duration];
+    for (const { clip } of layers) if (!skipEdges.includes(clip.id)) out.push(clip.start, clipEnd(clip));
+    for (const r of rows) {
+      if (r.type !== 'prop' || skipKeys.includes(r.layer.clip.id)) continue;
+      const c = r.layer.clip;
+      for (const key of r.prop.keys) {
+        for (const f of c.keyframes?.[key] || []) {
+          if (keys.some((k) => k.id === c.id && k.prop === r.prop.id && near(k.t, f.t))) continue;
+          out.push(c.start + f.t);
+        }
+      }
+    }
+    for (const m of comp.holder.markers || []) out.push(m.time);
+    const wa = comp.holder.workArea;
+    if (wa) out.push(wa.start, wa.end);
+    if (cti) out.push(compTime());
+    return out;
+  };
+  /** The snap point nearest to t within 8 pixels, or null. */
+  const snapTo = (t, pts) => {
+    let best = null, d = 8 / pps;
+    for (const p of pts) {
+      const k = Math.abs(p - t);
+      if (k <= d) (d = k), (best = p);
+    }
+    return best;
+  };
 
   const compSel = selection.filter((id) => comp.clips.some((c) => c.id === id));
   const selLayers = () => S().selection.filter((id) => comp.clips.some((c) => c.id === id));
@@ -506,8 +542,16 @@ export function CompTimeline({ mobile = false } = {}) {
 
   const onRulerDown = (e) => {
     if (e.button !== 0) return;
-    seekComp(snapT(tOf(laneX(e))));
-    drag(e, (ev) => seekComp(snapT(tOf(laneX(ev)))));
+    // Shift: the playhead snaps to in / out points, keyframes on screen, markers and the work area
+    let pts = null;
+    const at = (ev) => {
+      const t = tOf(laneX(ev));
+      if (!ev.shiftKey) return snapT(t);
+      pts ||= snapPoints({ cti: false });
+      return snapTo(t, pts) ?? snapT(t);
+    };
+    seekComp(at(e));
+    drag(e, (ev) => seekComp(at(ev)));
   };
 
   const onWorkAreaDown = (e, part) => {
@@ -543,6 +587,8 @@ export function CompTimeline({ mobile = false } = {}) {
     const pinned = part === 'body' && ids.some((id) => isPinned(comp, layers.find((l) => l.clip.id === id)));
     const orig = Object.fromEntries(ids.map((id) => [id, comp.clips.find((c) => c.id === id).start]));
     const ctiT = compTime();
+    let pts = null;
+    const len = clipEnd(clip) - clip.start;
     drag(e, (ev) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       if (!moved) {
@@ -557,12 +603,24 @@ export function CompTimeline({ mobile = false } = {}) {
       if (part === 'body') {
         let dt = (ev.clientX - x0) / pps;
         const lead = orig[clip.id] + dt;
-        // snap the dragged layer's in point to the playhead, otherwise to frames
-        dt = (Math.abs(lead - ctiT) * pps < 6 ? ctiT : snapT(lead)) - orig[clip.id];
+        // Shift: its in or out point (whichever is nearer) snaps to the other layers' in / out
+        // points, keyframes on screen, markers, the work area and the playhead
+        let snapped = null;
+        if (ev.shiftKey) {
+          pts ||= snapPoints({ skipEdges: ids, skipKeys: ids });
+          const a = snapTo(lead, pts), b = snapTo(lead + len, pts);
+          snapped = a != null && (b == null || Math.abs(a - lead) <= Math.abs(b - lead - len)) ? a : b != null ? b - len : null;
+        }
+        // otherwise the in point snaps to the playhead, or to frames
+        dt = (snapped ?? (Math.abs(lead - ctiT) * pps < 6 ? ctiT : snapT(lead))) - orig[clip.id];
         mutateComp(path, (cd, c) => moveLayers(cd, c, orig, dt));
       } else {
         let t = tOf(laneX(ev));
-        t = Math.abs(t - ctiT) * pps < 6 ? ctiT : snapT(t);
+        // Shift: the edge snaps to the other layers' in / out points, keyframes on screen (its
+        // own too: they stay put while it is trimmed), markers, the work area and the playhead
+        if (ev.shiftKey) pts ||= snapPoints({ skipEdges: [clip.id] });
+        const snapped = ev.shiftKey ? snapTo(t, pts) : null;
+        t = snapped ?? (Math.abs(t - ctiT) * pps < 6 ? ctiT : snapT(t));
         mutateComp(path, (cd, c) => trimLayer(cd, c, clip.id, part, t));
       }
     });
@@ -583,12 +641,16 @@ export function CompTimeline({ mobile = false } = {}) {
     let moved = false;
     let dt = 0;
     const span = (k) => comp.clips.find((c) => c.id === k.id)?.duration ?? 0;
+    let pts = null;
     drag(e, (ev) => {
       if (!moved && Math.abs(ev.clientX - x0) < 3) return;
       if (!moved) S().checkpoint();
       moved = true;
       const target = clip.start + t + (ev.clientX - x0) / pps;
-      dt = snapT(target) - clip.start - t;
+      // Shift: snaps to the playhead, the other keyframes on screen, in / out points and markers
+      if (ev.shiftKey) pts ||= snapPoints({ keys: sel });
+      const snapped = ev.shiftKey ? snapTo(target, pts) : null;
+      dt = (snapped ?? snapT(target)) - clip.start - t;
       mutateComp(path, (cd) => {
         const grabbed = [];
         for (const [id, kf] of snapshot) {
