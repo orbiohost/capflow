@@ -7,7 +7,7 @@ import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, sourceTimeAt, uid } from './model';
 import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
 import { isLowEnd } from './engine/device';
-import { onPerfChange, perfProfile } from './engine/perf';
+import { deviceCanvasMax, onPerfChange, perfProfile } from './engine/perf';
 import { flattenVideoClips, onVideoLate } from './engine/frames';
 import { getPlayer } from './engine/player';
 import { db } from './db';
@@ -794,7 +794,7 @@ export async function saveFrame(type = 'image/png') {
   const limits = await exportLimits();
   if (limits.allowed === false) return S().notify(limits.reason, 'error');
   let { width, height } = frameSize(doc.settings);
-  const k = Math.min(1, maxShortSide(limits) / Math.min(width, height));
+  const k = Math.min(1, maxShortSide(limits) / Math.min(width, height), deviceCanvasMax() / Math.max(width, height));
   width = Math.round(width * k);
   height = Math.round(height * k);
   const blob = await exportFrame(doc, time, { width, height, type, watermark: limits.watermark ? WATERMARK_TEXT : null });

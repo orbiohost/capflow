@@ -12,7 +12,7 @@ import {
   Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
  Bone, Orbit, Pencil, PersonStanding, Smartphone } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
-import { ASPECTS } from '../model';
+import { ASPECTS, setAspect } from '../model';
 import { addClip, edit, importFiles, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
 import { SOCIAL_GUIDES, moveInsideGuide, setSocialGuide } from '../socialGuide';
@@ -66,7 +66,7 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     { group: 'Timeline', label: 'Ripple editing on / off', icon: ArrowRightLeft, keys: 'R', run: () => S().setPref('ripple', !S().prefs.ripple) },
     { group: 'Timeline', label: 'CTI snap to frames on / off', icon: Film, run: () => S().setPref('ctiSnap', !S().prefs.ctiSnap) },
     { group: 'Timeline', label: 'Show time as frames / timecode', icon: Film, run: () => S().setPref('timeUnit', S().prefs.timeUnit === 'frames' ? 'time' : 'frames') },
-    ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => (d.settings.aspect = a)) })),
+    ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => setAspect(d.settings, a)) })),
     ...SOCIAL_GUIDES.map((g) => ({ group: 'Guides', label: `Social media guide: ${g.name}`, icon: Smartphone, run: () => setSocialGuide(g.id) })),
     { group: 'Guides', label: 'Social media guide: off', icon: Smartphone, run: () => setSocialGuide(null) },
     { group: 'Guides', label: 'Move text and captions into the safe area', icon: Smartphone, run: moveInsideGuide },

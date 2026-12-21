@@ -4,7 +4,7 @@
  * and Lottie JSON. The plan's limits (resolution, watermark, transparency) apply as in Export.
  */
 import { create } from 'zustand';
-import { ASPECTS, frameSize, makeClip, uid } from '../model';
+import { aspectOf, frameSize, makeClip, uid } from '../model';
 import { useStudio } from '../store';
 import { compAt } from './comp';
 import { downloadBlob, exportProject, lutResolver, prepare } from '../engine/export';
@@ -15,6 +15,7 @@ import { createGfxEngine } from '../engine/gfx/engine';
 import { writeZip } from '../engine/zip';
 import { exportLottie } from '../engine/lottie';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
+import { deviceCanvasMax } from '../engine/perf';
 import { safeFileName } from '../projectFile';
 
 export const RQ_FORMATS = [
@@ -62,7 +63,7 @@ function docFor(doc, path) {
 }
 
 function sizeFor(doc, short) {
-  const [aw, ah] = ASPECTS[doc.settings.aspect] || ASPECTS['16:9'];
+  const [aw, ah] = aspectOf(doc.settings);
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);
   return aw >= ah ? { width: even((short * aw) / ah), height: even(short) } : { width: even(short), height: even((short * ah) / aw) };
 }
@@ -134,12 +135,17 @@ export async function runQueue() {
         if (limits && limits.allowed === false) throw new Error(limits.reason || 'Your plan does not allow exports right now');
         const live = useStudio.getState().doc;
         const doc = structuredClone(docFor(live, item.path));
-        const short = Math.min(item.size, maxShortSide(limits));
-        const { width, height } = sizeFor(doc, short);
+        let short = Math.min(item.size, maxShortSide(limits));
+        let { width, height } = sizeFor(doc, short);
+        // a canvas larger than this device's GPU can draw: as large as it can
+        if (Math.max(width, height) > deviceCanvasMax()) {
+          short = Math.floor((short * deviceCanvasMax()) / Math.max(width, height));
+          ({ width, height } = sizeFor(doc, short));
+        }
         const watermark = limits?.watermark ? WATERMARK_TEXT : null;
         const progress = (p, label) => up({ progress: p, note: label || null });
         let blob;
-        let note = short < item.size ? `Limited to ${short}p by your plan` : null;
+        let note = short < item.size ? `Limited to ${short}p by your plan or this device` : null;
         if (item.format === 'png') blob = await renderPngSequence(doc, { from: item.from, to: item.to, width, height, fps: item.fps, watermark }, progress, signal);
         else if (item.format === 'lottie') {
           const r = renderLottie(doc, { from: item.from, to: item.to, watermark });

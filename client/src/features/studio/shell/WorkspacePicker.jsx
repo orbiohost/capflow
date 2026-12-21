@@ -5,7 +5,7 @@
  */
 import { Trash2, X } from 'lucide-react';
 import { useStudio } from '../store';
-import { ASPECTS } from '../model';
+import { aspectOf } from '../model';
 import { askText } from '../components/ui';
 import { PRESET_GROUPS, PRESET_INFO, presetsFor } from './layouts';
 import { applyCustom, applyPreset, currentLayout, customWorkspaces, deleteCustom, resetLayout, saveCustom } from './workspaces';
@@ -93,7 +93,7 @@ export function workspaceMenu(mode) {
 /** A vertical project in a wide layout: offer the tall preview, once. It never switches by itself. */
 export function VerticalTip() {
   const tall = useStudio((s) => {
-    const [w, h] = ASPECTS[s.doc?.settings.aspect] || [1, 1];
+    const [w, h] = s.doc ? aspectOf(s.doc.settings) : [1, 1];
     return h / w > 1.3;
   });
   const ready = useStudio((s) => s.prefs.toured && !s.prefs.verticalTipSeen && s.prefs.editorMode !== 'advanced');

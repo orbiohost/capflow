@@ -13,6 +13,7 @@
  *   'crop'      the part the app shows when it crops the video
  * Checked December 2026.
  */
+import { isCustomCanvas } from './model.js';
 const BASE_W = 1080, BASE_H = 1920;
 
 export const SOCIAL_GUIDES = [
@@ -36,7 +37,12 @@ export const GUIDE_BASIS = {
 export const guideById = (id) => SOCIAL_GUIDES.find((g) => g.id === id) || null;
 
 /** These are all full-screen vertical videos, so the guides only mean something on a 9:16 frame. */
-export const guideFits = (settings) => settings?.aspect === '9:16';
+export const guideFits = (settings) => {
+  if (settings?.aspect === '9:16') return true;
+  // a custom canvas that is 9:16 too (1080 × 1920 typed by hand)
+  if (!isCustomCanvas(settings)) return false;
+  return Math.abs(settings.width / settings.height - 9 / 16) < 0.01;
+};
 
 /** The guide the project uses, or null (none chosen, or the frame isn't 9:16 any more). */
 export const activeGuide = (doc) => (doc && guideFits(doc.settings) ? guideById(doc.socialGuide) : null);

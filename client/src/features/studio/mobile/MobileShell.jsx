@@ -16,7 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronLeft, Loader2, MoreHorizontal } from 'lucide-react';
 import { useStudio } from '../store';
-import { ASPECTS } from '../model';
+import { aspectLabel, aspectOf, setAspect } from '../model';
 import { openMenu } from '../components/ui';
 import { ProjectSettings } from '../components/inspector/ProjectInspector';
 import { useT } from '../i18n';
@@ -133,13 +133,16 @@ const FRAME_NAMES = { '9:16': 'Reels, Shorts, TikTok', '16:9': 'YouTube', '1:1':
 
 function TopBar({ onExport, onMore, onLeave }) {
   const t = useT();
-  const aspect = useStudio((s) => s.doc.settings.aspect);
+  const settings = useStudio((s) => s.doc.settings);
+  const aspect = settings.aspect;
+  const label = aspectLabel(settings);
   const dirty = useStudio((s) => s.dirty);
   const saving = useStudio((s) => s.saving);
-  const [w, h] = ASPECTS[aspect] || [16, 9];
+  const [w, h] = aspectOf(settings);
   const k = 15 / Math.max(w, h);
   const pickFrame = (e) => openMenu(e, [
-    ...Object.keys(FRAME_NAMES).map((a) => ({ label: `${a === aspect ? '✓  ' : '    '}${a}   ${FRAME_NAMES[a]}`, onClick: () => S().commit((d) => { d.settings.aspect = a; }) })),
+    ...Object.keys(FRAME_NAMES).map((a) => ({ label: `${a === aspect ? '✓  ' : '    '}${a}   ${FRAME_NAMES[a]}`, onClick: () => S().commit((d) => { setAspect(d.settings, a); }) })),
+    { label: `${aspect === 'custom' ? '✓  ' : '    '}Custom size…`, onClick: () => window.dispatchEvent(new Event('studio:phone-project')) },
     '-',
     { label: 'Frame rate, resolution, background…', onClick: () => window.dispatchEvent(new Event('studio:phone-project')) },
   ]);
@@ -149,8 +152,8 @@ function TopBar({ onExport, onMore, onLeave }) {
       <span className="m-top-save" data-state={saving ? 'saving' : dirty ? 'dirty' : 'saved'} aria-label={saving ? 'Saving' : dirty ? 'Unsaved changes' : 'Saved'}>
         {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : dirty ? '•' : <Check className="w-3 h-3" />}
       </span>
-      <button type="button" className="m-frame" aria-haspopup="menu" aria-label={`Frame size: ${aspect}`} onClick={pickFrame}>
-        <i style={{ width: w * k, height: h * k }} />{aspect}<ChevronDown className="w-3.5 h-3.5" />
+      <button type="button" className="m-frame" aria-haspopup="menu" aria-label={`Frame size: ${label}`} onClick={pickFrame}>
+        <i style={{ width: w * k, height: h * k }} />{label}<ChevronDown className="w-3.5 h-3.5" />
       </button>
       <button type="button" className="m-icon-btn" aria-label="More: project, mode, settings" title="More: project, mode, settings" onClick={onMore}><MoreHorizontal className="w-5 h-5" /></button>
       <button type="button" className="m-export" onClick={onExport}>{t('Export')}</button>

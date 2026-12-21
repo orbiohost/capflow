@@ -20,8 +20,43 @@ export const ASPECTS = {
 export const RESOLUTIONS = { '720p': 720, '1080p': 1080, '4K': 2160 };
 export const FRAME_RATES = [24, 25, 30, 60];
 
+/**
+ * A custom canvas: settings.aspect 'custom' with settings.width / settings.height in pixels.
+ * Sides are even (video encoders need it) and between CANVAS_MIN and CANVAS_MAX.
+ */
+export const CANVAS_MIN = 16;
+export const CANVAS_MAX = 8192;
+export const isCustomCanvas = (settings) => settings?.aspect === 'custom' && settings.width > 0 && settings.height > 0;
+export const canvasSide = (n) => Math.min(CANVAS_MAX, Math.max(CANVAS_MIN, Math.round((Number(n) || CANVAS_MIN) / 2) * 2));
+
+/** The canvas shape as [w, h] (a preset's ratio, or a custom canvas's pixels). */
+export function aspectOf(settings) {
+  if (isCustomCanvas(settings)) return [settings.width, settings.height];
+  return ASPECTS[settings?.aspect] || ASPECTS['16:9'];
+}
+
+/** How the canvas shape reads to people: "16:9", or "1080 × 1350" for a custom canvas. */
+export const aspectLabel = (settings) => (isCustomCanvas(settings) ? `${settings.width} × ${settings.height}` : settings?.aspect || '16:9');
+
+/** Make the canvas a custom size (in place). */
+export function setCanvasSize(settings, width, height) {
+  settings.aspect = 'custom';
+  settings.width = canvasSide(width);
+  settings.height = canvasSide(height);
+  return settings;
+}
+
+/** Back to a preset shape (in place): the custom pixels are forgotten. */
+export function setAspect(settings, aspect) {
+  settings.aspect = aspect;
+  delete settings.width;
+  delete settings.height;
+  return settings;
+}
+
 /** Output size in pixels: the short side is the resolution (so 9:16 1080p = 1080x1920). */
 export function frameSize(settings) {
+  if (isCustomCanvas(settings)) return { width: canvasSide(settings.width), height: canvasSide(settings.height) };
   const [aw, ah] = ASPECTS[settings.aspect] || ASPECTS['16:9'];
   const short = RESOLUTIONS[settings.resolution] || 1080;
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);

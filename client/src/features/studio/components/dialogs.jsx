@@ -6,7 +6,8 @@ import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, Lis
 import { backgroundWork, haptic, keepAwake, notify, requestNotifications } from '../../platform';
 import { PROJECT_EXT, buildProjectFile, chooseSaveTarget, planProjectFile, safeFileName } from '../projectFile';
 import { useStudio } from '../store';
-import { ASPECTS, formatTime, frameSize, projectDuration } from '../model';
+import { ASPECTS, aspectLabel, aspectOf, formatTime, frameSize, projectDuration, setAspect } from '../model';
+import { deviceCanvasMax } from '../engine/perf';
 import { getPlayer } from '../engine/player';
 import { canEncodeVideo } from 'mediabunny';
 import { AUDIO_RATES, CODEC_EFFICIENCY, EXPORT_FORMATS, PLATFORM_PRESETS, QUALITY_PRESETS, VIDEO_CODECS, bitrateForSize, bitsPerPixel, downloadBlob, exportProject, suggestedBitrate } from '../engine/export';
@@ -161,17 +162,22 @@ export function ExportDialog({ onClose, defaults = null }) {
     exportLimits().then(setLimits);
   }, []);
   const cap = maxShortSide(limits);
+  const [aw, ah] = aspectOf(doc.settings);
+  // this device's GPU limit on the long side, as a short side (a large custom canvas)
+  const devCap = Math.floor((deviceCanvasMax() * Math.min(aw, ah)) / Math.max(aw, ah) / 2) * 2;
+  const fullShort = Math.min(full.width, full.height);
+  // the canvas's own short side, when it isn't one of the usual resolutions (custom canvases)
+  const resolutions = RESOLUTIONS.some(([v]) => v === fullShort) ? RESOLUTIONS : [...RESOLUTIONS, [fullShort, `Canvas ${fullShort}p`]].sort((a, b) => a[0] - b[0]);
   const alpha = background === 'transparent';
   // only WebM (VP9 / VP8 alpha) and GIF carry transparency
   const fmt = EXPORT_FORMATS.find((f) => f.id === format && (!alpha || f.id === 'webm' || f.kind === 'gif')) || EXPORT_FORMATS.find((f) => f.id === 'webm');
   const formats = EXPORT_FORMATS.filter((f) => (content === 'all' || f.kind !== 'audio') && (!alpha || f.id === 'webm' || f.kind === 'gif'));
   // the plan's top resolution wins over what was picked
   useEffect(() => {
-    if (height > cap) setHeight(cap);
-  }, [cap, height]);
+    if (height > Math.min(cap, devCap)) setHeight(Math.min(cap, devCap));
+  }, [cap, devCap, height]);
 
   // output size: keep the project's shape, the short side is `height`
-  const [aw, ah] = ASPECTS[doc.settings.aspect];
   const even = (n) => Math.max(2, Math.round(n / 2) * 2);
   const size = aw >= ah ? { width: even((height * aw) / ah), height: even(height) } : { width: even(height), height: even((height * ah) / aw) };
   const gifSize = useMemo(() => {
@@ -232,8 +238,8 @@ export function ExportDialog({ onClose, defaults = null }) {
       setBackground('project');
       return setPreset(id);
     }
-    if (p.aspect !== doc.settings.aspect && await askConfirm({ title: `Switch the project to ${p.aspect}?`, message: `${p.name} videos are ${p.aspect}. Tip: AI tools → Auto reframe keeps the subject in frame.`, confirmLabel: `Use ${p.aspect}`, cancelLabel: `Keep ${doc.settings.aspect}` })) {
-      S().commit((d) => (d.settings.aspect = p.aspect));
+    if (p.aspect !== doc.settings.aspect && await askConfirm({ title: `Switch the project to ${p.aspect}?`, message: `${p.name} videos are ${p.aspect}. Tip: AI tools → Auto reframe keeps the subject in frame.`, confirmLabel: `Use ${p.aspect}`, cancelLabel: `Keep ${aspectLabel(doc.settings)}` })) {
+      S().commit((d) => setAspect(d.settings, p.aspect));
     }
     const [x, y] = ASPECTS[p.aspect];
     setHeight(Math.min(cap, x >= y ? p.height : Math.round((p.height * x) / y)));
@@ -371,7 +377,7 @@ export function ExportDialog({ onClose, defaults = null }) {
                 <section className="st-xp-sec">
                   <div className="st-xp-sech">Preset</div>
                   <div className="st-xp-presets">
-                    {[['custom', 'Custom', null], ...PLATFORM_PRESETS.map((p) => [p.id, p.name, p.aspect || doc.settings.aspect])].map(([id, label, aspect]) => (
+                    {[['custom', 'Custom', null], ...PLATFORM_PRESETS.map((p) => [p.id, p.name, p.aspect || aspectLabel(doc.settings)])].map(([id, label, aspect]) => (
                       <button key={id} type="button" className="st-xp-chip" aria-pressed={preset === id} onClick={() => applyPreset(id)}>
                         {label}
                         {aspect && <span>{aspect}</span>}
@@ -412,7 +418,7 @@ export function ExportDialog({ onClose, defaults = null }) {
                   <section className="st-xp-sec">
                     <div className="st-xp-sech">Video</div>
                     <Field label={t('Resolution')} info={fmt.kind === 'gif' ? `GIFs are capped at 480 px and ${outFps} fps.` : null}>
-                      <Seg label="Resolution" value={height} onChange={(v) => (v > cap ? S().notify(`Your plan exports up to ${limits?.maxResolution || `${cap}p`}. Upgrade for higher resolutions.`, 'error') : custom(setHeight)(v))} options={RESOLUTIONS.map(([v, l]) => [v, l, { locked: v > cap, title: v > cap ? 'Not on your plan' : `${l} output` }])} />
+                      <Seg label="Resolution" value={height} onChange={(v) => (v > cap ? S().notify(`Your plan exports up to ${limits?.maxResolution || `${cap}p`}. Upgrade for higher resolutions.`, 'error') : v > devCap ? S().notify(`This device exports up to ${deviceCanvasMax()} px a side`, 'error') : custom(setHeight)(v))} options={resolutions.map(([v, l]) => [v, l, { locked: v > cap || v > devCap, title: v > cap ? 'Not on your plan' : v > devCap ? 'Too large for this device' : `${l} output` }])} />
                     </Field>
                     <Field label={t('Frame rate')}>
                       <Seg label="Frame rate" value={fps} onChange={custom(setFps)} options={FRAME_RATES.map((f) => [f, String(f)])} />

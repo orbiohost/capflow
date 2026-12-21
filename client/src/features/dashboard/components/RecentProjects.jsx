@@ -94,7 +94,7 @@ function toItems(projects, edits, account) {
     title: p.name,
     detail: [p.settings?.aspect, `${p.clipCount} clip${p.clipCount === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
     clips: `${p.clipCount} clip${p.clipCount === 1 ? '' : 's'}`,
-    aspect: p.settings?.aspect,
+    aspect: p.settings?.aspect === 'custom' && p.settings.width ? `${p.settings.width}×${p.settings.height}` : p.settings?.aspect,
     resolution: p.settings?.resolution,
     length: fmtDuration(p.duration),
     sync: syncBadgeState(projectSyncState(p), account),

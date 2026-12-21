@@ -6,6 +6,7 @@
  */
 import { Camera, StepBack, StepForward } from 'lucide-react';
 import { useStudio } from '../store';
+import { setAspect } from '../model';
 import { playback, saveFrame, setProxies } from '../actions';
 import { SOCIAL_GUIDES, activeGuide, guideFits, moveInsideGuide, setSocialGuide } from '../socialGuide';
 import { THIRD } from '../components/Preview';
@@ -45,7 +46,7 @@ export function ViewSheet({ onClose, initial }) {
         {fits ? (
           <Chips label={t('Social media guide')} value={guide?.id || null} options={[[null, t('None')], ...SOCIAL_GUIDES.map((g) => [g.id, g.name])]} onPick={setSocialGuide} />
         ) : (
-          <p>{t('Guides are for 9:16 videos.')} <button type="button" className="m-link" onClick={() => S().commit((d) => { d.settings.aspect = '9:16'; })}>{t('Change this video to 9:16')}</button></p>
+          <p>{t('Guides are for 9:16 videos.')} <button type="button" className="m-link" onClick={() => S().commit((d) => { setAspect(d.settings, '9:16'); })}>{t('Change this video to 9:16')}</button></p>
         )}
         {guide && <button type="button" className="m-chip" onClick={moveInsideGuide}>{t('Move covered text inside')}</button>}
         <Toggle label={t('Safe area')} on={prefs.safeArea} onChange={pref('safeArea')} />

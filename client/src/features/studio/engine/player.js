@@ -248,6 +248,8 @@ export class Player {
     let shown = this.view ? Math.min(1, (this.view.width * dpr) / full.width, (this.view.height * dpr) / full.height) : Math.min(1, 1920 / Math.max(full.width, full.height));
     // while playing on Auto, never more pixels than this device's tier handles smoothly
     if (playing && !sharp) shown = Math.min(shown, prof.previewMax / Math.max(full.width, full.height));
+    // never past what this GPU can hold as one texture (a large custom canvas, zoomed in)
+    shown = Math.min(shown, (prof.gpu?.maxTexture || 4096) / Math.max(full.width, full.height));
     const paused = useStudio.getState().prefs.pausedQuality ?? 1;
     const own = playing ? this.playbackScale() : Math.min(1, paused);
     const k = shown * Math.min(own, most);

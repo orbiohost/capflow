@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Crosshair, Crop, Film, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { clipEnd, frameSize, makeClip, newProject, uid, valueAt } from '../../model';
+import { clipEnd, frameSize, makeClip, newProject, setAspect, uid, valueAt } from '../../model';
 import * as ops from '../../ops';
 import { edit, runTask, selectedClip } from '../../actions';
 import { getAudioBuffer, getImage } from '../../media';
@@ -137,8 +137,8 @@ export function AiPanel({ openTab }) {
       : S().doc.clips.filter((c) => c.kind === 'video' && S().doc.tracks.find((x) => x.id === c.trackId)?.main);
     if (!clips.length) return S().notify('Select video clips to reframe', 'error');
     runTask(t('Auto reframe'), async (progress) => {
-      S().commit((d) => (d.settings.aspect = reframeTo));
-      const { width: W, height: H } = frameSize({ ...S().doc.settings, aspect: reframeTo });
+      S().commit((d) => setAspect(d.settings, reframeTo));
+      const { width: W, height: H } = frameSize(S().doc.settings);
       let found = 0;
       for (const [i, clip] of clips.entries()) {
         const media = S().doc.media.find((m) => m.id === clip.mediaId);

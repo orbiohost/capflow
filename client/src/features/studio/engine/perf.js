@@ -266,6 +266,15 @@ function build(gl, extra = {}) {
   };
 }
 
+/** The largest canvas side this device can draw and export (its GPU's texture limit, at most 8192). */
+export function deviceCanvasMax() {
+  try {
+    return Math.min(8192, perfProfile()?.gpu?.maxTexture || 4096);
+  } catch {
+    return 4096;
+  }
+}
+
 /** The profile (detected synchronously the first time; refined later by probePerformance()). */
 export function perfProfile() {
   if (profile) return profile;

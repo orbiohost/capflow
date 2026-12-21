@@ -5,7 +5,8 @@
  * Changes apply as you make them (one undo step each), like the rest of the editor.
  */
 import { useStudio } from '../store';
-import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, projectDuration } from '../model';
+import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../model';
+import { CanvasSizeFields } from '../components/inspector/CanvasSizeFields';
 import { Btn, Modal } from '../components/ui';
 import { PaintButton, Dropdown, ScrubbyNumber, SegmentedControl } from '../ui-kit';
 
@@ -17,6 +18,7 @@ export function CompSettingsDialog({ onClose }) {
   const nested = useStudio((s) => s.compPath.length > 0);
   const st = doc.settings;
   const { width, height } = frameSize(st);
+  const custom = isCustomCanvas(st);
   const set = (fn, key) => S().commit(fn, key);
   return (
     <Modal title="Composition Settings" onClose={onClose} width={460} footer={<><span className="flex-1" /><Btn variant="primary" onClick={onClose}>Done</Btn></>}>
@@ -28,14 +30,22 @@ export function CompSettingsDialog({ onClose }) {
         </label>
         <div className="cs-row">
           <span>Frame</span>
-          <Dropdown value={st.aspect} ariaLabel="Aspect ratio" onChange={(v) => set((d) => (d.settings.aspect = v))}
-            options={Object.keys(ASPECTS).map((a) => [a, ASPECT_NAMES[a] || a])} />
+          <Dropdown value={custom ? 'custom' : st.aspect} ariaLabel="Aspect ratio"
+            onChange={(v) => set((d) => (v === 'custom' ? setCanvasSize(d.settings, width, height) : setAspect(d.settings, v)))}
+            options={[...Object.keys(ASPECTS).map((a) => [a, ASPECT_NAMES[a] || a]), ['custom', 'Custom size (px)']]} />
         </div>
-        <div className="cs-row">
-          <span>Resolution</span>
-          <SegmentedControl size="sm" value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))}
-            options={Object.keys(RESOLUTIONS).map((r) => ({ value: r, label: r }))} />
-        </div>
+        {custom ? (
+          <div className="cs-row" style={{ alignItems: 'flex-start' }}>
+            <span>Pixels</span>
+            <div style={{ flex: 1, minWidth: 0 }}><CanvasSizeFields settings={st} commit={set} /></div>
+          </div>
+        ) : (
+          <div className="cs-row">
+            <span>Resolution</span>
+            <SegmentedControl size="sm" value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))}
+              options={Object.keys(RESOLUTIONS).map((r) => ({ value: r, label: r }))} />
+          </div>
+        )}
         <div className="cs-row">
           <span>Size</span>
           <b className="cs-val">{width} × {height} px · square pixels</b>

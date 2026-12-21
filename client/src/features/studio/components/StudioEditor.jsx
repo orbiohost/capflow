@@ -25,7 +25,7 @@ import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
-import { upgradeTracks } from '../model';
+import { aspectLabel, isCustomCanvas, upgradeTracks } from '../model';
 import { AlignMenuButton } from './AlignTools';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
@@ -1203,7 +1203,7 @@ function StatusBar() {
   return (
     // always shown (also on phones): the GPU status lives here
     <div data-busy={tasks.length ? '' : undefined} className="st-status h-7 shrink-0 flex items-center gap-3 px-3 text-[11px] border-t" style={{ borderColor: 'var(--s-line)', background: 'var(--s-panel)', color: 'var(--s-dim)' }}>
-      <span className="shrink-0">{settings.aspect} · {settings.resolution} · {settings.fps} fps · {clips} clips</span>
+      <span className="shrink-0">{aspectLabel(settings)}{isCustomCanvas(settings) ? '' : ` · ${settings.resolution}`} · {settings.fps} fps · {clips} clips</span>
       <PerfStatus />
       <RenderStatus />
       <PageBar />

@@ -2,7 +2,7 @@
  * Project templates (whole timelines with drop-in placeholders) and title templates (styled
  * text blocks added to the current project).
  */
-import { clipsOnTrack, mainTrack, makeClip, makeTrack, newProject, uid } from './model';
+import { aspectLabel, clipsOnTrack, mainTrack, makeClip, makeTrack, newProject, uid } from './model';
 import { templateStyle } from './captions';
 
 /** Give a project template the look of a caption template (applies once captions are added). */
@@ -144,7 +144,7 @@ export function projectToTemplate(doc, name) {
   tpl.media = [];
   // the caption look is kept, the words belong to the old video
   tpl.captions = { ...tpl.captions, mediaId: null, segments: [], capflowProjectId: null };
-  return { id: uid('tpl_'), name: name || `${doc.name} template`, createdAt: Date.now(), aspect: doc.settings.aspect, doc: tpl };
+  return { id: uid('tpl_'), name: name || `${doc.name} template`, createdAt: Date.now(), aspect: aspectLabel(doc.settings), doc: tpl };
 }
 
 /** A placeholder on an audio track: a slot for a sound (a reel template's trending audio). */

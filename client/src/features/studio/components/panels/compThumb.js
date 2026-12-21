@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useStudio } from '../../store';
-import { ASPECTS } from '../../model';
+import { aspectOf } from '../../model';
 import { compDuration, compOf, compView } from '@framity/shared/studio/comps';
 import { exportFrame } from '../../engine/export';
 
@@ -31,7 +31,7 @@ async function run() {
     let url = null;
     if (e.nested.clips.length) {
       try {
-        const [aw, ah] = ASPECTS[doc.settings.aspect] || ASPECTS['16:9'];
+        const [aw, ah] = aspectOf(doc.settings);
         const k = 240 / Math.max(aw, ah);
         const view = compView(doc, [id]);
         // titles and shapes animate in, so a little way in tells more than the first frame

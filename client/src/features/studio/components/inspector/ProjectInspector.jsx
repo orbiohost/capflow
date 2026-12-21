@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { maintain, mediaIdsOf, migrate, storageReport } from '../../db';
 import { formatBytes } from '../../media';
 import { useOpenStudio as useStudio } from '../../store';
-import { ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, formatTime, frameSize, projectDuration } from '../../model';
+import { ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, aspectLabel, aspectOf, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../../model';
+import { CanvasSizeFields, ratioText } from './CanvasSizeFields';
 import { edit } from '../../actions';
 import { Card, Segmented, SubLabel, Swatches, Switch } from './controls';
 import { Dropdown, InfoTip } from '../ui';
@@ -22,8 +23,8 @@ const ASPECT_INFO = {
 };
 const ORDER = ['9:16', '16:9', '1:1', '4:5', '21:9'];
 
-function AspectGlyph({ aspect, on }) {
-  const [w, h] = ASPECTS[aspect];
+function AspectGlyph({ aspect, size, on }) {
+  const [w, h] = size || ASPECTS[aspect];
   const k = 26 / Math.max(w, h);
   return (
     <span className="h-[30px] flex items-center justify-center">
@@ -49,6 +50,7 @@ export function ProjectSettings() {
   const set = (fn, key) => S().commit(fn, key);
   const st = doc.settings;
   const { width, height } = frameSize(st);
+  const custom = isCustomCanvas(st);
   const duration = projectDuration(doc);
   const markers = [...doc.markers].sort((a, b) => a.time - b.time);
 
@@ -63,13 +65,13 @@ export function ProjectSettings() {
           onChange={(e) => set((d) => (d.name = e.target.value), 'name')}
         />
         <div className="text-[11px] mt-1 tabular-nums" style={{ color: 'var(--s-dim)' }}>
-          {st.aspect} · {width}×{height} · {st.fps} fps · {formatTime(duration, st.fps, false)} · {doc.clips.length} clip{doc.clips.length === 1 ? '' : 's'}
+          {aspectLabel(st)} · {width}×{height} · {st.fps} fps · {formatTime(duration, st.fps, false)} · {doc.clips.length} clip{doc.clips.length === 1 ? '' : 's'}
         </div>
       </div>
 
       <Card title="Canvas">
         <SubLabel>Aspect ratio</SubLabel>
-        <div className="grid grid-cols-5 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {ORDER.map((a) => {
             const on = st.aspect === a;
             return (
@@ -77,7 +79,7 @@ export function ProjectSettings() {
                 key={a}
                 type="button"
                 title={ASPECT_INFO[a]}
-                onClick={() => set((d) => (d.settings.aspect = a))}
+                onClick={() => set((d) => setAspect(d.settings, a))}
                 className="rounded-xl flex flex-col items-center gap-1 pt-1.5 pb-2 transition-all hover:scale-[1.03]"
                 style={{ background: on ? 'var(--s-accent-soft)' : 'var(--s-bg)', boxShadow: on ? '0 0 0 2px var(--s-accent)' : 'inset 0 0 0 1px var(--s-line)' }}
               >
@@ -86,8 +88,20 @@ export function ProjectSettings() {
               </button>
             );
           })}
+          {/* custom: starts from the current canvas's pixels */}
+          <button
+            type="button"
+            title="Custom size in pixels"
+            onClick={() => !custom && set((d) => setCanvasSize(d.settings, width, height))}
+            className="rounded-xl flex flex-col items-center gap-1 pt-1.5 pb-2 transition-all hover:scale-[1.03]"
+            style={{ background: custom ? 'var(--s-accent-soft)' : 'var(--s-bg)', boxShadow: custom ? '0 0 0 2px var(--s-accent)' : 'inset 0 0 0 1px var(--s-line)' }}
+          >
+            <AspectGlyph size={custom ? aspectOf(st) : [1, 1]} on={custom} />
+            <span className="text-[11px] font-semibold leading-none" style={{ color: custom ? 'var(--s-text)' : 'var(--s-dim)' }}>Custom</span>
+          </button>
         </div>
-        <div className="text-[11px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{ASPECT_INFO[st.aspect]}</div>
+        <div className="text-[11px] -mt-0.5" style={{ color: 'var(--s-faint)' }}>{custom ? `Custom · ${ratioText(width, height)}` : ASPECT_INFO[st.aspect]}</div>
+        {custom && <CanvasSizeFields settings={st} commit={set} />}
 
         {guideFits(st) && (
           <>
@@ -98,8 +112,12 @@ export function ProjectSettings() {
           </>
         )}
 
-        <SubLabel>Resolution</SubLabel>
-        <Segmented value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))} options={Object.keys(RESOLUTIONS).map((r) => [r, r])} />
+        {!custom && (
+          <>
+            <SubLabel>Resolution</SubLabel>
+            <Segmented value={st.resolution} onChange={(v) => set((d) => (d.settings.resolution = v))} options={Object.keys(RESOLUTIONS).map((r) => [r, r])} />
+          </>
+        )}
 
         <SubLabel>Frame rate</SubLabel>
         <Segmented value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))} options={FRAME_RATES.map((f) => [f, `${f} fps`])} />

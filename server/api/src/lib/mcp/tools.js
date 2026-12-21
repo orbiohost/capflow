@@ -9,7 +9,7 @@ import { prisma } from '../../db.js';
 import { badRequest, HttpError, notFound } from '../errors.js';
 import { ID, SUMMARY_FIELDS, emitProjectEvent, loadProject, openEditors, saveProject, summary } from '../studioProjects.js';
 import {
-  ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
+  ASPECTS, CANVAS_MAX, CANVAS_MIN, FRAME_RATES, MARKER_COLORS, setAspect, setCanvasSize, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
 } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
@@ -26,6 +26,12 @@ import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, readDoc, refusesComp, 
 import { workTools } from './workTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
+/** A custom canvas size from tool arguments: both sides, whole pixels within the limits. */
+function canvasPx(a) {
+  if (!a.width || !a.height) throw badRequest('A custom canvas needs both width and height (pixels)');
+  return [num(a.width, 'width', { min: CANVAS_MIN, max: CANVAS_MAX }), num(a.height, 'height', { min: CANVAS_MIN, max: CANVAS_MAX })];
+}
+
 const captionPlace = (doc) => {
   const s = { ...DEFAULT_STYLE, ...doc.captions?.style };
   return { position_x: s.positionX, position_y: s.positionY, font_size: s.fontSize };
@@ -207,7 +213,7 @@ export const TOOLS = [
     title: 'Create a project',
     description: 'A new, empty Studio project. Add media with add_media or get_upload_link, or the user adds theirs in the editor.',
     scope: 'write',
-    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
+    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
     run: async (user, a) => {
       const guide = a.social_guide ? oneOf(a.social_guide, GUIDE_IDS, 'social media guide') : null;
       if (guide && a.aspect && a.aspect !== '9:16') throw badRequest('Social media guides are for 9:16 videos');
@@ -217,6 +223,8 @@ export const TOOLS = [
         resolution: a.resolution ? oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution') : '1080p',
         fps: a.fps ? oneOf(Number(a.fps), FRAME_RATES, 'fps') : 30,
       });
+      if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
+      if (guide && !guideFits(doc.settings)) throw badRequest('Social media guides are for 9:16 videos');
       if (guide) doc.socialGuide = guide;
       const saved = await saveProject(user.id, doc.id, doc, { source: 'mcp' });
       return { project_id: doc.id, version: saved.version, open_url: `/studio/${doc.id}` };
@@ -225,12 +233,13 @@ export const TOOLS = [
   {
     name: 'update_project',
     title: 'Change project settings',
-    description: 'Rename the project or change its canvas: aspect ratio, resolution, frame rate, background colour.',
+    description: 'Rename the project or change its canvas: aspect ratio, resolution, or a custom size in pixels (width + height), frame rate, background colour.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' } }, ['project_id']),
     apply: (doc, a) => {
       if (a.name) doc.name = str(a.name, 'name', 200);
-      if (a.aspect) doc.settings.aspect = oneOf(a.aspect, Object.keys(ASPECTS), 'aspect');
+      if (a.aspect) setAspect(doc.settings, oneOf(a.aspect, Object.keys(ASPECTS), 'aspect'));
+      if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
       if (a.resolution) doc.settings.resolution = oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution');
       if (a.fps) doc.settings.fps = oneOf(Number(a.fps), FRAME_RATES, 'fps');
       if (a.background) doc.settings.background = str(a.background, 'background', 40);
