@@ -887,7 +887,8 @@ export class Compositor {
       ctx.restore();
       return;
     }
-    const fit = ['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) ? 'fill' : clip.fit || 'contain';
+    // hookFit: a pre-comp a hook put in a layer's place keeps its shape in that box (essentials.js)
+    const fit = clip.hookFit || (['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) ? 'fill' : clip.fit || 'contain');
     let fx = bw / s.w, fy = bh / s.h;
     if (fit === 'contain') fx = fy = Math.min(fx, fy);
     else if (fit === 'cover') fx = fy = Math.max(fx, fy);

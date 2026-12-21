@@ -7,10 +7,12 @@
  *     type 'color'    key: none          a text / shape / solid layer's main colour
  *     type 'number'   key: an animatable property ('scale', 'gfx.<id>.blurriness', 'opacity'…)
  *     type 'toggle'   key: none          whether the layer shows
- *     type 'media'    a media hook: the footage or picture a video / image layer plays, replaceable
- *                     from outside the comp. Entry: fit ('keep' | 'cover' | 'contain' | 'stretch')
- *                     and timing ('trim' | 'stretch' | 'freeze'), the defaults each use can change.
- *                     Value: { mediaId, type, duration, fit?, timing? }.
+ *     type 'media'    a media hook: what a video / image / solid / pre-comp layer shows, replaceable
+ *                     from outside the comp (a solid is a stand-in box: what replaces it fills the box).
+ *                     Entry: fit ('keep' | 'cover' | 'contain' | 'stretch') and timing ('trim' |
+ *                     'stretch' | 'freeze'), the defaults each use can change.
+ *                     Value: { mediaId, type, duration, fit?, timing? }, or a pre-comp of the
+ *                     project's library: { compId, type: 'comp', fit?, timing? }.
  *     type 'pass'     a control of a pre-comp inside this one, passed up (nested hooks): layerId is
  *                     that pre-comp layer, ref the id of its entry. Value: whatever that entry takes.
  *     type 'control'  a custom control of its own, tied to no layer: expressions inside read it with
@@ -24,7 +26,8 @@
  */
 import { paintColor } from '../engine/paint';
 import { baseValue, setBaseValue, uid } from '../model';
-import { compBox } from '@framity/shared/studio/comps';
+import { compBox, compDuration } from '@framity/shared/studio/comps';
+import { useStudio } from '../store';
 // the data rules (shared with the MCP tools): kinds, lists, following and adding entries
 import { CONTROL_DEFAULTS, addEssential, isReplaceable, resolveEssential } from '@framity/shared/studio/hooks';
 
@@ -45,7 +48,7 @@ export function essentialDefault(nested, e) {
   if (e.type === 'text') return c.text?.content ?? '';
   if (e.type === 'color') return colorOf(c);
   if (e.type === 'toggle') return !c.hidden;
-  if (e.type === 'media') return c.mediaId ? { mediaId: c.mediaId, type: c.kind } : null;
+  if (e.type === 'media') return c.kind === 'compound' && c.compId ? { compId: c.compId, type: 'comp' } : c.mediaId ? { mediaId: c.mediaId, type: c.kind } : null;
   return baseValue(c, e.key);
 }
 
@@ -83,7 +86,7 @@ function valueByName(clip, name) {
   if (!e) return undefined;
   const values = clip.essentialValues;
   const v = values && e.id in values ? values[e.id] : essentialDefault(clip.nested, e);
-  if (v && typeof v === 'object' && !Array.isArray(v)) return v.mediaId ?? undefined; // a media hook
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v.mediaId ?? v.compId ?? undefined; // a media hook
   return v ?? undefined;
 }
 
@@ -111,15 +114,48 @@ export function hookKeyOf(stack) {
 
 const FIT_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation'];
 
-/** Put a media hook's value on (a copy of) its layer. */
-function applyMedia(c, e, v, nested) {
-  if (!v?.mediaId || !isReplaceable(c)) return;
-  c.mediaId = v.mediaId;
-  c.kind = v.type === 'image' || v.type === 'gif' ? v.type : 'video';
-  c.in = Math.max(0, v.in || 0);
+/** A pre-comp of the open project's library, by id (what a hook filled with a pre-comp plays). */
+export const hookComp = (id) => (id && useStudio.getState().doc?.comps?.find((x) => x.id === id)?.nested) || null;
+
+/**
+ * Whether `inner` is, or has inside it at any depth, the composition `nested` (library id `ownId`):
+ * a hook filled with it would loop.
+ */
+function holds(inner, nested, ownId, depth = 0) {
+  if (inner === nested) return true;
+  if (depth > 12) return true;
+  return (inner?.clips || []).some((c) => c.nested && ((ownId && c.compId === ownId) || holds(c.nested, nested, ownId, depth + 1)));
+}
+
+/** Put a media hook's value on (a copy of) its layer. Returns the pre-comp it now plays, if any. */
+function applyMedia(c, e, v, nested, ownId) {
+  if (!(v?.mediaId || v?.compId) || !isReplaceable(c)) return null;
+  const inner = v.compId ? hookComp(v.compId) : null;
+  if (v.compId && (!inner || v.compId === ownId || holds(inner, nested, ownId))) return null;
+  // a solid is a stand-in box: what replaces it covers the box, whatever its shape
+  const standIn = c.kind === 'color';
+  // what the layer was (a pre-comp's own values, a solid's colour) doesn't come along
+  delete c.essentialValues;
+  delete c.fill;
+  if (inner) {
+    c.kind = 'compound';
+    c.compId = v.compId;
+    c.nested = inner;
+    delete c.mediaId;
+    c.in = 0;
+  } else {
+    delete c.nested;
+    delete c.compId;
+    c.mediaId = v.mediaId;
+    c.kind = v.type === 'image' || v.type === 'gif' ? v.type : 'video';
+    c.in = Math.max(0, v.in || 0);
+  }
   delete c.keyframes.remap;
   c.freeze = false;
   const fit = v.fit || e.fit || 'keep';
+  // a pre-comp otherwise stretches to the layer's box: 'cover' / 'contain' keep its shape
+  if (inner) c.hookFit = fit === 'contain' ? 'contain' : fit === 'stretch' ? 'fill' : standIn || fit === 'cover' ? 'cover' : null;
+  if (fit === 'keep' && standIn && !inner) c.fit = 'cover';
   if (fit !== 'keep') {
     // fitted to the composition: its window, upright, centred, no position or scale animation
     c.box = { ...compBox(nested) };
@@ -130,19 +166,19 @@ function applyMedia(c, e, v, nested) {
     c.kenBurns = null;
     c.crop = { l: 0, t: 0, r: 0, b: 0 };
   }
-  if (c.kind !== 'video') return;
-  const len = Math.max(0, (Number(v.duration) || 0) - c.in);
-  if (!(len > 0)) return;
+  if (c.kind !== 'video' && !inner) return null;
+  const len = inner ? compDuration(inner) : Math.max(0, (Number(v.duration) || 0) - c.in);
+  if (!(len > 0)) return inner;
   const timing = v.timing || e.timing || 'trim';
   if (timing === 'stretch') {
     c.speed = len / c.duration;
     c.ramp = null;
     c.reverse = false;
-    return;
+    return inner;
   }
   const speed = c.speed || 1;
   const plays = len / speed; // timeline seconds the new footage lasts
-  if (plays >= c.duration - 1e-3) return;
+  if (plays >= c.duration - 1e-3) return inner;
   if (timing === 'freeze') {
     // play it, then hold its last frame for the rest of the slot
     const last = c.in + Math.max(0, len - 1 / 60);
@@ -153,6 +189,7 @@ function applyMedia(c, e, v, nested) {
       { t: c.duration, v: last, ease: 'linear' },
     ];
   } else c.duration = Math.max(1 / 30, plays);
+  return inner;
 }
 
 // nested -> values -> { clips0, clips }: one result per use's values, kept while they don't change,
@@ -168,7 +205,9 @@ export function withEssentials(clip) {
   let byValues = cache.get(nested);
   if (!byValues) cache.set(nested, (byValues = new WeakMap()));
   const hit = byValues.get(values);
-  if (hit && hit.clips0 === nested.clips) return hit.clips;
+  // a hook filled with a pre-comp: drawn again when that pre-comp changes
+  if (hit && hit.clips0 === nested.clips && hit.deps.every(([id, n]) => hookComp(id) === n)) return hit.clips;
+  const deps = [];
   const byId = new Map(nested.clips.map((c) => [c.id, c]));
   const changed = new Map();
   for (const e of list) {
@@ -180,7 +219,10 @@ export function withEssentials(clip) {
     if (e.type === 'text') c.text = { ...c.text, content: String(v) };
     else if (e.type === 'color') setColor(c, v);
     else if (e.type === 'toggle') c.hidden = !v;
-    else if (e.type === 'media') applyMedia(c, e, v, nested);
+    else if (e.type === 'media') {
+      const inner = applyMedia(c, e, v, nested, clip.compId);
+      if (v?.compId) deps.push([v.compId, inner]);
+    }
     else if (e.type === 'pass') {
       // a hook of the pre-comp inside: that use gets the value, and applies it itself
       if (!c.nested) continue;
@@ -195,7 +237,7 @@ export function withEssentials(clip) {
     changed.set(e.layerId, c);
   }
   const clips = nested.clips.map((c) => changed.get(c.id) || c);
-  byValues.set(values, { clips0: nested.clips, clips });
+  byValues.set(values, { clips0: nested.clips, clips, deps });
   return clips;
 }
 
@@ -231,7 +273,10 @@ export function mediaIn(clips, out = new Set()) {
   for (const c of clips) {
     if (c.mediaId) out.add(c.mediaId);
     // media a hook was set to on this use
-    for (const v of Object.values(c.essentialValues || {})) if (v?.mediaId) out.add(v.mediaId);
+    for (const v of Object.values(c.essentialValues || {})) {
+      if (v?.mediaId) out.add(v.mediaId);
+      else if (v?.compId && hookComp(v.compId)) mediaIn(hookComp(v.compId).clips, out);
+    }
     if (c.nested) mediaIn(c.nested.clips, out);
   }
   return out;

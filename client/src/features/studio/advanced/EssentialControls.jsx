@@ -5,11 +5,12 @@
  * inspector's Customize tab and the top of Effect Controls in Advanced mode. Values belong to this
  * use (clip.essentialValues); with `advanced`, hooks can also be made, renamed and removed here.
  *
- * Media hooks get a card: what plays now, Replace (or drop media on it), how it fits and what
- * happens when the new video is shorter.
+ * Media hooks get a card: what plays now, Replace (or drop media or a pre-comp on it), how it fits
+ * and what happens when the new video is shorter. A hook can sit on a video, image, solid (a
+ * stand-in box) or pre-comp layer, and be filled with media or a pre-comp of the project.
  */
 import { useState } from 'react';
-import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
+import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, Layers, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
 import { CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeControl, resolveEssential } from './essentials';
@@ -17,11 +18,30 @@ import { addPass, createHook, hookFor, hookTargets, innerControls, removeHook, t
 import { Scrub, propsFor, units } from './layerProps';
 import { pickMedia } from '../components/MediaPicker';
 import { askText, openMenu } from '../components/ui';
-import { MEDIA_MIME } from '../components/timeline/shared';
+import { COMP_MIME, MEDIA_MIME } from '../components/timeline/shared';
+import { compHookValue } from '@framity/shared/studio/hooks';
 import { findClip } from '../scope';
 
 const S = useStudio.getState;
 const VISUAL = ['video', 'image', 'gif'];
+const KIND_LABEL = { image: 'Image', gif: 'GIF', color: 'Solid', compound: 'Pre-comp', placeholder: 'Placeholder' };
+const hookLabel = (layer) => layer.name || KIND_LABEL[layer.kind] || 'Video';
+
+/**
+ * Whether filling the hook on `layerId` (inside the comp `ownId`) with the pre-comp `id` would put a
+ * composition inside itself: `id` holds that comp, or a comp holding the hooked layer.
+ */
+function wouldLoop(doc, id, ownId, layerId) {
+  if (id === ownId) return true;
+  const seen = new Set();
+  const walk = (clips, depth) => depth < 12 && (clips || []).some((c) => {
+    if (c.id === layerId || (ownId && c.compId === ownId)) return true;
+    if (!c.nested || seen.has(c.nested)) return false;
+    seen.add(c.nested);
+    return walk(c.nested.clips, depth + 1);
+  });
+  return walk((doc.comps || []).find((x) => x.id === id)?.nested?.clips, 0);
+}
 
 const setValue = (clipId, id, v, coalesce) =>
   S().commit((d) => {
@@ -61,17 +81,18 @@ export function EssentialControls({ clip, advanced = false }) {
           label: `${has ? '✓  ' : '    '}${targetLabel(t)}`,
           disabled: !!has,
           onClick: () => {
-            editComp(clip.id, (n) => createHook(n, t.trail, t.layer.id, { label: t.layer.name || (t.layer.kind === 'image' ? 'Image' : 'Video') }));
+            editComp(clip.id, (n) => createHook(n, t.trail, t.layer.id, { label: hookLabel(t.layer) }));
             S().notify(`Hooked “${targetLabel(t)}”: replace it right here${advanced ? ', or in Basic mode’s Customize tab' : ''}`);
           },
         };
       })
-      : [{ label: 'No video or image layers inside this pre-comp', disabled: true }]);
+      : [{ label: 'No video, image, solid or pre-comp layers inside this pre-comp', disabled: true }]);
   };
   const hookAll = () => {
-    const targets = hookTargets(clip.nested).filter((t) => !hookFor(clip.nested, t.trail, t.layer.id));
-    if (!targets.length) return S().notify('Every video and image inside is hooked already');
-    editComp(clip.id, (n) => targets.forEach((t) => createHook(n, t.trail, t.layer.id, { label: t.layer.name || 'Media' })));
+    // footage and stand-in solids; pre-comp layers are hooked one by one (their insides are listed too)
+    const targets = hookTargets(clip.nested).filter((t) => t.layer.kind !== 'compound' && !hookFor(clip.nested, t.trail, t.layer.id));
+    if (!targets.length) return S().notify('Every video, image and solid inside is hooked already');
+    editComp(clip.id, (n) => targets.forEach((t) => createHook(n, t.trail, t.layer.id, { label: hookLabel(t.layer) })));
     S().notify(`Hooked ${targets.length} layer${targets.length === 1 ? '' : 's'}`);
   };
 
@@ -137,15 +158,15 @@ export function EssentialControls({ clip, advanced = false }) {
         <div className="hk-head">
           <span className="hk-head-title">Hooks</span>
           <span className="flex-1" />
-          <button type="button" className="st-btn sm" onClick={addMediaHook} title="Make a video or image inside this pre-comp (at any depth) replaceable from here"><Plus className="w-3.5 h-3.5" />Media hook</button>
+          <button type="button" className="st-btn sm" onClick={addMediaHook} title="Make a video, image, solid (a stand-in box) or pre-comp inside this pre-comp (at any depth) replaceable from here"><Plus className="w-3.5 h-3.5" />Media hook</button>
           <button type="button" className="st-btn sm" onClick={addControl} title="A slider, checkbox, colour… that expressions inside read with hook(&quot;Name&quot;)"><SlidersHorizontal className="w-3.5 h-3.5" />Control</button>
-          <button type="button" className="ec-icon" onClick={(e) => openMenu(e, [{ label: 'Hook every video and image inside', onClick: hookAll }])} aria-label="More hook options" title="More"><MoreHorizontal className="w-4 h-4" /></button>
+          <button type="button" className="ec-icon" onClick={(e) => openMenu(e, [{ label: 'Hook every video, image and solid inside', onClick: hookAll }])} aria-label="More hook options" title="More"><MoreHorizontal className="w-4 h-4" /></button>
         </div>
       )}
       {!list.length && (
         <div className="ae-ec-empty">
           {advanced
-            ? 'Nothing to customize yet. Add a media hook to replace a video or image inside, or right-click a property inside the pre-comp → Add to Essential Graphics.'
+            ? 'Nothing to customize yet. Add a media hook to replace a video, image, solid or pre-comp inside, or right-click a property inside the pre-comp → Add to Essential Graphics.'
             : 'This pre-comp has nothing to customize yet. In Advanced mode, select it and add a Media hook in Effect Controls.'}
         </div>
       )}
@@ -202,19 +223,28 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
     );
   }
   const media = doc.media.find((m) => m.id === v?.mediaId) || null;
+  const comp = v?.compId ? (doc.comps || []).find((x) => x.id === v.compId) || null : null;
   const fit = v?.fit || r.entry.fit || 'keep';
   const timing = v?.timing || r.entry.timing || 'trim';
-  const isVideo = (media?.type || r.layer.kind) === 'video';
-  const Icon = media?.type === 'image' ? ImageIcon : Film;
+  const isVideo = !!comp || (media?.type || r.layer.kind) === 'video';
+  const Icon = comp || (!media && r.layer.kind === 'compound') ? Layers : media?.type === 'image' ? ImageIcon : Film;
   const accept = (m) => VISUAL.includes(m.type);
-  const replaceWith = (m) => setValue(clip.id, e.id, mediaValue(m, overridden ? v : null));
-  const replace = async () => {
+  const prev = overridden ? v : null;
+  const replaceWith = (m) => setValue(clip.id, e.id, mediaValue(m, prev));
+  // pre-comps it can be filled with: not the one it shows, none that would hold itself
+  const comps = (doc.comps || []).filter((x) => x.id !== v?.compId && !wouldLoop(doc, x.id, clip.compId, r.layer.id));
+  const replaceWithComp = (id) => setValue(clip.id, e.id, compHookValue(id, prev));
+  const pickFile = async () => {
     const m = await pickMedia({ title: `Replace “${e.label}”`, subtitle: 'It takes this layer’s place inside the pre-comp, with its effects and animation.', accept: (x) => accept(x) && x.id !== v?.mediaId });
     if (m) replaceWith(m);
   };
+  const replace = (ev) => openMenu(ev, [
+    { label: 'Video or image…', icon: Film, onClick: pickFile },
+    { label: 'Pre-comp', icon: Layers, items: comps.length ? comps.map((x) => ({ label: x.name, onClick: () => replaceWithComp(x.id) })) : [{ label: 'No other pre-comps in this project', disabled: true }] },
+  ]);
   const setOpt = (patch) => {
     // an option on its own (no replacement yet): stored with the layer's own media
-    const base = overridden ? v : media ? mediaValue(media) : null;
+    const base = overridden ? v : media ? mediaValue(media) : r.layer.kind === 'compound' && r.layer.compId ? compHookValue(r.layer.compId) : null;
     if (!base) return;
     setValue(clip.id, e.id, { ...base, ...patch });
   };
@@ -223,7 +253,7 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
       className="hk-card"
       data-over={over || undefined}
       onDragOver={(ev) => {
-        if (![...ev.dataTransfer.types].includes(MEDIA_MIME)) return;
+        if (![...ev.dataTransfer.types].some((x) => x === MEDIA_MIME || x === COMP_MIME)) return;
         ev.preventDefault();
         ev.dataTransfer.dropEffect = 'copy';
         setOver(true);
@@ -231,13 +261,22 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
       onDragLeave={() => setOver(false)}
       onDrop={(ev) => {
         setOver(false);
+        // a pre-comp from the Project panel
+        const compId = ev.dataTransfer.getData(COMP_MIME);
+        if (compId) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (comps.some((x) => x.id === compId)) replaceWithComp(compId);
+          else if (compId !== v?.compId) S().notify('That pre-comp holds this one: it can’t go inside it', 'error');
+          return;
+        }
         const id = ev.dataTransfer.getData(MEDIA_MIME);
         const m = id && doc.media.find((x) => x.id === id);
         if (!m) return;
         ev.preventDefault();
         ev.stopPropagation();
         if (accept(m)) replaceWith(m);
-        else S().notify('A media hook takes a video or an image', 'error');
+        else S().notify('A media hook takes a video, an image or a pre-comp', 'error');
       }}
     >
       <div className="hk-main">
@@ -247,7 +286,7 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
         </button>
         <div className="hk-text">
           <span className="hk-label" title={e.label}>{e.label}</span>
-          <span className="hk-sub" title={media?.name}>{overridden ? media?.name || 'Missing media' : `${media?.name || r.layer.name || 'Layer media'} · original`}</span>
+          <span className="hk-sub" title={comp?.name || media?.name}>{overridden ? (v?.compId ? (comp ? `${comp.name} · pre-comp` : 'Missing pre-comp') : media?.name || 'Missing media') : `${media?.name || r.layer.name || 'Layer media'} · original`}</span>
           {advanced && r.path.length > 0 && <span className="hk-path">in {r.path.join(' › ')}</span>}
         </div>
         <button type="button" className="st-btn sm hk-replace" onClick={replace}><Replace className="w-3.5 h-3.5" />Replace</button>

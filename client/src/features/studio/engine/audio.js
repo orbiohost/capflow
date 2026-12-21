@@ -15,14 +15,15 @@ const processedCache = new Map(); // key -> AudioBuffer
  * Every clip that makes sound, including inside pre-comps: { clip, offset, from, to, media, bus }.
  * from..to is the part of the timeline its pre-comp plays (a split or trimmed one shows only some).
  */
-export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = [], bus = null, from = 0, to = Infinity) {
+export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset = 0, out = [], bus = null, from = 0, to = Infinity, depth = 0) {
+  if (depth > 6) return out; // deeper than the compositor draws
   const solo = tracks.some((t) => t.solo);
   for (const c of clips) {
     const track = tracks.find((t) => t.id === c.trackId);
     if (!track || track.muted || (solo && !track.solo)) continue;
     if (c.kind === 'compound' && c.nested) {
       // a compound's sound goes through the mixer channel of the track it sits on
-      audibleClips(doc, withEssentials(c), c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
+      audibleClips(doc, withEssentials(c), c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)), depth + 1);
       continue;
     }
     if (c.freeze || !c.mediaId || offset + c.start >= to || offset + clipEnd(c) <= from) continue;

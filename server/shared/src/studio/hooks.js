@@ -27,9 +27,11 @@ export const MEDIA_TIMINGS = [
   ['freeze', 'Hold', 'A shorter video holds its last frame'],
   ['stretch', 'Fit speed', 'Speed changes so the whole video plays in the slot'],
 ];
-const REPLACEABLE = ['video', 'image', 'gif', 'placeholder'];
+// a solid ('color') is a stand-in box: what replaces it fills that box; a pre-comp layer can be
+// swapped for media or another pre-comp
+const REPLACEABLE = ['video', 'image', 'gif', 'placeholder', 'color', 'compound'];
 export const isReplaceable = (c) => !!c && REPLACEABLE.includes(c.kind);
-/** Media types a media hook takes. */
+/** Media types a media hook takes (it also takes a pre-comp: see compHookValue). */
 export const HOOK_MEDIA = ['video', 'image', 'gif'];
 
 /**
@@ -173,6 +175,13 @@ export const targetLabel = (t) => t.names.join(' › ');
 
 /** The media hooks a compound clip's comp has (entries that end at a media layer). */
 export const mediaHooksOf = (clip) => (clip?.nested?.essentials || []).filter((e) => resolveEssential(clip.nested, e)?.entry.type === 'media');
+
+/** A media hook filled with a pre-comp of the project's library: { compId, type: 'comp', fit?, timing? }. */
+export function compHookValue(compId, prev = null, opts = {}) {
+  const fit = opts.fit ?? prev?.fit;
+  const timing = opts.timing ?? prev?.timing;
+  return { compId, type: 'comp', ...(fit ? { fit } : {}), ...(timing ? { timing } : {}) };
+}
 
 /** A media hook's value for one use: { mediaId, type, duration, fit?, timing? }. */
 export function mediaHookValue(media, prev = null, opts = {}) {

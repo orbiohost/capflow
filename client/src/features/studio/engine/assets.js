@@ -18,10 +18,11 @@ const pending = new Map();
 const loadedFonts = new Set();
 let lottieLib = null;
 
-function walk(clips, fn) {
+function walk(clips, fn, depth = 0) {
+  if (depth > 6) return; // deeper than the compositor draws
   for (const c of clips) {
     fn(c);
-    if (c.nested) walk(c.kind === 'compound' ? withEssentials(c) : c.nested.clips, fn);
+    if (c.nested) walk(c.kind === 'compound' ? withEssentials(c) : c.nested.clips, fn, depth + 1);
   }
 }
 

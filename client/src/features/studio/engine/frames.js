@@ -19,11 +19,13 @@ import { FrameStream, composePair, createRetimer, getRetimer, needsStream, retim
 import { FrameDecoder, onHeldFrames } from './scrub';
 
 /** Every video clip in the document, including those inside compound clips (with timeline offsets). */
-export function flattenVideoClips(clips, offset = 0, out = [], path = '', from = -Infinity, to = Infinity) {
+export function flattenVideoClips(clips, offset = 0, out = [], path = '', from = -Infinity, to = Infinity, depth = 0) {
+  // deeper than the compositor draws (a loop of pre-comp hooks can't run away)
+  if (depth > 6) return out;
   for (const c of clips) {
     if (c.kind === 'video') out.push({ clip: c, offset, key: path + c.id, from, to }); // from..to: when its pre-comp is on screen
     // a pre-comp's layers as it draws them: with its hooks' media (the same objects the compositor asks for)
-    if (c.kind === 'compound' && c.nested) flattenVideoClips(withEssentials(c), offset + c.start - c.in, out, `${path}${c.id}/`, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
+    if (c.kind === 'compound' && c.nested) flattenVideoClips(withEssentials(c), offset + c.start - c.in, out, `${path}${c.id}/`, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)), depth + 1);
   }
   return out;
 }
