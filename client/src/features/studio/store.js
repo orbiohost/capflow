@@ -173,6 +173,8 @@ export const useStudio = create((set, get) => ({
     previewFps: readPref('previewFps', 'auto'),
     lang: readPref('lang', 'en'),
     theme: readPref('theme', 'dark'),
+    // computers: the whole interface drawn at this size (as browser zoom does); 0.9 = denser, like 90%
+    uiScale: readPref('uiScale', 0.9),
     leftWidth: readPref('leftWidth', 320),
     rightWidth: readPref('rightWidth', 320),
     // short screens start with a shorter timeline so the preview keeps some room
@@ -238,7 +240,7 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'uiScale', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
   },
 
   load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),

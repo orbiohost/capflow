@@ -159,6 +159,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       '-',
       { label: 'Full-screen preview', shortcut: 'F', onClick: () => window.dispatchEvent(new Event('studio:fullscreen')) },
       { label: prefs.theme === 'dark' ? 'Light theme' : 'Dark theme', onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
+      { label: 'Interface size', items: [[0.8, '80%'], [0.9, '90% (default)'], [1, '100%'], [1.1, '110%']].map(([v, l]) => ({ label: check((prefs.uiScale ?? 0.9) === v, l), onClick: () => S().setPref('uiScale', v) })) },
       { label: 'Language', items: LANGUAGES.map(([v, l]) => ({ label: check(prefs.lang === v, l), onClick: () => S().setPref('lang', v) })) },
     ]],
     ['Window', [

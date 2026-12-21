@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -58,6 +58,7 @@ import { PerfStatus } from './PerfStatus';
 import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
 import { isMobileDevice } from '../engine/perf';
+import { installUiZoom, rawWindowSize, uninstallUiZoom } from '../ui-kit/uiZoom';
 import { setBackBase, tapBack, useBack } from '../mobile/back';
 import { catchBrowserBack, leaveHistory } from '../mobile/browserBack';
 import { MobileShell, MotionPane } from '../mobile/MobileShell';
@@ -593,12 +594,42 @@ function useLayoutMode() {
   return { mode, landscape, vw: vp.w, vh: vp.h };
 }
 
+/**
+ * Interface size on computers (View > Interface size, 90% by default): the editor zoomed as the
+ * browser zooms a page, with pointer and layout coordinates following (see ui-kit/uiZoom.js). Only
+ * with a mouse and a window 1200 screen pixels or wider; tablets and phones keep full-size targets.
+ */
+function useUiZoom(root, scale) {
+  const [raw, setRaw] = useState(rawWindowSize);
+  useEffect(() => {
+    const on = () => setRaw((cur) => {
+      const next = rawWindowSize();
+      return next.w === cur.w && next.h === cur.h ? cur : next;
+    });
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  const fine = typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches;
+  const z = fine && raw.w >= 1200 && scale > 0 ? scale : 1;
+  useLayoutEffect(() => {
+    if (z === 1) return undefined;
+    installUiZoom(root.current, z);
+    window.dispatchEvent(new Event('resize'));
+    return () => {
+      uninstallUiZoom();
+      window.dispatchEvent(new Event('resize'));
+    };
+  }, [root, z]);
+}
+
 function Workspace() {
   const t = useT();
   const prefs = useStudio((s) => s.prefs);
   const [tool, setTool] = useState('media');
   const [modal, setModal] = useState(null);
   const [tour, setTour] = useState(!prefs.toured);
+  const rootRef = useRef(null);
+  useUiZoom(rootRef, prefs.uiScale);
   const { mode, landscape, vw, vh } = useLayoutMode();
   // phones in landscape: the right column shows the timeline ('timeline'), a tool ('tool') or the inspector ('inspector')
   const [side, setSide] = useState('timeline');
@@ -857,7 +888,7 @@ function Workspace() {
   }[tool];
 
   return (
-    <div className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || !e.nativeEvent.isTrusted || e.preventDefault()}>
+    <div ref={rootRef} className="studio fixed inset-0 z-30 flex flex-col select-none" data-theme={prefs.theme} data-layout={mode} data-landscape={landscape || undefined} data-short={vh < 800 || undefined} onContextMenu={(e) => e.target.closest('input,textarea') || !e.nativeEvent.isTrusted || e.preventDefault()}>
       {phone ? null : pro ? (
         <MenuBar router={router} isAdmin={isAdmin}
           onHome={(e) => {
