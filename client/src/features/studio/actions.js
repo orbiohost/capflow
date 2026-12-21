@@ -18,7 +18,8 @@ import { fillPlaceholder } from './templates';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
 import { findClip, localTime } from './scope';
 import { duplicateLayers } from './advanced/order';
-import { askConfirm, askText } from './components/ui';
+import { askChoice, askConfirm, askText } from './components/ui';
+import { resolveEssential } from './advanced/essentials';
 import { pickMedia } from './components/MediaPicker';
 import { askPrecompose } from './components/PrecomposeDialog';
 import { setParent } from '@framity/shared/studio/layers';
@@ -190,7 +191,7 @@ export const edit = {
    * Replace a clip's media, keeping everything done to it (After Effects: Alt+drag onto a layer).
    * clipId: the clip, or the selected one. Placeholders are filled the same way.
    */
-  replaceMedia: (mediaId, clipId = sel().length === 1 ? sel()[0] : null) => {
+  replaceMedia: async (mediaId, clipId = sel().length === 1 ? sel()[0] : null) => {
     const s = S();
     const media = s.doc.media.find((m) => m.id === mediaId);
     const clip = clipId && s.doc.clips.find((c) => c.id === clipId);
@@ -207,6 +208,27 @@ export const edit = {
       const ok = s.commit((d) => fillPlaceholder(d, clipId, media));
       if (ok) s.select([clipId]);
       return !!ok;
+    }
+    // a pre-comp with media hooks: the media goes into a hook (which one, when it has several)
+    if (clip.kind === 'compound' && ['video', 'image', 'gif'].includes(media.type)) {
+      const hooks = (clip.nested?.essentials || []).filter((e) => resolveEssential(clip.nested, e)?.entry.type === 'media');
+      if (hooks.length) {
+        const id = hooks.length === 1 ? hooks[0].id : await askChoice({
+          title: `Replace which media of “${clip.name || 'this pre-comp'}”?`,
+          options: hooks.map((e, i) => ({ value: e.id, label: e.label, primary: i === 0 })),
+        });
+        if (!id) return false;
+        const prev = clip.essentialValues?.[id];
+        s.commit((d) => {
+          const c = d.clips.find((x) => x.id === clipId);
+          if (c) c.essentialValues = { ...(c.essentialValues || {}), [id]: { mediaId: media.id, type: media.type, duration: media.duration || 0, ...(prev?.fit ? { fit: prev.fit } : {}), ...(prev?.timing ? { timing: prev.timing } : {}) } };
+        });
+        s.select([clipId]);
+        s.notify(`“${hooks.find((e) => e.id === id).label}” now plays “${media.name}”`);
+        return true;
+      }
+      s.notify('This pre-comp has no media hooks: add one in Effect Controls to replace media inside it', 'error');
+      return false;
     }
     if (!ops.canReplaceWith(clip, media)) {
       s.notify(clip.kind === 'audio' ? 'A sound clip can only take audio or video' : `“${media.name}” can’t replace this kind of clip`, 'error');

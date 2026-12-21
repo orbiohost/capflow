@@ -41,6 +41,7 @@ export function ContextBar({ clip, openInspector }) {
 
   const items = [
     k === 'compound' && ['open', 'Open', Layers, () => edit.openCompound(clip.id)],
+    has('ess') && ['customize', 'Customize', Replace, tab('ess')],
     ['edit', 'Edit', SlidersHorizontal, tab(tabs[0])],
     ['split', 'Split', Scissors, () => (edit.split(), haptic(12))],
     ['video', 'image', 'gif', 'audio', 'placeholder'].includes(k) && ['replace', 'Replace', Replace, () => edit.replaceMediaPick(clip.id)],

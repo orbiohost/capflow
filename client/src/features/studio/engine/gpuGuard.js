@@ -19,6 +19,7 @@ import { clipEnd, sourceTimeAt } from '../model';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isPictureFx } from './gfx/effects';
 import { transitionWindow } from './catalog';
 import { onContextLost, perfProfile } from './perf';
+import { withEssentials } from '../advanced/essentials';
 
 /** What the viewer shows about it: preparing: an effect's shader compiles; off: null | 'slow' | 'reopened'. */
 export const usePreviewGuard = create(() => ({ preparing: false, off: null }));
@@ -81,7 +82,7 @@ function addClips(clips, doc, t, lite, out, times, depth) {
       const w = transitionWindow(c.start, tr);
       if (t >= w.from && t < w.to) out.canvas += 20;
     }
-    if (c.nested?.clips && depth < 4) addClips(c.nested.clips, doc, sourceTimeAt(c, t - c.start), lite, out, m, depth + 1);
+    if (c.nested?.clips && depth < 4) addClips(c.kind === 'compound' ? withEssentials(c) : c.nested.clips, doc, sourceTimeAt(c, t - c.start), lite, out, m, depth + 1);
   }
 }
 

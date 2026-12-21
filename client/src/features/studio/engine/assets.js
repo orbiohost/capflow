@@ -9,6 +9,7 @@ import { loadGoogleFont } from '@/features/brand/fonts';
 import { motionFonts } from './motion';
 import { loadMapData, mapData } from './mapData';
 import { bumpFontEpoch, hasDevanagari } from './textLayout';
+import { withEssentials } from '../advanced/essentials';
 
 const images = new Map();
 const gifs = new Map();
@@ -20,7 +21,7 @@ let lottieLib = null;
 function walk(clips, fn) {
   for (const c of clips) {
     fn(c);
-    if (c.nested) walk(c.nested.clips, fn);
+    if (c.nested) walk(c.kind === 'compound' ? withEssentials(c) : c.nested.clips, fn);
   }
 }
 

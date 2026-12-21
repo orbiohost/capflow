@@ -23,6 +23,7 @@ import { createGfxEngine } from './gfx/engine';
 import { GFX_BY_TYPE } from './gfx/effects';
 import { segmentFrame } from './ai';
 import { prepare } from './export';
+import { withEssentials } from '../advanced/essentials';
 
 // msPerFrame / eta: the build in progress (seconds left); last: the last finished build
 let state = { doc: null, w: 0, h: 0, fps: 30, frames: new Map(), bytes: 0, building: false, progress: 0, msPerFrame: 0, eta: 0, last: null, version: 0 };
@@ -152,7 +153,7 @@ function visuallyDifferent(a, b, skip = NON_VISUAL) {
 }
 
 const hasExpr = (clips) => clips.some((c) => (c.expr && Object.values(c.expr).some((e) => e?.on !== false && e?.code)) || (c.nested && hasExpr(c.nested.clips)));
-const usesMediaIn = (c, ids) => ids.has(c.mediaId) || !!c.nested?.clips.some((x) => usesMediaIn(x, ids));
+const usesMediaIn = (c, ids) => ids.has(c.mediaId) || !!(c.nested && (c.kind === 'compound' ? withEssentials(c) : c.nested.clips).some((x) => usesMediaIn(x, ids)));
 const trDur = (c) => Math.max(c?.transitionIn?.duration || 0, c?.transitionOut?.duration || 0);
 
 /**

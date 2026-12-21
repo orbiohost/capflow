@@ -13,6 +13,7 @@ import { getBlob, getMediaUrl } from '../media';
 import { pieceAt } from '../proxyPieces';
 import { openVideoTrack } from '../videoTrack';
 import { clipEnd, rateAt, sourceTimeAt } from '../model';
+import { withEssentials } from '../advanced/essentials';
 import { perfProfile } from './perf';
 import { FrameStream, composePair, createRetimer, getRetimer, needsStream, retimeMode } from './retime';
 import { FrameDecoder, onHeldFrames } from './scrub';
@@ -21,7 +22,8 @@ import { FrameDecoder, onHeldFrames } from './scrub';
 export function flattenVideoClips(clips, offset = 0, out = [], path = '', from = -Infinity, to = Infinity) {
   for (const c of clips) {
     if (c.kind === 'video') out.push({ clip: c, offset, key: path + c.id, from, to }); // from..to: when its pre-comp is on screen
-    if (c.kind === 'compound' && c.nested) flattenVideoClips(c.nested.clips, offset + c.start - c.in, out, `${path}${c.id}/`, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
+    // a pre-comp's layers as it draws them: with its hooks' media (the same objects the compositor asks for)
+    if (c.kind === 'compound' && c.nested) flattenVideoClips(withEssentials(c), offset + c.start - c.in, out, `${path}${c.id}/`, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
   }
   return out;
 }

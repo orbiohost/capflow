@@ -14,6 +14,7 @@ import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, Replace,
 import { useOpenStudio, useStudio } from '../../store';
 import { formatTime } from '../../model';
 import { canReplaceWith } from '../../ops';
+import { resolveEssential } from '../../advanced/essentials';
 import { addMedia, edit } from '../../actions';
 import { formatBytes, getMediaUrl } from '../../media';
 
@@ -108,10 +109,11 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
   const replaceable = useOpenStudio((s) => {
     if (s.selection.length !== 1) return null;
     const c = s.doc.clips.find((x) => x.id === s.selection[0]);
-    return c && canReplaceWith(c, m) ? c.name || c.kind : null;
+    const hooked = c?.kind === 'compound' && ['video', 'image', 'gif'].includes(m.type) && (c.nested?.essentials || []).some((e) => resolveEssential(c.nested, e)?.entry.type === 'media');
+    return c && (hooked || canReplaceWith(c, m)) ? c.name || c.kind : null;
   });
-  const replace = () => {
-    if (edit.replaceMedia(m.id)) onClose();
+  const replace = async () => {
+    if (await edit.replaceMedia(m.id)) onClose();
   };
 
   const idx = list.findIndex((x) => x.id === m.id);

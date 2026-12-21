@@ -1895,3 +1895,11 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .cs-anchor { display: grid; grid-template-columns: repeat(3, 14px); gap: 3px; }
 .cs-anchor > button { width: 14px; height: 14px; border-radius: 3px; background: var(--s-bg); box-shadow: inset 0 0 0 1px var(--s-line); }
 .cs-anchor > button[data-on] { background: var(--s-accent); box-shadow: none; }
+
+/* the Customize tab of a pre-comp with hooks: tinted so it's easy to find */
+.st-tab[data-tab='ess'] { color: var(--s-accent-text, var(--s-accent)); background: color-mix(in srgb, var(--s-accent) 14%, transparent); display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.st-tab[data-tab='ess'][aria-selected='false'] { animation: st-tab-call 1.4s ease-out 2; }
+.studio .st-tab[data-tab='ess'] { background: color-mix(in srgb, var(--s-accent) 14%, transparent); border-radius: 6px 6px 0 0; }
+.st-tab-badge { min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--s-accent); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 15px; }
+@keyframes st-tab-call { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--s-accent) 55%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) { .st-tab[data-tab='ess'][aria-selected='false'] { animation: none; } }

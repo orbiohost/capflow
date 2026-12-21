@@ -407,6 +407,7 @@ export function Tabs({ tabs, value, onChange }) {
           type="button"
           role="tab"
           aria-selected={value === id}
+          data-tab={id}
           className="st-tab"
           ref={value === id ? (el) => el?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) : undefined}
           onClick={() => onChange(id)}

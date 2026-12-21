@@ -123,3 +123,6 @@
 .ec-applied-label { color: var(--text-faint, var(--s-faint)); margin-right: 2px; }
 .ec-applied-chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 999px; color: var(--text, var(--s-text)); background: var(--accent-soft, var(--s-accent-soft)); }
 .ec-applied-chip svg { color: var(--accent-text, var(--s-accent)); }
+
+/* a pre-comp's hooks, above its sections */
+.ec-hooks { border-bottom: 1px solid var(--s-line); background: color-mix(in srgb, var(--s-accent) 5%, transparent); }

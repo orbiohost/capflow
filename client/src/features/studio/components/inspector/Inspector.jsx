@@ -40,8 +40,11 @@ export const inspectorTabs = (clip) => tabsFor(clip);
 
 function tabsFor(clip) {
   const tabs = baseTabs(clip);
-  // a Motion Graphics template: its exposed controls come first
-  if (clip.kind === 'compound' && clip.nested?.essentials?.length) tabs.unshift(['ess', 'Essential Graphics']);
+  // a pre-comp with hooks or Essential Graphics: its Customize tab, right after Color (tinted)
+  if (clip.kind === 'compound' && clip.nested?.essentials?.length) {
+    const at = tabs.findIndex(([id]) => id === 'color');
+    tabs.splice(at < 0 ? tabs.length : at + 1, 0, ['ess', 'Customize']);
+  }
   return tabs.slice(0, 4);
 }
 
@@ -145,7 +148,7 @@ function ClipOrProjectInspector() {
           </button>
         )}
       </div>
-      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, t(l)])} value={active} onChange={setTab} />}
+      {clip && <Tabs tabs={tabs.map(([id, l]) => [id, id === 'ess' ? <>{t(l)}<span className="st-tab-badge">{clip.nested.essentials.length}</span></> : t(l)])} value={active} onChange={setTab} />}
       <div className="flex-1 min-h-0 st-scroll">{clip ? <ClipInspector key={clip.id} clip={clip} tab={active} /> : <ProjectSettings />}</div>
     </div>
   );

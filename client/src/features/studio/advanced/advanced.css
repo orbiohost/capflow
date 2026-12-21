@@ -341,3 +341,26 @@
 .ae-swtoggle:hover { color: var(--s-text); border-color: var(--s-line-strong); }
 .ae-swtoggle[aria-pressed='true'] { color: var(--s-accent-text); border-color: color-mix(in srgb, var(--s-accent) 50%, transparent); background: var(--s-accent-soft); }
 .ae-cols .ae-col-name { cursor: default; }
+
+/* media hooks (Customize tab, Effect Controls) */
+.hk-head { display: flex; align-items: center; gap: 6px; padding: 2px 2px 0; }
+.hk-head-title { font-size: 11px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--s-faint); }
+.hk-card { display: flex; flex-direction: column; gap: 7px; padding: 8px; border-radius: 10px; background: var(--s-bg); box-shadow: inset 0 0 0 1px var(--s-line); transition: box-shadow .12s, background .12s; }
+.hk-card[data-over] { box-shadow: 0 0 0 2px var(--s-accent); background: var(--s-accent-soft); }
+.hk-card[data-broken] { flex-direction: row; align-items: center; opacity: .7; }
+.hk-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.hk-thumb { position: relative; width: 56px; height: 36px; flex-shrink: 0; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; background: #0c0c0e; box-shadow: inset 0 0 0 1px var(--s-line); }
+.hk-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.hk-thumb-over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.55); color: #fff; opacity: 0; transition: opacity .12s; }
+.hk-thumb:hover .hk-thumb-over, .hk-thumb:focus-visible .hk-thumb-over { opacity: 1; }
+.hk-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.hk-label { font-size: 12px; font-weight: 600; color: var(--s-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hk-sub { font-size: 11px; color: var(--s-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hk-path { font-size: 10px; color: var(--s-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hk-replace { flex-shrink: 0; }
+.hk-opts { display: flex; align-items: center; gap: 8px; }
+.hk-opt-label { width: 58px; flex-shrink: 0; font-size: 11px; color: var(--s-faint); }
+.hk-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.hk-chips > button { height: 22px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 500; color: var(--s-dim); box-shadow: inset 0 0 0 1px var(--s-line); transition: background .12s, color .12s; }
+.hk-chips > button:hover { color: var(--s-text); background: var(--s-hover); }
+.hk-chips > button[data-on] { color: var(--s-text); background: var(--s-accent-soft); box-shadow: inset 0 0 0 1.5px var(--s-accent); }

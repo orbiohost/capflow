@@ -7,6 +7,7 @@
  */
 import { getAudioBuffer } from '../media';
 import { clipEnd, rateAt, sourceTimeAt, valueAt } from '../model';
+import { withEssentials } from '../advanced/essentials';
 
 const processedCache = new Map(); // key -> AudioBuffer
 
@@ -21,7 +22,7 @@ export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset
     if (!track || track.muted || (solo && !track.solo)) continue;
     if (c.kind === 'compound' && c.nested) {
       // a compound's sound goes through the mixer channel of the track it sits on
-      audibleClips(doc, c.nested.clips, c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
+      audibleClips(doc, withEssentials(c), c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)));
       continue;
     }
     if (c.freeze || !c.mediaId || offset + c.start >= to || offset + clipEnd(c) <= from) continue;

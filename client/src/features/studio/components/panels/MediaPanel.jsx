@@ -253,13 +253,22 @@ export function MediaPanel() {
       ...folders.map((f) => ({ label: `Move to: ${f}`, onClick: () => S().commit((d) => (d.media.find((x) => x.id === m.id).folder = f)) })),
       '-',
       { label: t('Delete'), onClick: async () => {
-        let used = false;
-        eachClipList(S().doc, (l) => (used ||= l.some((c) => c.mediaId === m.id)));
-        if (used && !(await askConfirm({ title: `Delete "${m.name}"?`, message: 'It is used in this project: its clips are deleted too.', confirmLabel: 'Delete', danger: true }))) return;
+        let used = false, hooked = false;
+        // a pre-comp's media hook set to it (clip.essentialValues): that use goes back to its own media
+        const hookUses = (c) => Object.values(c.essentialValues || {}).some((v) => v?.mediaId === m.id);
+        eachClipList(S().doc, (l) => {
+          used ||= l.some((c) => c.mediaId === m.id);
+          hooked ||= l.some(hookUses);
+        });
+        if ((used || hooked) && !(await askConfirm({ title: `Delete "${m.name}"?`, message: used ? 'It is used in this project: its clips are deleted too.' : 'A pre-comp’s media hook plays it: that pre-comp goes back to its original media.', confirmLabel: 'Delete', danger: true }))) return;
         S().commit((d) => {
           d.media = d.media.filter((x) => x.id !== m.id);
           eachClipList(d, (l, holder) => {
             if (l.some((c) => c.mediaId === m.id)) holder.clips = l.filter((c) => c.mediaId !== m.id);
+            for (const c of holder.clips) {
+              if (!hookUses(c)) continue;
+              c.essentialValues = Object.fromEntries(Object.entries(c.essentialValues).filter(([, v]) => v?.mediaId !== m.id));
+            }
           });
         });
         invalidateMedia(m.id);

@@ -26,6 +26,7 @@ import { upd, useLocal } from '../common';
 import { useWidth } from '../keyframes/KeyframeIcon';
 import { DEFAULT_INFLUENCE, applyAssist } from '../keyframes/ease';
 import { SWITCHABLE, filterRows, rowEdited, sectionsFor } from './sections';
+import { EssentialControls } from '../../../advanced/EssentialControls';
 import { MOTION_PRESETS, applyPreset, presetConflicts } from './presets';
 import { Lane, Ruler, ScrollBar, same, targetsAt, useTimeView } from './lanes';
 import { deleteAt, openKeyframePopover } from './keyframeUi';
@@ -275,6 +276,11 @@ export function EffectControls({ clip, onBack }) {
           </div>
         )}
         {box && <div className="ec-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
+
+        {/* a pre-comp: its hooks (replace media deep inside) and Essential Graphics, made and set here */}
+        {clip.kind === 'compound' && clip.nested && filter === 'all' && (
+          <section className="ec-sec ec-hooks" data-sec="hooks"><EssentialControls clip={clip} advanced /></section>
+        )}
 
         {shown.map(({ sec, rows }) => (
           <SectionView key={sec.id} clip={clip} sec={sec} open={isOpen(sec)} onToggle={() => toggleOpen(sec)} lanesOn={lanesOn} advanced={advanced}>
