@@ -23,6 +23,7 @@ import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layer
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
 import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, readDoc, refusesComp, worksInComps } from './compTools.js';
+import { HOOK_TOOLS } from './hookTools.js';
 import { workTools } from './workTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
@@ -628,6 +629,7 @@ export const TOOLS = [
   },
   ...LAYER_TOOLS,
   ...COMP_TOOLS,
+  ...HOOK_TOOLS,
   ...workTools(asPicture),
   {
     name: 'batch_edit',

@@ -203,17 +203,28 @@ function quickly(fn) {
 }
 
 /** The property's value along the clip with its new expression, or the mistake in it. */
-function tryExpression(doc, clip, prop) {
+function tryExpression(doc, clip, prop, a = {}) {
   const { width: W, height: H } = frameSize(doc.settings);
-  const was = setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources });
+  // inside a composition, hook("Name") reads a use's value: try it with the composition's own
+  // controls at their defaults (a use may set others, or a composition around this one has them)
+  const holder = a.comp_id ? doc.comps?.find((e) => e.id === a.comp_id)?.nested : null;
+  const controls = new Map((holder?.essentials || []).filter((e) => e.type === 'control').map((e) => [e.label.toLowerCase(), e.control?.default]));
+  const hook = holder ? (name) => controls.get(String(name).toLowerCase()) : null;
+  const was = setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources, hook, hookKey: holder ? `try:${a.comp_id}` : null });
+  let unknownHook = null;
   try {
     const keys = { position: ['x', 'y'], anchor: ['ax', 'ay'], 'shape.size': ['shape.w', 'shape.h'] }[prop] || [prop];
-    return quickly(() => [0, clip.duration / 2, clip.duration * 0.98].map((t) => {
+    const values = quickly(() => [0, clip.duration / 2, clip.duration * 0.98].map((t) => {
       const values = keys.map((k) => valueAt(clip, k, t));
       const bad = exprError(clip.id, prop);
-      if (bad) throw badRequest(`The expression has a mistake on line ${bad.line}: ${bad.message}`);
+      // a hook this composition doesn't have may come from a use or an outer composition: not a mistake here
+      if (bad && holder && /^No hook named/.test(bad.message)) unknownHook = bad.message;
+      else if (bad) throw badRequest(`The expression has a mistake on line ${bad.line}: ${bad.message}`);
       return { time: round(t), value: values.length > 1 ? values.map(round) : round(values[0]) };
     }));
+    return unknownHook
+      ? { note: `${unknownHook} inside this composition: it works where a composition around it has that control (add_hook type control). Until then the property keeps its own value.` }
+      : { values, ...(controls.size ? { hooks_tried_with: 'the controls\' default values' } : {}) };
   } finally {
     restoreExprScope(was);
   }
@@ -473,7 +484,7 @@ export const LAYER_TOOLS = [
   {
     name: 'set_expression',
     title: 'Drive a property with an expression',
-    description: 'Give a property a small After Effects style expression instead of keyframes, or null to remove it. Properties: position, scale, rotation, opacity, anchor, text (text clips), shape.size, and anything set_keyframes can animate with a number. Inside, values are in After Effects units: position in pixels [x, y], scale [x%, y%], opacity 0..100. Available: time, value, wiggle(freq, amount), loopOut("cycle" | "pingpong"), linear / ease(t, tMin, tMax, a, b), thisComp.layer("name").position, inPoint, Math, if / else, variables. No loops and no functions of your own. E.g. rotation: "time * 90"; position: "wiggle(2, 30)"; text: "Math.round(linear(time, 0, 2, 0, 100)) + \\"%\\"". The answer shows the value at three times.',
+    description: 'Give a property a small After Effects style expression instead of keyframes, or null to remove it. Properties: position, scale, rotation, opacity, anchor, text (text clips), shape.size, and anything set_keyframes can animate with a number. Inside, values are in After Effects units: position in pixels [x, y], scale [x%, y%], opacity 0..100. Available: time, value, wiggle(freq, amount), loopOut("cycle" | "pingpong"), linear / ease(t, tMin, tMax, a, b), thisComp.layer("name").position, inPoint, hook("Name") (inside a composition: the value of its control named Name for the use being drawn, see add_hook), Math, if / else, variables. No loops and no functions of your own. E.g. rotation: "time * 90"; position: "wiggle(2, 30)"; text: "Math.round(linear(time, 0, 2, 0, 100)) + \\"%\\"". The answer shows the value at three times.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string' }, code: { type: ['string', 'null'] } }, ['project_id', 'clip_id', 'property', 'code']),
     apply: (doc, a) => {
@@ -489,7 +500,7 @@ export const LAYER_TOOLS = [
       const bad = quickly(() => checkExpression(code));
       if (bad) throw badRequest(`The expression has a mistake on line ${bad.line}: ${bad.message}`);
       setExpression(doc, clip.id, prop, { code, on: true });
-      return prop === 'text' ? done : { ...done, values: tryExpression(doc, clip, prop) };
+      return prop === 'text' ? done : { ...done, ...tryExpression(doc, clip, prop, a) };
     },
   },
   {
@@ -535,6 +546,11 @@ export function describeLayer(c) {
   if (on.length) out.shape_operators = on;
   if (c.kind === 'text' && c.text?.path && c.text.path !== 'none') out.text_path = c.text.path;
   if (c.kind === 'compound' && c.compId) out.comp_id = c.compId;
+  if (c.kind === 'compound' && c.nested?.essentials?.length) {
+    out.hooks = c.nested.essentials.map((e) => e.label);
+    const set = Object.keys(c.essentialValues || {}).length;
+    if (set) out.hooks_set = set;
+  }
   if (c.ik) out.limb = { controller_id: c.ik.target, upper: c.parentId };
   if (c.kind === 'motion') out.motion = c.motion?.type;
   if (c.blend && c.blend !== 'normal') out.blend = c.blend;

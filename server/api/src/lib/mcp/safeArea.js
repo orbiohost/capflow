@@ -90,6 +90,22 @@ function clipBounds(doc, c, W, H) {
   return { box: out, pivot: times.size === 1 ? pivot : undefined };
 }
 
+/**
+ * Where the clips go while they play, together, in canvas pixels { x, y, w, h }: for pre-composing
+ * to the layer bounds. null when one of them can't be measured here (a video without its size).
+ */
+export function layersBounds(doc, clips) {
+  const { width: W, height: H } = frameSize(doc.settings);
+  let out = null;
+  for (const c of clips) {
+    if (c.kind === 'audio') continue;
+    const b = clipBounds(doc, c, W, H)?.box;
+    if (!b) return null;
+    out = out ? union(out, b) : b;
+  }
+  return out && { x: out.l * W, y: out.t * H, w: (out.r - out.l) * W, h: (out.b - out.t) * H };
+}
+
 function captionBounds(doc, W, H) {
   const cap = doc.captions;
   const segments = [...(cap?.segments || []), ...(cap?.others || []).flatMap((o) => o.segments || [])];

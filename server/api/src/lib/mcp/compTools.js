@@ -3,7 +3,8 @@
 // project's. A composition is the same thing wherever it is used, so all its uses change together.
 import { badRequest, notFound } from '../errors.js';
 import { clipEnd, frameSize, makeClip } from '@framity/shared/studio/model';
-import { addToLibrary, compBox, compDraft, compDuration, compHolds, compOf, compUses, compView, freeCompName, linkComps, newComp, renameComp } from '@framity/shared/studio/comps';
+import { addToLibrary, compBox, compDraft, compDuration, compFrame, compHolds, compOf, compUses, compView, fitFrame, freeCompName, linkComps, newComp, renameComp, setCompFrame } from '@framity/shared/studio/comps';
+import { layersBounds } from './safeArea.js';
 import { CHARACTER_COLORS, CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
 import * as ops from '@framity/shared/studio/ops';
 import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, color, editableClip, num, obj, oneOf, placeLayer, round, str } from './helpers.js';
@@ -34,7 +35,24 @@ export function readDoc(doc, a) {
   return a.comp_id === undefined || a.comp_id === null ? doc : compView(doc, [entryOf(doc, a.comp_id).id]);
 }
 
-export const describeComps = (doc) => (doc.comps || []).map((e) => ({ comp_id: e.id, name: e.name, duration: round(compDuration(e.nested)), clips: e.nested.clips.length, uses: compUses(doc, e.id) }));
+export function describeComps(doc) {
+  const { width: W, height: H } = frameSize(doc.settings);
+  return (doc.comps || []).map((e) => {
+    const f = compFrame(e.nested);
+    return {
+      comp_id: e.id, name: e.name, duration: round(compDuration(e.nested)), clips: e.nested.clips.length, uses: compUses(doc, e.id),
+      ...(f ? { size: { width: Math.round(f.w * W), height: Math.round(f.h * H), x: Math.round(f.x * W), y: Math.round(f.y * H) } } : {}),
+      ...(e.nested.essentials?.length ? { hooks: e.nested.essentials.map((x) => x.label) } : {}),
+    };
+  });
+}
+
+/** A region { x, y, width, height } in canvas pixels, checked. */
+function region(v, W, H) {
+  if (!v || typeof v !== 'object') throw badRequest('region must be { x, y, width, height } in canvas pixels');
+  return { x: num(v.x ?? 0, 'region.x', { min: 0, max: W }), y: num(v.y ?? 0, 'region.y', { min: 0, max: H }), w: num(v.width, 'region.width', { min: 2, max: W }), h: num(v.height, 'region.height', { min: 2, max: H }) };
+}
+const REGION = { type: 'object', description: 'Canvas pixels', properties: { x: { type: 'number' }, y: { type: 'number' }, width: { type: 'number' }, height: { type: 'number' } }, required: ['width', 'height'] };
 
 const PLACE = {
   start: { type: 'number', description: 'Timeline seconds, default 0' },
@@ -63,7 +81,13 @@ export const COMP_TOOLS = [
     title: 'Make a composition',
     description: 'Put clips together into a composition (pre-comp / compound clip): they become one clip that moves, scales, fades and takes effects as one. Without clip_ids: an empty composition to build in. Fill or change it by giving its comp_id to the other editing tools, and use it more than once with place_composition: every use follows an edit. The user finds it in the Media panel.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, description: 'Leave out (or empty) for an empty composition' }, name: { type: 'string' }, duration: { type: 'number', description: 'Empty compositions only: seconds, default 10' } }, ['project_id']),
+    inputSchema: obj({
+      ...P, ...BASE, clip_ids: { type: 'array', items: { type: 'string' }, description: 'Leave out (or empty) for an empty composition' }, name: { type: 'string' }, duration: { type: 'number', description: 'Empty compositions only: seconds, default 10' },
+      size: { type: 'string', enum: ['canvas', 'layers', 'region'], description: 'canvas (default): as big as the project canvas. layers: just the area the clips cover while they play (plus padding), like After Effects\' pre-compose to the layer bounds; the composition clip sits where they were. region: the given region' },
+      padding: { type: 'number', description: 'size layers: pixels around them, default 0' },
+      region: REGION,
+      keep_timing: { type: 'boolean', description: 'Keep the clips at the same times inside (the composition starts at 0 of the timeline) instead of starting at its own 0' },
+    }, ['project_id']),
     apply: (doc, a) => {
       const name = a.name !== undefined ? str(a.name, 'name', 200).trim() : '';
       if (!Array.isArray(a.clip_ids) || !a.clip_ids.length) {
@@ -71,8 +95,23 @@ export const COMP_TOOLS = [
         return { comp_id: id, name: compOf(doc, id).name, note: 'It is empty and not on the timeline yet: add to it with comp_id, then use place_composition' };
       }
       const ids = [...new Set(a.clip_ids)].map((id) => editableClip(doc, id).id);
-      const clip = clipOf(doc, ops.makeCompound(doc, ids, freeCompName(doc, name || 'Pre-comp')));
-      return { comp_id: addToLibrary(doc, clip), clip_id: clip.id, name: clip.name, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
+      const { width: W, height: H } = frameSize(doc.settings);
+      const size = a.size === undefined ? 'canvas' : oneOf(a.size, ['canvas', 'layers', 'region'], 'size');
+      let frame = null;
+      if (size === 'layers') {
+        const b = layersBounds(doc, ids.map((id) => clipOf(doc, id)));
+        if (!b) throw badRequest('The size of one of those clips isn\'t known here (a video without its dimensions): use size "region" with the area, or "canvas"');
+        const p = a.padding !== undefined ? num(a.padding, 'padding', { min: 0, max: Math.max(W, H) }) : 0;
+        frame = { x: b.x - p, y: b.y - p, w: b.w + 2 * p, h: b.h + 2 * p };
+      } else if (size === 'region') frame = region(a.region, W, H);
+      const ref = { w: W, h: H };
+      const clip = clipOf(doc, ops.makeCompound(doc, ids, freeCompName(doc, name || 'Pre-comp'), { frame, ref, keepTiming: !!a.keep_timing }));
+      const f = compFrame(clip.nested);
+      return {
+        comp_id: addToLibrary(doc, clip), clip_id: clip.id, name: clip.name, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration),
+        size: f ? { width: Math.round(f.w * W), height: Math.round(f.h * H), x: Math.round(f.x * W), y: Math.round(f.y * H) } : { width: W, height: H, whole_canvas: true },
+        ...(frame && !f ? { note: 'Those clips cover the whole canvas, so it is canvas-sized' } : {}),
+      };
     },
   },
   {
@@ -84,6 +123,22 @@ export const COMP_TOOLS = [
     apply: (doc, a) => {
       if (a.comp_id && compHolds(doc, a.composition_id, a.comp_id)) throw badRequest('A composition can\'t be placed inside itself');
       return place(doc, a.composition_id, a);
+    },
+  },
+  {
+    name: 'set_composition_size',
+    title: 'Resize a composition',
+    description: 'Make a composition the whole canvas again, or a window of it (pixels): only that part shows wherever it is used, and every use stays where it is on screen. Layers inside keep their canvas positions.',
+    scope: 'write',
+    inputSchema: obj({ ...P, ...BASE, composition_id: { type: 'string' }, size: { type: 'string', enum: ['canvas', 'region'] }, region: REGION }, ['project_id', 'composition_id', 'size']),
+    apply: (doc, a) => {
+      const e = entryOf(doc, a.composition_id, 'composition_id');
+      const { width: W, height: H } = frameSize(doc.settings);
+      const frame = oneOf(a.size, ['canvas', 'region'], 'size') === 'region' ? region(a.region, W, H) : null;
+      if (frame && !fitFrame(frame, { w: W, h: H })) throw badRequest('That region is the whole canvas (or too small): use size "canvas"');
+      setCompFrame(doc, e.id, frame, { w: W, h: H });
+      const f = compFrame(compOf(doc, e.id).nested);
+      return { comp_id: e.id, size: f ? { width: Math.round(f.w * W), height: Math.round(f.h * H), x: Math.round(f.x * W), y: Math.round(f.y * H) } : { width: W, height: H, whole_canvas: true } };
     },
   },
   {
@@ -165,7 +220,7 @@ export const COMP_TOOLS = [
 ];
 
 // tools that change clips, layers or tracks: they work in a composition as well
-const PROJECT_ONLY = new Set(['batch_edit', 'rename_composition', 'update_project', 'update_captions', 'set_social_guide', 'move_into_safe_area', 'cut_ranges', 'remove_words']);
+const PROJECT_ONLY = new Set(['batch_edit', 'rename_composition', 'set_composition_size', 'add_hook', 'remove_hook', 'update_project', 'update_captions', 'set_social_guide', 'move_into_safe_area', 'cut_ranges', 'remove_words']);
 /** Give an editing tool its comp_id argument. */
 export function worksInComps(tool) {
   if (!tool.apply || PROJECT_ONLY.has(tool.name)) return;

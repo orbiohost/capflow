@@ -25,41 +25,12 @@
 import { paintColor } from '../engine/paint';
 import { baseValue, setBaseValue, uid } from '../model';
 import { compBox } from '@framity/shared/studio/comps';
+// the data rules (shared with the MCP tools): kinds, lists, following and adding entries
+import { CONTROL_DEFAULTS, addEssential, isReplaceable, resolveEssential } from '@framity/shared/studio/hooks';
+
+export { CONTROL_DEFAULTS, CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, addEssential, essentialType, isReplaceable, makeControl, resolveEssential } from '@framity/shared/studio/hooks';
 
 export const essentialsOf = (clip) => clip?.nested?.essentials || [];
-
-export const MEDIA_FITS = [
-  ['keep', 'Keep layer', "Where and how big the layer was"],
-  ['cover', 'Fill', 'Fill the composition, cropping what sticks out'],
-  ['contain', 'Fit', 'All of it inside the composition'],
-  ['stretch', 'Stretch', 'Exactly the composition, stretched if needed'],
-];
-export const MEDIA_TIMINGS = [
-  ['trim', 'Trim', 'A shorter video ends early'],
-  ['freeze', 'Hold', 'A shorter video holds its last frame'],
-  ['stretch', 'Fit speed', 'Speed changes so the whole video plays in the slot'],
-];
-const REPLACEABLE = ['video', 'image', 'gif', 'placeholder'];
-export const isReplaceable = (c) => !!c && REPLACEABLE.includes(c.kind);
-
-/**
- * Follow a hook down through 'pass' entries to the one it controls:
- * { entry, nested, layer, path: [pre-comp layer names] }, or null when a link is broken.
- */
-export function resolveEssential(nested, e, depth = 0) {
-  if (e.type === 'control') return { entry: e, nested, layer: null, path: [] };
-  const layer = nested?.clips.find((x) => x.id === e.layerId);
-  if (!layer) return null;
-  if (e.type !== 'pass') return { entry: e, nested, layer, path: [] };
-  if (depth > 6 || !layer.nested) return null;
-  const inner = layer.nested.essentials?.find((x) => x.id === e.ref);
-  if (!inner) return null;
-  const r = resolveEssential(layer.nested, inner, depth + 1);
-  return r && { ...r, path: [layer.name || 'Pre-comp', ...r.path] };
-}
-
-/** The kind of control a hook shows (a 'pass' entry: the kind of the one it reaches). */
-export const essentialType = (nested, e) => (e.type === 'pass' ? resolveEssential(nested, e)?.entry.type || null : e.type);
 
 /** What a layer's property is set to now, inside the comp (no overrides). */
 export function essentialDefault(nested, e) {
@@ -102,25 +73,6 @@ export function exposable(c) {
 }
 
 // ---- custom controls (hook("Label") in expressions) ------------------------------------------
-
-export const CONTROL_KINDS = [
-  ['slider', 'Slider', 'A number in a range, like size or speed'],
-  ['angle', 'Angle', 'A rotation in degrees'],
-  ['checkbox', 'Checkbox', 'On or off, to show or hide something'],
-  ['color', 'Color', 'One colour, like a brand tint'],
-  ['point', 'Point', 'A spot on the canvas, x and y in pixels'],
-  ['dropdown', 'Dropdown', 'A choice from a list (gives 1, 2, 3…)'],
-  ['text', 'Text', 'Words, like a name or a title'],
-];
-const CONTROL_DEFAULTS = { slider: 50, angle: 0, checkbox: true, color: '#ffffff', point: [960, 540], dropdown: 1, text: 'Text' };
-
-/** A new custom control entry (not yet in any comp). */
-export function makeControl(kind, label) {
-  const control = { kind, default: CONTROL_DEFAULTS[kind] };
-  if (kind === 'slider') Object.assign(control, { min: 0, max: 100, step: 1 });
-  if (kind === 'dropdown') control.options = ['Option 1', 'Option 2', 'Option 3'];
-  return { id: uid('ess_'), label, layerId: null, type: 'control', key: null, control };
-}
 
 /** The value of a pre-comp use's control named `name` (any kind of entry), or undefined. */
 function valueByName(clip, name) {
@@ -245,16 +197,6 @@ export function withEssentials(clip) {
   const clips = nested.clips.map((c) => changed.get(c.id) || c);
   byValues.set(values, { clips0: nested.clips, clips });
   return clips;
-}
-
-/** Add a property to the comp's Essential Graphics. Returns the new entry id (or the existing one). */
-export function addEssential(nested, layer, type, key, label) {
-  nested.essentials ||= [];
-  const found = nested.essentials.find((e) => e.layerId === layer.id && e.type === type && (e.key || null) === (key || null));
-  if (found) return found.id;
-  const id = uid('ess_');
-  nested.essentials.push({ id, label: label || `${layer.name || layer.kind} ${type === 'number' ? key : type}`, layerId: layer.id, type, key: key || null });
-  return id;
 }
 
 // ---- Motion Graphics templates -------------------------------------------------------------
