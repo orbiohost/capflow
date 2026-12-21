@@ -358,6 +358,75 @@ export function measureTextClip(s) {
 }
 
 /**
+ * A text clip cut into pieces (Explode text): its lines, words or characters, each with the point
+ * (design units, from the clip's middle) where the piece, drawn as text of its own, sits exactly
+ * on its letters as they are drawn now. Text on a path is cut into characters, each turned with
+ * the path (a: degrees).
+ * Returns { size, pieces: [{ text, x, y, a, line }] }; size is the font size the pieces use (a
+ * shrink-to-fit box may draw smaller than s.size).
+ */
+export function textPieces(s, unit = 'words') {
+  if (typeof document === 'undefined') return { size: s.size, pieces: [] };
+  const ctx = document.createElement('canvas').getContext('2d');
+  const content = s.uppercase ? s.content.toUpperCase() : s.content;
+  const dev = hasDevanagari(content);
+  setSpacing(ctx, s, dev, 1);
+  const L = layoutText(ctx, s, content, 1, dev);
+  const { size, lineH } = L;
+  ctx.font = fontString(s, size);
+  const units = lineUnits(ctx, L);
+  const h = L.blockH, w = L.areaW;
+  const pieces = [];
+  if (onPath(s)) {
+    const along = layTextPath(s, { units, widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, px: 1 });
+    const shiftX = (L.pad.left - L.pad.right) / 2, shiftY = (L.pad.top - L.pad.bottom) / 2;
+    for (const l of along.letters) if (l.text.trim()) pieces.push({ text: l.text, x: l.x + shiftX, y: l.y + shiftY, a: (l.a * 180) / Math.PI, line: l.line });
+    resetSpacing(ctx);
+    return { size, pieces };
+  }
+  // as drawText places the lines (the background padding moves the piece and the whole alike)
+  const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
+  const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;
+  const dy = capShift(ctx, s, content);
+  const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
+  const X = (li) => lineXOf(L.widths[li] + L.leads[li], 0) + L.leads[li];
+  units.forEach((u, li) => {
+    // runs of clusters [from, to]: a character, a word, or the line without its outer spaces
+    const runs = [];
+    let open = -1;
+    u.cl.forEach((c, i) => {
+      const space = !c.trim();
+      if (unit === 'chars') {
+        if (!space) runs.push([i, i]);
+      } else if (!space && open < 0) open = i;
+      else if (space && open >= 0 && unit === 'words') {
+        runs.push([open, i - 1]);
+        open = -1;
+      }
+    });
+    if (unit !== 'chars' && open >= 0) {
+      let end = u.cl.length - 1;
+      while (end > open && !u.cl[end].trim()) end--;
+      runs.push([open, end]);
+    }
+    for (const [a, b] of runs) {
+      const text = u.cl.slice(a, b + 1).join('');
+      // drawn on its own the piece is centred on its full width (letter spacing included)
+      const pw = ctx.measureText(text).width;
+      pieces.push({
+        text,
+        x: X(li) + u.xs[a].x + pw / 2,
+        y: top + L.ys[li] + lineH / 2 + dy - capShift(ctx, s, text),
+        a: 0,
+        line: li,
+      });
+    }
+  });
+  resetSpacing(ctx);
+  return { size, pieces };
+}
+
+/**
  * How far down (px) all-caps text moves to sit in the middle of its lines. Fonts leave room below the
  * baseline for letters such as g and y; capitals don't use it, so they looked 8 to 17% of their height
  * too high. Only for text without small letters (they need that room), and only where `capCenter` is

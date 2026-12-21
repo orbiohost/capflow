@@ -10,6 +10,7 @@ import { ColorButton } from '@/components/color/ColorPicker';
 import { usePhoneSheet } from '@/components/phoneSheet';
 import { MediaPickerHost } from './MediaPicker';
 import { PrecomposeHost } from './PrecomposeDialog';
+import { ExplodeTextHost } from '../advanced/ExplodeText';
 import { PopoverHost } from './Popover';
 import { portalHost } from './portalHost';
 
@@ -470,6 +471,7 @@ export function ContextMenuHost() {
       <DialogHost />
       <MediaPickerHost />
       <PrecomposeHost />
+      <ExplodeTextHost />
       <PopoverHost />
     </>
   );

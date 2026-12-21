@@ -45,6 +45,7 @@ import { LayerRow, PropRow, ExprRow } from './CompRows';
 import { useCompKeys } from './useCompKeys';
 import { makeCompTools } from './compTools';
 import { CompToolbar } from './CompToolbar';
+import { askExplodeText } from './ExplodeText';
 
 // keyframes copied with Ctrl+C; a layer copied later takes over Ctrl+V again
 let keyClip = null;
@@ -671,6 +672,9 @@ export function CompTimeline({ mobile = false } = {}) {
       !['audio', 'camera', 'light'].includes(clip.kind) && { label: 'Anchor Point…', shortcut: 'Ctrl+Alt+A', onClick: () => (S().select([clip.id]), S().anchorTool || toggleAnchorTool()) },
       owner && clip.kind !== 'audio' && { label: 'Add to Essential Graphics', items: exposable(clip).map((x) => ({ label: x.label, onClick: () => expose(clip, x.type, null, `${clip.name || clip.kind} ${x.label}`) })) },
       { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => rename(clip) },
+      clip.kind === 'text' && ids.length === 1 && { label: 'Text', items: [
+        { label: 'Explode text (lines, words, characters)…', onClick: () => (S().select([clip.id]), askExplodeText()) },
+      ] },
       ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && ids.length === 1 && { label: 'Replace layer source…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {
         label: clip.keyframes?.remap?.length ? 'Disable time remapping' : 'Enable time remapping',
