@@ -1726,8 +1726,9 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .studio .st-compview > .st-frame { box-shadow: none; }
 .studio .st-viewer[data-zoomed] { cursor: default; }
 .studio .st-transport { height: 46px; }
-.studio .st-play { width: 34px; height: 34px; box-shadow: none; background: var(--s-text); color: var(--s-bg); }
-.studio .st-play:hover { box-shadow: none; filter: none; background: #fff; }
+/* play / pause: a plain filled white glyph, no box (as on phones); a soft round wash on hover */
+.studio .st-play { width: 34px; height: 34px; box-shadow: none; background: transparent; color: var(--s-text); border-radius: 999px; }
+.studio .st-play:hover { box-shadow: none; filter: none; background: var(--s-hover, rgba(255, 255, 255, 0.08)); color: var(--s-text); }
 .studio .st-tc { height: 30px; background: transparent; border-color: transparent; padding: 0 6px; }
 .studio .st-tc-now { color: var(--s-text); }
 .studio .st-htool.st-solo { background: transparent; border-color: transparent; }

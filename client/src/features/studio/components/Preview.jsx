@@ -2281,7 +2281,7 @@ function Transport({ fitScale }) {
             <button type="button" className="st-htool" title="Previous frame (←)" aria-label="Previous frame" onClick={() => playback.step(-1)}><StepBack className="w-4 h-4" /></button>
           </div>
           <button type="button" className="st-play" data-playing={playing || undefined} title={`${playing ? t('Pause') : t('Play')} (Space)`} aria-label={playing ? t('Pause') : t('Play')} onClick={playback.toggle}>
-            {playing ? <Pause className="w-4 h-4" fill="currentColor" /> : <Play className="w-4 h-4 ml-0.5" fill="currentColor" />}
+            {playing ? <Pause className="w-5 h-5" fill="currentColor" /> : <Play className="w-5 h-5 ml-0.5" fill="currentColor" />}
           </button>
           {basicMode && <PhoneKeys />}
           <div className="st-htools" role="group" aria-label="Transport">
