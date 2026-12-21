@@ -62,6 +62,28 @@ export const DEFAULT_PLANS = [
     sortOrder: 0,
   },
   {
+    // the cheapest way to lose the watermark and get 1080p. At full use it costs us ~₹49
+    // (20 min x ₹2.22 + 2 GB x ₹2.20) against ₹96 left after the gateway: ~48% margin.
+    // Transparent export stays on Basic and up, so ₹199 is still worth the step up.
+    code: 'mini',
+    name: 'Mini',
+    category: 'Hobby creators',
+    tagline: 'For a reel or two every week',
+    priceMonthly: 99,
+    priceYearly: 990,
+    minutesPerMonth: 20,
+    storageMb: 2 * 1024,
+    retentionDays: 0,
+    maxUploadMb: UNLIMITED_UPLOAD,
+    maxResolution: '1080p',
+    watermark: false,
+    transparentExport: false,
+    features: ['20 minutes / month', '2 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets'],
+    isActive: true,
+    isFeatured: false,
+    sortOrder: 1,
+  },
+  {
     code: 'lite',
     name: 'Basic',
     category: 'New creators',
@@ -78,7 +100,7 @@ export const DEFAULT_PLANS = [
     features: ['45 minutes / month', '5 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: false,
-    sortOrder: 1,
+    sortOrder: 2,
   },
   {
     code: 'starter',
@@ -97,7 +119,7 @@ export const DEFAULT_PLANS = [
     features: ['100 minutes / month', '20 GB storage', 'Up to 4K export', 'No watermark', 'Both speech engines', 'Hindi / Hinglish / English translation', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: true,
-    sortOrder: 2,
+    sortOrder: 3,
   },
   {
     code: 'creator',
@@ -116,7 +138,7 @@ export const DEFAULT_PLANS = [
     features: ['280 minutes / month', '50 GB storage', 'Original resolution (up to 4K)', 'No watermark', 'Transparent WebM & green screen', 'Custom saved presets'],
     isActive: true,
     isFeatured: false,
-    sortOrder: 3,
+    sortOrder: 4,
   },
   {
     code: 'business',
@@ -135,9 +157,23 @@ export const DEFAULT_PLANS = [
     features: ['850 minutes / month', '200 GB storage', 'Original resolution (up to 4K)', 'Transparent WebM & green screen', 'GST invoice & priority support'],
     isActive: true,
     isFeatured: false,
-    sortOrder: 4,
+    sortOrder: 5,
   },
 ];
+
+// Extra AI caption minutes a subscriber can buy on top of their plan (INR, excluding GST).
+// Only accounts with an active paid plan can buy them. They never expire and are spent only
+// after the plan's monthly minutes run out, so the monthly reset never touches them.
+// Priced close to cost on purpose (plans are ₹4.4-5/min): with DEFAULT_COSTS (₹2.22/min,
+// ~2.8% gateway) break-even is ~₹2.28/min, and a fully used pack leaves only ~12% / ~1% / ~1%.
+// Unused minutes are the real profit. If Admin -> Costs goes up, raise these or they lose money.
+export const MINUTE_PACKS = [
+  { code: 'min15', minutes: 15, price: 39 },
+  { code: 'min30', minutes: 30, price: 69, isFeatured: true },
+  { code: 'min60', minutes: 60, price: 139 },
+];
+
+export const findMinutePack = (code) => MINUTE_PACKS.find((p) => p.code === code) || null;
 
 // What one minute of video costs us. Every number here can be changed in Admin -> Costs.
 export const DEFAULT_COSTS = {

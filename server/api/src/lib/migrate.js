@@ -25,6 +25,7 @@ export async function migrate() {
   await renamePlans();
   await featurePlus();
   await removeUploadLimits();
+  await addMiniPlan();
 
   // free accounts from before trials existed get a full trial from today instead of being cut off
   const trialEndsAt = await trialEndFor();
@@ -171,6 +172,20 @@ async function featurePlus() {
     await prisma.plan.update({ where: { code: 'starter' }, data: { isFeatured: true } });
     clearPlanCache();
     console.log('migrate: Plus is now the highlighted plan');
+  }
+  await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
+}
+
+// A ₹99 Mini plan (20 min, 2 GB, 1080p, no watermark) went in under Basic. Runs once (a Setting
+// row marks it), so a Mini the admin deletes or edits later stays that way. Its sortOrder ties with
+// Basic on an older database; plans with the same sortOrder list by price, so Mini still comes first.
+async function addMiniPlan() {
+  const marker = 'migration:mini-plan';
+  if (await prisma.setting.findUnique({ where: { id: marker } })) return;
+  if (!(await prisma.plan.findUnique({ where: { code: 'mini' } }))) {
+    await prisma.plan.create({ data: DEFAULT_PLANS.find((p) => p.code === 'mini') }).catch(() => {});
+    clearPlanCache();
+    console.log('migrate: added the ₹99 Mini plan');
   }
   await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
 }

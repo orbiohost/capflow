@@ -374,7 +374,7 @@ function UpgradeDialog({ onClose, onPaid, reason = null }) {
             </div>
 
             {/* plans */}
-            <div className="mt-8 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className={cn('mt-8 grid gap-3 sm:grid-cols-2', plans.length > 4 ? 'lg:grid-cols-3' : 'lg:grid-cols-4')}>
               {plans.map((p) => {
                 const isCurrent = current && p.code === current.code;
                 const locked = activePaid && !isCurrent;

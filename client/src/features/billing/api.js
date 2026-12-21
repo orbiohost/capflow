@@ -5,6 +5,8 @@ export const billingApi = {
   plans: () => api('/api/plans'),
   saveDetails: (body) => api('/api/billing/details', { method: 'PUT', body }),
   checkout: (planCode, cycle) => api('/api/billing/checkout', { method: 'POST', body: { planCode, cycle } }),
+  // an extra AI-minutes pack on top of an active plan
+  checkoutMinutes: (packCode) => api('/api/billing/checkout-minutes', { method: 'POST', body: { packCode } }),
   verify: (body) => api('/api/billing/verify', { method: 'POST', body }),
   invoices: () => api('/api/billing/invoices'),
   invoice: (id) => api(`/api/billing/invoices/${id}`),

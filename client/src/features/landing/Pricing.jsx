@@ -398,7 +398,7 @@ export function Pricing({ heading = true, compare = false }) {
         <CycleToggle cycle={cycle} setCycle={setCycle} />
       </div>
 
-      <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-7', cards.length >= 5 ? 'xl:grid-cols-5' : cards.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
+      <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-7', cards.length >= 6 ? 'lg:grid-cols-3' : cards.length === 5 ? 'xl:grid-cols-5' : cards.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
         {cards.map((plan) => (
           <PlanCard key={plan.code} plan={plan} cycle={cycle} offerState={offerState} />
         ))}

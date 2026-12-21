@@ -56,10 +56,12 @@ def _run(job, project, work):
     left = db.minutes_left(project["userId"])
     if video_minutes > left + 0.05:
         if left < 0.1:
-            raise db.QuotaError("You have no caption minutes left. Choose a plan on the Billing page to keep going.")
+            raise db.QuotaError(
+                "You have no caption minutes left. Choose a plan, or buy extra minutes if you're on one, on the Billing page."
+            )
         raise db.QuotaError(
             f"This {kind} is {video_minutes:.1f} min long but you only have {left:.1f} min left. "
-            "Trim it, or upgrade your plan on the Billing page."
+            "Trim it, or upgrade your plan or buy extra minutes on the Billing page."
         )
 
     # The editor's light preview copy is encoded on the CPU while the speech provider works

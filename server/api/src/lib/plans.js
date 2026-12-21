@@ -58,10 +58,12 @@ function trialState(account, plan) {
   return { endsAt, expired: msLeft <= 0, daysLeft: Math.max(Math.ceil(msLeft / DAY), 0), days: plan.trialDays };
 }
 
-const usageFields = { plan: true, monthlyUsageMinutes: true, bonusMinutes: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
+const usageFields = { plan: true, monthlyUsageMinutes: true, bonusMinutes: true, topupMinutes: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
 
 // Paid plans reset on the 1st of each month, lazily, the first time we look in a new month.
-// Trial minutes and the free plan's sign-up minutes never reset.
+// Trial minutes and the free plan's sign-up minutes never reset, and neither do bought minute
+// packs (topupMinutes): the worker takes what it spends from a pack straight off that balance,
+// so `used` only ever counts the plan's own minutes and `limit` includes what is left of packs.
 export async function currentUsage(userId) {
   let account = await prisma.user.findUnique({ where: { id: userId }, select: usageFields });
   if (!account) return null;
@@ -79,11 +81,13 @@ export async function currentUsage(userId) {
     });
   }
 
-  const limit = plan.minutesPerMonth + (account.bonusMinutes || 0);
+  const topup = Math.max(account.topupMinutes || 0, 0);
+  const limit = plan.minutesPerMonth + (account.bonusMinutes || 0) + topup;
   return {
     plan,
     trial,
     oneTime,
+    topup,
     used: account.monthlyUsageMinutes,
     limit,
     remaining: Math.max(limit - account.monthlyUsageMinutes, 0),
@@ -102,7 +106,7 @@ export async function assertCanProcess(userId, { needMinutes = true } = {}) {
       ? `You've used all ${Math.round(usage.limit)} trial minutes. Choose a plan to keep going.`
       : usage.oneTime
         ? `You've used your ${Math.round(usage.limit)} free minutes. Choose a plan to keep creating captions.`
-        : `You've used all ${Math.round(usage.limit)} minutes of your ${usage.plan.name} plan this month. Minutes reset on the 1st.`;
+        : `You've used all ${Math.round(usage.limit)} minutes of your ${usage.plan.name} plan this month. Buy extra minutes on the Billing page, or wait for the reset on the 1st.`;
     throw new HttpError(402, message);
   }
   return usage;

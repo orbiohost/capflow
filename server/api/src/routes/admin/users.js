@@ -22,6 +22,7 @@ const listFields = {
   billingCycle: true,
   monthlyUsageMinutes: true,
   bonusMinutes: true,
+  topupMinutes: true,
   usageResetAt: true,
   lastLoginAt: true,
   createdAt: true,
@@ -94,6 +95,7 @@ const updateSchema = z.object({
   status: z.enum(['active', 'suspended']).optional(),
   resetUsage: z.boolean().optional(),
   bonusMinutes: z.number().min(0).max(100000).optional(),
+  topupMinutes: z.number().min(0).max(100000).optional(), // bought minute packs left
   billingName: optionalText(120),
   billingGstin: optionalText(15),
   billingState: z.string().nullable().optional(),
@@ -112,7 +114,7 @@ router.patch('/:id', async (req, res) => {
   if (body.billingState && !stateCodes.includes(body.billingState)) throw badRequest('Unknown state');
 
   const data = {};
-  for (const key of ['name', 'role', 'status', 'billingCycle', 'billingName', 'billingAddress', 'phone', 'bonusMinutes']) {
+  for (const key of ['name', 'role', 'status', 'billingCycle', 'billingName', 'billingAddress', 'phone', 'bonusMinutes', 'topupMinutes']) {
     if (body[key] !== undefined) data[key] = body[key] === '' ? null : body[key];
   }
   if (body.billingState !== undefined) data.billingState = body.billingState || null;

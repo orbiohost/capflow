@@ -105,11 +105,33 @@ def update_project(project_id, **fields):
 
 
 def add_usage_minutes(user_id, minutes, project_id=None, project_title=None):
+    """
+    Charge speech minutes. The plan's own minutes go first (monthlyUsageMinutes); whatever they
+    can't cover comes off the bought minute packs (topupMinutes), which never reset.
+    """
     database = get_db()
-    database["User"].update_one(
-        {"_id": user_id},
-        {"$inc": {"monthlyUsageMinutes": float(minutes)}, "$set": {"updatedAt": _now()}},
-    )
+    minutes = float(minutes)
+    inc = {"monthlyUsageMinutes": minutes}
+    fields = {"updatedAt": _now()}
+    user = database["User"].find_one({"_id": user_id})
+    if user and user.get("role") != "admin":
+        allowance = _plan_allowance(database, user)
+        if allowance["new_month"]:
+            # a new month the API hasn't reset yet: reset it here the same way, or the API's lazy
+            # reset would wipe this charge along with last month's usage
+            inc = {}
+            fields.update({"monthlyUsageMinutes": 0.0, "bonusMinutes": 0.0, "usageResetAt": _now()})
+        from_topup = min(max(minutes - allowance["plan_left"], 0.0), allowance["topup"])
+        if inc:
+            inc["monthlyUsageMinutes"] = minutes - from_topup
+        else:
+            fields["monthlyUsageMinutes"] = minutes - from_topup
+        if from_topup > 0:
+            inc["topupMinutes"] = -from_topup
+    update = {"$set": fields}
+    if inc:
+        update["$inc"] = inc
+    database["User"].update_one({"_id": user_id}, update)
     # one row per charge so the customer's Usage page can show where the minutes went.
     # It's only a history: a failed insert must never fail the transcription.
     try:
@@ -134,29 +156,40 @@ class QuotaError(RuntimeError):
 _TRIAL_FALLBACK = {"minutesPerMonth": 2, "trialDays": None}
 
 
+def _plan_allowance(database, user):
+    """
+    What the user can still spend, split the way it is charged: the plan's monthly minutes
+    (plus an admin's bonus) first, then bought minute packs. Mirrors currentUsage() in the API:
+    paid plans reset each calendar month, the free plan's minutes are a one-time sign-up credit,
+    and packs (topupMinutes) never reset.
+    """
+    plan = database["Plan"].find_one({"code": user.get("plan") or "free"}) or _TRIAL_FALLBACK
+
+    used = float(user.get("monthlyUsageMinutes") or 0)
+    bonus = float(user.get("bonusMinutes") or 0)
+    # the free plan's minutes (trial or not) are a one-time credit given at sign-up: never reset
+    one_time = (user.get("plan") or "free") == "free"
+    reset_at = user.get("usageResetAt")
+    now = datetime.now(timezone.utc)
+    new_month = bool(not one_time and reset_at and (reset_at.year, reset_at.month) != (now.year, now.month))
+    if new_month:
+        used, bonus = 0.0, 0.0  # a new month the API hasn't reset yet (the reset clears the bonus too)
+
+    plan_left = max(float(plan.get("minutesPerMonth") or 0) + bonus - used, 0.0)
+    topup = max(float(user.get("topupMinutes") or 0), 0.0)
+    return {"plan_left": plan_left, "topup": topup, "new_month": new_month}
+
+
 def minutes_left(user_id):
-    """
-    Speech minutes the user can still spend, mirroring currentUsage() in the API:
-    paid plans reset each calendar month, the free plan's minutes are a one-time sign-up credit.
-    """
+    """Speech minutes the user can still spend: the plan's minutes left plus bought minute packs."""
     database = get_db()
     user = database["User"].find_one({"_id": user_id})
     if not user:
         return 0.0
     if user.get("role") == "admin":
         return float("inf")
-    plan = database["Plan"].find_one({"code": user.get("plan") or "free"}) or _TRIAL_FALLBACK
-
-    used = float(user.get("monthlyUsageMinutes") or 0)
-    # the free plan's minutes (trial or not) are a one-time credit given at sign-up: never reset
-    one_time = (user.get("plan") or "free") == "free"
-    reset_at = user.get("usageResetAt")
-    now = datetime.now(timezone.utc)
-    if not one_time and reset_at and (reset_at.year, reset_at.month) != (now.year, now.month):
-        used = 0.0  # a new month the API hasn't reset yet
-
-    limit = float(plan.get("minutesPerMonth") or 0) + float(user.get("bonusMinutes") or 0)
-    return max(limit - used, 0.0)
+    allowance = _plan_allowance(database, user)
+    return allowance["plan_left"] + allowance["topup"]
 
 
 def get_setting(key):

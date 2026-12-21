@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { formatMb } from '@framity/shared';
 import { Loader2 } from 'lucide-react';
 import { accountApi, fmtDate, fmtDateTime } from '@/features/account/api';
@@ -147,6 +148,7 @@ export default function UsagePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const { openUpgrade } = useUpgrade();
+  const router = useRouter();
 
   useEffect(() => {
     let live = true;
@@ -181,6 +183,9 @@ export default function UsagePage() {
   let allowance = `Resets on ${fmtDate(resetsAt)}. Unused minutes don't carry over.`;
   if (trial) allowance = trial.expired ? 'Your trial has ended.' : `Trial ends ${fmtDate(trial.endsAt)} (${trial.daysLeft} day${trial.daysLeft === 1 ? '' : 's'} left).`;
   else if (oneTime) allowance = 'One-time minutes from sign-up. They don’t reset.';
+  if (usage.topup > 0) allowance += ` Includes ${fmtMin(usage.topup)} bought min that never expire.`;
+  // subscribers can top up without changing plan; everyone else needs a plan first
+  const subscribed = plan.code !== 'free' && !trial;
 
   return (
     <div className="max-w-[1080px]">
@@ -194,7 +199,7 @@ export default function UsagePage() {
         </div>
         <button
           type="button"
-          onClick={openUpgrade}
+          onClick={subscribed ? () => router.push('/billing#minutes') : openUpgrade}
           className="shrink-0 h-9 px-4 rounded-[10px] text-[13px] font-semibold bg-white text-black hover:bg-white/90"
         >
           Get more minutes

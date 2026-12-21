@@ -73,6 +73,7 @@ export async function applyPlan(invoice) {
 export async function issueInvoice({
   user,
   plan,
+  itemName, // what the invoice lists show when there is no plan, e.g. "30 AI caption minutes"
   cycle,
   amount,
   discount,
@@ -104,7 +105,7 @@ export async function issueInvoice({
       customerAddress: customer.address || null,
       seller: JSON.stringify(billing),
       planCode: plan?.code || null,
-      planName: plan?.name || null,
+      planName: plan?.name || itemName || null,
       cycle: plan ? cycle : null,
       periodStart: q.periodStart,
       periodEnd: q.periodEnd,

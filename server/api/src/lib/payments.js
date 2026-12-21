@@ -6,8 +6,9 @@ import { capturePayment, fetchPayment } from './razorpay.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Turns a successful Razorpay payment into a paid invoice and an active plan. Safe to call
-// twice (browser verify + webhook): only the caller that flips the status does the work.
+// Turns a successful Razorpay payment into a paid invoice and an active plan (or, for a minute
+// pack, extra minutes on User.topupMinutes). Safe to call twice (browser verify + webhook):
+// only the caller that flips the status does the work.
 export async function fulfillPayment(payment, paymentId) {
   const claimed = await prisma.payment.updateMany({
     where: { id: payment.id, status: { in: ['created', 'failed'] } },
@@ -37,6 +38,25 @@ export async function fulfillPayment(payment, paymentId) {
     if (!user) throw new Error('the account was deleted before the payment was processed');
 
     const q = JSON.parse(payment.quote);
+
+    if (payment.kind === 'minutes') {
+      // an AI-minutes pack: a plain line-item invoice, then the minutes go onto the balance
+      const invoice = await issueInvoice({
+        user,
+        plan: null,
+        itemName: q.planName,
+        customer: q.customer,
+        status: 'paid',
+        paymentMethod: 'razorpay',
+        paymentRef: paymentId,
+        applyPlan: false,
+        quoted: { ...q, periodStart: null, periodEnd: null },
+      });
+      await prisma.user.update({ where: { id: user.id }, data: { topupMinutes: { increment: Number(payment.minutes) || 0 } } });
+      await prisma.payment.update({ where: { id: payment.id }, data: { status: 'paid', invoiceId: invoice.id, error: null } });
+      return invoice;
+    }
+
     const plan = (await listPlans()).find((p) => p.code === payment.planCode) || { code: payment.planCode, name: q.planName };
 
     const invoice = await issueInvoice({

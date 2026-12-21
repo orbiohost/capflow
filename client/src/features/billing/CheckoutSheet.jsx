@@ -28,9 +28,10 @@ function Summary({ quote, plan, cycle }) {
           <div className="flex items-center gap-2">
             <span className="text-[15px] font-semibold text-white">{plan.name}</span>
             <span className="px-1.5 py-px rounded-[5px] text-[10.5px] font-semibold uppercase tracking-wide text-brand-soft bg-brand/[0.12]">
-              {cycle}
+              {cycle === 'once' ? 'One-time' : cycle}
             </span>
           </div>
+          {plan.kind === 'minutes' && <div className="mt-0.5 text-[12px] text-white/45">Added to your balance right away · never expire</div>}
           {quote.periodStart && (
             <div className="mt-0.5 text-[12px] text-white/45 tabular-nums">
               {day(quote.periodStart)} → {day(quote.periodEnd)}
@@ -153,7 +154,7 @@ export function CheckoutSheet({ session, onMethod, onPay, onRecheck, onClose }) 
           <Status
             icon={<Loader2 className="w-8 h-8 mx-auto text-white/50 animate-spin" />}
             title="Preparing your order"
-            body={`Locking in the price for ${plan.name} (${cycle}).`}
+            body={cycle === 'once' ? `Locking in the price for ${plan.name}.` : `Locking in the price for ${plan.name} (${cycle}).`}
           />
         ) : stage === 'verifying' ? (
           <Status
@@ -168,7 +169,8 @@ export function CheckoutSheet({ session, onMethod, onPay, onRecheck, onClose }) 
             body={error || 'Your payment is still being processed.'}
           >
             <p className="mt-2 text-[12px] text-white/40 max-w-[340px] mx-auto">
-              Don&apos;t pay again. If money left your account, your plan switches on automatically once Razorpay confirms it.
+              Don&apos;t pay again. If money left your account, your {plan.kind === 'minutes' ? 'minutes are added' : 'plan switches on'} automatically once
+              Razorpay confirms it.
             </p>
             <div className="mt-6 flex justify-center gap-2">
               <button

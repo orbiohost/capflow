@@ -42,6 +42,7 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
       planExpiresAt: toDateInput(u.planExpiresAt),
       billingCycle: u.billingCycle || 'monthly',
       bonusMinutes: u.bonusMinutes || 0,
+      topupMinutes: Math.round((u.topupMinutes || 0) * 10) / 10,
       billingName: u.billingName || '',
       billingGstin: u.billingGstin || '',
       billingState: u.billingState || '',
@@ -76,6 +77,7 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
       ...form,
       planExpiresAt: form.planExpiresAt ? new Date(`${form.planExpiresAt}T23:59:59`).toISOString() : null,
       bonusMinutes: Number(form.bonusMinutes) || 0,
+      topupMinutes: Number(form.topupMinutes) || 0,
     });
 
   const extendTrial = (days) => {
@@ -201,6 +203,9 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
           </Field>
           <Field label="Bonus minutes" hint="Extra minutes for this month only">
             <NumberInput value={form.bonusMinutes} onChange={set('bonusMinutes')} min={0} />
+          </Field>
+          <Field label="Bought minutes left" hint="From minute packs. Never expire">
+            <NumberInput value={form.topupMinutes} onChange={set('topupMinutes')} min={0} />
           </Field>
         </div>
         <p className="text-[11px] text-white/40 mt-2">

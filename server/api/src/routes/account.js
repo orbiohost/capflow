@@ -163,7 +163,7 @@ router.get('/usage', async (req, res) => {
 
   res.json({
     plan: { code: usage.plan.code, name: usage.plan.name, minutesPerMonth: usage.plan.minutesPerMonth, retentionDays: usage.plan.retentionDays ?? null },
-    usage: { used: usage.used, limit: usage.limit, remaining: usage.remaining },
+    usage: { used: usage.used, limit: usage.limit, remaining: usage.remaining, topup: usage.topup },
     storage: await storageUsage(req.user.id, usage.plan), // bytes
     trial: usage.trial,
     resetsAt: usage.trial || usage.oneTime ? null : firstOfNextMonth(),

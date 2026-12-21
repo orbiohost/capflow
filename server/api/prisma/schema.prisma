@@ -20,6 +20,9 @@ model User {
   billingCycle        String? // "monthly" | "yearly"
   monthlyUsageMinutes Float     @default(0.0)
   bonusMinutes        Float?     @default(0.0) // extra minutes an admin granted for this month
+  // bought minute packs left to spend. Never reset: the worker spends them only once the plan's
+  // monthly minutes (plus bonusMinutes) are used up, and takes what it spends off this balance.
+  topupMinutes        Float?     @default(0.0)
   usageResetAt        DateTime  @default(now())
   lastLoginAt         DateTime?
 
@@ -283,8 +286,10 @@ model Payment {
   orderId     String    @unique // Razorpay order_...
   paymentId   String?   // Razorpay pay_...
   status      String    @default("created") // created | fulfilling | paid | failed
-  planCode    String
-  cycle       String
+  kind        String?   @default("plan") // "plan" | "minutes" (an AI-minutes pack, see MINUTE_PACKS)
+  planCode    String // the plan code, or the pack code for kind "minutes"
+  cycle       String // monthly | yearly, or "once" for a pack
+  minutes     Float? // minutes a pack adds to User.topupMinutes
   amountPaise Int
   quote       String // JSON: GST split, period and customer, frozen at checkout
   invoiceId   String?

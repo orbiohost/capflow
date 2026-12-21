@@ -3,7 +3,7 @@
 export const FAQS = [
   {
     q: 'Is there a free plan?',
-    a: 'Yes. Every new account is on the Free plan: 2 free minutes of captions at sign-up and 200 MB of storage, no credit card required. For more, pick a plan from ₹199/month: paid plans add more minutes, more storage (videos are kept until you delete them), higher export resolution and no watermark, and come with a GST invoice.',
+    a: 'Yes. Every new account is on the Free plan: 2 free minutes of captions at sign-up and 200 MB of storage, no credit card required. For more, pick a plan from ₹99/month: paid plans add more minutes, more storage (videos are kept until you delete them), higher export resolution and no watermark, and come with a GST invoice.',
   },
   {
     q: 'Which platforms is it made for?',
