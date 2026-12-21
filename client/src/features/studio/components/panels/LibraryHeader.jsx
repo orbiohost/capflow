@@ -12,6 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Info, Search, X } from 'lucide-react';
+import { Dropdown } from '../ui';
 
 /** The search box. `right`: a control at its end (a view picker). `hint`: an ⓘ tooltip. */
 export function LibrarySearch({ value, onChange, placeholder, label, right, hint, inputProps }) {
@@ -79,6 +80,16 @@ export function ChipRow({ items, value, onPick, label = 'Categories', renderIcon
       </div>
       {edges.r && <button type="button" className="lib-chips-arrow r" aria-label="Scroll right" tabIndex={-1} onClick={() => by(1)}><ChevronRight className="w-3.5 h-3.5" /></button>}
     </div>
+  );
+}
+
+/**
+ * The category picker that sits after the search box: a dropdown, "All" by default.
+ * items: [[id, label]]. `value`: the chosen category.
+ */
+export function CategorySelect({ items, value, onPick, label = 'Category' }) {
+  return (
+    <Dropdown className="lib-cat" value={value} onChange={onPick} options={items} title={label} ariaLabel={label} searchable={false} />
   );
 }
 

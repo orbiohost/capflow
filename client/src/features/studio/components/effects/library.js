@@ -56,10 +56,10 @@ export function libraryItems(advanced, { withOverlays = true, presets = [] } = {
   return out;
 }
 
-/** The chip row: [id, label]. Favourites, Recent, Trending, then the categories. */
+/** The category list: [id, label]. All, Favourites, Recent, Trending, then the categories. */
 export function libraryChips(advanced, { withOverlays = true, withTransitions = true } = {}) {
   return [
-    ['fav', 'Favourites'], ['recent', 'Recent'], ['Trending', 'Trending'],
+    ['all', 'All'], ['fav', 'Favourites'], ['recent', 'Recent'], ['Trending', 'Trending'],
     ...EFFECT_CATEGORIES.map(([id, label]) => [id, label.split(' ')[0]]),
     ...(advanced ? [['Matte', 'Keying'], ['Audio', 'Audio'], ['Presets', 'Presets']] : []),
     ['Filters', 'Filters'],
@@ -68,14 +68,16 @@ export function libraryChips(advanced, { withOverlays = true, withTransitions = 
   ];
 }
 
-/** The items a chip (and a search) shows. */
+/** The items a category shows; a search looks inside the category (Transitions: in everything). */
 export function itemsFor(items, chip, query, { favs = [], recent = [] } = {}) {
   const q = query.trim().toLowerCase();
-  if (q) return items.filter((i) => i.name.toLowerCase().includes(q) || i.cat.toLowerCase().includes(q));
-  if (chip === 'fav') return favs.map((k) => items.find((i) => i.key === k)).filter(Boolean);
-  if (chip === 'recent') return recent.map((k) => items.find((i) => i.key === k)).filter(Boolean);
-  if (chip === 'Trending') return items.filter((i) => i.hot);
-  return items.filter((i) => i.cat === chip);
+  const pool =
+    chip === 'all' || chip === 'Transitions' ? items
+      : chip === 'fav' ? favs.map((k) => items.find((i) => i.key === k)).filter(Boolean)
+        : chip === 'recent' ? recent.map((k) => items.find((i) => i.key === k)).filter(Boolean)
+          : chip === 'Trending' ? items.filter((i) => i.hot)
+            : items.filter((i) => i.cat === chip);
+  return q ? pool.filter((i) => i.name.toLowerCase().includes(q) || i.cat.toLowerCase().includes(q)) : pool;
 }
 
 export const MAX_RECENT = 12;

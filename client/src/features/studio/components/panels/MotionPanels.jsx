@@ -12,7 +12,7 @@ import { addClip } from '../../actions';
 import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields } from '../../engine/motion';
 import { PLACES, findPlace, onMapData } from '../../engine/mapData';
 import { Dropdown } from '../ui';
-import { ChipRow, LibrarySearch, ViewPill } from './LibraryHeader';
+import { CategorySelect, LibrarySearch, ViewPill } from './LibraryHeader';
 
 const S = () => useStudio.getState();
 
@@ -121,9 +121,13 @@ export function MotionPanel() {
           placeholder={maps ? 'Search maps…' : 'Search graphics…'}
           label={maps ? 'Search map animations' : 'Search motion graphics'}
           hint="Hover a tile to preview it · click to add it at the playhead · every colour, word and timing is editable in the inspector"
-          right={<ViewPill value={view} onChange={(v) => { pick(v); setQuery(''); }} label="Motion library" options={[['graphics', 'Graphics', Sparkles], ['maps', 'Maps', MapIcon]]} />}
+          right={
+            <>
+              {!maps && <CategorySelect items={FILTERS} value={filter} onPick={setFilter} />}
+              <ViewPill value={view} onChange={(v) => { pick(v); setQuery(''); }} label="Motion library" options={[['graphics', 'Graphics', Sparkles], ['maps', 'Maps', MapIcon]]} />
+            </>
+          }
         />
-        {!maps && <ChipRow items={FILTERS} value={query.trim() ? null : filter} onPick={(id) => { setFilter(id); setQuery(''); }} />}
         {selected && (
           <div className="lib-selected">
             <span className="st-fx-dot on" />
@@ -139,8 +143,8 @@ export function MotionPanel() {
 // ---- graphics -----------------------------------------------------------------------------------
 
 const GROUP_ICONS = { Social: MousePointerClick, Annotate: PenLine, Data: BarChart3, Titles: Heading };
-// text-only chips; Trending is a section ("See all" opens it), not a chip
-const FILTERS = [['all', 'All'], ...MOTION_GROUPS.map(([id, name]) => [id, name.split(' ')[0]])];
+// the category dropdown: All, Trending, then the groups
+const FILTERS = [['all', 'All'], ['hot', 'Trending'], ...MOTION_GROUPS];
 // tiles a section shows in the All view before "See all"
 const PEEK = 4;
 
@@ -167,7 +171,9 @@ function GraphicsView({ query, filter, setFilter }) {
   const q = query.trim().toLowerCase();
   // the All view: a short peek of each section; a filter or a search: one full grid
   const sections = useMemo(() => {
-    if (q) return [['search', `Results for “${query.trim()}”`, GRAPHICS.filter((g) => `${g.name} ${g.group}`.toLowerCase().includes(q))]];
+    // a search looks inside the chosen category
+    const pool = filter === 'all' ? GRAPHICS : filter === 'hot' ? GRAPHICS.filter((g) => g.hot) : GRAPHICS.filter((g) => g.group === filter);
+    if (q) return [['search', `Results for “${query.trim()}”`, pool.filter((g) => `${g.name} ${g.group}`.toLowerCase().includes(q))]];
     if (filter === 'hot') return [['hot', 'Trending now', GRAPHICS.filter((g) => g.hot)]];
     if (filter !== 'all') return MOTION_GROUPS.filter(([id]) => id === filter).map(([id, name]) => [id, name, GRAPHICS.filter((g) => g.group === id)]);
     return [['hot', 'Trending now', GRAPHICS.filter((g) => g.hot)], ...MOTION_GROUPS.map(([id, name]) => [id, name, GRAPHICS.filter((g) => g.group === id)])];

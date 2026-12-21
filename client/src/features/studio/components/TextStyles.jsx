@@ -12,6 +12,7 @@ import { useT } from '../i18n';
 import { hasDevanagari } from '../engine/textLayout';
 import { STYLE_CATEGORIES, TEXT_STYLES, applyTextStyle, sampleOf, styleTextFields } from '../textStyles';
 import { TextSample } from './TextPreview';
+import { CategorySelect } from './panels/LibraryHeader';
 
 const S = useStudio.getState;
 
@@ -40,18 +41,15 @@ const tileU = (size) => (px) => `${((px * 20) / Math.max(size || 80, 60)).toFixe
 
 export function TextStyleGrid({ columns = 2 }) {
   const t = useT();
-  const [cat, setCat] = useState('Basic');
+  const [cat, setCat] = useState('all');
   // Hindi samples when the selected text is Hindi
   const hindi = useStudio((s) => selectedTexts(s).some((c) => hasDevanagari(c.text.content)));
   const hasText = useStudio((s) => selectedTexts(s).length > 0);
-  const list = TEXT_STYLES.filter((s) => s.category === cat);
+  const list = cat === 'all' ? TEXT_STYLES : TEXT_STYLES.filter((s) => s.category === cat);
   return (
     <div className="flex flex-col gap-2">
-      <div className="st-chips" role="tablist" aria-label={t('Style categories')}>
-        {STYLE_CATEGORIES.map((c) => (
-          <button key={c} type="button" role="tab" className="st-chip" aria-pressed={cat === c} onClick={() => setCat(c)}>{t(c)}</button>
-        ))}
-      </div>
+      <CategorySelect label={t('Style categories')} items={[['all', t('All')], ...STYLE_CATEGORIES.map((c) => [c, t(c)])]} value={cat} onPick={setCat} />
+
       <div className="grid gap-x-2 gap-y-2.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
         {list.map((st) => {
           const sample = sampleOf(st, hindi);

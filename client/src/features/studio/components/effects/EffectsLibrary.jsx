@@ -3,8 +3,8 @@
  * The one effects library: the Effects panel, the "+ Add effect" popover in Effect Controls and
  * the Advanced timeline's Effects & Presets button all use it.
  *
- *   search · one row of chips (Favourites, Recent, Trending, categories, Filters, Overlays,
- *   Transitions) · a grid of thumbnails
+ *   search · a category dropdown (All, Favourites, Recent, Trending, categories, Filters,
+ *   Overlays, Transitions) · a grid of thumbnails
  *
  * Click a tile: add it to the selected clip (or the top clip under the playhead). Hover a tile for a
  * moment: try it on the preview without changing the project. Drag a tile onto a clip in the
@@ -24,7 +24,7 @@ import { THUMB_H, THUMB_W, captureBase, onBaseChange, renderThumb, requestThumb 
 import { EFFECT_MIME } from '../Timeline';
 import { TransitionsPanel } from '../panels/LibraryPanels';
 import './effectsLibrary.css';
-import { ChipRow, LibrarySearch } from '../panels/LibraryHeader';
+import { CategorySelect, LibrarySearch } from '../panels/LibraryHeader';
 import { applyItem, applyToAdjustment, itemsFor, libraryChips, libraryItems, targetsFor, toggleFavourite, withItem } from './library';
 
 const S = () => useStudio.getState();
@@ -44,7 +44,7 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
   const presets = useStudio((s) => s.prefs.fxPresets) || NONE;
   const items = useMemo(() => libraryItems(advanced, { withOverlays: !popover, presets }), [advanced, popover, presets]);
   const chips = useMemo(() => libraryChips(advanced, { withOverlays: !popover, withTransitions: !popover }), [advanced, popover]);
-  const [chip, setChip] = useState(() => (favs.length ? 'fav' : recent.length ? 'recent' : 'Trending'));
+  const [chip, setChip] = useState('all');
   const [query, setQuery] = useState('');
   const [needClip, setNeedClip] = useState(null); // an item clicked with no clip to put it on
   const openPath = useStudio((s) => s.compPath);
@@ -134,13 +134,7 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
               if (e.key === 'Enter' && shown?.[0]) pick(shown[0]);
             },
           }}
-        />
-        <ChipRow
-          label={t('Categories')}
-          items={chips.map(([id, label]) => [id, t(label)])}
-          value={query.trim() ? null : chip}
-          onPick={(id) => (setChip(id), setQuery(''))}
-          renderIcon={(id) => (id === 'Trending' ? <Flame className="w-3 h-3" style={{ color: 'var(--warn, #ff9f0a)' }} /> : id === 'fav' ? <Star className="w-3 h-3" /> : null)}
+          right={<CategorySelect label={t('Category')} items={chips.map(([id, label]) => [id, t(label)])} value={chip} onPick={setChip} />}
         />
         {needClip && (
           <div className="fxl-need" role="alert">

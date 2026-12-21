@@ -1381,6 +1381,7 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .lib-head { position: sticky; top: 0; z-index: 4; padding: 8px 10px 6px; background: var(--s-panel); border-bottom: 1px solid var(--s-line); display: flex; flex-direction: column; gap: 6px; }
 .lib-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .lib-search { flex: 1; min-width: 0; height: 30px; }
+.studio .lib-cat { flex: 0 0 auto; width: 128px; height: 30px; }
 .lib-hint { display: flex; flex-shrink: 0; color: var(--s-faint); cursor: help; }
 .lib-hint:hover { color: var(--s-text); }
 .lib-pill { display: flex; flex-shrink: 0; gap: 2px; padding: 2px; border-radius: 8px; background: var(--s-bg); border: 1px solid var(--s-line); }
