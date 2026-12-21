@@ -7,7 +7,7 @@
  */
 import { PanelBoundary } from './PanelBoundary';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Check, X } from 'lucide-react';
 import { useStudio } from '../store';
 import { PanelMenu, Splitter } from '../ui-kit';
 import { openMenu } from '../components/ui';
@@ -17,6 +17,8 @@ import { currentLayout, resetLayout, saveLayout } from './workspaces';
 import { VerticalTip } from './WorkspacePicker';
 
 const MIME = 'application/x-studio-panel';
+// keeps the tab names in the ☰ menu lined up with the ticked one
+const NoIcon = ({ className }) => <span className={className} aria-hidden />;
 // panels a workspace can't do without: they can be moved, not closed
 const PINNED = new Set(['program', 'timeline']);
 const S = () => useStudio.getState();
@@ -186,6 +188,13 @@ function GroupView({ node, ctx }) {
     { label: 'Reset workspace to saved layout', onClick: () => resetLayout(mode) },
   ];
 
+  // the ☰ menu starts with the group's tabs (names are cut short when many share a group): pick one
+  const tabList = node.panels.length > 1 ? [
+    { heading: 'Panels in this group' },
+    ...node.panels.map((pid) => ({ label: panelTitle(pid, mode), icon: pid === active ? Check : NoIcon, onClick: () => ctx.activate(node.id, pid) })),
+    '-',
+  ] : [];
+
   const tabs = !node.bare && (
     <div className="uk-tabs dk-tabs" role="tablist" onDoubleClick={(e) => e.target === e.currentTarget && ctx.setMaxed(isMax ? null : node.id)}>
       {node.panels.map((pid) => (
@@ -214,7 +223,7 @@ function GroupView({ node, ctx }) {
         </div>
       ))}
       <span className="uk-tabs-fill" />
-      <PanelMenu items={menu(active)} label={`${panelTitle(active, mode)} panel menu`} />
+      <PanelMenu items={[...tabList, ...menu(active)]} label={`${panelTitle(active, mode)} panel menu`} />
     </div>
   );
 
