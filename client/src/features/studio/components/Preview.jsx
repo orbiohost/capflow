@@ -71,6 +71,10 @@ export function Preview({ bare = false } = {}) {
   const settings = useStudio((s) => s.doc.settings);
   const prefs = useStudio((s) => s.prefs);
   const { width: FW, height: FH } = frameSize(settings);
+  // an open pre-comp smaller than the canvas (pre-composed to the layer bounds): the viewer shows
+  // just its area, at its own size, as After Effects shows a composition. Its layers still live in
+  // canvas coordinates, so everything drawn over the picture (handles, paths, guides) is unchanged.
+  const win = useRootStudio((s) => (s.compPath.length && s.doc ? compFrame(compAt(s.doc, s.compPath).holder) : null), shallowFrame);
   // Info: the pixel under the pointer, in project pixels (Advanced mode, off unless turned on in
   // the Guides menu: each reading copies a pixel back from the canvas, which costs playback time)
   const [info, setInfo] = useState(null);
@@ -120,7 +124,8 @@ export function Preview({ bare = false } = {}) {
     const measure = () => {
       const r = el.getBoundingClientRect();
       const pad = 24;
-      const fit = Math.min((r.width - pad) / FW, (r.height - pad) / FH);
+      // fit the pre-comp's own area, not the whole canvas
+      const fit = Math.min((r.width - pad) / (FW * (win?.w || 1)), (r.height - pad) / (FH * (win?.h || 1)));
       const k = zoom === 'fit' ? fit : zoom;
       // whole device pixels, so the canvas maps 1:1 onto the screen (no fractional resampling)
       const dpr = window.devicePixelRatio || 1;
@@ -146,7 +151,7 @@ export function Preview({ bare = false } = {}) {
       ro.disconnect();
       mq?.removeEventListener?.('change', onDpr);
     };
-  }, [FW, FH, zoom]);
+  }, [FW, FH, zoom, win?.w, win?.h]);
 
   // ---- zoom with the wheel, around the pointer; pan by dragging around the frame ----------------
   // the point under the pointer to keep there after the zoom: { fx, fy, cx, cy } (frame fractions, viewer px)
@@ -275,24 +280,48 @@ export function Preview({ bare = false } = {}) {
         onPointerDown={onViewerDown}
         onAuxClick={(e) => e.button === 1 && e.preventDefault()}
         onDoubleClick={(e) => e.target === boxRef.current && S().setPref('viewerZoom', 'fit')}>
-        <div className="relative m-auto shrink-0 st-frame" style={{ width: box.w, height: box.h }}
-          onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
-          <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`} style={prefs.transparencyGrid ? undefined : { background: '#000' }} />
-          <ViewerBadges />
-          <OptimizePill />
-          <EffectsGuard />
-          {prefs.grid && <GridGuide />}
-          {prefs.safeArea && <SafeGuide />}
-          <SocialGuide />
-          <CompWindowGuide />
-          <Interaction cssW={box.w} cssH={box.h} />
-          {showInfo && info && (
-            <div className="st-info" aria-live="off">
-              <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
-              X {info.x} Y {info.y} · R {info.c[0]} G {info.c[1]} B {info.c[2]} A {info.c[3]}
+        {(() => {
+          const pct = (v) => `${v * 100}%`;
+          // the guides measure the pre-comp's area; the picture shows only that area
+          const area = win ? { position: 'absolute', left: pct(win.x), top: pct(win.y), width: pct(win.w), height: pct(win.h) } : null;
+          const clip = win ? `inset(${pct(win.y)} ${pct(Math.max(0, 1 - win.x - win.w))} ${pct(Math.max(0, 1 - win.y - win.h))} ${pct(win.x)})` : undefined;
+          const frame = (
+            <div className={`${win ? 'absolute' : 'relative m-auto'} shrink-0 st-frame`}
+              style={win ? { width: box.w, height: box.h, left: -win.x * box.w, top: -win.y * box.h } : { width: box.w, height: box.h }}
+              onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
+              <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`}
+                style={{ ...(prefs.transparencyGrid ? null : { background: '#000' }), clipPath: clip }} />
+              {(() => {
+                const guides = (
+                  <>
+                    <ViewerBadges />
+                    <OptimizePill />
+                    <EffectsGuard />
+                    {prefs.grid && <GridGuide />}
+                    {prefs.safeArea && <SafeGuide />}
+                    <SocialGuide />
+                  </>
+                );
+                return area ? <div style={area}>{guides}</div> : guides;
+              })()}
+              <CompWindowGuide />
+              <Interaction cssW={box.w} cssH={box.h} />
+              {showInfo && info && (
+                <div className="st-info" aria-live="off">
+                  <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
+                  X {info.x} Y {info.y} · R {info.c[0]} G {info.c[1]} B {info.c[2]} A {info.c[3]}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+          if (!win) return frame;
+          // the pre-comp's own size takes the room; the whole canvas hangs around it (the pasteboard)
+          return (
+            <div className="relative m-auto shrink-0 st-compview" style={{ width: win.w * box.w, height: win.h * box.h }}>
+              {frame}
+            </div>
+          );
+        })()}
       </div>
       {!bare && <Transport fitScale={box.fit} />}
     </div>
@@ -448,9 +477,9 @@ function GridGuide() {
 
 /** Broadcast margins, for any shape of frame. What apps cover is SocialGuide's job. */
 /**
- * An open composition that is smaller than the canvas (pre-composed to the layer bounds): what lies
- * outside its window is dimmed, as After Effects' region of interest, since only the window shows
- * where the composition is used. Its layers are edited in canvas coordinates as before.
+ * An open composition that is smaller than the canvas (pre-composed to the layer bounds): its edge
+ * and size. The viewer shows only its area (see Preview); its layers are edited in canvas
+ * coordinates as before, so their handles can reach out past the edge.
  */
 function CompWindowGuide() {
   const win = useRootStudio((s) => (s.compPath.length && s.doc ? compFrame(compAt(s.doc, s.compPath).holder) : null), shallowFrame);

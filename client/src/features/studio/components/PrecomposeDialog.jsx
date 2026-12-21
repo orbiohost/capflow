@@ -172,7 +172,7 @@ function PrecomposeDialog({ req }) {
             </div>
           )}
           {win && size !== 'canvas' && (
-            <p className="pc-note"><Frame className="w-3.5 h-3.5 inline -mt-0.5 mr-1" />The layers inside keep their positions; only this area of the canvas shows. You can change it later in Composition Settings.</p>
+            <p className="pc-note"><Frame className="w-3.5 h-3.5 inline -mt-0.5 mr-1" />Opened, the composition shows at this size, with its layers where they are now. Change it later in Composition Settings.</p>
           )}
         </div>
 

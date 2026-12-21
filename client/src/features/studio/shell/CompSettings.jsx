@@ -10,6 +10,7 @@ import { compAt, compFrame, setCompFrame } from '@framity/shared/studio/comps';
 import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../model';
 import { CanvasSizeFields } from '../components/inspector/CanvasSizeFields';
 import { Btn, Modal } from '../components/ui';
+import { selectionBounds } from '../precompose';
 import { PaintButton, Dropdown, ScrubbyNumber, SegmentedControl } from '../ui-kit';
 
 const S = useStudio.getState;
@@ -96,6 +97,16 @@ function PrecompSize({ width: W, height: H }) {
   if (!compId) return null;
   const cur = f ? { x: Math.round(f.x * W), y: Math.round(f.y * H), w: Math.round(f.w * W), h: Math.round(f.h * H) } : { x: 0, y: 0, w: W, h: H };
   const apply = (next) => S().commit((d) => setCompFrame(d, compId, next, { w: W, h: H }));
+  // After Effects' "Crop Comp to Region of Interest", from what the layers cover (and where their
+  // position and scale keyframes take them), measured on the frame the viewer drew last
+  const fitLayers = () => {
+    const st = S();
+    const comp = compAt(st.doc, st.compPath);
+    const ids = comp.clips.filter((c) => c.kind !== 'audio' && !c.hidden && !c.guide).map((c) => c.id);
+    const b = selectionBounds({ settings: st.doc.settings, clips: comp.clips }, ids, { animation: true, padding: 0 });
+    if (!b) return st.notify('Move the playhead to where the layers show, then try again.', 'error');
+    apply({ x: b.x, y: b.y, w: b.w, h: b.h });
+  };
   // resize around the chosen anchor, slid back inside the canvas
   const resize = (w, h) => {
     w = Math.min(W, Math.max(2, Math.round(w)));
@@ -129,8 +140,8 @@ function PrecompSize({ width: W, height: H }) {
       <div className="cs-row">
         <span>Pre-comp size</span>
         <SegmentedControl size="sm" value={f ? 'custom' : 'canvas'} ariaLabel="Pre-comp size"
-          onChange={(v) => (v === 'canvas' ? apply(null) : resize(W / 2, H / 2))}
-          options={[{ value: 'canvas', label: 'Canvas' }, { value: 'custom', label: 'Custom' }]} />
+          onChange={(v) => (v === 'canvas' ? apply(null) : v === 'layers' ? fitLayers() : resize(W / 2, H / 2))}
+          options={[{ value: 'canvas', label: 'Canvas' }, { value: 'layers', label: 'Its layers', title: 'Just the area its layers cover' }, { value: 'custom', label: 'Custom' }]} />
       </div>
       {f && (
         <div className="cs-row" style={{ alignItems: 'flex-start' }}>
@@ -143,6 +154,7 @@ function PrecompSize({ width: W, height: H }) {
               ))}
             </div>
             <span className="cs-unit">at {cur.x}, {cur.y} on the {W} × {H} canvas</span>
+            <Btn size="sm" variant="ghost" onClick={fitLayers} title="Fit the pre-comp to what its layers cover">Fit to its layers</Btn>
           </div>
         </div>
       )}
