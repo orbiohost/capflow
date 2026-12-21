@@ -1845,3 +1845,53 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .mp-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .mp-dur { position: absolute; right: 4px; bottom: 4px; padding: 0 4px; border-radius: 4px; font-size: 10px; font-weight: 600; line-height: 15px; background: rgba(0, 0, 0, 0.7); color: #fff; font-variant-numeric: tabular-nums; }
 .mp-name { font-size: 11px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 2px; }
+
+/* Pre-compose dialog */
+.pc { display: flex; flex-direction: column; gap: 10px; }
+.pc-label { font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--s-faint); margin-top: 4px; }
+.pc-field { display: flex; flex-direction: column; gap: 6px; }
+.pc-name { height: 34px; padding: 0 10px; border-radius: 8px; background: var(--s-bg); color: var(--s-text); font-size: 13px; font-weight: 600; outline: none; box-shadow: inset 0 0 0 1px var(--s-line); transition: box-shadow .12s; }
+.pc-name:focus { box-shadow: 0 0 0 2px var(--s-accent); }
+.pc-name[aria-invalid='true'] { box-shadow: 0 0 0 1.5px #ef4444; }
+.pc-err { font-size: 11px; color: #ef4444; }
+.pc-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.pc-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 6px 9px; border-radius: 12px; background: var(--s-bg); box-shadow: inset 0 0 0 1px var(--s-line); transition: box-shadow .12s, background .12s, transform .12s; }
+.pc-card:hover:not(:disabled) { background: var(--s-hover); }
+.pc-card:active:not(:disabled) { transform: scale(.98); }
+.pc-card[data-on] { background: var(--s-accent-soft); box-shadow: 0 0 0 2px var(--s-accent); }
+.pc-card:disabled { opacity: .45; cursor: not-allowed; }
+.pc-card-title { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--s-text); }
+.pc-card-dims { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--s-dim); }
+.pc-diagram { display: block; }
+.pc-dg-canvas { fill: rgba(255, 255, 255, 0.04); stroke: var(--s-dim); stroke-width: 1; stroke-dasharray: 2 2; }
+.pc-dg-win { fill: rgba(255, 255, 255, 0.12); stroke: var(--s-dim); stroke-width: 1.25; }
+.pc-dg-win[data-on] { fill: color-mix(in srgb, var(--s-accent) 35%, transparent); stroke: var(--s-accent); }
+.pc-opts { display: flex; flex-direction: column; gap: 8px; }
+.pc-opts:empty { display: none; }
+.pc-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pc-row-label { font-size: 12px; color: var(--s-dim); min-width: 56px; }
+.pc-px { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 8px; border-radius: 8px; background: var(--s-bg); box-shadow: inset 0 0 0 1px var(--s-line); }
+.pc-px > span { font-size: 10px; font-weight: 700; color: var(--s-faint); }
+.pc-px > input { width: 52px; background: transparent; outline: none; text-align: right; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--s-text); }
+.pc-px > em { font-style: normal; font-size: 10px; color: var(--s-faint); }
+.pc-px:focus-within { box-shadow: 0 0 0 2px var(--s-accent); }
+.pc-x { color: var(--s-faint); font-size: 12px; }
+.pc-hint { font-size: 11px; color: var(--s-faint); }
+.pc-check { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; cursor: pointer; }
+.pc-check input { margin-top: 2px; accent-color: var(--s-accent); }
+.pc-check em { display: block; font-style: normal; font-size: 11px; color: var(--s-faint); margin-top: 1px; }
+.pc-note { font-size: 11px; line-height: 1.45; color: var(--s-dim); padding: 7px 9px; border-radius: 8px; background: var(--s-bg); }
+.pc-foot-note { font-size: 11px; color: var(--s-faint); align-self: center; }
+@media (max-width: 520px) {
+  .pc-cards { grid-template-columns: 1fr; }
+  .pc-card { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 8px 10px; }
+  .pc-card-dims { margin-left: auto; }
+}
+
+/* an open composition smaller than the canvas: outside its window is dimmed */
+.st-compwin { position: absolute; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55); outline: 1.5px solid var(--s-accent); outline-offset: 0; }
+.st-compwin > span { position: absolute; left: 4px; top: 4px; padding: 1px 6px; border-radius: 4px; background: var(--s-accent); color: #fff; font: 600 10px/15px Inter, system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cs-win { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.cs-anchor { display: grid; grid-template-columns: repeat(3, 14px); gap: 3px; }
+.cs-anchor > button { width: 14px; height: 14px; border-radius: 3px; background: var(--s-bg); box-shadow: inset 0 0 0 1px var(--s-line); }
+.cs-anchor > button[data-on] { background: var(--s-accent); box-shadow: none; }

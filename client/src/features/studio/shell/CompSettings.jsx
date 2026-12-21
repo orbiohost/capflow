@@ -4,7 +4,9 @@
  * composition's name, frame size, frame rate, background, motion blur shutter and colour depth.
  * Changes apply as you make them (one undo step each), like the rest of the editor.
  */
+import { useState } from 'react';
 import { useStudio } from '../store';
+import { compAt, compFrame, setCompFrame } from '@framity/shared/studio/comps';
 import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../model';
 import { CanvasSizeFields } from '../components/inspector/CanvasSizeFields';
 import { Btn, Modal } from '../components/ui';
@@ -23,7 +25,8 @@ export function CompSettingsDialog({ onClose }) {
   return (
     <Modal title="Composition Settings" onClose={onClose} width={460} footer={<><span className="flex-1" /><Btn variant="primary" onClick={onClose}>Done</Btn></>}>
       <div className="cs-form">
-        {nested && <p className="cs-note">These are the project composition's settings. A pre-comp takes its size from the project.</p>}
+        {nested && <PrecompSize width={width} height={height} />}
+        {nested && <p className="cs-note">The settings below are the project composition's. A pre-comp works on the project's canvas; its size above is the part of it that shows.</p>}
         <label className="cs-row">
           <span>Name</span>
           <input className="st-input" value={doc.name} aria-label="Composition name" onChange={(e) => set((d) => (d.name = e.target.value), 'name')} />
@@ -77,5 +80,72 @@ export function CompSettingsDialog({ onClose }) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+// the 9 points a resized pre-comp can grow from (After Effects' anchor grid)
+const ANCHORS = [[0, 0], [0.5, 0], [1, 0], [0, 0.5], [0.5, 0.5], [1, 0.5], [0, 1], [0.5, 1], [1, 1]];
+
+/** The open pre-comp's size: the whole canvas, or a window of it in pixels. */
+function PrecompSize({ width: W, height: H }) {
+  const holder = useStudio((s) => compAt(s.doc, s.compPath).holder);
+  const compId = useStudio((s) => compAt(s.doc, s.compPath).chain.at(-1)?.compId);
+  const f = compFrame(holder);
+  const [anchor, setAnchor] = useState(4);
+  const [draft, setDraft] = useState({});
+  if (!compId) return null;
+  const cur = f ? { x: Math.round(f.x * W), y: Math.round(f.y * H), w: Math.round(f.w * W), h: Math.round(f.h * H) } : { x: 0, y: 0, w: W, h: H };
+  const apply = (next) => S().commit((d) => setCompFrame(d, compId, next, { w: W, h: H }));
+  // resize around the chosen anchor, slid back inside the canvas
+  const resize = (w, h) => {
+    w = Math.min(W, Math.max(2, Math.round(w)));
+    h = Math.min(H, Math.max(2, Math.round(h)));
+    const [ax, ay] = ANCHORS[anchor];
+    const x = Math.min(W - w, Math.max(0, Math.round(cur.x + (cur.w - w) * ax)));
+    const y = Math.min(H - h, Math.max(0, Math.round(cur.y + (cur.h - h) * ay)));
+    apply({ x, y, w, h });
+  };
+  const field = (key, label) => (
+    <label className="pc-px">
+      <span>{label}</span>
+      <input
+        inputMode="numeric"
+        aria-label={key === 'w' ? 'Pre-comp width in pixels' : 'Pre-comp height in pixels'}
+        value={draft[key] ?? String(cur[key])}
+        onFocus={(e) => (setDraft({ ...draft, [key]: String(cur[key]) }), requestAnimationFrame(() => e.target.select()))}
+        onChange={(e) => setDraft({ ...draft, [key]: e.target.value.replace(/[^\d]/g, '') })}
+        onBlur={() => {
+          const n = parseInt(draft[key], 10);
+          setDraft({});
+          if (Number.isFinite(n) && n !== cur[key]) resize(key === 'w' ? n : cur.w, key === 'h' ? n : cur.h);
+        }}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+      />
+      <em>px</em>
+    </label>
+  );
+  return (
+    <>
+      <div className="cs-row">
+        <span>Pre-comp size</span>
+        <SegmentedControl size="sm" value={f ? 'custom' : 'canvas'} ariaLabel="Pre-comp size"
+          onChange={(v) => (v === 'canvas' ? apply(null) : resize(W / 2, H / 2))}
+          options={[{ value: 'canvas', label: 'Canvas' }, { value: 'custom', label: 'Custom' }]} />
+      </div>
+      {f && (
+        <div className="cs-row" style={{ alignItems: 'flex-start' }}>
+          <span>Window</span>
+          <div className="cs-win">
+            <div className="pc-row">{field('w', 'W')}<span className="pc-x">×</span>{field('h', 'H')}</div>
+            <div className="cs-anchor" role="radiogroup" aria-label="Grow from">
+              {ANCHORS.map((_, i) => (
+                <button key={i} type="button" role="radio" aria-checked={anchor === i} data-on={anchor === i || undefined} onClick={() => setAnchor(i)} title="Resizing keeps this point in place" />
+              ))}
+            </div>
+            <span className="cs-unit">at {cur.x}, {cur.y} on the {W} × {H} canvas</span>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

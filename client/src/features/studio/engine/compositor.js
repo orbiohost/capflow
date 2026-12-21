@@ -35,6 +35,7 @@ function animatedPaints(clip, prefix, obj, fields, t) {
   return out;
 }
 import { withEssentials } from '../advanced/essentials';
+import { compFrame } from '@framity/shared/studio/comps';
 import { gfxEngine } from './gfx/engine';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
 import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
@@ -720,7 +721,15 @@ export class Compositor {
         const l = this.layer(slot(depth, 4), W, H);
         // this use of the comp, with its Essential Graphics values applied
         this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local), W, H, [], opts, depth + 1, doc);
-        return { src: l.canvas, w: W, h: H };
+        // a comp smaller than the frame (pre-composed to the layer bounds): only its window, which
+        // the clip's box puts back where it was. Drawn as usual, then one copy of that part.
+        const f = compFrame(clip.nested);
+        if (!f) return { src: l.canvas, w: W, h: H };
+        const x = Math.round(f.x * W), y = Math.round(f.y * H);
+        const w = Math.max(1, Math.min(W - x, Math.round(f.w * W))), h = Math.max(1, Math.min(H - y, Math.round(f.h * H)));
+        const win = this.layer(slot(depth, 0), w, h);
+        win.ctx.drawImage(l.canvas, x, y, w, h, 0, 0, w, h);
+        return { src: win.canvas, w, h };
       }
       case 'overlay': {
         // generated overlays (light leaks, dust, frames...)
@@ -789,7 +798,9 @@ export class Compositor {
     ctx.save();
     ctx.globalCompositeOperation = inTransition ? 'source-over' : layerOp(clip);
     ctx.globalAlpha *= Math.max(0, Math.min(1, tr.opacity));
-    const fullBox = box.x === 0 && box.y === 0 && box.w === 1 && box.h === 1;
+    // a box is a split-screen cell the clip stays inside, except for a sized comp: there the box is
+    // only where the comp sits, and it moves and scales freely like any layer
+    const fullBox = (box.x === 0 && box.y === 0 && box.w === 1 && box.h === 1) || (clip.kind === 'compound' && !!compFrame(clip.nested));
     if (!fullBox) {
       ctx.beginPath();
       ctx.rect(bx, by, bw, bh);

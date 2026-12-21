@@ -210,6 +210,68 @@ export function linkComps(doc, prev = null) {
   return doc;
 }
 
+// ---- composition size ----------------------------------------------------------------------------
+//
+// A composition can be smaller than the frame (After Effects' comp size, "pre-compose to the layer
+// bounds"): nested.frame = { x, y, w, h } is the part of the frame it shows, in pixels of
+// nested.ref = { w, h } (the canvas size it was measured on). Its layers keep the coordinates they
+// had, so nothing inside moves or needs converting; each use of the comp is placed by its `box` (the
+// same window as fractions of the frame), so its handles, anchor and effects cover that area only.
+// Without nested.frame a composition is the whole frame, as before.
+
+/** A sized composition's window as fractions of the frame, or null (the whole frame). */
+export function compFrame(nested) {
+  const f = nested?.frame, r = nested?.ref;
+  if (!f || !(r?.w > 0) || !(r?.h > 0) || !(f.w > 0) || !(f.h > 0)) return null;
+  return { x: f.x / r.w, y: f.y / r.h, w: f.w / r.w, h: f.h / r.h };
+}
+
+/** Where a use of the composition sits in the frame (clip.box). */
+export const compBox = (nested) => compFrame(nested) || { x: 0, y: 0, w: 1, h: 1 };
+
+/** The composition's size in pixels on a canvas of `width` × `height`. */
+export function compPixels(nested, width, height) {
+  const f = compFrame(nested);
+  return f ? { width: Math.round(f.w * width), height: Math.round(f.h * height) } : { width, height };
+}
+
+/**
+ * A window (pixels) made whole and kept inside the canvas `ref` (a composition shows only what is
+ * on the canvas). Returns null when it covers the whole canvas: that is an ordinary composition.
+ */
+export function fitFrame(frame, ref) {
+  if (!frame || !(ref?.w > 0) || !(ref?.h > 0)) return null;
+  const x0 = Math.max(0, Math.floor(frame.x)), y0 = Math.max(0, Math.floor(frame.y));
+  const x1 = Math.min(ref.w, Math.ceil(frame.x + frame.w)), y1 = Math.min(ref.h, Math.ceil(frame.y + frame.h));
+  if (x1 - x0 < 2 || y1 - y0 < 2) return null;
+  if (x0 === 0 && y0 === 0 && x1 === ref.w && y1 === ref.h) return null;
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
+/**
+ * Give composition `compId` a size (frame: pixels on `ref`, or null for the whole frame). Every use
+ * moves its box along, so the picture stays where it was; only the part outside is cut away.
+ */
+export function setCompFrame(doc, compId, frame, ref) {
+  const e = compOf(doc, compId);
+  if (!e?.nested) return false;
+  const fit = fitFrame(frame, ref);
+  const nested = { ...e.nested };
+  if (fit) Object.assign(nested, { frame: fit, ref: { w: ref.w, h: ref.h } });
+  else {
+    delete nested.frame;
+    delete nested.ref;
+  }
+  e.nested = nested;
+  const box = compBox(nested);
+  eachUse(doc, (c) => {
+    if (c.compId !== compId) return;
+    c.nested = nested;
+    c.box = { ...box };
+  });
+  return true;
+}
+
 // ---- library edits -----------------------------------------------------------------------------
 
 /** A new empty composition in the library. Returns its id. */

@@ -6,6 +6,7 @@ import {
   clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
   joinScale, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
 } from './model.js';
+import { compBox, fitFrame } from './comps.js';
 
 const EPS = 1e-4;
 const byId = (doc, id) => doc.clips.find((c) => c.id === id);
@@ -445,10 +446,16 @@ export function ungroupClips(doc, ids) {
 }
 
 /** Collapse clips into one compound clip that renders them as a nested timeline. */
-export function makeCompound(doc, ids, name) {
+/**
+ * opts.frame / opts.ref: a composition smaller than the frame (pixels of the window on a canvas of
+ * ref.w × ref.h; see compFrame in comps.js). opts.keepTiming: the composition starts where the
+ * timeline does (After Effects with "adjust duration to the selected layers" off), so its layers
+ * keep their times inside it.
+ */
+export function makeCompound(doc, ids, name, opts = {}) {
   const clips = ids.map((id) => byId(doc, id)).filter(Boolean);
   if (!clips.length) return null;
-  const start = Math.min(...clips.map((c) => c.start));
+  const start = opts.keepTiming ? 0 : Math.min(...clips.map((c) => c.start));
   const end = Math.max(...clips.map(clipEnd));
   const trackIds = [...new Set(clips.map((c) => c.trackId))];
   const tracks = doc.tracks.filter((t) => trackIds.includes(t.id)).map((t) => ({ ...t, main: false }));
@@ -467,7 +474,9 @@ export function makeCompound(doc, ids, name) {
   const onMain = clips.some((c) => trackOf(doc, c.trackId)?.main);
   doc.clips = doc.clips.filter((c) => !ids.includes(c.id));
   if (onMain && doc.settings.magnetic) compactTrack(doc, mainTrack(doc).id);
-  const compound = makeClip('compound', { name: name || 'Pre-comp', duration: end - start, nested });
+  const frame = fitFrame(opts.frame, opts.ref);
+  if (frame) Object.assign(nested, { frame, ref: { w: opts.ref.w, h: opts.ref.h } });
+  const compound = makeClip('compound', { name: name || 'Pre-comp', duration: end - start, nested, box: compBox(nested) });
   if (onMain) placeClip(doc, compound, { trackId: mainTrack(doc).id, start });
   else {
     compound.start = start;

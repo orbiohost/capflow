@@ -3,7 +3,7 @@
 // project's. A composition is the same thing wherever it is used, so all its uses change together.
 import { badRequest, notFound } from '../errors.js';
 import { clipEnd, frameSize, makeClip } from '@framity/shared/studio/model';
-import { addToLibrary, compDraft, compDuration, compHolds, compOf, compUses, compView, freeCompName, linkComps, newComp, renameComp } from '@framity/shared/studio/comps';
+import { addToLibrary, compBox, compDraft, compDuration, compHolds, compOf, compUses, compView, freeCompName, linkComps, newComp, renameComp } from '@framity/shared/studio/comps';
 import { CHARACTER_COLORS, CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
 import * as ops from '@framity/shared/studio/ops';
 import { BASE, CLIP_CHANGES, P, applyClipChanges, clipOf, color, editableClip, num, obj, oneOf, placeLayer, round, str } from './helpers.js';
@@ -44,7 +44,7 @@ const PLACE = {
 
 function place(doc, id, a) {
   const e = entryOf(doc, id, 'composition_id');
-  const clip = makeClip('compound', { name: e.name, compId: e.id, nested: e.nested, duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : compDuration(e.nested) });
+  const clip = makeClip('compound', { name: e.name, compId: e.id, nested: e.nested, box: compBox(e.nested), duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : compDuration(e.nested) });
   if (a.transform) applyClipChanges(doc, clip, { transform: a.transform });
   return { ...placeLayer(doc, clip, a), comp_id: e.id, name: e.name };
 }

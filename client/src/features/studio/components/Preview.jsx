@@ -9,7 +9,8 @@ import {
 import { PhoneKeys } from './ClipKeys';
 import { RenderButton } from './CacheSettings';
 import { create } from 'zustand';
-import { useOpenStudio as useStudio, useShownTime } from '../store';
+import { useOpenStudio as useStudio, useShownTime, useStudio as useRootStudio } from '../store';
+import { compFrame } from '@framity/shared/studio/comps';
 import { DEFAULT_MASK, clipEnd, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { limbOf } from '@framity/shared/studio/rig';
@@ -281,6 +282,7 @@ export function Preview({ bare = false } = {}) {
           {prefs.grid && <GridGuide />}
           {prefs.safeArea && <SafeGuide />}
           <SocialGuide />
+          <CompWindowGuide />
           <Interaction cssW={box.w} cssH={box.h} />
           {showInfo && info && (
             <div className="st-info" aria-live="off">
@@ -443,6 +445,27 @@ function GridGuide() {
 }
 
 /** Broadcast margins, for any shape of frame. What apps cover is SocialGuide's job. */
+/**
+ * An open composition that is smaller than the canvas (pre-composed to the layer bounds): what lies
+ * outside its window is dimmed, as After Effects' region of interest, since only the window shows
+ * where the composition is used. Its layers are edited in canvas coordinates as before.
+ */
+function CompWindowGuide() {
+  const win = useRootStudio((s) => (s.compPath.length && s.doc ? compFrame(compAt(s.doc, s.compPath).holder) : null), shallowFrame);
+  const size = useRootStudio((s) => (s.doc ? frameSize(s.doc.settings) : null), shallowSize);
+  if (!win || !size) return null;
+  const pct = (v) => `${v * 100}%`;
+  return (
+    <div className="absolute inset-0 pointer-events-none overflow-hidden" aria-hidden="true">
+      <div className="st-compwin" style={{ left: pct(win.x), top: pct(win.y), width: pct(win.w), height: pct(win.h) }}>
+        <span>{Math.round(win.w * size.width)} × {Math.round(win.h * size.height)}</span>
+      </div>
+    </div>
+  );
+}
+const shallowFrame = (a, b) => a === b || (!!a && !!b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+const shallowSize = (a, b) => a === b || (!!a && !!b && a.width === b.width && a.height === b.height);
+
 function SafeGuide() {
   return (
     <div className="absolute inset-0 pointer-events-none">

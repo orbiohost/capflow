@@ -20,8 +20,9 @@ import { findClip, localTime } from './scope';
 import { duplicateLayers } from './advanced/order';
 import { askConfirm, askText } from './components/ui';
 import { pickMedia } from './components/MediaPicker';
+import { askPrecompose } from './components/PrecomposeDialog';
 import { setParent } from '@framity/shared/studio/layers';
-import { compAt, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
+import { compAt, compBox, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
 
 const S = () => useStudio.getState();
 const sel = () => S().selection;
@@ -238,8 +239,9 @@ export const edit = {
   precompose: async () => {
     const ids = withGroups(sel()).filter((id) => S().doc.clips.some((c) => c.id === id));
     if (!ids.length) return S().notify('Select the clips to pre-compose');
-    const name = await askText({ title: 'Pre-compose', label: 'New composition name', value: freeCompName(S().doc), confirmLabel: 'Pre-compose' });
-    if (!name) return;
+    const choice = await askPrecompose({ doc: S().doc, ids, name: freeCompName(S().doc) });
+    if (!choice) return;
+    const { name } = choice;
     const { width, height } = frameSize(S().doc.settings);
     const id = S().commit((d) => {
       // layers left outside let go of parents and mattes that move in, without jumping
@@ -248,9 +250,10 @@ export const edit = {
         if (ids.includes(c.parentId)) setParent(d, c.id, null, S().time, width, height);
         if (c.matte && ids.includes(c.matte.id)) c.matte = null;
       }
-      return ops.makeCompound(d, ids, name);
+      return ops.makeCompound(d, ids, name, { frame: choice.frame, ref: choice.ref, keepTiming: choice.keepTiming });
     });
     S().select(id ? [id] : []);
+    if (id && choice.open) edit.openCompound(id);
   },
   /** Rename a clip of the open timeline. A pre-comp's name is its composition's: every use follows. */
   renameClip: async (id = S().selection[S().selection.length - 1]) => {
@@ -301,7 +304,7 @@ export const edit = {
       S().notify(`“${e.name}” can’t go inside itself`, 'error');
       return null;
     }
-    const clip = makeClip('compound', { compId, name: e.name, duration: compDuration(e.nested), nested: structuredClone(e.nested) });
+    const clip = makeClip('compound', { compId, name: e.name, duration: compDuration(e.nested), nested: structuredClone(e.nested), box: compBox(e.nested) });
     const start = opts.start ?? S().time;
     const id = S().commit((d) => {
       // over what is on the main track, like a title; on it when it is empty or asked for

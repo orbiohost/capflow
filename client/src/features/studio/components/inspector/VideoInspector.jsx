@@ -31,6 +31,7 @@ import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
 import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 import { findClip, localTime } from '../../scope';
+import { compFrame } from '@framity/shared/studio/comps';
 
 const S = () => useStudio.getState();
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
@@ -64,7 +65,8 @@ export function VideoBasicTab({ clip, local }) {
   const thumb = media.find((m) => m.id === clip.mediaId)?.thumb;
   const isMedia = VISUAL_MEDIA.includes(clip.kind);
   const kbKey = Object.entries(KB_PRESETS).find(([, v]) => JSON.stringify(v) === JSON.stringify(clip.kenBurns))?.[0] || (clip.kenBurns ? 'custom' : null);
-  const fullBox = !clip.box || (clip.box.x === 0 && clip.box.y === 0 && clip.box.w === 1 && clip.box.h === 1);
+  // a sized pre-comp's box is where the comp sits, not a split-screen cell
+  const fullBox = !clip.box || (clip.box.x === 0 && clip.box.y === 0 && clip.box.w === 1 && clip.box.h === 1) || (clip.kind === 'compound' && !!compFrame(clip.nested));
   const bg = clip.bgFill || { type: 'none' };
   const rotation = valueAt(clip, 'rotation', local);
   const rotateBy = (d) => edit.setProp(clip, 'rotation', Math.round((rotation + d) * 10) / 10);
