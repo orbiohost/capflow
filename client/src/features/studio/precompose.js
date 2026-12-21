@@ -31,7 +31,7 @@ export function selectionBounds(doc, ids, { animation = true, padding = 0 } = {}
   const { width: W, height: H } = frameSize(doc.settings);
   const lw = player?.layoutSize?.w || W, lh = player?.layoutSize?.h || H;
   const kx = W / lw, ky = H / lh;
-  const byId = new Map((player?.layout || []).filter((e) => !e.nested).map((e) => [e.id, e]));
+  const byId = new Map((player?.layout || []).map((e) => [e.id, e]));
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   let missing = 0;
   for (const id of ids) {

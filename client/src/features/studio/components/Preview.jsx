@@ -820,6 +820,11 @@ function Interaction({ cssW, cssH }) {
     const pts = boxes.flat();
     const box = pts.length ? { cx: (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, cy: (Math.min(...pts.map((p) => p[1])) + Math.max(...pts.map((p) => p[1]))) / 2 } : null;
     const [sx, sy] = toCanvas(e);
+    // the centre lines to snap to: the frame's, or inside a pre-comp smaller than the canvas (layer
+    // bounds) its own area's, which is all that composition shows
+    const win = getPlayer()?.openWindow?.();
+    const midX = win ? win.x + win.w / 2 - 0.5 : 0, midY = win ? win.y + win.h / 2 - 0.5 : 0;
+    const lineX = layout.w * (0.5 + midX), lineY = layout.h * (0.5 + midY);
     // Alt + drag (Select tool): leave a copy behind and move the layers (decided at pointer-down)
     const copy = e.altKey && !tool && !isNestedClip(S().doc, id);
     let copied = false;
@@ -841,8 +846,8 @@ function Interaction({ cssW, cssH }) {
       }
       if (ids.length > 1 && snapOn && box) {
         // snap the group's centre to the frame's centre lines
-        if (Math.abs(box.cx + dx - layout.w / 2) < layout.w * 0.01) dx = layout.w / 2 - box.cx;
-        if (Math.abs(box.cy + dy - layout.h / 2) < layout.h * 0.01) dy = layout.h / 2 - box.cy;
+        if (Math.abs(box.cx + dx - lineX) < layout.w * 0.01) dx = lineX - box.cx;
+        if (Math.abs(box.cy + dy - lineY) < layout.h * 0.01) dy = lineY - box.cy;
       }
       S().mutate((d) => {
         for (const cid of ids) {
@@ -853,8 +858,10 @@ function Interaction({ cssW, cssH }) {
           let ny = o.y + ey / layout.h;
           // one layer: snap to the centre lines (the Snapping toggle; Ctrl inverts it for this drag)
           if (ids.length === 1 && snapOn) {
-            if (Math.abs(nx) < 0.01) nx = 0;
-            if (Math.abs(ny) < 0.01) ny = 0;
+            // (a layer with a parent moves in its parent's space: its centre is its parent's)
+            const [cx, cy] = o.inv ? [0, 0] : [midX, midY];
+            if (Math.abs(nx - cx) < 0.01) nx = cx;
+            if (Math.abs(ny - cy) < 0.01) ny = cy;
           }
           ops.setAnimated(d, cid, 'x', nx, o.lt);
           ops.setAnimated(d, cid, 'y', ny, o.lt);

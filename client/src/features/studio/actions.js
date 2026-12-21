@@ -23,7 +23,7 @@ import { resolveEssential } from './advanced/essentials';
 import { pickMedia } from './components/MediaPicker';
 import { askPrecompose } from './components/PrecomposeDialog';
 import { setParent } from '@framity/shared/studio/layers';
-import { compAt, compBox, compDuration, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
+import { compAt, compBox, compDuration, compFrame, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
 
 const S = () => useStudio.getState();
 const sel = () => S().selection;
@@ -96,11 +96,18 @@ const FITTABLE = ['video', 'image', 'gif', 'lottie'];
  * Premiere / After Effects style Transform commands from the clip menu. Fit commands also put the
  * clip back in the centre at 100% (like AE's "Fit to Comp"), dropping any keyframes on those.
  */
-function applyTransform(c, d, cmd) {
+function applyTransform(c, d, cmd, win = null) {
   const tr = c.transform;
   const drop = (...keys) => keys.forEach((k) => delete c.keyframes?.[k]);
+  // inside a pre-comp smaller than the canvas (layer bounds) "the frame" is its own area: the
+  // middle and the size are that area's (only for a layer in the whole frame, not a split cell)
+  const b = c.box;
+  const area = win && (!b || (b.x === 0 && b.y === 0 && b.w === 1 && b.h === 1)) ? win : null;
+  const midX = area ? Math.round((area.x + area.w / 2 - 0.5) * 1e5) / 1e5 : 0;
+  const midY = area ? Math.round((area.y + area.h / 2 - 0.5) * 1e5) / 1e5 : 0;
   const recentre = () => {
-    tr.x = tr.y = 0;
+    tr.x = midX;
+    tr.y = midY;
     tr.scale = 1;
     delete tr.scaleY;
     drop('x', 'y', 'scale', 'scaleY');
@@ -110,6 +117,22 @@ function applyTransform(c, d, cmd) {
     if (!FITTABLE.includes(c.kind)) return;
     c.fit = fits[cmd];
     recentre();
+    if (area) {
+      // the media is fitted to the whole canvas: scale it to fit the area instead
+      const { width: W, height: H } = frameSize(d.settings);
+      const m = d.media.find((x) => x.id === c.mediaId);
+      const mw = m?.width || W, mh = m?.height || H;
+      const aw = area.w * W, ah = area.h * H;
+      const k = {
+        contain: Math.min(aw / mw, ah / mh) / Math.min(W / mw, H / mh),
+        cover: Math.max(aw / mw, ah / mh) / Math.max(W / mw, H / mh),
+        width: area.w,
+        height: area.h,
+        fill: area.w,
+      }[c.fit];
+      tr.scale = Math.round(k * 1000) / 1000;
+      if (c.fit === 'fill') tr.scaleY = Math.round(area.h * 1000) / 1000;
+    }
   } else if (cmd === 'actualSize') {
     // 1 media pixel = 1 output pixel ("Set to Frame Size" off)
     const m = d.media.find((x) => x.id === c.mediaId);
@@ -120,7 +143,8 @@ function applyTransform(c, d, cmd) {
     recentre();
     tr.scale = Math.round((1 / Math.min((box.w * width) / m.width, (box.h * height) / m.height)) * 1000) / 1000;
   } else if (cmd === 'center') {
-    tr.x = tr.y = 0;
+    tr.x = midX;
+    tr.y = midY;
     drop('x', 'y');
   } else if (cmd === 'flipH') tr.flipH = !tr.flipH;
   else if (cmd === 'flipV') tr.flipV = !tr.flipV;
@@ -130,7 +154,7 @@ function applyTransform(c, d, cmd) {
     if (tr.rotation > 180) tr.rotation -= 360;
     drop('rotation');
   } else if (cmd === 'reset') {
-    Object.assign(tr, { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false });
+    Object.assign(tr, { x: midX, y: midY, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false });
     delete tr.scaleY;
     drop('x', 'y', 'scale', 'scaleY', 'rotation', 'opacity');
     if (FITTABLE.includes(c.kind)) c.fit = 'contain';
@@ -143,8 +167,11 @@ export const edit = {
   transform: (cmd) => {
     const ids = withGroups(sel());
     if (!ids.length) return;
+    const { doc, compPath } = useProject.getState();
+    const comp = compPath.length ? compAt(doc, compPath) : null;
+    const win = comp && !comp.root ? compFrame(comp.holder) : null;
     S().commit((d) => {
-      for (const c of d.clips) if (ids.includes(c.id) && c.kind !== 'audio' && c.transform) applyTransform(c, d, cmd);
+      for (const c of d.clips) if (ids.includes(c.id) && c.kind !== 'audio' && c.transform) applyTransform(c, d, cmd, win);
     });
   },
   redo: () => S().redo(),
@@ -793,11 +820,34 @@ export function layerSpan() {
   return w?.end > w?.start ? { start: w.start, duration: w.end - w.start } : { start: 0, duration: Math.max(0.1, comp.duration) };
 }
 
+// kinds that sit where they are put (the rest fill the frame, which covers a pre-comp's area anyway)
+const PLACED = ['text', 'shape', 'sticker', 'null', 'video', 'image', 'gif', 'lottie'];
+/**
+ * Inside a pre-comp smaller than the canvas (layer bounds), only its own area shows: a new layer
+ * moves from the middle of the canvas to the middle of that area, so it is in sight.
+ */
+function intoOpenArea(c) {
+  const { doc, compPath } = useProject.getState();
+  if (!compPath.length || !c?.transform || !PLACED.includes(c.kind)) return;
+  const box = c.box;
+  if (box && (box.x !== 0 || box.y !== 0 || box.w !== 1 || box.h !== 1)) return;
+  const comp = compAt(doc, compPath);
+  const win = !comp.root && compFrame(comp.holder);
+  if (!win) return;
+  const r = (v) => Math.round(v * 1e5) / 1e5;
+  c.transform.x = r((c.transform.x || 0) + win.x + win.w / 2 - 0.5);
+  c.transform.y = r((c.transform.y || 0) + win.y + win.h / 2 - 0.5);
+}
+
 /** Put media on the timeline at the playhead (or at `start` on `trackId`). */
 export function addMedia(media, opts = {}) {
   const start = opts.start ?? S().time;
   const id = S().commit((d) => {
-    const add = (trackId) => ops.addMediaToTimeline(d, media, { ...opts, trackId, start }).id;
+    const add = (trackId) => {
+      const cid = ops.addMediaToTimeline(d, media, { ...opts, trackId, start }).id;
+      intoOpenArea(d.clips.find((x) => x.id === cid));
+      return cid;
+    };
     // the first footage goes on the main track; after that, Advanced mode stacks it on top
     const stacked = advanced() && !opts.trackId && d.clips.some((c) => c.kind !== 'audio');
     return stacked ? onTop(d, add) : add(opts.trackId);
@@ -830,6 +880,7 @@ export function addClip(kind, fields = {}, opts = {}) {
   if (kind === 'text' && fields.text?.shadow === undefined) fields = { ...fields, text: { ...(fields.text || {}), shadow: false } };
   const span = advanced() && opts.start == null && SPANS.includes(kind) ? layerSpan() : null;
   const clip = makeClip(kind, { duration: 4, ...fields, ...(span && { duration: span.duration }) });
+  intoOpenArea(clip);
   const add = (d, trackId) => ops.placeClip(d, clip, { start: span?.start ?? opts.start ?? S().time, trackId }).id;
   const id = S().commit((d) => (advanced() && !opts.trackId ? onTop(d, (trackId) => add(d, trackId)) : add(d, opts.trackId)));
   S().select([id]);

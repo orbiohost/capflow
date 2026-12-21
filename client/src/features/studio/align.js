@@ -86,9 +86,14 @@ export function align(mode, to = 'frame') {
   const useSel = to === 'selection' && items.length > 1;
   const guide = to === 'safe' && activeGuide(S().doc);
   const safe = guide && safeRect(guide);
-  const ref = safe ? { l: safe.l * W, t: safe.t * H, r: safe.r * W, b: safe.b * H } : useSel
+  // the composition's frame: inside a pre-comp smaller than the canvas (layer bounds), its own area,
+  // not the whole canvas (that would move the layers out of what the comp shows)
+  const win = getPlayer()?.openWindow?.();
+  const fr = win ? { l: win.x * W, t: win.y * H, r: (win.x + win.w) * W, b: (win.y + win.h) * H } : { l: 0, t: 0, r: W, b: H };
+  const fw = fr.r - fr.l, fh = fr.b - fr.t;
+  const ref = safe ? { l: fr.l + safe.l * fw, t: fr.t + safe.t * fh, r: fr.l + safe.r * fw, b: fr.t + safe.b * fh } : useSel
     ? items.reduce((a, { box }) => ({ l: Math.min(a.l, box.l), t: Math.min(a.t, box.t), r: Math.max(a.r, box.r), b: Math.max(a.b, box.b) }), { l: Infinity, t: Infinity, r: -Infinity, b: -Infinity })
-    : { l: 0, t: 0, r: W, b: H };
+    : fr;
   const rcx = (ref.l + ref.r) / 2, rcy = (ref.t + ref.b) / 2;
   const moves = items.map(({ clip, box }) => {
     let dx = 0, dy = 0;

@@ -11,7 +11,7 @@ import * as ops from '../ops';
 import { clipEnd, frameSize, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
 import { placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
-import { compAt, compDraft } from '@framity/shared/studio/comps';
+import { compAt, compDraft, compFrame } from '@framity/shared/studio/comps';
 import { keepOrder } from './order';
 
 export { compAt };
@@ -113,6 +113,13 @@ export function newLayer(cd, comp, kind, workArea, opts = {}) {
     light: kind === 'light' ? threeDefaults('light', cd, opts.W || 1920, opts.H || 1080, opts.lightType) : null,
   }[kind];
   const clip = makeClip(kind, { ...fields, start: span.start, duration: Math.max(0.1, span.end - span.start) });
+  // a pre-comp smaller than the canvas (layer bounds) shows only its own area: a new text, shape or
+  // null goes in the middle of that area, not of the canvas, where it could be out of sight
+  const win = !comp.root && compFrame(comp.holder);
+  if (win && (kind === 'text' || kind === 'shape' || kind === 'null')) {
+    clip.transform.x = Math.round((win.x + win.w / 2 - 0.5) * 1e5) / 1e5;
+    clip.transform.y = Math.round((win.y + win.h / 2 - 0.5) * 1e5) / 1e5;
+  }
   return placeOnTop(cd, clip);
 }
 

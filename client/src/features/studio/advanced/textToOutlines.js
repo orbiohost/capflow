@@ -158,7 +158,7 @@ export async function textToMasks(id, { targetId = null, agent = false, path: at
   const { width: W, height: H } = frameSize(st.doc.settings);
   if (target) {
     const player = getPlayer();
-    const byId = new Map((player?.layout || []).filter((e) => !e.nested).map((e) => [e.id, e]));
+    const byId = new Map((player?.layout || []).map((e) => [e.id, e]));
     const eT = byId.get(src.id), eD = byId.get(target.id);
     if (!eT || !eD) {
       st.notify('Move the playhead to where both layers show, then try again.', 'error');

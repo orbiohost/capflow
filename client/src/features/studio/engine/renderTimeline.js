@@ -11,8 +11,15 @@ import { buildRamPreview, cacheSettings, cancelRamPreview, isBuilding, sameConte
 /** The size frames are cached at for this resolution setting. */
 function cacheSize(player, resolution) {
   const { doc } = useStudio.getState();
-  if (resolution === 'auto' || !resolution) return player?.renderSize(false) || null;
   const full = frameSize(doc.settings);
+  if (resolution === 'auto' || !resolution) {
+    // the viewer's size, but never past the project's (inside a small pre-comp the viewer draws
+    // bigger than the project so its area is sharp; cached frames would only cost memory)
+    const s = player?.renderSize(false);
+    if (!s) return null;
+    const k = Math.min(1, full.width / s.width, full.height / s.height);
+    return { ...s, width: Math.max(2, Math.round(s.width * k)), height: Math.max(2, Math.round(s.height * k)) };
+  }
   const k = Number(resolution) || 1;
   return { width: Math.max(2, Math.round(full.width * k)), height: Math.max(2, Math.round(full.height * k)) };
 }

@@ -4,6 +4,7 @@
  */
 import { openScope, useOpenStudio, useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
+import { compAt, compFrame } from '@framity/shared/studio/comps';
 import { ensureAssets, registerFonts } from './assets';
 import { AudioPlayer, mixOnlyChange } from './audio';
 import { Compositor } from './compositor';
@@ -245,15 +246,33 @@ export class Player {
     // sharp: every device pixel the frame covers (up to 3x); otherwise the tier's cap
     const rawDpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
     const dpr = Math.min(rawDpr, sharp ? 3 : prof.dprCap);
-    let shown = this.view ? Math.min(1, (this.view.width * dpr) / full.width, (this.view.height * dpr) / full.height) : Math.min(1, 1920 / Math.max(full.width, full.height));
-    // while playing on Auto, never more pixels than this device's tier handles smoothly
-    if (playing && !sharp) shown = Math.min(shown, prof.previewMax / Math.max(full.width, full.height));
+    // an open pre-comp smaller than the canvas (layer bounds): the viewer shows only its area, blown
+    // up to fit. The frame is still drawn whole, so it may go past the project size for that area to
+    // get as many pixels as it covers on screen, instead of a few hundred stretched pixels (blurry).
+    const win = this.openWindow();
+    const side = win ? Math.max(win.w, win.h) : 1;
+    const top = win ? 1 / side : 1;
+    let shown = this.view ? Math.min(top, (this.view.width * dpr) / full.width, (this.view.height * dpr) / full.height) : Math.min(1, 1920 / Math.max(full.width, full.height));
+    // while playing on Auto, never more pixels than this device's tier handles smoothly (in the
+    // area shown: a pre-comp's window is what costs the eye, the rest is drawn and thrown away)
+    if (playing && !sharp) shown = Math.min(shown, prof.previewMax / (Math.max(full.width, full.height) * side));
     // never past what this GPU can hold as one texture (a large custom canvas, zoomed in)
     shown = Math.min(shown, (prof.gpu?.maxTexture || 4096) / Math.max(full.width, full.height));
+    // nor more than the memory a frame (and each of its effect layers) can take: past the project
+    // size, at most a 4K frame's pixels on computers (each effect layer is that big too), the
+    // project size on phones
+    if (shown > 1) shown = Math.max(1, Math.min(shown, prof.mobile ? 1 : Math.sqrt((3840 * 2160) / (full.width * full.height))));
     const paused = useStudio.getState().prefs.pausedQuality ?? 1;
     const own = playing ? this.playbackScale() : Math.min(1, paused);
     const k = shown * Math.min(own, most);
     return { width: Math.max(2, Math.round(full.width * k)), height: Math.max(2, Math.round(full.height * k)), full, own };
+  }
+
+  /** The open composition's window on the canvas (fractions), when it is smaller than the canvas. */
+  openWindow() {
+    const s = useStudio.getState();
+    if (!s.compPath?.length || !s.doc) return null;
+    return compFrame(compAt(s.doc, s.compPath).holder);
   }
 
   /** The size of the frame currently on the canvas (the layout is in these pixels). */
