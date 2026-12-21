@@ -9,11 +9,11 @@
  * happens when the new video is shorter.
  */
 import { useState } from 'react';
-import { Film, Image as ImageIcon, MoreHorizontal, Plus, Replace, RotateCcw, Unlink } from 'lucide-react';
+import { Film, Image as ImageIcon, MoreHorizontal, Plus, Replace, RotateCcw, SlidersHorizontal, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
-import { MEDIA_FITS, MEDIA_TIMINGS, essentialDefault, essentialsOf, resolveEssential } from './essentials';
-import { createHook, hookFor, hookTargets, removeHook, targetLabel } from './hooks';
+import { CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeControl, resolveEssential } from './essentials';
+import { addPass, createHook, hookFor, hookTargets, innerControls, removeHook, targetLabel } from './hooks';
 import { Scrub, propsFor, units } from './layerProps';
 import { pickMedia } from '../components/MediaPicker';
 import { askText, openMenu } from '../components/ui';
@@ -75,11 +75,48 @@ export function EssentialControls({ clip, advanced = false }) {
     S().notify(`Hooked ${targets.length} layer${targets.length === 1 ? '' : 's'}`);
   };
 
+  const addControl = (ev) =>
+    openMenu(ev, [
+      ...CONTROL_KINDS.map(([kind, label, about]) => ({
+        label: `${label}  ·  ${about}`,
+        onClick: async () => {
+          const taken = new Set(list.map((x) => x.label.toLowerCase()));
+          let base = label, n = 2;
+          while (taken.has(base.toLowerCase())) base = `${label} ${n++}`;
+          const name = await askText({
+            title: `New ${label.toLowerCase()} control`, label: 'Name (expressions inside read it with hook("Name"))', value: base, confirmLabel: 'Add',
+            validate: (v) => (taken.has(v.trim().toLowerCase()) ? 'Another control has that name' : null),
+          });
+          if (!name) return;
+          editComp(clip.id, (nn) => (nn.essentials ||= []).push(makeControl(kind, name.trim())));
+          copyText(`hook("${name.trim()}")`);
+          S().notify(`Added “${name.trim()}”. Copied hook("${name.trim()}"): paste it into an expression inside the pre-comp`);
+        },
+      })),
+      '-',
+      { label: 'Pass up a control from a pre-comp inside', items: (() => {
+        const inner = innerControls(clip.nested);
+        return inner.length ? inner.map((x) => ({ label: x.label, onClick: () => editComp(clip.id, (nn) => addPass(nn, nn.clips.find((c) => c.id === x.comp.id), x.entry.id, x.entry.label)) })) : [{ label: 'Nothing inside to pass up', disabled: true }];
+      })() },
+    ]);
+
   const rowMenu = (ev, e) =>
     openMenu(ev, [
       { label: 'Rename…', onClick: async () => {
         const name = await askText({ title: 'Rename control', label: 'Name shown in Customize', value: e.label });
         if (name) editComp(clip.id, (n) => (n.essentials.find((x) => x.id === e.id).label = name));
+      } },
+      e.type === 'control' && { label: `Copy hook("${e.label}")`, onClick: () => (copyText(`hook("${e.label}")`), S().notify('Copied: paste it into an expression inside the pre-comp')) },
+      e.type === 'control' && e.control?.kind === 'slider' && { label: 'Range…', onClick: async () => {
+        const txt = await askText({ title: `Range of “${e.label}”`, label: 'Lowest, highest, step', value: `${e.control.min ?? 0}, ${e.control.max ?? 100}, ${e.control.step ?? 1}` });
+        const [lo, hi, st] = String(txt || '').split(',').map((x) => parseFloat(x));
+        if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi <= lo) return;
+        editComp(clip.id, (n) => Object.assign(n.essentials.find((x) => x.id === e.id).control, { min: lo, max: hi, step: Number.isFinite(st) && st > 0 ? st : 1 }));
+      } },
+      e.type === 'control' && e.control?.kind === 'dropdown' && { label: 'Options…', onClick: async () => {
+        const txt = await askText({ title: `Options of “${e.label}”`, label: 'Separated by commas', value: (e.control.options || []).join(', ') });
+        const options = String(txt || '').split(',').map((x) => x.trim()).filter(Boolean);
+        if (options.length) editComp(clip.id, (n) => (n.essentials.find((x) => x.id === e.id).control.options = options));
       } },
       '-',
       { label: 'Remove this control', danger: true, onClick: () => editComp(clip.id, (n, c) => {
@@ -98,6 +135,7 @@ export function EssentialControls({ clip, advanced = false }) {
           <span className="hk-head-title">Hooks</span>
           <span className="flex-1" />
           <button type="button" className="st-btn sm" onClick={addMediaHook} title="Make a video or image inside this pre-comp (at any depth) replaceable from here"><Plus className="w-3.5 h-3.5" />Media hook</button>
+          <button type="button" className="st-btn sm" onClick={addControl} title="A slider, checkbox, colour… that expressions inside read with hook(&quot;Name&quot;)"><SlidersHorizontal className="w-3.5 h-3.5" />Control</button>
           <button type="button" className="ec-icon" onClick={(e) => openMenu(e, [{ label: 'Hook every video and image inside', onClick: hookAll }])} aria-label="More hook options" title="More"><MoreHorizontal className="w-4 h-4" /></button>
         </div>
       )}
@@ -131,6 +169,7 @@ function ControlRow({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   else if (type === 'text') control = <textarea className="ae-ess-text" rows={Math.min(4, String(v ?? '').split('\n').length)} value={v ?? ''} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={e.label} />;
   else if (type === 'color') control = <input type="color" className="ae-color" value={/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff'} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={e.label} />;
   else if (type === 'toggle') control = <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked)} />{v ? 'On' : 'Off'}</label>;
+  else if (type === 'control') control = <CustomControl ctl={r.entry.control || {}} v={v} set={set} coalesce={coalesce} label={e.label} />;
   else {
     const { width: W, height: H } = frameSize(doc.settings);
     const layer = r.layer;
@@ -232,4 +271,50 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
       )}
     </div>
   );
+}
+
+const copyText = (text) => navigator.clipboard?.writeText(text).catch(() => {});
+const raw = (step, suffix = '', lo = -Infinity, hi = Infinity) => ({ to: (x) => x, from: (d) => Math.max(lo, Math.min(hi, d)), step, suffix });
+
+/** One custom control (hook("Name") in expressions). */
+function CustomControl({ ctl, v, set, coalesce, label }) {
+  switch (ctl.kind) {
+    case 'slider': {
+      const lo = ctl.min ?? 0, hi = ctl.max ?? 100;
+      const n = Number(v) || 0;
+      return (
+        <span className="hk-slider">
+          <input type="range" min={lo} max={hi} step={ctl.step ?? 1} value={Math.max(lo, Math.min(hi, n))} onChange={(ev) => set(Number(ev.target.value), coalesce)} aria-label={label} />
+          <Scrub value={n} units={raw(ctl.step ?? 1, '', lo, hi)} onChange={(x) => set(x, coalesce)} />
+        </span>
+      );
+    }
+    case 'angle':
+      return <Scrub value={Number(v) || 0} units={raw(0.5, '°')} onChange={(x) => set(x, coalesce)} />;
+    case 'checkbox':
+      return <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked)} />{v ? 'On' : 'Off'}</label>;
+    case 'color':
+      return <input type="color" className="ae-color" value={/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff'} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={label} />;
+    case 'point': {
+      const [x, y] = Array.isArray(v) ? v : [0, 0];
+      return (
+        <span className="hk-point">
+          <Scrub value={x} units={raw(1, ' px')} onChange={(n) => set([n, y], coalesce)} />
+          <Scrub value={y} units={raw(1, ' px')} onChange={(n) => set([x, n], coalesce)} />
+        </span>
+      );
+    }
+    case 'dropdown': {
+      const options = ctl.options?.length ? ctl.options : ['Option 1'];
+      return (
+        <select className="hk-select" value={Math.min(options.length, Math.max(1, Number(v) || 1))} onChange={(ev) => set(Number(ev.target.value))} aria-label={label}>
+          {options.map((o, i) => <option key={i} value={i + 1}>{o}</option>)}
+        </select>
+      );
+    }
+    case 'text':
+      return <textarea className="ae-ess-text" rows={Math.min(4, String(v ?? '').split('\n').length)} value={v ?? ''} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={label} />;
+    default:
+      return <span className="ae-ec-note">Unknown control</span>;
+  }
 }

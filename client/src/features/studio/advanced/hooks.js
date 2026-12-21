@@ -36,7 +36,7 @@ export function hookFor(nested, trail, layerId) {
   return null;
 }
 
-function addPass(nested, comp, ref, label) {
+export function addPass(nested, comp, ref, label) {
   nested.essentials ||= [];
   const found = nested.essentials.find((e) => e.type === 'pass' && e.layerId === comp.id && e.ref === ref);
   if (found) return found.id;
@@ -75,6 +75,22 @@ export function createHook(nested, trail, layerId, opts = {}) {
 export function removeHook(nested, id) {
   const i = nested.essentials?.findIndex((e) => e.id === id) ?? -1;
   if (i >= 0) nested.essentials.splice(i, 1);
+}
+
+/**
+ * Controls of the pre-comps inside this one that it doesn't pass up yet:
+ * [{ comp (the pre-comp layer), entry, label }].
+ */
+export function innerControls(nested) {
+  const out = [];
+  for (const c of nested?.clips || []) {
+    if (c.kind !== 'compound' || !c.nested?.essentials?.length) continue;
+    for (const e of c.nested.essentials) {
+      const passed = (nested.essentials || []).some((x) => x.type === 'pass' && x.layerId === c.id && x.ref === e.id);
+      if (!passed) out.push({ comp: c, entry: e, label: `${c.name || 'Pre-comp'} › ${e.label}` });
+    }
+  }
+  return out;
 }
 
 /** A readable label for a hook target: "Logo" or "Intro › Logo". */

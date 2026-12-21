@@ -34,7 +34,7 @@ function animatedPaints(clip, prefix, obj, fields, t) {
   }
   return out;
 }
-import { withEssentials } from '../advanced/essentials';
+import { hookKeyOf, lookupHook, withEssentials } from '../advanced/essentials';
 import { compFrame } from '@framity/shared/studio/comps';
 import { gfxEngine } from './gfx/engine';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
@@ -64,6 +64,7 @@ export class Compositor {
     this.segment = segment || (() => null);
     this.luts = luts || (() => null);
     this.layers = [];
+    this.hookStack = []; // pre-comp uses being drawn, outside in (hook() in expressions)
     this.scratch = null;
     this.smoothing = 'high';
   }
@@ -143,7 +144,10 @@ export class Compositor {
     this.clips = clips;
     // expressions see this composition's layers, in project pixels
     const size = doc?.settings ? frameSize(doc.settings) : { width: W, height: H };
-    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [] });
+    // hook("Name"): the pre-comp uses being drawn around these layers, nearest first
+    const stack = this.hookStack;
+    const hooks = stack.length ? { hook: (name) => lookupHook(stack, name), hookKey: hookKeyOf(stack) } : { hook: null, hookKey: null };
+    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [], ...hooks });
     try {
       this.drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc);
     } finally {
@@ -720,7 +724,14 @@ export class Compositor {
         if (depth > 3) return null;
         const l = this.layer(slot(depth, 4), W, H);
         // this use of the comp, with its Essential Graphics values applied
-        this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local), W, H, [], opts, depth + 1, doc);
+        // its controls are what hook("Name") reads inside (only uses that have some go on the stack)
+        const own = clip.nested.essentials?.length ? clip : null;
+        if (own) this.hookStack = [...this.hookStack, own];
+        try {
+          this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local), W, H, [], opts, depth + 1, doc);
+        } finally {
+          if (own) this.hookStack = this.hookStack.slice(0, -1);
+        }
         // a comp smaller than the frame (pre-composed to the layer bounds): only its window, which
         // the clip's box puts back where it was. Drawn as usual, then one copy of that part.
         const f = compFrame(clip.nested);

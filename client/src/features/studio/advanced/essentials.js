@@ -13,6 +13,10 @@
  *                     Value: { mediaId, type, duration, fit?, timing? }.
  *     type 'pass'     a control of a pre-comp inside this one, passed up (nested hooks): layerId is
  *                     that pre-comp layer, ref the id of its entry. Value: whatever that entry takes.
+ *     type 'control'  a custom control of its own, tied to no layer: expressions inside read it with
+ *                     hook("Label"). control: { kind, min, max, step, options, default }; kinds:
+ *                     slider, angle (numbers), checkbox (true / false), color ('#rrggbb'),
+ *                     point ([x, y] pixels), dropdown (the chosen option, from 1), text (a string).
  * Every use of the comp (a compound clip) keeps its own values in clip.essentialValues, so the same
  * lower third can say a different name each time. Basic mode edits those in the Inspector.
  * The compositor (and the video, audio and asset loaders) see a compound clip's layers with its
@@ -43,6 +47,7 @@ export const isReplaceable = (c) => !!c && REPLACEABLE.includes(c.kind);
  * { entry, nested, layer, path: [pre-comp layer names] }, or null when a link is broken.
  */
 export function resolveEssential(nested, e, depth = 0) {
+  if (e.type === 'control') return { entry: e, nested, layer: null, path: [] };
   const layer = nested?.clips.find((x) => x.id === e.layerId);
   if (!layer) return null;
   if (e.type !== 'pass') return { entry: e, nested, layer, path: [] };
@@ -58,6 +63,7 @@ export const essentialType = (nested, e) => (e.type === 'pass' ? resolveEssentia
 
 /** What a layer's property is set to now, inside the comp (no overrides). */
 export function essentialDefault(nested, e) {
+  if (e.type === 'control') return e.control?.default ?? CONTROL_DEFAULTS[e.control?.kind] ?? 0;
   const c = nested.clips.find((x) => x.id === e.layerId);
   if (!c) return null;
   if (e.type === 'pass') {
@@ -93,6 +99,62 @@ export function exposable(c) {
   if (['text', 'shape', 'color'].includes(c.kind)) out.push({ type: 'color', label: 'Color' });
   out.push({ type: 'toggle', label: 'Visible' });
   return out;
+}
+
+// ---- custom controls (hook("Label") in expressions) ------------------------------------------
+
+export const CONTROL_KINDS = [
+  ['slider', 'Slider', 'A number'],
+  ['angle', 'Angle', 'Degrees'],
+  ['checkbox', 'Checkbox', 'On or off'],
+  ['color', 'Color', 'A colour'],
+  ['point', 'Point', 'A spot on the canvas, [x, y] in pixels'],
+  ['dropdown', 'Dropdown', 'One of a list (1, 2, 3…)'],
+  ['text', 'Text', 'Words'],
+];
+const CONTROL_DEFAULTS = { slider: 50, angle: 0, checkbox: true, color: '#ffffff', point: [960, 540], dropdown: 1, text: 'Text' };
+
+/** A new custom control entry (not yet in any comp). */
+export function makeControl(kind, label) {
+  const control = { kind, default: CONTROL_DEFAULTS[kind] };
+  if (kind === 'slider') Object.assign(control, { min: 0, max: 100, step: 1 });
+  if (kind === 'dropdown') control.options = ['Option 1', 'Option 2', 'Option 3'];
+  return { id: uid('ess_'), label, layerId: null, type: 'control', key: null, control };
+}
+
+/** The value of a pre-comp use's control named `name` (any kind of entry), or undefined. */
+function valueByName(clip, name) {
+  const list = clip.nested?.essentials;
+  if (!list?.length) return undefined;
+  const want = name.toLowerCase();
+  const e = list.find((x) => (x.label || '').toLowerCase() === want);
+  if (!e) return undefined;
+  const values = clip.essentialValues;
+  const v = values && e.id in values ? values[e.id] : essentialDefault(clip.nested, e);
+  if (v && typeof v === 'object' && !Array.isArray(v)) return v.mediaId ?? undefined; // a media hook
+  return v ?? undefined;
+}
+
+/** hook("Name") for a stack of pre-comp uses being drawn (outside in): the nearest that has it. */
+export function lookupHook(stack, name) {
+  for (let i = stack.length - 1; i >= 0; i--) {
+    const v = valueByName(stack[i], name);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+// a short id per values object, for the expression cache key (see hookKey in the compositor)
+const valueIds = new WeakMap();
+let nextValueId = 1;
+export function hookKeyOf(stack) {
+  return stack.map((c) => {
+    const v = c.essentialValues;
+    if (!v) return c.id;
+    let id = valueIds.get(v);
+    if (!id) valueIds.set(v, (id = nextValueId++));
+    return `${c.id}.${id}`;
+  }).join('|');
 }
 
 const FIT_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation'];

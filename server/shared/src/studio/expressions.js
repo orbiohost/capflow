@@ -582,6 +582,12 @@ function globalsFor(clip, prop, t, depth) {
     transform: me.transform, position: me.position, scale: me.scale, rotation: me.rotation, opacity: me.opacity, anchorPoint: me.anchorPoint,
     thisProperty: bag({ value, valueAtTime, velocity: velocity(), numKeys: (clip.keyframes?.[prop === 'position' ? 'x' : prop === 'anchor' ? 'ax' : prop] || []).length }),
     effect: (name) => controlFn(clip, name, t),
+    // a control of the pre-comp this layer is drawn in (its Customize tab), or of one around it
+    hook: (name) => {
+      const v = scope.hook ? scope.hook(String(name)) : undefined;
+      if (v === undefined) throw new ExprError(`No hook named "${name}" on a pre-comp around this layer`);
+      return v;
+    },
     Math: MATH,
     wiggle: (freq, amp, octaves = 1, mult = 0.5, at = compT) => {
       const w = (i) => fractal(seed + i * 101, at * freq, octaves, mult) * amp;
@@ -674,7 +680,8 @@ function evaluated(clip, prop, t, depth = 0) {
   const e = clip.expr?.[prop];
   if (!e?.code || e.on === false) return present(clip, prop, t);
   const key = `${clip.id}:${prop}`;
-  const mk = `${key}@${t}`;
+  // inside a pre-comp with hooks, the same layer gives another result for each use's values
+  const mk = scope.hookKey ? `${key}@${t}#${scope.hookKey}` : `${key}@${t}`;
   const m = memo.get(mk);
   if (m && m.code === e.code && m.clip === clip) return m.v;
   const c = compile(e.code);
@@ -736,5 +743,6 @@ export const EXPRESSION_PRESETS = [
   ['Pulse', 's = 100 + Math.sin(time * 6) * 8\n[s, s]'],
   ['Bounce in', 'freq = 3; decay = 5\nt = time - inPoint\nvalue * (1 - Math.cos(freq * t * 2 * Math.PI) * Math.exp(-decay * t) * (t < 2 ? 1 : 0))'],
   ['Follow a slider', 'effect("Slider")()'],
+  ['Follow a pre-comp hook', 'hook("Size")'],
   ['Fade in over 1 second', 'linear(time, inPoint, inPoint + 1, 0, 100)'],
 ];
