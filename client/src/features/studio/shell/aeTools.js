@@ -38,7 +38,7 @@ export function activeTool(st) {
   if (st.anchorTool) return 'anchor';
   if (!t) return 'select';
   if (t.type === 'shapeDraw') return 'shape';
-  if (t.type === 'pen' && t.mode === 'shape') return 'pen';
+  if (t.type === 'pen' && (t.mode === 'shape' || t.mode === 'layerMask')) return 'pen';
   if (t.type === 'pencil' || t.type === 'rig') return t.type;
   if (t.type === 'camera3d') return 'camera';
   if (t.type === 'paint') return t.brush?.tool === 'eraser' ? 'eraser' : t.brush?.tool === 'clone' ? 'clone' : 'brush';
@@ -68,9 +68,50 @@ export function pickShape(shape) {
   S().setCanvasTool({ type: 'shapeDraw', shape, style: { ...useShapeStyle.getState() } });
 }
 
+/**
+ * The pen's options (the toolbar shows them while it is on): RotoBezier, and what a mask it draws
+ * starts as. Kept for the session, like the next shape's fill and stroke.
+ */
+export const usePenOptions = create(() => ({ roto: false, maskMode: 'add', feather: 0, inverted: false }));
+
+// layers a mask can't go on
+const NO_MASK = ['audio', 'camera', 'light', 'null'];
+
+/** The layer a pen mask goes on: the last selected one that can take a mask. */
+export function maskTarget(shapesToo = true) {
+  const list = selectedLayers().filter((c) => !NO_MASK.includes(c.kind) && (shapesToo || c.kind !== 'shape'));
+  return list[list.length - 1] || null;
+}
+
+/**
+ * Pen (G). As in After Effects it draws a mask on the selected layer, or a new shape layer when
+ * no layer (or a shape layer) is selected. The toolbar's Shape | Mask switch changes that.
+ */
 export function pickPen() {
   const st = S();
-  st.setCanvasTool(st.canvasTool?.type === 'pen' ? null : { type: 'pen', mode: 'shape' });
+  if (st.canvasTool?.type === 'pen') return st.setCanvasTool(null);
+  const target = maskTarget(false);
+  st.setCanvasTool(target ? { type: 'pen', mode: 'layerMask', clipId: target.id } : { type: 'pen', mode: 'shape' });
+}
+
+/** Shape | Mask in the pen's options (Alt+G switches). The path being drawn carries over. */
+export function setPenTarget(to) {
+  const st = S();
+  const cur = st.canvasTool;
+  if (cur?.type !== 'pen') return;
+  if (to === 'shape') return st.setCanvasTool({ type: 'pen', mode: 'shape' });
+  const target = maskTarget(true);
+  if (!target) return st.notify('Select the layer to draw a mask on first.', 'error');
+  st.setCanvasTool({ type: 'pen', mode: 'layerMask', clipId: target.id });
+}
+
+export function togglePenTarget() {
+  const cur = S().canvasTool;
+  if (cur?.type !== 'pen') {
+    pickPen();
+    return;
+  }
+  setPenTarget(cur.mode === 'shape' ? 'mask' : 'shape');
 }
 
 const CAMERA_ORDER = ['orbit', 'track', 'dolly'];

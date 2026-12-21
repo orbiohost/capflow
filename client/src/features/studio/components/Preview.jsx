@@ -37,6 +37,8 @@ import { AlignViewerButton } from './AlignTools';
 import { CanvasToolBar } from './CanvasToolBar';
 import { addPencilLine, addRigJoint, currentDrawing, usePencil } from '../drawing';
 import { SocialGuide } from './SocialGuide';
+import { PENCIL_CURSOR, penCursor } from './penCursor';
+import { usePenOptions, useShapeStyle } from '../shell/aeTools';
 import { activeGuide, socialGuideItems } from '../socialGuide';
 import { CAPTIONS_ID } from '../captions';
 import { corners, toFrame, toLocal } from '../layoutSpace';
@@ -498,12 +500,21 @@ export function canvasToUv(e, clip, px, py) {
   return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
 }
 
-/** The pen cursor: a pen nib (white with a dark edge), its tip at the click point. */
-const PEN_CURSOR = (() => {
-  const paths = '<path d="M15.7 21.3a1 1 0 0 1-1.4 0l-1.6-1.6a1 1 0 0 1 0-1.4l5.6-5.6a1 1 0 0 1 1.4 0l1.6 1.6a1 1 0 0 1 0 1.4z"/><path d="m18 13-1.4-6.9a1 1 0 0 0-.7-.8L3.2 2a1 1 0 0 0-1.2 1.2l3.3 12.7a1 1 0 0 0 .8.7L13 18"/><path d="m2.3 2.3 7.3 7.3"/><circle cx="11" cy="11" r="2"/>';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="#000" stroke-width="3.5">${paths}</g><g stroke="#fff" stroke-width="1.6">${paths}</g></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 2, crosshair`;
-})();
+/**
+ * RotoBezier (the pen's option): curve handles worked out from the points around each one, so a
+ * click is enough for a smooth curve (Catmull-Rom). An open path's ends stay corners.
+ */
+function rotoPoints(pts, closed) {
+  const n = pts.length;
+  if (n < 3) return pts.map((p) => ({ ...p, ix: 0, iy: 0, ox: 0, oy: 0 }));
+  return pts.map((p, i) => {
+    const prev = pts[i - 1] || (closed ? pts[n - 1] : null);
+    const next = pts[i + 1] || (closed ? pts[0] : null);
+    if (!prev || !next) return { ...p, ix: 0, iy: 0, ox: 0, oy: 0 };
+    const tx = (next.x - prev.x) / 6, ty = (next.y - prev.y) / 6;
+    return { ...p, ix: -tx, iy: -ty, ox: tx, oy: ty };
+  });
+}
 
 /** Like canvasToUv, without clamping (pen points and their handles may sit outside the clip). */
 function uvOf(e, clip, px, py) {
@@ -596,6 +607,7 @@ function Interaction({ cssW, cssH }) {
   const [stroke, setStroke] = useState(null);
   const penRef = useRef(null);
   penRef.current = pen;
+  const penRoto = usePenOptions((o) => o.roto);
   const S = useStudio.getState;
   // the text layer being typed into on the canvas (double-click it, or a text clip in a timeline)
   const [textEdit, setTextEdit] = useState(null);
@@ -1296,18 +1308,14 @@ function Interaction({ cssW, cssH }) {
   };
 
   // ---- pen tool: click to add a corner, drag to pull out curve handles ----
-  const penDown = (e, px, py) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const pts = penRef.current?.points || [];
-    if (pts.length >= 3 && Math.hypot(px - pts[0].x, py - pts[0].y) * k < 9) return finishPen(true);
-    const p = { x: px, y: py, ix: 0, iy: 0, ox: 0, oy: 0 };
-    setPen({ points: [...pts, p], hover: null });
+  // the drawn point under (px, py), within 8 screen px
+  const penPointAt = (pts, px, py) => pts.findIndex((p) => Math.hypot(px - p.x, py - p.y) * k < 8);
+  // pull out symmetric curve handles from point p while the pointer drags
+  const pullHandles = (p, px, py) => {
     const move = (ev) => {
       const [qx, qy] = toCanvas(ev);
       const dx = qx - px, dy = qy - py;
       if (Math.hypot(dx, dy) * k < 3) return;
-      // symmetric handles, as Premiere / Resolve pull them out
       Object.assign(p, { ox: dx, oy: dy, ix: -dx, iy: -dy });
       setPen((cur) => cur && { ...cur, points: [...cur.points] });
     };
@@ -1318,13 +1326,37 @@ function Interaction({ cssW, cssH }) {
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
+  const penDown = (e, px, py) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pts = penRef.current?.points || [];
+    const roto = usePenOptions.getState().roto;
+    const at = penPointAt(pts, px, py);
+    // Ctrl (Cmd): remove that point. Alt: a curve point becomes a corner, a corner gets handles
+    if (at >= 0 && (e.ctrlKey || e.metaKey)) return setPen((cur) => cur && { ...cur, points: cur.points.filter((_, i) => i !== at) });
+    if (at >= 0 && e.altKey && !roto) {
+      const p = pts[at];
+      if (p.ix || p.iy || p.ox || p.oy) {
+        Object.assign(p, { ix: 0, iy: 0, ox: 0, oy: 0 });
+        return setPen((cur) => cur && { ...cur, points: [...cur.points] });
+      }
+      return pullHandles(p, p.x, p.y);
+    }
+    if (pts.length >= 3 && at === 0) return finishPen(true);
+    const p = { x: px, y: py, ix: 0, iy: 0, ox: 0, oy: 0 };
+    setPen((cur) => ({ ...cur, points: [...pts, p], hover: null }));
+    // a drag pulls out curve handles, as Premiere / Resolve do; RotoBezier works them out itself
+    if (!roto) pullHandles(p, px, py);
+  };
 
   const finishPen = (closed) => {
     const t0 = S().canvasTool;
-    const pts = penRef.current?.points || [];
-    setPen(null);
-    S().setCanvasTool(null);
-    if (!t0) return;
+    const opts = usePenOptions.getState();
+    const raw = penRef.current?.points || [];
+    const pts = opts.roto ? rotoPoints(raw, closed) : raw;
+    if (!t0) return setPen(null);
+    // the pen stays on for the next path (After Effects); a Basic clip mask has only one path
+    const next = () => setPen({ points: [], hover: null });
     if (t0.mode === 'layerMask') {
       // an Advanced mode mask: points in the layer's own -0.5..0.5 box
       const target = layout.entries.find((x) => x.id === t0.clipId);
@@ -1338,11 +1370,18 @@ function Interaction({ cssW, cssH }) {
         const [ox, oy] = sp.fromCanvas(p.x + p.ox, p.y + p.oy);
         return { x, y, ix: ix - x, iy: iy - y, ox: ox - x, oy: oy - y };
       });
-      const maskId = S().commit((d) => addMask(d, tclip.id, points));
+      const maskId = S().commit((d) => {
+        const id = addMask(d, tclip.id, points);
+        const m = id && findClip(d, tclip.id)?.masks?.find((x) => x.id === id);
+        if (m) Object.assign(m, { mode: opts.maskMode || 'add', feather: opts.feather || 0, inverted: !!opts.inverted });
+        return id;
+      });
       if (maskId) S().setActiveMask({ clipId: tclip.id, maskId });
-      return;
+      return next();
     }
     if (t0.mode === 'mask') {
+      setPen(null);
+      S().setCanvasTool(null);
       const target = layout.entries.find((x) => x.id === t0.clipId);
       const tclip = findClip(S().doc, t0.clipId);
       if (!target || !tclip) return S().notify('Move the playhead over the clip to draw its mask', 'error');
@@ -1361,7 +1400,7 @@ function Interaction({ cssW, cssH }) {
       return;
     }
     // a new custom shape: its box is the path's bounds; points are stored relative to it
-    if (pts.length < 2) return;
+    if (pts.length < 2) return next();
     const W = layout.w, H = layout.h, unit = H / 1080;
     const xs = pts.flatMap((p) => [p.x, p.x + p.ix, p.x + p.ox]);
     const ys = pts.flatMap((p) => [p.y, p.y + p.iy, p.y + p.oy]);
@@ -1370,11 +1409,17 @@ function Interaction({ cssW, cssH }) {
     const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
     const isClosed = closed && pts.length > 2;
     const points = pts.map((p) => ({ x: (p.x - cx) / bw, y: (p.y - cy) / bh, ix: p.ix / bw, iy: p.iy / bh, ox: p.ox / bw, oy: p.oy / bh }));
+    // the toolbar's Fill / Stroke; an open path is a line, so it needs a stroke to show
+    const st = useShapeStyle.getState();
+    const stroke = st.stroke || '#ffffff';
+    const fill = isClosed ? st.fill || 'transparent' : 'transparent';
+    const strokeWidth = isClosed ? st.strokeWidth || 0 : st.strokeWidth || 6;
     addClip('shape', {
       name: 'Custom shape',
-      shape: { type: 'path', points, closed: isClosed, fill: isClosed ? '#ff6b35' : 'transparent', stroke: '#ffffff', strokeWidth: isClosed ? 0 : 6, w: bw / unit, h: bh / unit, anim: 'none' },
+      shape: { type: 'path', points, closed: isClosed, fill, stroke, strokeWidth, w: bw / unit, h: bh / unit, anim: 'none' },
       transform: { x: (cx - W / 2) / W, y: (cy - H / 2) / H, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false },
     });
+    next();
   };
 
   // Esc leaves the puppet / paint tools
@@ -1385,30 +1430,40 @@ function Interaction({ cssW, cssH }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [tool?.type, S]);
 
-  // pen keys: Enter finishes, Shift+Enter leaves a shape open, Backspace removes the last point, Esc cancels
+  // pen keys: Enter finishes, Shift+Enter leaves a shape open, Backspace removes the last point,
+  // Esc drops the path being drawn (a second Esc leaves the pen). With no path started the keys
+  // do what they always do (Delete removes the layer, and so on).
   const finishRef = useRef(finishPen);
   finishRef.current = finishPen;
   useEffect(() => {
     if (tool?.type !== 'pen') {
       setPen(null);
-      return;
+      return undefined;
     }
     setPen({ points: [], hover: null });
     const onKey = (e) => {
       const keys = ['Enter', 'Escape', 'Backspace', 'Delete'];
       if (!keys.includes(e.key)) return;
+      const t = e.target;
+      if (t?.tagName === 'INPUT' || t?.tagName === 'TEXTAREA' || t?.isContentEditable) return;
+      const drawing = penRef.current?.points?.length > 0;
+      if (!drawing && e.key !== 'Escape') return;
       e.preventDefault();
       e.stopPropagation();
       if (e.key === 'Escape') {
-        setPen(null);
-        S().setCanvasTool(null);
+        if (drawing) setPen((cur) => cur && { ...cur, points: [] });
+        else {
+          setPen(null);
+          S().setCanvasTool(null);
+        }
       } else if (e.key === 'Enter') finishRef.current(!(e.shiftKey && S().canvasTool?.mode !== 'mask'));
       else setPen((cur) => cur && { ...cur, points: cur.points.slice(0, -1) });
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
+    // the path carries over when Shape | Mask switches; a new tool starts a new one
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tool?.type, tool?.mode, tool?.clipId]);
+  }, [tool?.type]);
 
   // ---- editing an existing path: drag points and handles ----
   const editing = (() => {
@@ -1500,18 +1555,30 @@ function Interaction({ cssW, cssH }) {
   })();
   // drawing with the pencil: no box around the layer, only the lines
   const sel = tool?.type === 'pencil' ? [] : selected.map((e) => ({ e, pts: corners(e).map(css) }));
+  // what a pen click does where the pointer is, for its cursor
+  const penCursorKind = (() => {
+    if (tool?.type !== 'pen' || !pen) return 'pen';
+    const pts = pen.points;
+    if (!pts.length) return 'pen';
+    const at = pen.hover ? pts.findIndex((p) => Math.hypot(pen.hover[0] - p.x, pen.hover[1] - p.y) * k < 8) : -1;
+    if (at >= 0 && pen.mods & 1) return 'remove';
+    if (at >= 0 && pen.mods & 2 && !penRoto) return 'convert';
+    if (at === 0 && pts.length >= 3) return 'close';
+    return 'add';
+  })();
   const isMedia = clip && ['video', 'image', 'gif', 'compound', 'lottie'].includes(clip.kind);
 
   return (
     <div
       ref={ref}
       className="absolute inset-0"
-      style={{ cursor: tool?.type === 'pen' || tool?.type === 'pencil' ? PEN_CURSOR : tool ? 'crosshair' : altDown && selection.length ? 'copy' : 'default', touchAction: 'none' }}
+      style={{ cursor: tool?.type === 'pen' ? penCursor(penCursorKind) : tool?.type === 'pencil' ? PENCIL_CURSOR : tool ? 'crosshair' : altDown && selection.length ? 'copy' : 'default', touchAction: 'none' }}
       onPointerDown={onBackgroundDown}
       onDoubleClick={onOverlayDoubleClick}
       onPointerMove={tool?.type === 'pen' ? (e) => {
         const h = toCanvas(e);
-        setPen((cur) => cur && { ...cur, hover: h });
+        const mods = (e.ctrlKey || e.metaKey ? 1 : 0) | (e.altKey ? 2 : 0);
+        setPen((cur) => cur && { ...cur, hover: h, mods });
       } : undefined}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -1586,7 +1653,7 @@ function Interaction({ cssW, cssH }) {
           </g>
         )}
         {pen && (() => {
-          const pts = pen.points.map((p) => ({ x: p.x * k, y: p.y * k, ix: p.ix * k, iy: p.iy * k, ox: p.ox * k, oy: p.oy * k }));
+          const pts = (penRoto ? rotoPoints(pen.points, false) : pen.points).map((p) => ({ x: p.x * k, y: p.y * k, ix: p.ix * k, iy: p.iy * k, ox: p.ox * k, oy: p.oy * k }));
           const last = pts[pts.length - 1];
           const nearFirst = pen.hover && pts.length >= 3 && Math.hypot(pen.hover[0] - pen.points[0].x, pen.hover[1] - pen.points[0].y) * k < 9;
           return (
@@ -1595,7 +1662,7 @@ function Interaction({ cssW, cssH }) {
               {last && pen.hover && <line x1={last.x} y1={last.y} x2={pen.hover[0] * k} y2={pen.hover[1] * k} stroke="rgba(255,255,255,0.55)" strokeDasharray="4 4" />}
               {pts.map((p, i) => (
                 <g key={i}>
-                  {(p.ox || p.oy) && (
+                  {!penRoto && (p.ox || p.oy) && (
                     <g stroke="rgba(255,255,255,0.7)">
                       <line x1={p.x + p.ix} y1={p.y + p.iy} x2={p.x + p.ox} y2={p.y + p.oy} />
                       <circle cx={p.x + p.ox} cy={p.y + p.oy} r="3" fill="#fff" />

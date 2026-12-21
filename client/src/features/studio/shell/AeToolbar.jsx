@@ -3,18 +3,58 @@
  * The Advanced workspace's toolbar (After Effects style), a 34px strip under the menu bar:
  *   Selection · Hand · Zoom | Camera · Anchor point | Shapes · Pen · Type | Brush · Clone · Eraser ·
  *   Puppet | Fill · Stroke · stroke width | Snapping
+ * While the pen is on, its options come first: Shape | Mask, RotoBezier, and for a mask its mode,
+ * feather and inverted.
  * Tools that share a slot open from a long press or right click. Our own icons, no Adobe artwork.
  */
 import {
   ArrowUpDown, Bone, Brush, Circle, Crosshair, Eraser, Hand, Magnet, MousePointer2, Move, Orbit, PenTool, Pencil, PersonStanding, Square, Stamp, Star, Triangle, Type, ZoomIn,
 } from 'lucide-react';
 import { useStudio } from '../store';
-import { PaintButton, ScrubbyNumber, ToolButton, Tooltip } from '../ui-kit';
+import { Checkbox, Dropdown, PaintButton, ScrubbyNumber, SegmentedControl, ToolButton, Tooltip } from '../ui-kit';
+import { MASK_MODES } from '../model';
+import { compAt } from '../advanced/comp';
 import { pickPencil, pickRig, strokeOf } from '../drawing';
 import {
   SHAPES, activeTool, addTextLayer, has3D, pickAnchor, pickCamera, pickPaint, pickPen, pickPuppet, pickSelect, pickShape, pickViewTool,
-  selectedLayers, setShapePaint, useShapeStyle,
+  selectedLayers, setPenTarget, setShapePaint, usePenOptions, useShapeStyle,
 } from './aeTools';
+
+/** The pen's options: what it draws (Alt+G switches), RotoBezier, and a new mask's settings. */
+function PenOptions() {
+  const tool = useStudio((s) => s.canvasTool);
+  const target = useStudio((s) => {
+    const t = s.canvasTool;
+    if (t?.mode !== 'layerMask' || !s.doc) return null;
+    const c = compAt(s.doc, s.compPath).clips.find((x) => x.id === t.clipId);
+    return c ? c.name || 'Layer' : null;
+  });
+  const o = usePenOptions();
+  const set = (patch) => usePenOptions.setState(patch);
+  const mask = tool?.mode === 'layerMask';
+  return (
+    <div className="ae-tools-group ae-pen-opts" aria-label="Pen options">
+      <SegmentedControl size="sm" ariaLabel="The pen draws" value={mask ? 'mask' : 'shape'} onChange={setPenTarget}
+        options={[
+          { value: 'shape', label: 'Shape', title: 'Draw a new shape layer (Alt+G)' },
+          { value: 'mask', label: 'Mask', title: 'Draw a mask on the selected layer (Alt+G)' },
+        ]} />
+      <Tooltip label="RotoBezier: click points and the curves are worked out for you (no handles to drag)" side="bottom">
+        <span className="ae-pen-check"><Checkbox checked={o.roto} onChange={(v) => set({ roto: v })} label="RotoBezier" /></span>
+      </Tooltip>
+      {mask && (
+        <>
+          <span className="ae-tools-sep" />
+          <span className="ae-tools-lbl ae-pen-target" title={`Masks go on ${target}`}>on <b>{target || '—'}</b></span>
+          <Dropdown className="ae-pen-mode" ariaLabel="Mode of new masks" title="Mode of new masks" value={o.maskMode} options={MASK_MODES} onChange={(v) => set({ maskMode: v })} />
+          <span className="ae-tools-lbl">Feather</span>
+          <ScrubbyNumber value={o.feather} min={0} max={1000} step={1} suffix=" px" width={52} ariaLabel="Feather of new masks" onChange={(v) => set({ feather: v })} />
+          <span className="ae-pen-check"><Checkbox checked={o.inverted} onChange={(v) => set({ inverted: v })} label="Inverted" /></span>
+        </>
+      )}
+    </div>
+  );
+}
 
 const SHAPE_ICONS = { rect: Square, circle: Circle, triangle: Triangle, star: Star };
 const SHAPE_TOOLS = SHAPES.map(([id, label]) => ({ id, label: `${label} tool: drag in the viewer (Shift: square, Alt: from the centre)`, icon: SHAPE_ICONS[id], shortcut: 'Q' }));
@@ -38,6 +78,8 @@ export function AeToolbar() {
   const shapeNow = useStudio((s) => (s.canvasTool?.type === 'shapeDraw' ? s.canvasTool.shape : null));
   const threeD = useStudio(has3D);
   const snapping = useStudio((s) => !!s.prefs.snapping);
+  // drawing a mask: fill and stroke don't apply, the pen's mask options take their place
+  const penMask = useStudio((s) => s.canvasTool?.type === 'pen' && s.canvasTool.mode === 'layerMask');
   // fill / stroke: the selected shape layer's, else the style the next shape is drawn with
   const shapeSel = useStudio((s) => {
     const c = s.selection.length ? selectedLayers(['shape'])[0] : null;
@@ -79,6 +121,13 @@ export function AeToolbar() {
         <ToolButton orientation="horizontal" tool={{ id: 'rig', label: 'Rig limb tool: select the upper and lower part of an arm or leg, then click its three joints', icon: Bone }} active={active === 'rig'} onSelect={pickRig} />
       </div>
       <span className="ae-tools-sep" />
+      {active === 'pen' && (
+        <>
+          <PenOptions />
+          {!penMask && <span className="ae-tools-sep" />}
+        </>
+      )}
+      {!penMask && (
       <div className="ae-tools-group ae-tools-paint" aria-label={shapeSel ? 'Selected shape' : 'Next shape'}>
         <span className="ae-tools-lbl">Fill</span>
         <PaintButton value={paint.fill} label={shapeSel ? 'Fill of the selected shape' : 'Fill for new shapes'} width={30} height={18} onChange={(v) => setShapePaint({ fill: v }, 'fill')} />
@@ -87,6 +136,7 @@ export function AeToolbar() {
           onChange={(v) => setShapePaint({ stroke: v, ...(strokeOf(paint) ? {} : { strokeWidth: 4 }) }, 'stroke')} />
         <ScrubbyNumber value={strokeOf(paint)} min={0} max={200} step={1} suffix=" px" width={52} ariaLabel="Stroke width" onChange={(v) => setShapePaint({ strokeWidth: v }, 'strokeWidth')} />
       </div>
+      )}
       <span className="flex-1" />
       <div className="ae-tools-group">
         <Tooltip label={snapping ? 'Snapping on: layers snap to the frame centre in the viewer, and to edits in the timeline (Ctrl while dragging: off for that drag)' : 'Snapping off (Ctrl while dragging: on for that drag)'} side="bottom">

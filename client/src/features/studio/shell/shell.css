@@ -116,6 +116,11 @@
 .studio .ae-tools-lbl { font-size: var(--fs-sm, 11px); color: var(--text-dim); margin: 0 3px 0 6px; }
 .studio .ae-tools-paint .uk-swatch { flex-shrink: 0; }
 .studio .ae-tools-paint .uk-scrub { margin-left: 6px; }
+.studio .ae-pen-opts { gap: 6px; }
+.studio .ae-pen-check { display: inline-flex; align-items: center; font-size: var(--fs-sm, 11px); color: var(--text-dim); white-space: nowrap; }
+.studio .ae-pen-target { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.studio .ae-pen-target b { color: var(--text); font-weight: 500; }
+.studio .ae-pen-mode { width: 104px; flex-shrink: 0; }
 .studio .ae-tools-snap { width: auto; gap: 5px; padding: 0 8px; font-size: var(--fs-sm, 11px); }
 
 /* viewer tools: the cursor tells which one is on (every layer under it shows the same) */

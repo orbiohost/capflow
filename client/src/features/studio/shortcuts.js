@@ -8,7 +8,7 @@ import { renderTimeline } from './engine/renderTimeline';
 import { getPlayer } from './engine/player';
 import { pickPencil } from './drawing';
 import { toggleAnchorTool } from './advanced/AnchorAligner';
-import { pickPen, pickSelect, pickShape, pickViewTool } from './shell/aeTools';
+import { pickPen, pickSelect, pickShape, pickViewTool, togglePenTarget } from './shell/aeTools';
 
 /** Shown in the shortcuts screen; keep in sync with the handler below. */
 export const SHORTCUTS = [
@@ -75,7 +75,7 @@ export const SHORTCUTS = [
   ['Tools (Advanced)', [
     ['V', 'Selection tool'], ['H', 'Hand tool (drag to pan the viewer)'], ['Z', 'Zoom tool (click: in, Alt+click: out)'],
     ['C', 'Camera tools: Orbit → Track XY → Track Z (3D layers)'], ['Y', 'Anchor point tool'], ['Q', 'Shape tools: Rectangle → Ellipse → Triangle → Star'],
-    ['G', 'Pen tool'], ['Esc', 'Back to the Selection tool'],
+    ['G', 'Pen tool'], ['Alt + G', 'Pen: switch between drawing a shape and a mask'], ['Esc', 'Back to the Selection tool'],
   ]],
   ['Tools (Basic)', [
     ['V', 'Selection tool'], ['A', 'Track Select Forward (Shift: all tracks)'], ['B', 'Ripple Edit tool'], ['C', 'Razor tool (Shift: all tracks)'],
@@ -96,6 +96,8 @@ export function useStudioShortcuts({ onFullscreen, onHelp, onFit }) {
       const basic = s.prefs.editorMode !== 'advanced';
       let action = null;
       if (mod && e.altKey && e.code === 'KeyA') action = toggleAnchorTool;
+      // Alt+G: the pen draws a shape or a mask (Advanced mode)
+      else if (e.altKey && !mod && !basic && e.code === 'KeyG') action = togglePenTarget;
       else if (mod) {
         action = {
           KeyZ: e.shiftKey ? edit.redo : edit.undo,
