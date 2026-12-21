@@ -16,7 +16,10 @@ function clean(tree) {
   return tree ? normalize(strip(structuredClone(tree))) : null;
 }
 
-/** Layouts saved before Transitions had a tab of its own (v4): it joins the Effects tab's group. Closing it later sticks. */
+/** Layouts saved before Transitions had a tab of its own (Basic v4, Advanced v5) get it once. */
+const needsTransitions = (mode, v) => (v || 0) < (mode === 'advanced' ? 5 : 4);
+
+/** It joins the Effects tab's group. Closing it later sticks. */
 function withTransitions(tree) {
   if (!tree || allPanels(tree).includes('transitions')) return tree;
   const add = (n) => {
@@ -33,7 +36,7 @@ export function currentLayout(mode) {
   // panels the old one didn't). The user's own saved workspaces are never replaced.
   const stale = saved && presetsFor(mode)[saved.name] && isStalePreset(saved.name, saved.v);
   let tree = stale ? null : clean(saved?.tree);
-  if (mode === 'basic' && (saved?.v || 0) < 4) tree = withTransitions(tree);
+  if (needsTransitions(mode, saved?.v)) tree = withTransitions(tree);
   if (tree && allPanels(tree).includes('program') && allPanels(tree).includes('timeline')) return { name: saved.name, tree };
   const name = stale ? saved.name : defaultPreset(mode);
   return { name, tree: presetsFor(mode)[name]() };
@@ -56,7 +59,7 @@ export const customWorkspaces = (mode) => (S().prefs.workspaces || []).filter((w
 
 export function applyCustom(mode, name) {
   const w = customWorkspaces(mode).find((x) => x.name === name);
-  if (w) saveLayout(mode, { name, tree: mode === 'basic' && (w.v || 0) < 4 ? withTransitions(clean(w.tree)) : clean(w.tree) });
+  if (w) saveLayout(mode, { name, tree: needsTransitions(mode, w.v) ? withTransitions(clean(w.tree)) : clean(w.tree) });
 }
 
 export function saveCustom(mode, name, tree) {

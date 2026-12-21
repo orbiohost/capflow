@@ -105,7 +105,7 @@ export const PANELS = {
   tools: { title: 'Tools', render: () => <ToolsPanel />, modes: ['basic'] },
   meters: { title: 'Audio meters', render: () => <AudioMeters /> },
   // the same library as the Transitions chip in Effects, one click away
-  transitions: { title: 'Transitions', render: () => <TransitionsPanel />, near: ['effects', 'project'], modes: ['basic'] },
+  transitions: { title: 'Transitions', render: () => <TransitionsPanel />, near: ['effects', 'project'] },
   history: { title: 'History', render: () => <div className="dk-scroll"><HistoryPanel /></div>, near: ['project', 'effects'] },
   markers: { title: 'Markers', render: () => <MarkersPanel />, near: ['project', 'effects'] },
   // After Effects' small panels (Advanced workspace; Align and Preview are in Basic too)

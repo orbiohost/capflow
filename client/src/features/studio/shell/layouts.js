@@ -77,7 +77,7 @@ const aeBottom = () => group(['timeline', 'renderQueue'], { active: 'timeline' }
 
 export const ADVANCED_PRESETS = {
   Default: () => col([
-    row([group(['project', 'effectControls']), group(['program']), aeRight(['info', 'preview'], ['effects', 'properties', 'character', 'align'])], [0.22, 0.56, 0.22]),
+    row([group(['project', 'effectControls']), group(['program']), aeRight(['info', 'preview'], ['effects', 'transitions', 'properties', 'character', 'align'])], [0.22, 0.56, 0.22]),
     aeBottom(),
   ], [0.58, 0.42]),
   Animation: () => col([
@@ -136,7 +136,7 @@ export const PRESET_INFO = {
 export const PRESETS_VERSION = 5;
 const CHANGED_IN = { 'Vertical Video': 3, 'Vertical Captions': 3, Default: 5, Text: 5 };
 // 4: the Transitions tab, added to saved layouts as they are (see withTransitions in workspaces.js)
-// 5: Advanced Default and Text: Paragraph merged into Character, Tracker out of Default
+// 5: Advanced Default and Text: Paragraph merged into Character, Tracker out of Default, Transitions in
 export const isStalePreset = (name, v) => (v || 0) < (CHANGED_IN[name] || 2);
 
 export const presetsFor = (mode) => (mode === 'advanced' ? ADVANCED_PRESETS : BASIC_PRESETS);

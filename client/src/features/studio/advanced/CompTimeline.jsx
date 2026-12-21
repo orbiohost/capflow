@@ -26,7 +26,8 @@ import { askText, openMenu } from '../components/ui';
 import { compUses, duplicateComp } from '@framity/shared/studio/comps';
 import { limbOf } from '@framity/shared/studio/rig';
 import { pickRig, rigMenu } from '../drawing';
-import { LABEL_COLORS, MEDIA_MIME } from '../components/Timeline';
+import { LABEL_COLORS, MEDIA_MIME, TRANSITION_MIME } from '../components/Timeline';
+import { TRANSITIONS } from '../engine/catalog';
 import { COMP_MIME } from '../components/timeline/shared';
 import { addMedia, edit, importFiles, playback } from '../actions';
 import { applyAssist } from '../components/inspector/keyframes/ease';
@@ -451,15 +452,40 @@ export function CompTimeline({ mobile = false } = {}) {
     return ids.length === 1 ? rootRef.current?.querySelector(`[data-layer-row="${CSS.escape(ids[0])}"]`) || null : null;
   };
   const onDragOver = (e) => {
+    // a transition from the Transitions panel: onto the layer under the pointer
+    if (e.dataTransfer.types.includes(TRANSITION_MIME)) {
+      const row = e.target.closest?.('[data-layer-row]');
+      if (!row) return markReplace(null);
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      return markReplace(row);
+    }
     if (![MEDIA_MIME, COMP_MIME, 'Files'].some((x) => e.dataTransfer.types.includes(x))) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
     markReplace(e.altKey && e.dataTransfer.types.includes(MEDIA_MIME) ? replaceTarget(e) : null);
   };
+  /** A transition dropped on a layer: at its start (left half of the bar) or its end (right half). */
+  const dropTransition = (e, type) => {
+    const id = e.target.closest?.('[data-layer-row]')?.dataset.layerRow;
+    const clip = id && comp.clips.find((c) => c.id === id);
+    if (!clip || ['audio', 'camera', 'light', 'adjustment'].includes(clip.kind)) return S().notify('Drop the transition on a visual layer', 'error');
+    const t = laneX(e) >= 0 ? tOf(laneX(e)) : compTime();
+    const side = t < clip.start + clip.duration / 2 ? 'in' : 'out';
+    commitComp(path, (cd) => ops.setTransition(cd, id, side, type, S().prefs.defaultTransition?.duration || 0.5));
+    S().select([id]);
+    S().notify(`${TRANSITIONS.find((x) => x.id === type)?.name || 'Transition'} added at the layer ${side === 'in' ? 'start' : 'end'}`);
+  };
   const onDragLeave = (e) => {
     if (!e.currentTarget.contains(e.relatedTarget)) markReplace(null);
   };
   const onDropMedia = async (e) => {
+    const transition = e.dataTransfer.getData(TRANSITION_MIME);
+    if (transition) {
+      e.preventDefault();
+      markReplace(null);
+      return dropTransition(e, transition);
+    }
     const mediaId = e.dataTransfer.getData(MEDIA_MIME), compId = e.dataTransfer.getData(COMP_MIME);
     const files = [...(e.dataTransfer.files || [])];
     const target = replaceRow.current;

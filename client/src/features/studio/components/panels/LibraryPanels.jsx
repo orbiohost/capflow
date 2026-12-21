@@ -5,7 +5,7 @@ import { ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers,
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, makeClip, projectDuration } from '../../model';
 import * as ops from '../../ops';
-import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask, selectedClip } from '../../actions';
+import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask } from '../../actions';
 import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
@@ -637,22 +637,25 @@ export function TransitionsPanel({ embedded = false }) {
     const s = S();
     // AI cutout pack: start downloading its models now, so the preview shows the cutout soon
     if (type.startsWith('cutout')) import('../../engine/ai').then((m) => m.loadSubjectModels()).catch(() => {});
-    const visual = (c) => !['audio', 'adjustment'].includes(c.kind);
-    const sel = selectedClip();
+    const visual = (c) => !['audio', 'adjustment', 'camera', 'light'].includes(c.kind);
+    // s.doc is the open composition (a pre-comp in Advanced) and s.time is in its own time
+    const sel = s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]);
+    const now = s.time;
     let target = null;
-    if (sel && visual(sel)) target = { id: sel.id, side: s.time < sel.start + sel.duration / 2 ? 'in' : 'out' };
+    if (sel && visual(sel)) target = { id: sel.id, side: now < sel.start + sel.duration / 2 ? 'in' : 'out' };
     else {
       let best = null;
       for (const c of s.doc.clips.filter(visual)) for (const [side, at] of [['in', c.start], ['out', clipEnd(c)]]) {
-        const d = Math.abs(at - s.time);
+        const d = Math.abs(at - now);
         if (!best || d < best.d) best = { d, id: c.id, side };
       }
       target = best;
     }
-    if (!target) return s.notify('Add a clip to the timeline first');
+    const what = s.prefs.editorMode === 'advanced' ? 'layer' : 'clip';
+    if (!target) return s.notify(`Add a ${what} to the timeline first`);
     s.commit((d) => ops.setTransition(d, target.id, target.side, type, duration));
     s.select([target.id]);
-    s.notify(`${TRANSITIONS.find((x) => x.id === type)?.name || 'Transition'} added at the clip ${target.side === 'in' ? 'start' : 'end'}`);
+    s.notify(`${TRANSITIONS.find((x) => x.id === type)?.name || 'Transition'} added at the ${what} ${target.side === 'in' ? 'start' : 'end'}`);
   };
   const makeDefault = (tr) => {
     setDef({ type: tr.id });
