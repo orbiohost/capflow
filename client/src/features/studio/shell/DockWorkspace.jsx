@@ -15,6 +15,7 @@ import { activate, dockPanel, findNode, removePanel, resizeSplit, showPanel } fr
 import { PANELS, panelTitle } from './panels';
 import { currentLayout, resetLayout, saveLayout } from './workspaces';
 import { VerticalTip } from './WorkspacePicker';
+import { AlignViewerButton } from '../components/AlignTools';
 
 const MIME = 'application/x-studio-panel';
 // keeps the tab names in the ☰ menu lined up with the ticked one
@@ -223,6 +224,8 @@ function GroupView({ node, ctx }) {
         </div>
       ))}
       <span className="uk-tabs-fill" />
+      {/* the viewer's Align button sits in the middle of its tab strip */}
+      {active === 'program' && <span className="dk-tabs-mid"><AlignViewerButton header /></span>}
       <PanelMenu items={[...tabList, ...menu(active)]} label={`${panelTitle(active, mode)} panel menu`} />
     </div>
   );

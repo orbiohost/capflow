@@ -123,13 +123,20 @@ export function AlignMenuButton() {
  * It used to float over the picture; now nothing covers the frame while a clip is selected.
  * Disabled (not hidden) with nothing to align, so the bar never jumps.
  */
-export function AlignViewerButton() {
+export function AlignViewerButton({ header = false }) {
   const state = useAlign();
   const one = state.count === 1;
   const anchorOpen = useStudio((s) => !!s.anchorTool);
   const [open, setOpen] = useState(false);
   const btn = useRef(null);
   const pop = useRef(null);
+  // in a panel's tab strip (which clips) the popup drops below the button, placed on the page
+  const [at, setAt] = useState(null);
+  useLayoutEffect(() => {
+    if (!open || !header || !btn.current) return;
+    const r = btn.current.getBoundingClientRect();
+    setAt({ top: r.bottom + 6, left: r.left + r.width / 2 });
+  }, [open, header]);
   useLayoutEffect(() => {
     if (!open) return undefined;
     const close = (e) => {
@@ -155,7 +162,8 @@ export function AlignViewerButton() {
         <AlignCenterVertical className="w-4 h-4" /><ChevronDown className="w-3 h-3 opacity-60" />
       </button>
       {open && (
-        <div ref={pop} className="st-align-pop" role="toolbar" aria-label="Align">
+        <div ref={pop} className="st-align-pop" data-header={header || undefined} role="toolbar" aria-label="Align"
+          style={header ? { top: at?.top ?? -9999, left: at?.left ?? -9999 } : undefined}>
           <div className="st-align-pop-row"><AlignButtons /></div>
           {one && (
             <div className="st-align-pop-row">

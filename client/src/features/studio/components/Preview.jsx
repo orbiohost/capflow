@@ -2174,6 +2174,7 @@ const PROXY_MODES = [['auto', 'Auto', 'light copies of big videos'], [true, 'On'
 
 function Transport({ fitScale }) {
   const basicMode = useStudio((s) => s.prefs.editorMode !== 'advanced');
+  const dockActive = useStudio((s) => s.dockActive);
   const workArea = useStudio((s) => s.doc.workArea);
   const t = useT();
   const playing = useStudio((s) => s.playing);
@@ -2303,8 +2304,8 @@ function Transport({ fitScale }) {
 
         {/* right: guides, viewer, output */}
         <div className="flex items-center gap-2 justify-end min-w-0">
-          {/* phones have Align in the bar of the selected clip */}
-          {!isPhone() && (
+          {/* phones have Align in the bar of the selected clip; the docked layout has it in the viewer's tab strip */}
+          {!isPhone() && !dockActive && (
             <div className="st-htools st-hide-sm st-tx-align" role="group" aria-label="Align">
               <AlignViewerButton />
             </div>

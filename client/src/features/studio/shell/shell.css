@@ -48,7 +48,9 @@
 /* panels docked here bring their own titles in the classic layout: the tab names them now */
 .studio .dk-body .st-insp-head { display: none; }
 
-.studio .dk-tabs { gap: 0; }
+.studio .dk-tabs { gap: 0; position: relative; }
+.studio .dk-tabs-mid { position: absolute; left: 50%; top: 0; bottom: 0; transform: translateX(-50%); display: flex; align-items: center; }
+.studio .dk-tabs-mid .st-htool { height: calc(var(--tabstrip) - 4px); }
 .studio .dk-tab { display: inline-flex; align-items: center; gap: 4px; cursor: default; user-select: none; padding: 0 6px 0 10px; }
 .studio .dk-tab-x { display: inline-flex; width: 14px; height: 14px; align-items: center; justify-content: center; border-radius: 2px; color: var(--text-faint); opacity: 0; }
 .studio .dk-tab:hover .dk-tab-x, .studio .dk-tab[aria-selected='true'] .dk-tab-x { opacity: 1; }
