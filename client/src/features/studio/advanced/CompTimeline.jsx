@@ -35,6 +35,7 @@ import {
 } from './comp';
 import { toggleAnchorTool } from './AnchorAligner';
 import { EffectsLibrary } from '../components/effects/EffectsLibrary';
+import { openPopover } from '../components/Popover';
 import { GFX, GFX_BY_TYPE, GFX_GROUPS } from '../engine/gfx/effects';
 import { DEFAULTS, SHAPE_GROUPS, SHAPE_OP_PROPS, propsFor, units } from './layerProps';
 import './advanced.css';
@@ -761,7 +762,8 @@ export function CompTimeline({ mobile = false } = {}) {
   // the effects library (Effects & Presets), for the selected layers
   const effectBrowser = (e, ids) => {
     if (!ids.length) return S().notify('Select the layers to add an effect to');
-    openMenu(e, [{ render: (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} /> }]);
+    // a real popover, not a context menu: the menu's row styles would bend the library's tiles and chips
+    openPopover(e, (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} />, { label: 'Effects & Presets' });
   };
 
   /** RAM preview (Numpad 0): render from the playhead, then play it in real time; again to stop. */

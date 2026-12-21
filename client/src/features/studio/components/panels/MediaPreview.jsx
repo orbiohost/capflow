@@ -10,6 +10,7 @@
 import { useBack } from '../../mobile/back';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../portalHost';
 import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, Replace, SkipBack, Volume2, VolumeX, X } from 'lucide-react';
 import { useOpenStudio, useStudio } from '../../store';
 import { formatTime } from '../../model';
@@ -211,7 +212,7 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
   };
 
   // rendered at the editor root (keeps the theme), so panels, drawers and sheets can't clip it
-  const host = typeof document !== 'undefined' ? document.querySelector('.studio') || document.body : null;
+  const host = portalHost();
   if (!host) return null;
   return createPortal(
     <div className="st-dialog-bg st-mprev-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>

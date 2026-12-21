@@ -8,7 +8,9 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { create } from 'zustand';
 import { usePhoneSheet } from '@/components/phoneSheet';
+import { portalHost } from './portalHost';
 
 export function Popover({ anchor, onClose, width = 440, height = 520, className = '', label, children }) {
   const box = useRef(null);
@@ -62,7 +64,8 @@ export function Popover({ anchor, onClose, width = 440, height = 520, className 
     };
   }, [anchor, onClose]);
 
-  if (typeof document === 'undefined') return null;
+  const host = portalHost(anchor?.closest ? anchor : null);
+  if (!host) return null;
   return createPortal(
     <div
       ref={box}
@@ -73,6 +76,37 @@ export function Popover({ anchor, onClose, width = 440, height = 520, className 
     >
       {children}
     </div>,
-    document.body,
+    host,
+  );
+}
+
+// ---- opened from code (a menu item, a shortcut): one at a time, mounted by PopoverHost ---------
+
+const usePop = create((set) => ({ pop: null, open: (pop) => set({ pop }), close: () => set({ pop: null }) }));
+
+/**
+ * Open a popover from an event or an element: under the clicked button, or at the pointer when
+ * the click came from a menu (whose row is gone by now). render: (close) => node.
+ * opts: { label, width, height, className }.
+ */
+export function openPopover(from, render, opts = {}) {
+  const el = from instanceof Element ? from : from?.currentTarget instanceof Element && from.currentTarget.isConnected ? from.currentTarget : null;
+  let anchor = el;
+  if (!anchor && Number.isFinite(from?.clientX) && (from.clientX || from.clientY)) {
+    const { clientX: x, clientY: y } = from;
+    anchor = { getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y, width: 0, height: 0 }) };
+  }
+  usePop.getState().open({ anchor, render, ...opts, key: Date.now() });
+}
+
+export const closePopover = () => usePop.getState().close();
+
+export function PopoverHost() {
+  const pop = usePop((s) => s.pop);
+  if (!pop) return null;
+  return (
+    <Popover key={pop.key} anchor={pop.anchor} onClose={closePopover} label={pop.label} width={pop.width} height={pop.height} className={pop.className}>
+      {pop.render(closePopover)}
+    </Popover>
   );
 }

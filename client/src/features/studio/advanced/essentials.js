@@ -104,13 +104,13 @@ export function exposable(c) {
 // ---- custom controls (hook("Label") in expressions) ------------------------------------------
 
 export const CONTROL_KINDS = [
-  ['slider', 'Slider', 'A number'],
-  ['angle', 'Angle', 'Degrees'],
-  ['checkbox', 'Checkbox', 'On or off'],
-  ['color', 'Color', 'A colour'],
-  ['point', 'Point', 'A spot on the canvas, [x, y] in pixels'],
-  ['dropdown', 'Dropdown', 'One of a list (1, 2, 3…)'],
-  ['text', 'Text', 'Words'],
+  ['slider', 'Slider', 'A number in a range, like size or speed'],
+  ['angle', 'Angle', 'A rotation in degrees'],
+  ['checkbox', 'Checkbox', 'On or off, to show or hide something'],
+  ['color', 'Color', 'One colour, like a brand tint'],
+  ['point', 'Point', 'A spot on the canvas, x and y in pixels'],
+  ['dropdown', 'Dropdown', 'A choice from a list (gives 1, 2, 3…)'],
+  ['text', 'Text', 'Words, like a name or a title'],
 ];
 const CONTROL_DEFAULTS = { slider: 50, angle: 0, checkbox: true, color: '#ffffff', point: [960, 540], dropdown: 1, text: 'Text' };
 

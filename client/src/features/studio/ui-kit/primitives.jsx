@@ -13,6 +13,7 @@
  */
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../components/portalHost';
 import { ChevronRight, Menu as MenuIcon } from 'lucide-react';
 import { Resizer, openMenu } from '../components/ui';
 
@@ -49,7 +50,7 @@ export function Tooltip({ label, shortcut, side = 'bottom', children, delay = 45
           {label}
           {shortcut && <kbd className="uk-kbd">{shortcut}</kbd>}
         </div>,
-        ref.current?.closest('.studio') || document.body,
+        portalHost(ref.current),
       )}
     </span>
   );

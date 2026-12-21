@@ -10,6 +10,8 @@ import { ColorButton } from '@/components/color/ColorPicker';
 import { usePhoneSheet } from '@/components/phoneSheet';
 import { MediaPickerHost } from './MediaPicker';
 import { PrecomposeHost } from './PrecomposeDialog';
+import { PopoverHost } from './Popover';
+import { portalHost } from './portalHost';
 
 /** Transition choices for a Dropdown, grouped by pack. */
 export const transitionOptions = () =>
@@ -202,7 +204,7 @@ export function Dropdown({ value, onChange, options, placeholder = 'Select…', 
             {!visibleChoices.length && <div className="st-dd-empty">{needle ? 'No match' : 'Nothing to choose'}</div>}
           </div>
         </div>,
-        btn.current?.closest('.studio') || document.body,
+        portalHost(btn.current),
       )}
     </>
   );
@@ -450,7 +452,9 @@ const useMenu = create((set) => ({ menu: null, open: (menu) => set({ menu }), cl
 
 /**
  * Open a context menu at the mouse.
- * items: [{ label, onClick, shortcut, disabled, icon } | { render: (close) => node } | '-']
+ * items: [{ label, onClick, shortcut, disabled, icon, hint } | { heading } | { render: (close) => node } | '-']
+ * hint: a short second line under the label (what it is), shown with the icon in a tile; a menu
+ * of such rows is wider, so the hint wraps instead of making the menu one very long line.
  */
 export function openMenu(e, items) {
   e.preventDefault();
@@ -466,6 +470,7 @@ export function ContextMenuHost() {
       <DialogHost />
       <MediaPickerHost />
       <PrecomposeHost />
+      <PopoverHost />
     </>
   );
 }
@@ -509,6 +514,8 @@ function MenuItems({ items, close }) {
   return items.filter(Boolean).map((item, i) =>
         item === '-' ? (
           <hr key={i} />
+        ) : item.heading ? (
+          <div key={i} className="st-menu-heading" role="presentation">{item.heading}</div>
         ) : item.render ? (
           // free-form content (a grid of shapes, a preview)
           <div key={i}>{item.render(close)}</div>
@@ -543,14 +550,20 @@ function MenuItems({ items, close }) {
             type="button"
             role="menuitem"
             disabled={item.disabled}
+            className={item.hint ? 'st-menu-rich' : undefined}
             onMouseEnter={() => setSub(-1)}
             onClick={() => {
               close();
               item.onClick?.();
             }}
           >
+            {item.hint ? (<>
+              <span className="st-menu-tile">{item.icon && <item.icon className="w-4 h-4" />}</span>
+              <span className="st-menu-text"><span>{item.label}</span><small>{item.hint}</small></span>
+            </>) : (<>
             {item.icon && <item.icon className="w-3.5 h-3.5 shrink-0 st-menu-icon" />}
             <span className={item.icon ? 'flex-1 text-left' : undefined}>{item.label}</span>
+            </>)}
             {item.shortcut && <kbd>{item.shortcut}</kbd>}
           </button>
         ),
@@ -581,9 +594,14 @@ function SubMenu({ item, open, onOpen, close }) {
   }, [open]);
   return (
     <div ref={row} className="relative" onMouseEnter={() => hover(true)} onMouseLeave={() => hover(false)}>
-      <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open} disabled={item.disabled} className={open ? 'st-menu-open' : undefined} onClick={() => onOpen(!open)}>
-        {item.icon && <item.icon className="w-3.5 h-3.5 shrink-0 st-menu-icon" />}
-        <span className="flex-1 text-left">{item.label}</span>
+      <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open} disabled={item.disabled} className={[open && 'st-menu-open', item.hint && 'st-menu-rich'].filter(Boolean).join(' ') || undefined} onClick={() => onOpen(!open)}>
+        {item.hint ? (<>
+          <span className="st-menu-tile">{item.icon && <item.icon className="w-4 h-4" />}</span>
+          <span className="st-menu-text"><span>{item.label}</span><small>{item.hint}</small></span>
+        </>) : (<>
+          {item.icon && <item.icon className="w-3.5 h-3.5 shrink-0 st-menu-icon" />}
+          <span className="flex-1 text-left">{item.label}</span>
+        </>)}
         <ChevronRight className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--s-faint)' }} />
       </button>
       {open && (

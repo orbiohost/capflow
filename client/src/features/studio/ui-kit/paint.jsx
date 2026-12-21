@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../components/portalHost';
 import { ArrowLeftRight, Plus, Trash2 } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { GRADIENT_TYPES, alphaOf, gradientFrom, isGradient, paintColor, sampleRamp, withAlpha } from '../engine/paint';
@@ -114,7 +115,7 @@ function PaintPopover({ anchor, value, onChange, onClose, allowNone, label }) {
       {mode === 'solid' && <OpacityRow color={value} onChange={onChange} />}
       {isGradient(value) && <GradientEditor value={value} onChange={onChange} />}
     </div>,
-    document.body,
+    portalHost(anchor),
   );
 }
 

@@ -9,7 +9,7 @@
  * Inspector sheet.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
+import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../../store';
 import { baseValue, joinScale, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
@@ -70,6 +70,11 @@ export function EffectControls({ clip, onBack }) {
   const [adding, setAdding] = useState(null);
   const closeAdding = useCallback(() => setAdding(null), []);
   useEffect(() => setAdding(null), [clip.id]);
+  // Advanced mode: the panel has two tabs, its controls and the effects library (in place of the
+  // popover, which covered the controls). Basic mode keeps the popover.
+  const [tab, setTab] = useState('controls');
+  const view = advanced ? tab : 'controls';
+  const fxCount = (clip.effects?.length || 0) + (clip.gfx?.length || 0);
   const [rootRef, width] = useWidth(320);
   const lanesOn = lanesPref === 'on' || (lanesPref === 'auto' && width >= LANES_MIN_WIDTH);
   const tv = useTimeView(clip, fps);
@@ -252,6 +257,23 @@ export function EffectControls({ clip, onBack }) {
 
   return (
     <div ref={rootRef} className="ec" data-lanes={lanesOn || undefined}>
+      {advanced && (
+        <div className="ec-tabs" role="tablist" aria-label={t('Effect Controls')}>
+          <button type="button" role="tab" aria-selected={view === 'controls'} onClick={() => setTab('controls')}>
+            <SlidersHorizontal className="w-3.5 h-3.5" />{t('Controls')}
+          </button>
+          <button type="button" role="tab" aria-selected={view === 'effects'} onClick={() => setTab('effects')}>
+            <Sparkles className="w-3.5 h-3.5" />{t('Effects')}
+            {fxCount > 0 && <span className="ec-tabs-count">{fxCount}</span>}
+          </button>
+        </div>
+      )}
+      {view === 'effects' ? (
+        <div className="ec-fxview" role="tabpanel">
+          <AppliedStrip clip={clip} onOpen={() => setTab('controls')} />
+          <EffectsLibrary popover ids={[clip.id]} />
+        </div>
+      ) : (<>
       <div className="ec-bar">
         {onBack && <button type="button" className="ec-icon ec-back" onClick={onBack} title={t('Back')} aria-label={t('Back')}><ArrowLeft className="w-4 h-4" /></button>}
         <span className="ec-clip" title={clip.name || clip.kind}>{clip.name || clip.kind}</span>
@@ -299,7 +321,7 @@ export function EffectControls({ clip, onBack }) {
 
         {filter === 'all' && (clip.kind !== 'audio' || advanced) && (
           <div className="ec-add">
-            <button type="button" className="st-btn sm" aria-expanded={!!adding} onClick={(e) => setAdding(adding ? null : e.currentTarget)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
+            <button type="button" className="st-btn sm" aria-expanded={!!adding} onClick={(e) => (advanced ? setTab('effects') : setAdding(adding ? null : e.currentTarget))}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
           </div>
         )}
         {adding && (
@@ -309,7 +331,7 @@ export function EffectControls({ clip, onBack }) {
           </Popover>
         )}
       </div>
-
+      </>)}
     </div>
   );
 }
@@ -511,8 +533,8 @@ function sectionMenu(e, clip, sec, t) {
   openMenu(e, items);
 }
 
-/** The top of the "+ Add effect" popover: what this clip already has (click one to open it). */
-function AppliedStrip({ clip }) {
+/** The top of the effects library: what this clip already has (onOpen: a chip goes to its controls). */
+function AppliedStrip({ clip, onOpen }) {
   const t = useT();
   const names = [
     ...(clip.effects || []).map((fx) => [fx.id, EFFECT_NAME[fx.type] || fx.type]),
@@ -522,7 +544,9 @@ function AppliedStrip({ clip }) {
   return (
     <div className="ec-applied">
       <span className="ec-applied-label">{t('On this clip')}</span>
-      {names.map(([id, name]) => <span key={id} className="ec-applied-chip"><Check className="w-3 h-3" />{name}</span>)}
+      {names.map(([id, name]) => (onOpen
+        ? <button key={id} type="button" className="ec-applied-chip" onClick={onOpen} title={t('Show its controls')}><Check className="w-3 h-3" />{name}</button>
+        : <span key={id} className="ec-applied-chip"><Check className="w-3 h-3" />{name}</span>))}
     </div>
   );
 }

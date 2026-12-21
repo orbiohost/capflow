@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../portalHost';
 import { Check, ChevronDown, Search, Star, Upload } from 'lucide-react';
 import { FONT_FAMILIES } from '../../engine/catalog';
 import { db } from '../../db';
@@ -196,7 +197,7 @@ function FontMenu({ anchor, value, onPick, onClose }) {
     onClose();
   };
 
-  const host = anchor?.closest('.studio') || document.body;
+  const host = portalHost(anchor);
   return createPortal(
     <div ref={box} className={`st-fontmenu${phone ? ' ph-sheet' : ''}`} role="listbox" aria-label="Fonts" style={phone ? undefined : pos ? { left: pos.left, top: pos.top, width: pos.width, maxHeight: pos.maxHeight } : { left: -9999, top: -9999 }}>
       <div className="st-fontmenu-search">

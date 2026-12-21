@@ -1903,3 +1903,17 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-tab-badge { min-width: 15px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--s-accent); color: #fff; font-size: 9.5px; font-weight: 700; line-height: 15px; }
 @keyframes st-tab-call { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--s-accent) 55%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
 @media (prefers-reduced-motion: reduce) { .st-tab[data-tab='ess'][aria-selected='false'] { animation: none; } }
+
+/* menus: rows with an icon tile and a one-line description (item.hint), and section headings */
+.st-menu:not(.ph-sheet):has(> .st-menu-rich), .st-menu:not(.ph-sheet):has(> .relative > .st-menu-rich) { width: 272px; max-width: calc(100vw - 16px); }
+.st-menu button.st-menu-rich { justify-content: flex-start; align-items: center; gap: 10px; padding: 6px 8px; }
+.st-menu-tile { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px;
+  color: var(--s-dim); background: var(--s-raised); box-shadow: inset 0 0 0 1px var(--s-line); }
+.st-menu button.st-menu-rich:hover:not(:disabled) .st-menu-tile, .st-menu button.st-menu-rich.st-menu-open .st-menu-tile {
+  color: var(--s-accent-text, var(--s-accent)); background: color-mix(in srgb, var(--s-accent) 16%, var(--s-raised)); }
+.st-menu-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; text-align: left; }
+.st-menu-text > span { font-size: 12px; font-weight: 600; color: var(--s-text); line-height: 16px; }
+.st-menu-text > small { font-size: 11px; line-height: 14px; color: var(--s-faint); white-space: normal; }
+.st-menu-heading { padding: 6px 10px 4px; font-size: 11px; font-weight: 600; color: var(--s-faint); }
+.ph-sheet .st-menu-heading { padding: 10px 14px 6px; font-size: 12px; }
+.ph-sheet button.st-menu-rich { min-height: 52px; }

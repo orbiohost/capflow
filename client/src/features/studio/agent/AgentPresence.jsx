@@ -5,6 +5,7 @@
 import { useBack } from '../mobile/back';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../components/portalHost';
 import { Bot, Check, ChevronUp, Eye, Loader2, Pause, Play, Undo2, X } from 'lucide-react';
 import { clipEnd } from '../model';
 import { CAPTIONS_ID } from '../captions';
@@ -148,7 +149,7 @@ export function AgentCursor() {
         <span className="ag-tag"><b>{name}</b>{waiting ? 'Waiting for you' : at.label}</span>
       </div>
     </div>,
-    document.body,
+    portalHost(),
   );
 }
 
@@ -225,7 +226,7 @@ export function AgentChip({ floating = false }) {
             <button type="button" disabled={!edits} title="Keep them: Undo AI changes then starts from here" onClick={() => A().keepAll()}>Keep</button>
           </div>
         </div>,
-        document.body,
+        portalHost(),
       )}
     </div>
   );

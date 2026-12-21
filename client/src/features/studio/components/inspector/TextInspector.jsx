@@ -206,7 +206,7 @@ export function TextStyleTab({ clip }) {
     const content = s.content.trim();
     openMenu(e, [
       ...(texts.length
-        ? texts.map((t) => ({ label: `${t.label || 'Text'}  ·  ${t.value.replace(/\s+/g, ' ').slice(0, 36)}${t.value.length > 36 ? '…' : ''}`, onClick: () => insertText(t.value) }))
+        ? [{ heading: 'Saved text' }, ...texts.map((t) => ({ label: t.label || 'Text', hint: `${t.value.replace(/\s+/g, ' ').slice(0, 60)}${t.value.length > 60 ? '…' : ''}`, icon: Type, onClick: () => insertText(t.value) }))]
         : [{ label: 'No saved text yet', disabled: true }]),
       '-',
       ...kits.map((k) => ({

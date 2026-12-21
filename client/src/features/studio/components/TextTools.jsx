@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from './portalHost';
 import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, List, Palette, Space, Type, X } from 'lucide-react';
 import { watchViewport } from '@/components/phoneSheet';
 import { useBack } from '../mobile/back';
@@ -46,7 +47,7 @@ export function TextTools({ clip, onDone }) {
   const toggle = (id) => setPop((p) => (p === id ? null : id));
   const align = s.align || 'center';
   const AlignIcon = ALIGN[align] || AlignCenter;
-  const host = typeof document === 'undefined' ? null : document.querySelector('.studio') || document.body;
+  const host = portalHost();
   if (!host) return null;
 
   const btn = (id, label, Icon, on, onClick) => (

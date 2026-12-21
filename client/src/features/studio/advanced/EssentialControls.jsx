@@ -9,7 +9,7 @@
  * happens when the new video is shorter.
  */
 import { useState } from 'react';
-import { Film, Image as ImageIcon, MoreHorizontal, Plus, Replace, RotateCcw, SlidersHorizontal, Unlink } from 'lucide-react';
+import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
 import { CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeControl, resolveEssential } from './essentials';
@@ -77,8 +77,11 @@ export function EssentialControls({ clip, advanced = false }) {
 
   const addControl = (ev) =>
     openMenu(ev, [
+      { heading: 'Add a control (read inside with hook("Name"))' },
       ...CONTROL_KINDS.map(([kind, label, about]) => ({
-        label: `${label}  ·  ${about}`,
+        label,
+        hint: about,
+        icon: CONTROL_ICONS[kind],
         onClick: async () => {
           const taken = new Set(list.map((x) => x.label.toLowerCase()));
           let base = label, n = 2;
@@ -94,7 +97,7 @@ export function EssentialControls({ clip, advanced = false }) {
         },
       })),
       '-',
-      { label: 'Pass up a control from a pre-comp inside', items: (() => {
+      { label: 'Pass up a control', hint: 'Show one of a nested pre-comp’s controls here', icon: ArrowUpFromLine, items: (() => {
         const inner = innerControls(clip.nested);
         return inner.length ? inner.map((x) => ({ label: x.label, onClick: () => editComp(clip.id, (nn) => addPass(nn, nn.clips.find((c) => c.id === x.comp.id), x.entry.id, x.entry.label)) })) : [{ label: 'Nothing inside to pass up', disabled: true }];
       })() },
@@ -272,6 +275,8 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
     </div>
   );
 }
+
+const CONTROL_ICONS = { slider: SlidersHorizontal, angle: RotateCw, checkbox: SquareCheck, color: Palette, point: Crosshair, dropdown: ListChecks, text: Type };
 
 const copyText = (text) => navigator.clipboard?.writeText(text).catch(() => {});
 const raw = (step, suffix = '', lo = -Infinity, hi = Infinity) => ({ to: (x) => x, from: (d) => Math.max(lo, Math.min(hi, d)), step, suffix });
