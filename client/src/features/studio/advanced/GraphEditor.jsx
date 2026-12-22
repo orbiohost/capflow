@@ -253,17 +253,34 @@ export function GraphEditor({ clip, prop, unitsOf, path, comp, xOf, tOf, laneW, 
     }
     const t0k = f.t;
     let cur = f.t;
+    const separate = !!clip.sepDims?.[prop.id];
+    // what a dragged key snaps to (the Snapping toggle; Ctrl inverts it): in time the playhead and
+    // the clip's other keyframes, in value the other curves and the other keys' values
+    const otherTimes = [ct - clip.start, ...Object.values(clip.keyframes || {}).flatMap((l) => (Array.isArray(l) ? l.map((x) => x.t) : []))].filter((t) => !near(t, t0k));
+    const SNAP = 6;
     drag(e, (px, py, ev) => {
-      const nt = ev.shiftKey ? t0k : Math.max(0, Math.min(clip.duration, Math.round((tOf(px)) * fps) / fps - clip.start));
-      const nv = us[k].from(V(py));
+      const snapOn = !!S().prefs?.snapping !== !!(ev.ctrlKey || ev.metaKey);
+      let nt = ev.shiftKey ? t0k : Math.max(0, Math.min(clip.duration, Math.round((tOf(px)) * fps) / fps - clip.start));
+      let shownV = V(py);
+      if (snapOn && !ev.shiftKey) {
+        const tt = otherTimes.reduce((best, t) => (Math.abs(xOf(clip.start + t) - px) < Math.abs(xOf(clip.start + best) - px) ? t : best), Infinity);
+        if (Number.isFinite(tt) && Math.abs(xOf(clip.start + tt) - px) < SNAP) nt = Math.max(0, Math.min(clip.duration, tt));
+        const vs = [
+          ...keys.filter((kk) => kk !== k).map((kk) => shown(kk, nt)),
+          ...keys.flatMap((kk) => clip.keyframes[kk].filter((x) => !(kk === k && near(x.t, cur))).map((x) => us[kk].to(x.v))),
+        ].filter((v) => typeof v === 'number');
+        const vv = vs.reduce((best, v) => (Math.abs(Y(v) - py) < Math.abs(Y(best) - py) ? v : best), Infinity);
+        if (Number.isFinite(vv) && Math.abs(Y(vv) - py) < SNAP) shownV = vv;
+      }
+      const nv = us[k].from(shownV);
       mutateComp(path, (cd) => {
         const c = cd.clips.find((x) => x.id === clip.id);
         const frames = c?.keyframes?.[k];
         const fr = frames?.find((x) => near(x.t, cur));
         if (!fr) return;
         fr.v = nv;
-        // keep the other keys of the property at the same moment
-        for (const other of prop.keys) {
+        // keep the other keys of the property at the same moment (unless its dimensions are separate)
+        for (const other of separate ? [] : prop.keys) {
           const of = other !== k && c.keyframes?.[other]?.find((x) => near(x.t, cur));
           if (of) of.t = nt;
         }

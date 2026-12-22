@@ -17,7 +17,7 @@ import { RenderQueue } from './RenderQueue';
 import { KeyVelocityDialog } from './KeyVelocity';
 import { ScriptPanel } from './ScriptPanel';
 import { trackMask } from './tracking';
-import { expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler } from './assistants';
+import { exponentialScale, expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler } from './assistants';
 import { exposable } from './essentials';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
@@ -806,6 +806,11 @@ export function CompTimeline({ mobile = false } = {}) {
         })), disabled: !comp.clips.some((c) => c.id !== clip.id && MASKABLE(c)) },
       ] },
       ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && ids.length === 1 && { label: 'Replace layer source…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
+      ['video', 'audio'].includes(clip.kind) && !clip.keyframes?.remap?.length && {
+        label: `${clip.reverse ? '✓  ' : ''}Time-Reverse Layer`,
+        onClick: () => commitComp(path, (cd) => cd.clips.filter((c) => ids.includes(c.id) && ['video', 'audio'].includes(c.kind)).forEach((c) => (c.reverse = !clip.reverse))),
+      },
+      clip.keyframes?.remap?.length > 1 && { label: 'Time-Reverse Layer (its time remap)', onClick: () => commitComp(path, (cd) => timeReverse(cd, clip.id, { remap: [] })) },
       ['video', 'audio', 'gif', 'compound'].includes(clip.kind) && {
         label: clip.keyframes?.remap?.length ? 'Disable time remapping' : 'Enable time remapping',
         shortcut: 'Ctrl+Alt+T',
@@ -822,6 +827,7 @@ export function CompTimeline({ mobile = false } = {}) {
           if (o >= 0) commitComp(path, (cd) => sequenceLayers(cd, ids, o));
         } },
         { label: 'Convert Audio to Keyframes', onClick: audioKeys },
+        clip.kind !== 'audio' && ids.length === 1 && { label: 'Motion Sketch (drag in the viewer)', onClick: () => sketchTool(clip) },
       ] },
       ids.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },
       ...(limbOf(comp, clip.id) ? [{ label: 'Limb', items: rigMenu(clip.id) }] : []),
@@ -919,6 +925,13 @@ export function CompTimeline({ mobile = false } = {}) {
     seekComp(Math.max(compTime(), clip.start));
     S().setCanvasTool({ type: 'paint', clipId: clip.id, brush: { tool: 'brush', color: '#ff3b30', size: 24, opacity: 1, writeOn: 0, single: false } });
   };
+  // Motion Sketch: the comp plays while you drag the layer in the viewer; its path becomes keyframes
+  const sketchTool = (clip) => {
+    S().select([clip.id]);
+    seekComp(Math.max(compTime(), clip.start));
+    S().setCanvasTool({ type: 'sketch', clipId: clip.id });
+    S().notify('Motion Sketch: press on the viewer and drag. The comp plays while you hold the button and the layer follows; let go to stop. Esc when done.');
+  };
   const brush = canvasTool?.type === 'paint' ? canvasTool.brush || {} : null;
   const setBrush = (changes) => S().setCanvasTool({ ...S().canvasTool, brush: { ...S().canvasTool.brush, ...changes } });
 
@@ -996,6 +1009,11 @@ export function CompTimeline({ mobile = false } = {}) {
         const n = commitComp(path, (cd) => smoother(cd, clip.id, prop.keys, raw(tol)));
         S().notify(`Smoother removed ${n || 0} keyframes`);
       } },
+      prop.id === 'scale' && { label: 'Exponential Scale', disabled: !animated, onClick: () => {
+        const picked = keySelRef.current.filter((k) => k.id === clip.id && k.prop === prop.id).map((k) => k.t);
+        const n = commitComp(path, (cd) => exponentialScale(cd, clip.id, prop.keys, fps, picked.length > 1 ? picked : []));
+        S().notify(n ? `Exponential Scale: ${n} keyframes in between` : 'Exponential Scale needs two scale keyframes with different values');
+      } },
     ];
   };
 
@@ -1005,6 +1023,13 @@ export function CompTimeline({ mobile = false } = {}) {
       { label: 'Show in Graph Editor', onClick: () => (setGraph(true), setGraphSel({ id: clip.id, prop: prop.id })) },
       '-',
       prop.keys.length > 0 && !prop.path && { label: 'Keyframe Assistant', items: assistantItems(clip, prop) },
+      prop.keys.length > 1 && !prop.path && !prop.paint && {
+        label: `${clip.sepDims?.[prop.id] ? '✓  ' : ''}Separate Dimensions`,
+        onClick: () => commitComp(path, (cd) => {
+          const c = cd.clips.find((x) => x.id === clip.id);
+          c.sepDims = { ...(c.sepDims || {}), [prop.id]: !c.sepDims?.[prop.id] };
+        }),
+      },
       owner && prop.keys.length === 1 && !prop.path && { label: 'Add to Essential Graphics', onClick: () => expose(clip, 'number', prop.keys[0], `${clip.name || clip.kind} ${prop.label}`) },
       { label: has ? 'Remove expression' : 'Add expression', shortcut: 'Alt+click ⏱', disabled: !has && (prop.path || prop.param?.type === 'point'), onClick: () => commitComp(path, (cd) => setExpression(cd, clip.id, prop.id, has ? null : {})) },
       has && { label: clip.expr[prop.id].on === false ? 'Turn expression on' : 'Turn expression off', onClick: () => commitComp(path, (cd) => setExpression(cd, clip.id, prop.id, { on: clip.expr[prop.id].on === false })) },

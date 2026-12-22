@@ -1058,6 +1058,71 @@ function Interaction({ cssW, cssH }) {
     });
   };
 
+  // ---- Motion Sketch: the comp plays while the button is held; where the pointer is on each frame
+  // becomes a position keyframe (the layer keeps its offset from the pointer) ----
+  const sketchDown = (e, px, py) => {
+    const c0 = findClip(S().doc, tool.clipId);
+    if (!c0) return;
+    const fps = S().doc.settings.fps || 30;
+    const lt0 = Math.max(0, Math.min(c0.duration, localTime(c0, S().time)));
+    const x0 = valueAt(c0, 'x', lt0), y0 = valueAt(c0, 'y', lt0);
+    // a layer with a parent moves in its parent's space
+    const inv = c0.parentId ? invert(parentMatrix(holderOf(S().doc, c0.id).clips, c0, lt0 + c0.start, layout.w, layout.h)) : null;
+    const w = layout.w, h = layout.h;
+    const at = ([qx, qy]) => {
+      let dx = qx - px, dy = qy - py;
+      if (inv) [dx, dy] = [inv[0] * dx + inv[2] * dy, inv[1] * dx + inv[3] * dy];
+      return [x0 + dx / w, y0 + dy / h];
+    };
+    let cur = [px, py];
+    let lastF = -1;
+    let done = false;
+    const samples = new Map(); // frame -> [x, y]
+    const record = () => {
+      if (done) return;
+      const lt = localTime(c0, S().time);
+      const f = Math.round(lt * fps);
+      // past the layer's end, or playback looped back: stop recording
+      if (lt > c0.duration + 1e-6 || f < lastF) return (done = true);
+      if (lt < -1e-6) return;
+      lastF = f;
+      samples.set(f, at(cur));
+      S().mutate((d) => {
+        const c = findClip(d, c0.id);
+        if (!c) return;
+        const [nx, ny] = at(cur);
+        if (!c.keyframes?.x?.length) c.transform.x = nx;
+        if (!c.keyframes?.y?.length) c.transform.y = ny;
+      }, { clips: [c0.id], frame: `sketch:${c0.id}` });
+    };
+    samples.set(Math.round(lt0 * fps), [x0, y0]);
+    lastF = Math.round(lt0 * fps);
+    const unsub = getPlayer()?.subscribe(record);
+    playback.play();
+    drag(e, (ev) => {
+      cur = toCanvas(ev);
+    }, () => {
+      done = true;
+      playback.pause();
+      typeof unsub === 'function' && unsub();
+      const frames = [...samples.keys()].sort((a, b) => a - b);
+      if (frames.length < 2) return;
+      const t0 = frames[0] / fps, t1 = frames[frames.length - 1] / fps;
+      const r = (v) => Math.round(v * 1e5) / 1e5;
+      S().commit((d) => {
+        const c = findClip(d, c0.id);
+        if (!c) return;
+        c.keyframes ||= {};
+        for (const [k, i] of [['x', 0], ['y', 1]]) {
+          // the sketch replaces the keyframes of the time it covers
+          const keep = (c.keyframes[k] || []).filter((f) => f.t < t0 - 1e-4 || f.t > t1 + 1e-4);
+          c.keyframes[k] = [...keep, ...frames.map((f) => ({ t: r(f / fps), v: r(samples.get(f)[i]), ease: 'linear' }))].sort((a, b) => a.t - b.t);
+        }
+      });
+      S().notify(`Motion Sketch: ${frames.length} keyframes. Keyframe Assistant > Smoother thins them out.`);
+    });
+  };
+
   /** The selected clip's 3D track points as the camera sees them now (canvas px), or null. */
   function trackPointsShown() {
     const c = clip?.track3d?.points?.length ? clip : null;
@@ -1218,6 +1283,7 @@ function Interaction({ cssW, cssH }) {
     if (tool.type === 'rig') return addRigJoint(px, py, { ...layout });
     if (tool.type === 'puppet') return puppetDown(e, px, py);
     if (tool.type === 'paint') return paintDown(e, px, py);
+    if (tool.type === 'sketch') return sketchDown(e, px, py);
     if (tool.type === 'camera3d') return startCameraTool(e, tool.mode);
     const target = layout.entries.find((x) => x.id === tool.clipId);
     const tclip = findClip(S().doc, tool.clipId);

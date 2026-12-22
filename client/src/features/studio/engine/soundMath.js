@@ -35,6 +35,28 @@ function fft(re, im) {
 export const LUT_W = 256;
 
 /**
+ * How much sound there is in each band (edges in Hz: [20, 250, 2000, 16000] gives three bands),
+ * from 2048 samples of `data` (mono, `rate` Hz) round sample `centre`: the RMS of the band's
+ * FFT bins.
+ */
+export function bandLevels(data, rate, centre, edges) {
+  const N = 2048;
+  const re = new Float32Array(N), im = new Float32Array(N);
+  const c = Math.round(centre) - N / 2;
+  for (let i = 0; i < N; i++) re[i] = (data[c + i] || 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)));
+  fft(re, im);
+  const hz = rate / N;
+  const out = [];
+  for (let b = 0; b + 1 < edges.length; b++) {
+    const k0 = Math.max(1, Math.floor(edges[b] / hz)), k1 = Math.max(k0, Math.min(N / 2 - 1, Math.ceil(edges[b + 1] / hz)));
+    let sum = 0;
+    for (let k = k0; k <= k1; k++) sum += re[k] * re[k] + im[k] * im[k];
+    out.push(Math.sqrt(sum / (k1 - k0 + 1)) / N);
+  }
+  return out;
+}
+
+/**
  * `bands` loudness values (0..1, -60..0 dB) from fMin to fMax Hz, spaced as the ear hears them,
  * from 4096 samples round `time` (seconds into the sound).
  */

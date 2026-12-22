@@ -76,7 +76,23 @@
     hundreds of pixels with the near plane at 1 px).
   - Shadow Diffusion already softened shadows (three's PCF uses the shadow radius).
   - Not done: 3D GPU particles.
-- Next: 7 and 8.
+- **Phase 7 (missing Advanced tools): done where they were missing.** Checked against the code
+  first: Round Corners, Zig Zag, Pucker & Bloat, Twist, Wiggle / Offset Paths, Trim Paths,
+  Repeater, RotoBezier, mask expansion keyframes, Sequence Layers, Wiggler, Smoother,
+  Time-Reverse Keyframes, Convert Audio to Keyframes, per-layer track mattes, text on a path and
+  the speed graph were already there. Added:
+  - Keyframe Assistant > Exponential Scale (a keyframe per frame on v0·(v1/v0)^u between the
+    chosen scale keys).
+  - Convert Audio to Keyframes now makes Left / Right Channel and Bass, Mids, Highs sliders too.
+  - Time-Reverse Layer (video and audio; with time remapping it reverses the remap keys).
+  - Motion Sketch: the comp plays while you drag in the viewer; the layer follows the pointer
+    and a position keyframe lands on each frame.
+  - Graph Editor: snapping (to the playhead, the clip's other keyframes, the other curves and
+    key values; the Snapping toggle, Ctrl inverts it) and Separate Dimensions (a property's
+    dimensions keep their own keyframe times).
+  - Not done: Merge Paths (a shape layer holds one shape here, so there is nothing to merge),
+    variable (per-vertex) mask feather, per-character 3D text, source-text keyframes.
+- Next: 8.
 
 ## Where we are today
 

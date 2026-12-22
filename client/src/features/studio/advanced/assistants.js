@@ -1,10 +1,11 @@
 /*
  * Keyframe Assistants (After Effects): Convert Expression to Keyframes, Time-Reverse Keyframes,
- * Sequence Layers, Wiggler, Smoother and Convert Audio to Keyframes. All work on a comp doc (cd) so
+ * Sequence Layers, Wiggler, Smoother, Exponential Scale and Convert Audio to Keyframes. All work on a comp doc (cd) so
  * they run inside commitComp as one undo step.
  */
 import { clipEnd, makeClip, rawValueAt, valueAt } from '../model';
 import { placeOnTop } from './comp';
+import { bandLevels } from '../engine/soundMath';
 
 const byId = (cd, id) => cd.clips.find((c) => c.id === id);
 const r5 = (v) => Math.round(v * 1e5) / 1e5;
@@ -114,27 +115,90 @@ export function smoother(cd, id, keys, tolerance) {
 }
 
 /**
- * Convert Audio to Keyframes: a null with a slider whose keyframes follow the comp's loudness every
- * frame (0..100), for animations that react to music. levels: [[t, level 0..1]] from the mix.
+ * Exponential Scale: between each pair of the chosen scale keyframes, a keyframe per frame on the
+ * curve v0 * (v1 / v0)^u, so a zoom looks steady (each frame grows by the same factor) instead of
+ * slowing down as it gets bigger. picks: times of the chosen keyframes (empty: all). Returns how
+ * many keyframes it made.
+ */
+export function exponentialScale(cd, id, keys, fps, picks = []) {
+  const c = byId(cd, id);
+  if (!c?.keyframes) return 0;
+  let made = 0;
+  for (const k of keys) {
+    const list = c.keyframes[k];
+    if (!list || list.length < 2) continue;
+    const chosen = picks.length ? list.filter((f) => picks.some((t) => Math.abs(t - f.t) < 1e-4)) : list;
+    const out = [];
+    for (let i = 0; i + 1 < chosen.length; i++) {
+      const a = chosen[i], b = chosen[i + 1];
+      if (!(a.v > 0 && b.v > 0) || Math.abs(a.v - b.v) < 1e-9) continue;
+      const n = Math.max(1, Math.round((b.t - a.t) * fps));
+      for (let j = 1; j < n; j++) {
+        const u = j / n;
+        out.push({ t: r5(a.t + (b.t - a.t) * u), v: r5(a.v * Math.pow(b.v / a.v, u)), ease: 'linear' });
+      }
+      a.ease = 'linear';
+    }
+    if (!out.length) continue;
+    // the frames in between replace whatever keyframes were there
+    const spans = chosen.slice(1).map((b, i) => [chosen[i].t, b.t]);
+    const inside = (t) => spans.some(([t0, t1]) => t > t0 + 1e-4 && t < t1 - 1e-4);
+    c.keyframes[k] = [...list.filter((f) => !inside(f.t)), ...out].sort((x, y) => x.t - y.t);
+    made += out.length;
+  }
+  return made;
+}
+
+// the bands Convert Audio to Keyframes makes, in Hz
+const BANDS = [['Bass', 20, 250], ['Mids', 250, 2000], ['Highs', 2000, 16000]];
+
+/**
+ * Convert Audio to Keyframes: a null with sliders whose keyframes follow the comp's sound every
+ * frame (0..100), for animations that react to music: Both Channels, Left and Right (as After
+ * Effects), and Bass, Mids and Highs. levels: { both, left, right, bands } from levelsOf.
  */
 export function audioToKeyframes(cd, levels, duration) {
   const n = makeClip('null', { name: 'Audio Amplitude', start: 0, duration });
-  const ctl = { id: Math.random().toString(36).slice(2, 8), type: 'slider', name: 'Both Channels', value: 0 };
-  n.controls = [ctl];
-  const peak = Math.max(1e-6, ...levels.map(([, v]) => v));
-  n.keyframes = { [`ctrl.${ctl.id}`]: levels.map(([t, v]) => ({ t, v: Math.round((v / peak) * 1000) / 10, ease: 'linear' })) };
+  const series = Array.isArray(levels) ? [['Both Channels', levels]] : [
+    ['Both Channels', levels.both], ['Left Channel', levels.left], ['Right Channel', levels.right],
+    ...BANDS.map(([name], i) => [name, levels.bands.map(([t, b]) => [t, b[i]])]),
+  ];
+  n.controls = [];
+  n.keyframes = {};
+  for (const [name, list] of series) {
+    if (!list?.length) continue;
+    const ctl = { id: Math.random().toString(36).slice(2, 8), type: 'slider', name, value: 0 };
+    n.controls.push(ctl);
+    const peak = Math.max(1e-6, ...list.map(([, v]) => v));
+    n.keyframes[`ctrl.${ctl.id}`] = list.map(([t, v]) => ({ t, v: Math.round((v / peak) * 1000) / 10, ease: 'linear' }));
+  }
   return placeOnTop(cd, n);
 }
 
-/** Loudness per frame of an audio buffer: [[t, rms]]. */
+/**
+ * The sound of an audio buffer per frame: loudness (RMS) of both channels, the left and the right,
+ * and the level of each band (Bass, Mids, Highs). Each a list of [t, value].
+ */
 export function levelsOf(buffer, fps, from = 0) {
   const ch = Array.from({ length: buffer.numberOfChannels }, (_, i) => buffer.getChannelData(i));
   const per = Math.max(1, Math.round(buffer.sampleRate / fps));
-  const out = [];
+  const mono = new Float32Array(buffer.length);
+  for (const d of ch) for (let i = 0; i < d.length; i++) mono[i] += d[i] / ch.length;
+  const rms = (d, s) => {
+    let sum = 0, n = 0;
+    for (let i = s; i < Math.min(buffer.length, s + per); i++) (sum += d[i] * d[i]), n++;
+    return Math.sqrt(sum / Math.max(1, n));
+  };
+  const out = { both: [], left: [], right: [], bands: [] };
+  const edges = [BANDS[0][1], ...BANDS.map((b) => b[2])];
   for (let s = 0, f = 0; s < buffer.length; s += per, f++) {
+    const t = from + f / fps;
     let sum = 0, n = 0;
     for (const d of ch) for (let i = s; i < Math.min(buffer.length, s + per); i++) (sum += d[i] * d[i]), n++;
-    out.push([from + f / fps, Math.sqrt(sum / Math.max(1, n))]);
+    out.both.push([t, Math.sqrt(sum / Math.max(1, n))]);
+    out.left.push([t, rms(ch[0], s)]);
+    out.right.push([t, rms(ch[ch.length - 1], s)]);
+    out.bands.push([t, bandLevels(mono, buffer.sampleRate, s + per / 2, edges)]);
   }
   return out;
 }

@@ -153,7 +153,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
     })),
   ];
 
-  /** Convert Audio to Keyframes: the comp's loudness per frame on a null's slider. */
+  /** Convert Audio to Keyframes: the comp's loudness (both, left, right) and bands per frame on a null's sliders. */
   const audioKeys = async () => {
     const d = S().doc;
     const view = comp.root ? d : { ...d, tracks: comp.tracks, clips: comp.clips };
@@ -165,7 +165,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
         S().select([id]);
         setOpen((o) => ({ ...o, [id]: 'all' }));
       }
-      S().notify('Added “Audio Amplitude”: link properties to its slider, e.g. 100 + effect("Both Channels")()');
+      S().notify('Added “Audio Amplitude” (Both / Left / Right Channel, Bass, Mids, Highs): link properties to a slider, e.g. 100 + effect("Bass")()');
     } catch (err) {
       S().notify(`Couldn't read the audio: ${err.message}`, 'error');
     }
