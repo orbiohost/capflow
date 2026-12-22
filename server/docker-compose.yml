@@ -96,6 +96,7 @@ services:
       API_URL: http://api:4000
       CLIENT_URL: http://client:3000
       RENDERER_SESSIONS: ${RENDERER_SESSIONS:-2}
+      RENDERER_WEBGPU: ${RENDERER_WEBGPU:-0}
     init: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

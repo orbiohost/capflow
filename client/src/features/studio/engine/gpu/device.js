@@ -16,6 +16,7 @@ let state = null; // { device, adapter, info, features } once ready
 let pending = null;
 let off = false; // lost, failed or not wanted: WebGL from now on (until the setting changes)
 let reason = '';
+let needed = false; // the open project has effects only WebGPU draws: take any adapter ('auto')
 const listeners = new Set();
 
 /** The engine the setting asks for: 'auto' | 'webgpu' | 'webgl'. */
@@ -35,7 +36,7 @@ function wanted() {
   if (typeof navigator === 'undefined' || !navigator.gpu) return 'this browser has no WebGPU';
   const mode = engineSetting();
   if (mode === 'webgl') return 'WebGL picked in View > Graphics engine';
-  if (mode === 'auto') {
+  if (mode === 'auto' && !needed) {
     if (isMobileDevice()) return 'phones use WebGL (pick WebGPU in View > Graphics engine to try it)';
     if (/Firefox\//.test(navigator.userAgent)) return 'Firefox uses WebGL for now';
   }
@@ -78,7 +79,7 @@ async function open() {
   if (!adapter) throw new Error('no adapter');
   const info = adapter.info || (await adapter.requestAdapterInfo?.()) || {};
   // a software adapter (SwiftShader, WARP) is slower than WebGL on the same machine
-  if ((info.isFallbackAdapter || adapter.isFallbackAdapter) && engineSetting() === 'auto') throw new Error('only a software adapter');
+  if ((info.isFallbackAdapter || adapter.isFallbackAdapter) && engineSetting() === 'auto' && !needed) throw new Error('only a software adapter');
   const optional = ['float32-filterable', 'float32-blendable', 'timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({
     requiredFeatures: optional,
@@ -113,6 +114,23 @@ async function open() {
   reason = 'WebGPU';
   changed();
   return state;
+}
+
+/**
+ * The open project has effects only WebGPU can draw (or no longer has). 'auto' then takes WebGPU
+ * where it would have stayed on WebGL (a software adapter, a phone, Firefox): slower, but the
+ * effects show. Asks again if WebGPU was refused for one of those reasons.
+ */
+export function needWebGPU(on) {
+  if (needed === !!on) return;
+  needed = !!on;
+  if (needed && off && !state && engineSetting() === 'auto' && !/lost|WebGL picked|no WebGPU/.test(reason)) {
+    off = false;
+    pending = null;
+    reason = '';
+    gpuDevice();
+    changed();
+  }
 }
 
 const lostHooks = new Set();

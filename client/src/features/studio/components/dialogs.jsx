@@ -8,6 +8,8 @@ import { PROJECT_EXT, buildProjectFile, chooseSaveTarget, planProjectFile, safeF
 import { useStudio } from '../store';
 import { ASPECTS, aspectLabel, aspectOf, formatTime, frameSize, projectDuration, setAspect } from '../model';
 import { deviceCanvasMax } from '../engine/perf';
+import { gpuStatus, onGpuChange } from '../engine/gpu/device';
+import { webgpuOnlyEffects } from '../engine/gpu/needs';
 import { getPlayer } from '../engine/player';
 import { canEncodeVideo } from 'mediabunny';
 import { AUDIO_RATES, CODEC_EFFICIENCY, EXPORT_FORMATS, PLATFORM_PRESETS, QUALITY_PRESETS, VIDEO_CODECS, bitrateForSize, bitsPerPixel, downloadBlob, exportProject, suggestedBitrate } from '../engine/export';
@@ -161,6 +163,10 @@ export function ExportDialog({ onClose, defaults = null }) {
   useEffect(() => {
     exportLimits().then(setLimits);
   }, []);
+  // effects only WebGPU draws: named here when WebGPU isn't drawing (they'd pass their layer through)
+  const gpuOnly = useMemo(() => webgpuOnlyEffects(doc), [doc]);
+  const [gpu, setGpu] = useState(() => gpuStatus());
+  useEffect(() => onGpuChange(() => setGpu(gpuStatus())), []);
   const cap = maxShortSide(limits);
   const [aw, ah] = aspectOf(doc.settings);
   // this device's GPU limit on the long side, as a short side (a large custom canvas)
@@ -479,6 +485,17 @@ export function ExportDialog({ onClose, defaults = null }) {
                       </Field>
                     )}
                   </section>
+                )}
+
+                {content !== 'captions' && gpuOnly.length > 0 && !gpu.on && (
+                  <p className="st-xp-hint flex items-start gap-1.5" style={{ color: 'var(--s-warn, #f5a524)' }}>
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+                    <span>
+                      {gpuOnly.join(', ')} {gpuOnly.length > 1 ? 'need' : 'needs'} WebGPU, which isn't drawing here{gpu.reason ? ` (${gpu.reason})` : ''}.
+                      {' '}In this export {gpuOnly.length > 1 ? 'they leave their layers' : 'it leaves its layer'} unchanged.
+                      {' '}{/WebGL picked/.test(gpu.reason) ? 'Pick WebGPU there to draw them.' : 'Pick WebGPU in View › Graphics engine, or export in Chrome or Edge.'}
+                    </span>
+                  </p>
                 )}
 
                 <section className="st-xp-sec">

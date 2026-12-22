@@ -100,6 +100,10 @@ const FLAGS = [
   '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist',
   // WebRTC would go around the proxy
   '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+  // RENDERER_WEBGPU=1: WebGPU too, in software (SwiftShader on Vulkan). The page still draws with
+  // WebGL and only takes this adapter when a project has effects only WebGPU draws (Pixel Sort,
+  // Custom Shader); without it those effects leave their layers unchanged here
+  ...(env.RENDERER_WEBGPU === '1' ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader'] : []),
 ];
 
 function open(user, project, ticket) {

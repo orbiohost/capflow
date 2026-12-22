@@ -19,6 +19,8 @@ import { GpuGuard } from './gpuGuard';
 import { onAiModelReady, segmentFrame } from './ai';
 import { onSoundReady } from './soundFrame';
 import { onPerfChange, perfProfile, probePerformance } from './perf';
+import { needWebGPU } from './gpu/device';
+import { webgpuOnlyEffects } from './gpu/needs';
 
 /** "Auto" playback resolution steps (fraction of the on-screen size). */
 const SCALE_STEPS = [1, 0.75, 0.5, 0.375, 0.25];
@@ -94,6 +96,7 @@ export class Player {
     const s = useStudio.getState();
     this.audio.setMonitor(s.prefs.monitorVolume, s.prefs.monitorMuted);
     this.onDoc(s.doc, null);
+    this.checkNeeds();
     // Three.js or a 3D model finished loading: draw again
     this.off3d = on3DReady(() => this.invalidate());
     this.unsub = useStudio.subscribe((state, prev) => {
@@ -105,6 +108,7 @@ export class Player {
       if (state.doc !== prev.doc) {
         // an edit makes the cached frames it can change stale (saving a thumbnail doesn't)
         invalidateEdit(prev.doc, state.doc);
+        this.checkNeeds();
       }
       if (state.playing !== prev.playing) state.playing ? this.startPlayback() : this.stopPlayback();
       else if (state.playing && state.time !== prev.time && Math.abs(state.time - this.lastSetTime) > 1e-6) {
@@ -150,6 +154,7 @@ export class Player {
     clearTimeout(this.prepareTimer);
     this.guard.destroy();
     this.unsub?.();
+    clearTimeout(this.needsTimer);
     this.off3d?.();
     this.offPerf?.();
     this.offAi?.();
@@ -215,6 +220,12 @@ export class Player {
     const { prefs } = useStudio.getState();
     if (!playing) return (prefs.pausedQuality ?? 1) >= 1;
     return prefs.quality === 1 || !!prefs.hqPlayback;
+  }
+
+  /** Effects only WebGPU draws in the project: let the device take any adapter (after edits settle). */
+  checkNeeds() {
+    clearTimeout(this.needsTimer);
+    this.needsTimer = setTimeout(() => needWebGPU(webgpuOnlyEffects(useStudio.getState().doc).length > 0), 400);
   }
 
   subscribe(fn) {

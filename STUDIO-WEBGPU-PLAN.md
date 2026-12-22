@@ -92,7 +92,23 @@
     dimensions keep their own keyframe times).
   - Not done: Merge Paths (a shape layer holds one shape here, so there is nothing to merge),
     variable (per-vertex) mask feather, per-character 3D text, source-text keyframes.
-- Next: 8.
+- **Phase 8 (export and server render): done, with these notes:**
+  - "Needs WebGPU" is worked out per project (engine/gpu/needs.js: Pixel Sort, Custom Shader).
+    When the open project has such effects, 'auto' takes WebGPU even where it would stay on WebGL:
+    a software adapter, a phone, Firefox. An export asks for the device before frame one.
+    Projects without them stay on WebGL, as before.
+  - The export dialog names those effects when WebGPU isn't drawing, and says how to turn it on.
+  - Server renderer: `RENDERER_WEBGPU=1` adds the SwiftShader WebGPU flags (`--enable-unsafe-webgpu
+    --use-webgpu-adapter=swiftshader --enable-features=Vulkan --use-vulkan=swiftshader`). Off by
+    default (.env.example, docker-compose). Tested locally in Chrome with SwiftShader for both
+    engines: without such effects the page stays on WebGL (~185 ms a 720p frame with a blur);
+    with Pixel Sort it takes the SwiftShader adapter (~185 ms with blur and sort). Not yet measured
+    on the VPS or with Debian's Chromium: measure there before turning it on.
+  - The export already makes its video frames straight from the compositor's canvas (mediabunny
+    CanvasSource). The final composite is Canvas 2D, not a WebGPU canvas, so there is no WebGPU
+    canvas to take frames from.
+- Left over: the Phase 4 batches still to do (warps, flow-based time effects, simulations,
+  Shatter, Depth), 3D GPU particles, and the Phase 7 items marked not done.
 
 ## Where we are today
 

@@ -18,6 +18,8 @@ import { createGfxEngine, effectDefsOf } from './gfx/engine';
 import { loadSounds } from './soundFrame';
 import { GFX_BY_TYPE } from './gfx/effects';
 import { ensureModels, load3D, load3DGpu, needs3D } from './three/scene3d';
+import { needWebGPU, whenGpuReady } from './gpu/device';
+import { webgpuOnlyEffects } from './gpu/needs';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
 import { download, isApp, saveFile } from '../../platform';
@@ -108,6 +110,11 @@ const usesCutout = (clips) => clips.some((c) => c.cutout || (c.nested && usesCut
 
 /** Fonts, images and AI models a render needs, loaded before the first frame. */
 export async function prepare(doc) {
+  // effects only WebGPU draws: get the device (any adapter) before frame one
+  if (webgpuOnlyEffects(doc).length) {
+    needWebGPU(true);
+    await whenGpuReady();
+  }
   await registerFonts(doc.fonts);
   await ensureAssets(doc);
   await document.fonts.ready;

@@ -956,6 +956,7 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/three/scene3d').then((m) => (window.__studio3d = m));
   import('./advanced/assistants').then((m) => (window.__studioAssist = m));
   import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
+  import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
   import('./engine/gpu/fxEngine').then((m) => (window.__studioFxGpu = m));
   Promise.all([import('./db'), import('./model')]).then(([d, m]) => (window.__studioDb = { db: d.db, newProject: m.newProject }));
   import('./engine/loudness').then((m) => (window.__studioLoudness = m));
