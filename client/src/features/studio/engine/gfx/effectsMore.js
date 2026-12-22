@@ -2,7 +2,7 @@
  * More Advanced effects (WebGPU plan, phase 4), written like gfx/effects.js: each has GLSL passes
  * for WebGL and a WGSL twin in gpu/effectsMoreWgsl.js that must pass Lab > GPU parity.
  */
-import { H, ang, blurPass, chk, col, colorFx, num, pct, pt, sel, shader, warpFx } from './fxKit';
+import { H, V, ang, blurPass, chk, col, colorFx, num, pct, pt, sel, shader, warpFx } from './fxKit';
 
 // cell noise: (nearest feature distance, second nearest, the nearest cell's id, 0), cells of
 // size 1; `evo` swings each feature point round its cell
@@ -400,7 +400,177 @@ ${VORO}`, `vec2 x = pxOf() / max(1.0, u_scale * u_unit);
   float k = pow(1.0 - smoothstep(0.0, 0.18, a.y - a.x), 3.0) + 0.6 * pow(1.0 - smoothstep(0.0, 0.15, b.y - b.x), 3.0);
   c.rgb += u_color * k * u_intensity / 100.0;`),
   },
+  // ---- batch 2 ----
+  {
+    // soft-knee highlights spread wide and screened back over the picture
+    type: 'bloom', name: 'Bloom', group: 'Light', heavy: true,
+    params: [pct('threshold', 'Threshold', 70), pct('knee', 'Knee Softness', 50), num('radius', 'Radius', 60, 0, 2000, 0.5), num('intensity', 'Intensity', 1, 0, 20, 0.01), col('tint', 'Tint', '#ffffff')],
+    passes: [
+      { fs: shader(`uniform float u_threshold, u_knee; uniform vec3 u_tint;
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  float t = u_threshold / 100.0, s = max(0.01, u_knee / 200.0);
+  o = pre(vec4(c.rgb * u_tint, c.a * smoothstep(t - s, t + s, luma(c.rgb))));
+}`) },
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, V),
+      { fs: shader(`uniform float u_intensity;
+void main() {
+  vec4 b = texture(u_in, v_uv), g = clamp(texture(u_tex, v_uv) * u_intensity, 0.0, 1.0);
+  o = b + g - b * g;
+}`) },
+    ],
+  },
+  {
+    type: 'lensFlare', name: 'Lens Flare', group: 'Light',
+    params: [pt('center', 'Flare Center', 1400, 300), pct('brightness', 'Flare Brightness', 100), sel('kind', 'Lens Type', [[0, '50-300mm Zoom'], [1, '35mm Prime'], [2, '105mm Prime']]), col('tint', 'Tint', '#ffffff'), pct('blend', 'Blend With Original', 0)],
+    passes: [{ fs: shader(`uniform float u_centerX, u_centerY, u_brightness, u_kind, u_blend; uniform vec3 u_tint;
+void main() {
+  vec2 p = pxOf();
+  vec2 L = vec2(u_centerX, u_centerY) * u_unit;
+  float D = length(u_res);
+  vec2 d = (p - L) / D;
+  float r = length(d);
+  float blades = u_kind < 0.5 ? 6.0 : u_kind < 1.5 ? 5.0 : 8.0;
+  float spread = u_kind < 0.5 ? 1.0 : u_kind < 1.5 ? 0.7 : 1.3;
+  vec3 f = vec3(1.0, 0.92, 0.8) * (exp(-r * r * 900.0) * 1.2 + exp(-r * 30.0) * 0.3);
+  f += vec3(1.0, 0.95, 0.9) * pow(max(0.0, 0.5 + 0.5 * cos(atan(d.y, d.x + 1e-6) * blades * 2.0)), 60.0) * exp(-r * 9.0) * 0.5;
+  float h = (r - 0.16 * spread) * 45.0;
+  f += hsv2rgb(vec3(fract(r * 4.0 + 0.6), 0.55, 1.0)) * exp(-h * h) * 0.18;
+  vec2 axis = u_res * 0.5 - L;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float size = (0.012 + 0.03 * fract(fi * 0.618 + 0.3)) * spread;
+    float dist = length(p - (L + axis * (0.35 + fi * 0.38) * spread)) / D;
+    f += hsv2rgb(vec3(fract(0.08 + fi * 0.17), 0.5, 1.0)) * (1.0 - smoothstep(size * 0.75, size, dist)) * (0.05 + 0.04 * fract(fi * 0.37));
+  }
+  f = clamp(f * u_tint * u_brightness / 100.0, 0.0, 1.0);
+  vec4 b = texture(u_tex, v_uv);
+  float fa = max(f.r, max(f.g, f.b));
+  o = mix(vec4(b.rgb + f - b.rgb * f, b.a + fa - b.a * fa), b, u_blend / 100.0);
+}`) }],
+  },
+  {
+    type: 'edgeGlow', name: 'Edge Glow', group: 'Stylize', heavy: true,
+    params: [pct('threshold', 'Edge Threshold', 20), num('radius', 'Glow Radius', 10, 0, 500, 0.5), num('intensity', 'Glow Intensity', 2, 0, 20, 0.01), chk('rainbow', 'Rainbow Edges', 1), col('color', 'Edge Color', '#00e5ff')],
+    passes: [
+      { fs: shader(`uniform float u_threshold, u_rainbow; uniform vec3 u_color;
+float L(vec2 p) { return luma(at(u_tex, p).rgb); }
+void main() {
+  vec2 p = pxOf();
+  float gx = L(p + vec2(1, -1)) + 2.0 * L(p + vec2(1, 0)) + L(p + vec2(1, 1)) - L(p + vec2(-1, -1)) - 2.0 * L(p + vec2(-1, 0)) - L(p + vec2(-1, 1));
+  float gy = L(p + vec2(-1, 1)) + 2.0 * L(p + vec2(0, 1)) + L(p + vec2(1, 1)) - L(p + vec2(-1, -1)) - 2.0 * L(p + vec2(0, -1)) - L(p + vec2(1, -1));
+  float e = smoothstep(u_threshold / 100.0, u_threshold / 100.0 + 0.2, length(vec2(gx, gy)));
+  vec3 c = u_rainbow > 0.5 ? hsv2rgb(vec3(atan(gy, gx + 1e-6) / (2.0 * PI) + 0.5, 0.85, 1.0)) : u_color;
+  o = vec4(c * e, e);
+}`) },
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, V),
+      glowAdd,
+    ],
+  },
+  {
+    // the picture drawn in text characters, darker to brighter: . : - = + * # % @
+    type: 'ascii', name: 'ASCII', group: 'Stylize', cat: 'Retro',
+    params: [num('size', 'Character Size', 12, 4, 200, 0.5), sel('kind', 'Colours', [[0, 'Original colours'], [1, 'Terminal green'], [2, 'White on black']])],
+    passes: [{ fs: shader(`uniform float u_size, u_kind;
+// 4x5 bitmaps, top row in the high bits
+const int GLYPH[10] = int[10](0, 6, 24672, 3840, 61680, 20032, 675402, 390645, 599625, 1022863);
+void main() {
+  float s = max(4.0, u_size * u_unit);
+  vec2 cs = vec2(s * 0.75, s);
+  vec2 p = pxOf();
+  // the small bias keeps a pixel that falls exactly on a cell edge out of a rounding tie
+  vec2 cell = floor(p / cs + 1e-3);
+  vec4 c = unp(at(u_tex, (cell + 0.5) * cs));
+  vec2 f = (p - cell * cs) / cs;
+  int cx = int(floor(f.x * 5.0 + 1e-3)), cy = int(floor(f.y * 6.0 + 1e-3));
+  int lv = int(clamp(luma(c.rgb), 0.0, 0.999) * 10.0);
+  float bit = (cx < 4 && cy < 5) ? float((GLYPH[lv] >> ((4 - cy) * 4 + (3 - cx))) & 1) : 0.0;
+  vec3 ink = u_kind < 0.5 ? c.rgb : u_kind < 1.5 ? vec3(0.25, 1.0, 0.45) : vec3(1.0);
+  o = pre(vec4(ink * bit, c.a));
+}`) }],
+  },
+  {
+    // keys out the colours inside a box in YUV or RGB
+    type: 'colorRange', name: 'Color Range', group: 'Keying',
+    params: [
+      sel('space', 'Color Space', [[0, 'YUV'], [1, 'RGB']]), num('fuzz', 'Fuzziness', 8, 0, 100, 0.25),
+      pct('minA', 'Min (Y, Red)', 0), pct('maxA', 'Max (Y, Red)', 100), pct('minB', 'Min (U, Green)', 0), pct('maxB', 'Max (U, Green)', 45), pct('minC', 'Min (V, Blue)', 0), pct('maxC', 'Max (V, Blue)', 45),
+      chk('invert', 'Invert'), chk('matte', 'View Matte'),
+    ],
+    passes: [{ fs: shader(`uniform float u_space, u_fuzz, u_minA, u_maxA, u_minB, u_maxB, u_minC, u_maxC, u_invert, u_matte;
+vec2 cbcr(vec3 c) { return vec2(-0.1687 * c.r - 0.3313 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4187 * c.g - 0.0813 * c.b); }
+float inR(float v, float lo, float hi, float f) { return smoothstep(lo - f, lo, v) * (1.0 - smoothstep(hi, hi + f, v)); }
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  vec3 v = u_space < 0.5 ? vec3(luma(c.rgb), cbcr(c.rgb) + 0.5) : c.rgb;
+  float f = max(1e-3, u_fuzz / 100.0);
+  float k = inR(v.x, u_minA / 100.0, u_maxA / 100.0, f) * inR(v.y, u_minB / 100.0, u_maxB / 100.0, f) * inR(v.z, u_minC / 100.0, u_maxC / 100.0, f);
+  c.a *= u_invert > 0.5 ? k : 1.0 - k;
+  o = u_matte > 0.5 ? vec4(vec3(c.a), 1.0) : pre(c);
+}`) }],
+  },
+  {
+    // keys out what matches another layer (a clean plate)
+    type: 'differenceMatte', name: 'Difference Matte', group: 'Keying',
+    params: [{ key: 'mapLayer', label: 'Difference Layer', type: 'layer', def: null }, pct('tolerance', 'Matching Tolerance', 10), pct('softness', 'Matching Softness', 10), chk('matte', 'View Matte')],
+    passes: [{ fs: shader(`uniform float u_mapLayer, u_tolerance, u_softness, u_matte;
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  vec4 m = unp(texture(u_map, v_uv));
+  float d = u_mapLayer > 0.5 ? distance(c.rgb, m.rgb) / 1.732 + (1.0 - m.a) : 1.0;
+  float tol = u_tolerance / 100.0;
+  c.a *= smoothstep(tol, tol + max(1e-3, u_softness / 100.0), d);
+  o = u_matte > 0.5 ? vec4(vec3(c.a), 1.0) : pre(c);
+}`) }],
+  },
+  {
+    // blur the matte, then cut it again: rounds a ragged key's edge, chokes or spreads it
+    type: 'matteChoker', name: 'Matte Choker', group: 'Matte', heavy: true,
+    params: [num('soften', 'Geometric Softness', 4, 0, 200, 0.1), num('choke', 'Choke', 0, -100, 100, 0.5), pct('gray', 'Gray Level Softness', 10)],
+    passes: [
+      blurPass({ decl: 'uniform float u_soften;', expr: 'u_soften * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_soften;', expr: 'u_soften * u_unit' }, V),
+      { fs: shader(`uniform float u_choke, u_gray;
+void main() {
+  vec4 b = texture(u_tex, v_uv);
+  vec4 c = unp(texture(u_in, v_uv));
+  float t = 0.5 + u_choke / 200.0, s = max(0.005, u_gray / 200.0);
+  o = pre(vec4(c.a > 0.01 ? c.rgb : unp(b).rgb, smoothstep(t - s, t + s, b.a)));
+}`) },
+    ],
+  },
+  {
+    // a film print look: tone curve, colour of the stock, red halation round highlights, grain
+    type: 'filmLook', name: 'Film Look', group: 'Color Correction', heavy: true,
+    params: [sel('stock', 'Look', [[0, 'Neutral print'], [1, 'Warm print'], [2, 'Cool print'], [3, 'Bleach bypass']], 1), pct('strength', 'Strength', 100), pct('halation', 'Halation', 30), num('size', 'Halation Size', 12, 0, 300, 0.5), pct('grain', 'Grain', 20), num('grainSize', 'Grain Size', 1.2, 0.5, 10, 0.01)],
+    passes: [
+      { fs: shader(`void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  float k = smoothstep(0.65, 1.0, luma(c.rgb)) * c.a;
+  o = vec4(vec3(1.0, 0.3, 0.08) * k, k);
+}`) },
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, V),
+      { fs: shader(`uniform float u_stock, u_strength, u_halation, u_grain, u_grainSize;
+void main() {
+  vec4 c = unp(texture(u_in, v_uv));
+  if (c.a <= 0.0) { o = vec4(0.0); return; }
+  vec3 x = clamp(c.rgb, 0.0, 1.0);
+  vec3 look = mix(x, x * x * (3.0 - 2.0 * x), 0.6);
+  if (u_stock > 0.5 && u_stock < 1.5) look = look * vec3(1.06, 1.0, 0.9) + vec3(0.02, 0.01, 0.0);
+  else if (u_stock > 1.5 && u_stock < 2.5) look = look * vec3(0.94, 1.02, 1.06) + vec3(0.0, 0.01, 0.02);
+  else if (u_stock > 2.5) { look = mix(look, vec3(luma(look)), 0.55); look = (look - 0.5) * 1.25 + 0.5; }
+  x = mix(x, look, u_strength / 100.0) + texture(u_tex, v_uv).rgb * u_halation / 100.0 * 1.5;
+  float l = luma(x);
+  vec2 gp = pxOf() / (u_grainSize * u_unit) + floor(u_time * 24.0) * vec2(13.0, 7.0);
+  x += (vnoise(gp) - 0.5) * u_grain / 100.0 * 0.35 * (1.0 - abs(l - 0.5));
+  o = pre(vec4(clamp(x, 0.0, 1.0), c.a));
+}`) },
+    ],
+  },
 ];
 
 /** Texture reads a pixel of the heavier ones (gpuGuard.js), merged into effects.js' COST. */
-export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12 };
+export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104 };

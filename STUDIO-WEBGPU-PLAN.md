@@ -42,9 +42,12 @@
     Caustics.
   - Code: gfx/effectsMore.js and gpu/effectsMoreWgsl.js; the pass and parameter makers moved to
     gfx/fxKit.js and gpu/wgslKit.js.
-  - Next batches: Lens Flare, Bloom, Edge Glow, ASCII, Pixel Sort (compute), Color Range,
-    Difference Matte, Matte Choker, Key Cleaner, Film emulation, Auto Color / Levels, Write-on,
-    Audio Spectrum / Waveform, then the warps with their own UI (Liquify, Bezier / Mesh Warp), the
+  - Batch 2 done: Bloom, Lens Flare (three lens types), Edge Glow, ASCII, Color Range, Difference
+    Matte, Matte Choker, Film Look (print curve, halation, grain). Lab 253/253. The "compute blur"
+    rows now pass at 25 dB: they compare with WebGL's blur, which skips pixels at big radii (Bloom
+    and Edge Glow at their strong settings); the compute blur's own rows check it exactly.
+  - Next batches: Pixel Sort (compute), Key Cleaner, Auto Color / Levels (GPU histogram),
+    Write-on, Audio Spectrum / Waveform (need audio data in the effect), then the warps with their own UI (Liquify, Bezier / Mesh Warp), the
     time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
 - Next after Phase 4: 5 and 8; Phase 7 at any time.
 

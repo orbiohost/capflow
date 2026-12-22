@@ -2,7 +2,7 @@
  * The WGSL twins of gfx/effectsMore.js (phase 4 effects), by effect type, written as in
  * gpu/effectsWgsl.js. Each must give the GLSL version's numbers (Lab > GPU parity, 45 dB).
  */
-import { H, blur, color, one, warp } from './wgslKit';
+import { H, V, blur, color, one, warp } from './wgslKit';
 
 const VORO = /* wgsl */ `fn voro(x: vec2f, evo: f32, seed: f32) -> vec4f {
   let i = floor(x);
@@ -293,4 +293,123 @@ fn fx(uv: vec2f) -> vec4f {
   let b = voro(x * 1.7 + vec2f(3.1 - t * 0.04, 3.1 + t * 0.03), t * 1.7, u.seed + 41.0);
   let k = pow(1.0 - smoothstep(0.0, 0.18, a.y - a.x), 3.0) + 0.6 * pow(1.0 - smoothstep(0.0, 0.15, b.y - b.x), 3.0);
   c = vec4f(c.rgb + u.color * k * u.intensity / 100.0, c.a);`, VORO),
+  // ---- batch 2 ----
+  bloom: [
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_tex, uv));
+  let t = u.threshold / 100.0;
+  let s = max(0.01, u.knee / 200.0);
+  return pre(vec4f(c.rgb * u.tint, c.a * smoothstep(t - s, t + s, luma(c.rgb))));
+}` },
+    blur('u.radius * u.unit', H, (v, k) => v.radius * k), blur('u.radius * u.unit', V, (v, k) => v.radius * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let b = smp(t_in, uv);
+  let g = clamp(smp(t_tex, uv) * u.intensity, vec4f(0.0), vec4f(1.0));
+  return b + g - b * g;
+}` },
+  ],
+  lensFlare: one(`fn fx(uv: vec2f) -> vec4f {
+  let p = pxOf(uv);
+  let L = vec2f(u.centerX, u.centerY) * u.unit;
+  let D = length(u.res);
+  let d = (p - L) / D;
+  let r = length(d);
+  let blades = select(select(8.0, 5.0, u.kind < 1.5), 6.0, u.kind < 0.5);
+  let spread = select(select(1.3, 0.7, u.kind < 1.5), 1.0, u.kind < 0.5);
+  var f = vec3f(1.0, 0.92, 0.8) * (exp(-r * r * 900.0) * 1.2 + exp(-r * 30.0) * 0.3);
+  f += vec3f(1.0, 0.95, 0.9) * pow(max(0.0, 0.5 + 0.5 * cos(atan2(d.y, d.x + 1e-6) * blades * 2.0)), 60.0) * exp(-r * 9.0) * 0.5;
+  let h = (r - 0.16 * spread) * 45.0;
+  f += hsv2rgb(vec3f(fract(r * 4.0 + 0.6), 0.55, 1.0)) * exp(-h * h) * 0.18;
+  let axis = u.res * 0.5 - L;
+  for (var i = 0; i < 6; i++) {
+    let fi = f32(i);
+    let size = (0.012 + 0.03 * fract(fi * 0.618 + 0.3)) * spread;
+    let dist = length(p - (L + axis * (0.35 + fi * 0.38) * spread)) / D;
+    f += hsv2rgb(vec3f(fract(0.08 + fi * 0.17), 0.5, 1.0)) * (1.0 - smoothstep(size * 0.75, size, dist)) * (0.05 + 0.04 * fract(fi * 0.37));
+  }
+  f = clamp(f * u.tint * u.brightness / 100.0, vec3f(0.0), vec3f(1.0));
+  let b = smp(t_tex, uv);
+  let fa = max(f.r, max(f.g, f.b));
+  return mix(vec4f(b.rgb + f - b.rgb * f, b.a + fa - b.a * fa), b, u.blend / 100.0);
+}`),
+  edgeGlow: [
+    { fs: `fn L(p: vec2f) -> f32 { return luma(at(t_tex, p).rgb); }
+fn fx(uv: vec2f) -> vec4f {
+  let p = pxOf(uv);
+  let gx = L(p + vec2f(1.0, -1.0)) + 2.0 * L(p + vec2f(1.0, 0.0)) + L(p + vec2f(1.0, 1.0)) - L(p + vec2f(-1.0, -1.0)) - 2.0 * L(p + vec2f(-1.0, 0.0)) - L(p + vec2f(-1.0, 1.0));
+  let gy = L(p + vec2f(-1.0, 1.0)) + 2.0 * L(p + vec2f(0.0, 1.0)) + L(p + vec2f(1.0, 1.0)) - L(p + vec2f(-1.0, -1.0)) - 2.0 * L(p + vec2f(0.0, -1.0)) - L(p + vec2f(1.0, -1.0));
+  let e = smoothstep(u.threshold / 100.0, u.threshold / 100.0 + 0.2, length(vec2f(gx, gy)));
+  let c = select(u.color, hsv2rgb(vec3f(atan2(gy, gx + 1e-6) / (2.0 * PI) + 0.5, 0.85, 1.0)), u.rainbow > 0.5);
+  return vec4f(c * e, e);
+}` },
+    blur('u.radius * u.unit', H, (v, k) => v.radius * k), blur('u.radius * u.unit', V, (v, k) => v.radius * k),
+    glowAdd,
+  ],
+  ascii: one(`fn fx(uv: vec2f) -> vec4f {
+  var glyph = array<i32, 10>(0, 6, 24672, 3840, 61680, 20032, 675402, 390645, 599625, 1022863);
+  let s = max(4.0, u.size * u.unit);
+  let cs = vec2f(s * 0.75, s);
+  let p = pxOf(uv);
+  let cell = floor(p / cs + 1e-3);
+  let c = unp(at(t_tex, (cell + 0.5) * cs));
+  let f = (p - cell * cs) / cs;
+  let cx = i32(floor(f.x * 5.0 + 1e-3));
+  let cy = i32(floor(f.y * 6.0 + 1e-3));
+  let lv = i32(clamp(luma(c.rgb), 0.0, 0.999) * 10.0);
+  var bit = 0.0;
+  if (cx < 4 && cy < 5) { bit = f32((glyph[lv] >> u32((4 - cy) * 4 + (3 - cx))) & 1); }
+  var ink = vec3f(1.0);
+  if (u.kind < 0.5) { ink = c.rgb; } else if (u.kind < 1.5) { ink = vec3f(0.25, 1.0, 0.45); }
+  return pre(vec4f(ink * bit, c.a));
+}`),
+  colorRange: one(`fn cbcr(c: vec3f) -> vec2f { return vec2f(-0.1687 * c.r - 0.3313 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4187 * c.g - 0.0813 * c.b); }
+fn inR(v: f32, lo: f32, hi: f32, f: f32) -> f32 { return smoothstep(lo - f, lo, v) * (1.0 - smoothstep(hi, hi + f, v)); }
+fn fx(uv: vec2f) -> vec4f {
+  var c = unp(smp(t_tex, uv));
+  let v = select(c.rgb, vec3f(luma(c.rgb), cbcr(c.rgb) + 0.5), u.space < 0.5);
+  let f = max(1e-3, u.fuzz / 100.0);
+  let k = inR(v.x, u.minA / 100.0, u.maxA / 100.0, f) * inR(v.y, u.minB / 100.0, u.maxB / 100.0, f) * inR(v.z, u.minC / 100.0, u.maxC / 100.0, f);
+  c.a *= select(1.0 - k, k, u.invert > 0.5);
+  return select(pre(c), vec4f(vec3f(c.a), 1.0), u.matte > 0.5);
+}`),
+  differenceMatte: one(`fn fx(uv: vec2f) -> vec4f {
+  var c = unp(smp(t_tex, uv));
+  let m = unp(smp(t_map, uv));
+  let d = select(1.0, distance(c.rgb, m.rgb) / 1.732 + (1.0 - m.a), u.mapLayer > 0.5);
+  let tol = u.tolerance / 100.0;
+  c.a *= smoothstep(tol, tol + max(1e-3, u.softness / 100.0), d);
+  return select(pre(c), vec4f(vec3f(c.a), 1.0), u.matte > 0.5);
+}`),
+  matteChoker: [
+    blur('u.soften * u.unit', H, (v, k) => v.soften * k), blur('u.soften * u.unit', V, (v, k) => v.soften * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let b = smp(t_tex, uv);
+  let c = unp(smp(t_in, uv));
+  let t = 0.5 + u.choke / 200.0;
+  let s = max(0.005, u.gray / 200.0);
+  return pre(vec4f(select(unp(b).rgb, c.rgb, c.a > 0.01), smoothstep(t - s, t + s, b.a)));
+}` },
+  ],
+  filmLook: [
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_tex, uv));
+  let k = smoothstep(0.65, 1.0, luma(c.rgb)) * c.a;
+  return vec4f(vec3f(1.0, 0.3, 0.08) * k, k);
+}` },
+    blur('u.size * u.unit', H, (v, k) => v.size * k), blur('u.size * u.unit', V, (v, k) => v.size * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_in, uv));
+  if (c.a <= 0.0) { return vec4f(0.0); }
+  var x = clamp(c.rgb, vec3f(0.0), vec3f(1.0));
+  var look = mix(x, x * x * (3.0 - 2.0 * x), 0.6);
+  if (u.stock > 0.5 && u.stock < 1.5) { look = look * vec3f(1.06, 1.0, 0.9) + vec3f(0.02, 0.01, 0.0); }
+  else if (u.stock > 1.5 && u.stock < 2.5) { look = look * vec3f(0.94, 1.02, 1.06) + vec3f(0.0, 0.01, 0.02); }
+  else if (u.stock > 2.5) { look = mix(look, vec3f(luma(look)), 0.55); look = (look - 0.5) * 1.25 + 0.5; }
+  x = mix(x, look, u.strength / 100.0) + smp(t_tex, uv).rgb * u.halation / 100.0 * 1.5;
+  let l = luma(x);
+  let gp = pxOf(uv) / (u.grainSize * u.unit) + floor(u.time * 24.0) * vec2f(13.0, 7.0);
+  x += (vnoise(gp) - 0.5) * u.grain / 100.0 * 0.35 * (1.0 - abs(l - 0.5));
+  return pre(vec4f(clamp(x, vec3f(0.0), vec3f(1.0)), c.a));
+}` },
+  ],
 };

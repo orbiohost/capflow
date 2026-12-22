@@ -21,8 +21,9 @@ import { DEFAULT_COLOR } from '@/features/studio/model';
 
 const W = 640, H = 360;
 const PASS_DB = 45;
-// a compute blur against WebGL's (which skips pixels at big radii): alike, not the same
-const COMPUTE_DB = 30;
+// a "same picture" check only: WebGL skips pixels in big blurs (worst on thin sources such as Edge
+// Glow), the compute blur itself is checked exactly against the CPU Gaussian in its own rows
+const COMPUTE_DB = 25;
 
 /** A test picture with colour ramps, hard edges, text, soft alpha and a transparent corner. */
 function testPicture() {
@@ -494,7 +495,7 @@ export function GpuParityLab() {
         <table className="mt-6 w-full text-[13px]">
           <caption className="caption-bottom pt-3 text-left text-[12px] text-white/40">
             Compute blur rows show the exact CPU Gaussian in place of WebGL. Rows marked “compute blur” pass at {COMPUTE_DB} dB:
-            above 24 px WebGPU blurs every pixel, while WebGL skips some.
+            above 24 px WebGPU blurs every pixel, while WebGL skips some (so they are only alike); the compute blur rows check it exactly.
           </caption>
           <thead className="text-left text-white/45">
             <tr>
