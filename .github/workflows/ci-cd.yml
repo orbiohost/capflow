@@ -1,6 +1,6 @@
 # CI/CD for Framity.
 #
-#   every push and pull request   -> build the client, check the API and worker
+#   every push and pull request   -> lint, build the client, check the API and worker
 #   push to main (or "Run workflow")-> the same checks, then deploy to the VPS
 #
 # Deploy setup (once): see "CI/CD" in server/deploy/README.md. Repository secrets:
@@ -64,6 +64,8 @@ jobs:
         working-directory: server
       - run: npm ci
         working-directory: client
+      - run: npm run lint
+        working-directory: client
       - run: npm run build
         working-directory: client
         env:
@@ -81,6 +83,8 @@ jobs:
           cache: npm
           cache-dependency-path: server/package-lock.json
       - run: npm ci # also runs prisma generate, which validates the schema
+        working-directory: server
+      - run: npm run lint
         working-directory: server
       - name: Syntax-check the API and shared code
         working-directory: server

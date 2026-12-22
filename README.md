@@ -139,6 +139,13 @@ cd server && npm run worker     # transcription / render / translation worker
 cd client && npm run dev        # UI on http://localhost:3000
 ```
 
+Check the code with ESLint (CI runs it too; errors fail the build, warnings don't):
+
+```bash
+cd client && npm run lint
+cd server && npm run lint         # also covers server/shared
+```
+
 There are no built-in accounts. Register on the site, then make yourself an admin:
 
 ```bash

@@ -174,7 +174,7 @@ class Exporter {
   }
 
   layer(c, t0) {
-    const { W, H, fps, unit } = this;
+    const { W, H, fps } = this;
     if (c.guide || c.kind === 'adjustment' || c.kind === 'camera' || c.kind === 'light') return null;
     const base = {
       ddd: 0, nm: c.name || c.kind, sr: 1, st: 0, ao: 0,

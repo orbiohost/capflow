@@ -238,12 +238,10 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
           ) : !url ? (
             <Loader2 className="w-6 h-6 animate-spin opacity-60" />
           ) : m.type === 'video' ? (
-            // eslint-disable-next-line jsx-a11y/media-has-caption
             <video {...mediaProps} />
           ) : m.type === 'audio' ? (
             <div className="st-mprev-audio" onClick={toggle}>
               {m.thumb ? <img src={m.thumb} alt="" draggable={false} /> : <Volume2 className="w-10 h-10 opacity-40" />}
-              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
               <audio {...mediaProps} onClick={undefined} />
             </div>
           ) : m.type === 'lottie' ? (

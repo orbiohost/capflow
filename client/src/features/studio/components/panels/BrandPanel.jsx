@@ -121,7 +121,6 @@ export function BrandPanel() {
           <div className="st-brand-logos">
             {logos.map((a) => (
               <button key={a.id} type="button" className="st-brand-logo" title={`Add ${a.name} at the playhead`} onClick={() => addLogo(a)} disabled={busy === a.id}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={a.url} alt={a.name} loading="lazy" />
                 {busy === a.id && <span className="st-brand-busy"><Loader2 className="w-4 h-4 animate-spin" /></span>}
               </button>

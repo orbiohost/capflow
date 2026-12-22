@@ -223,7 +223,6 @@ function FolderCard({ folder, onOpen, onRename, onDelete }) {
     >
       <div className="relative aspect-[16/9] bg-black/30 flex items-center justify-center overflow-hidden">
         {folder.cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={folder.cover} alt="" className="w-full h-full object-cover opacity-80 group-hover:opacity-100 transition-opacity" />
         ) : project ? (
           <Clapperboard className="w-9 h-9 text-brand-soft/70" strokeWidth={1.6} />
@@ -558,7 +557,6 @@ function FileCard({ file, isProject, onDelete, onRename }) {
     <div className="group glass-tile rounded-[16px] overflow-hidden flex flex-col">
       <a href={file.url} target="_blank" rel="noreferrer" className="relative block aspect-video bg-black/40 overflow-hidden" title={`Open ${file.name}`}>
         {file.thumb ? (
-          // eslint-disable-next-line @next/next/no-img-element
           <img src={file.thumb} alt="" className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300" />
         ) : (
           <div className="w-full h-full flex items-center justify-center text-white/30">

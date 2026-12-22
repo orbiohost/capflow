@@ -1,12 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AudioLines, FlipHorizontal2, FlipVertical2, SlidersHorizontal, Upload } from 'lucide-react';
+import { AudioLines, SlidersHorizontal } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { ASPECTS, FRAME_RATES, RESOLUTIONS, SHAPE_OPERATORS, SPEED_RAMPS, clipEnd, uid } from '../../model';
-import * as ops from '../../ops';
-import { edit, mediaResolver, openEffectControls, runTask } from '../../actions';
-import { BLEND_MODES, OVERLAYS, SHAPES, SOCIAL, STICKER_ANIMS, TRANSITIONS, VOICE_EFFECTS } from '../../engine/catalog';
+import { SHAPE_OPERATORS, clipEnd, uid } from '../../model';
+import { edit, openEffectControls, runTask } from '../../actions';
+import { SHAPES, SOCIAL, STICKER_ANIMS, VOICE_EFFECTS } from '../../engine/catalog';
 import { detectBeats } from '../../engine/audio';
 import { getAudioBuffer } from '../../media';
 import { fillPlaceholder, isAudioSlot } from '../../templates';
@@ -30,7 +29,6 @@ import { setShapeOp } from '@framity/shared/studio/layers';
 import { SHAPE_OP_PROPS } from '../../advanced/layerProps';
 import { Card, KRow } from './controls';
 
-const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
 
 /**
  * The inspector's tabs for a clip ([id, label]), first one shown first: at most 4. Effects,

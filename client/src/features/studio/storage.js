@@ -27,7 +27,7 @@ function readFolder({ studioId, name, captionId }) {
 }
 
 /** Point media `mediaId` of a project at a Storage file. Resolves with its key, or null when another device took it first. */
-async function useFile(file, studioId, mediaId) {
+async function claimFile(file, studioId, mediaId) {
   try {
     const { key } = await api(`/api/storage/files/${encodeURIComponent(file.id)}/use`, { method: 'POST', body: { studioId, mediaId } });
     rememberUploaded(mediaId, key);
@@ -99,7 +99,7 @@ export async function importFromStorage(files, folder = '', { folderReady = fals
       report(i, true);
       try {
         const mediaId = uid('m_');
-        if (await useFile(file, doc.id, mediaId)) {
+        if (await claimFile(file, doc.id, mediaId)) {
           const blob = await download(file, (got, total) => {
             if (total && !item.size) item.size = total;
             item.got = got;
@@ -138,7 +138,7 @@ export async function linkCaptionVideo({ studioId, name, captionId, mediaId }) {
   try {
     const { files } = await readFolder({ studioId, name, captionId });
     const source = files.find((f) => f.source === 'caption' && !f.mediaId);
-    if (source) await useFile(source, studioId, mediaId);
+    if (source) await claimFile(source, studioId, mediaId);
   } catch (e) {
     console.warn('[studio] could not link the caption video to Storage', e);
   }
@@ -190,7 +190,7 @@ export function syncStorage() {
     const captionMedia = doc.captions?.mediaId;
     const source = state.files.find((f) => f.source === 'caption' && !f.mediaId);
     if (source && captionMedia && captionId === state.folder.projectId && S().doc.media.some((m) => m.id === captionMedia)) {
-      await useFile(source, doc.id, captionMedia).catch(() => {});
+      await claimFile(source, doc.id, captionMedia).catch(() => {});
     }
 
     // added in Storage: import them

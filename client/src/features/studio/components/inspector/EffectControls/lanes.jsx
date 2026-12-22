@@ -101,7 +101,7 @@ export function useTimeView(clip, fps) {
       }
     };
     el.addEventListener('wheel', el.__tv, { passive: false });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return { range, whole, zoomBy: (f) => zoomAround(f), panTo, reset: () => setView(null), wheelRef };
 }

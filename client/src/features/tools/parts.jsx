@@ -39,7 +39,6 @@ export function Thumb({ job }) {
   return (
     <div className="w-[104px] sm:w-[136px] aspect-video shrink-0 self-start rounded-[10px] overflow-hidden bg-white/[0.05] flex items-center justify-center">
       {job.thumbnail && !broken ? (
-        // eslint-disable-next-line @next/next/no-img-element
         <img src={job.thumbnail} alt="" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="w-full h-full object-cover" />
       ) : job.status === 'checking' ? (
         <Loader2 className="w-4 h-4 text-white/35 animate-spin" />

@@ -43,7 +43,6 @@ export function Avatar({ user, size = 'md', className }) {
       )}
     >
       {photo ? (
-        // eslint-disable-next-line @next/next/no-img-element
         <img src={photo} alt="" className="w-full h-full object-cover" />
       ) : shape ? (
         <ShapeAvatar shape={shape} className="w-full h-full" />

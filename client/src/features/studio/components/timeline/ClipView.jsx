@@ -445,6 +445,7 @@ function Filmstrip({ clip, media, zoom, left, width, height, top = 0 }) {
   const strip = useThumbs(media);
   const count = strip?.frames.length || 0;
   const win = useDrawWindow(left, width);
+  const [winStart, winEnd] = win || [];
   useLayoutEffect(() => {
     const c = ref.current;
     if (!c || !win || !strip?.frames.length) return;
@@ -467,7 +468,8 @@ function Filmstrip({ clip, media, zoom, left, width, height, top = 0 }) {
       ctx.fillStyle = 'rgba(0,0,0,0.35)';
       ctx.fillRect(Math.round(x - x0), 0, 1, height);
     }
-  }, [strip, count, win?.[0], win?.[1], height, zoom, clip.in, clip.speed, clip.reverse, clip.freeze, clip.ramp, clip.duration]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only what the drawing reads: `clip` changes on every drag step
+  }, [strip, count, winStart, winEnd, height, zoom, clip.in, clip.speed, clip.reverse, clip.freeze, clip.ramp, clip.keyframes?.remap, clip.duration]);
   if (!win) return null;
   return <canvas ref={ref} className="absolute pointer-events-none" style={{ top, left: win[0], width: win[1] - win[0], height }} />;
 }
@@ -476,6 +478,7 @@ function Waveform({ clip, zoom, left, width, height }) {
   const ref = useRef(null);
   const peaks = usePeaks(clip.mediaId);
   const win = useDrawWindow(left, width);
+  const [winStart, winEnd] = win || [];
   // scaled to the media's loudest peak, so the waveform fills the clip's height (once per media)
   const gain = useMemo(() => {
     let top = 0;
@@ -502,7 +505,8 @@ function Waveform({ clip, zoom, left, width, height }) {
       const hh = Math.max(1, Math.min(1, m * gain * vol) * (height - 2));
       ctx.fillRect(x - x0, Math.round((height - hh) / 2), 1, hh);
     }
-  }, [peaks, gain, win?.[0], win?.[1], height, zoom, clip.in, clip.speed, clip.reverse, clip.ramp, clip.duration, clip.audio?.volume, clip.kind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only what the drawing reads: `clip` changes on every drag step
+  }, [peaks, gain, winStart, winEnd, height, zoom, clip.in, clip.speed, clip.reverse, clip.freeze, clip.ramp, clip.keyframes?.remap, clip.duration, clip.audio?.volume, clip.kind]);
   if (!win) return null;
   return <canvas ref={ref} className="absolute bottom-0 pointer-events-none" style={{ left: win[0], width: win[1] - win[0], height }} />;
 }

@@ -11,7 +11,6 @@ import { getAudioBuffer, getImage } from '../../media';
 import { detectBeats } from '../../engine/audio';
 import { analyzeShake, autoColor, detectScenes, loadSegmenter, scoreHighlights, trackFaces, trackObject } from '../../engine/ai';
 import { getPlayer } from '../../engine/player';
-import { toFrame } from '../../layoutSpace';
 import { db } from '../../db';
 import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';

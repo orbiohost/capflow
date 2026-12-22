@@ -32,6 +32,7 @@ const FOLDERS = { video: 'Media/Video', audio: 'Media/Audio', image: 'Media/Imag
 /** A name that is safe as a file or folder name on Windows, macOS and Linux. */
 export function safeFileName(name, fallback = 'Untitled project') {
   const clean = String(name || '')
+    // eslint-disable-next-line no-control-regex
     .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[.\s]+|[.\s]+$/g, '')

@@ -99,6 +99,7 @@ async function decode(media, entry) {
 /** Thumbnails of a video ({ times, frames }), filling in as they decode. */
 export function useThumbs(media) {
   const [, force] = useState(0);
+  const hasLength = media?.duration > 0;
   useEffect(() => {
     if (!media || media.type !== 'video') return;
     const fn = () => force((n) => n + 1);
@@ -108,7 +109,8 @@ export function useThumbs(media) {
     if (!e || (e.retry && media.duration > 0)) build(media);
     return () => listeners.get(media.id)?.delete(fn);
     // the length arrives after import on some files: that is worth a second try
-  }, [media?.id, media?.duration > 0]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- not on every other change to the media
+  }, [media?.id, hasLength]);
   const e = media ? cache.get(media.id) : null;
   // re-rendered after the cache dropped an empty strip: start it again
   if (media?.type === 'video' && !e) queueMicrotask(() => !cache.has(media.id) && build(media));

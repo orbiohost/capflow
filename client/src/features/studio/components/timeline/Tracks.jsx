@@ -41,6 +41,7 @@ export function CaptionLane() {
   const selected = useStudio((s) => s.selection.includes(CAPTIONS_ID));
   const [mode, setMode] = useState(() => (typeof window !== 'undefined' && localStorage.getItem('capflow:studio:caption-lane')) || 'sentences');
   const S = useStudio.getState;
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- only the parts of the project that captions come from
   const lines = useMemo(() => timelineSegments(doc), [doc.captions, doc.clips, doc.tracks]);
   const nested = useStudio((s) => s.compPath.length > 0);
   const items = useMemo(() => (mode === 'words' ? lines.flatMap((l) => l.words.map((w) => ({ start: w.start, end: w.end, text: w.word }))) : lines), [lines, mode]);

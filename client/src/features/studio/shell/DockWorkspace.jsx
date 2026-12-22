@@ -22,7 +22,6 @@ const MIME = 'application/x-studio-panel';
 const NoIcon = ({ className }) => <span className={className} aria-hidden />;
 // panels a workspace can't do without: they can be moved, not closed
 const PINNED = new Set(['program', 'timeline']);
-const S = () => useStudio.getState();
 
 export function DockWorkspace() {
   const mode = useStudio((s) => (s.prefs.editorMode === 'advanced' ? 'advanced' : 'basic'));

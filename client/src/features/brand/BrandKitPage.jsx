@@ -232,7 +232,6 @@ function Logos({ data, assets, update }) {
     >
       {logos.map((a) => (
         <div key={a.id} className="group relative aspect-square rounded-[12px] border border-white/[0.08] bg-[repeating-conic-gradient(rgba(255,255,255,0.04)_0_25%,transparent_0_50%)] bg-[length:14px_14px] p-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={a.url} alt={a.name} className="w-full h-full object-contain" loading="lazy" />
           <button type="button" onClick={() => removeLogo(a)} title={`Remove ${a.name}`} aria-label={`Remove ${a.name}`} className="absolute top-1.5 right-1.5 w-7 h-7 rounded-lg flex items-center justify-center bg-black/70 text-white/80 hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity">
             <X className="w-3.5 h-3.5" />
@@ -343,7 +342,7 @@ function Gradients({ data, update }) {
 // ---- fonts -------------------------------------------------------------------------------------
 
 function Fonts({ data, assets, update }) {
-  const fonts = data.fonts || [];
+  const fonts = useMemo(() => data.fonts || [], [data.fonts]);
   const [catalog, setCatalog] = useState([]);
   useEffect(() => {
     for (const f of fonts) loadBrandFont(f, assets);
@@ -433,7 +432,7 @@ function FontRow({ label, hint, font, onChange }) {
 // ---- saved text --------------------------------------------------------------------------------
 
 function Texts({ data, update }) {
-  const texts = data.texts || [];
+  const texts = useMemo(() => data.texts || [], [data.texts]);
   const used = useMemo(() => new Set(texts.map((t) => t.label)), [texts]);
   const set = (i, patch) => update((d) => ({ ...d, texts: d.texts.map((t, j) => (j === i ? { ...t, ...patch } : t)) }));
   const add = (label = '') => update((d) => ({ ...d, texts: [...(d.texts || []), { label, value: '' }] }));

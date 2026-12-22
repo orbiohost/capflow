@@ -826,7 +826,7 @@ function drawWriteOn(ctx, v, info) {
     path.lineTo(...point(b));
   };
   if (total > 0) {
-    const s = Math.max(0, Math.min(1, (Number(v.start) || 0) / 100)), e = Math.max(s, Math.min(1, (Number(v.end) ?? 100) / 100));
+    const s = Math.max(0, Math.min(1, (Number(v.start) || 0) / 100)), e = Math.max(s, Math.min(1, Number(v.end ?? 100) / 100));
     const off = (Number(v.offset) || 0) / 100;
     let a = s + off, b = e + off;
     if (m.closed) {
@@ -845,12 +845,12 @@ function drawWriteOn(ctx, v, info) {
   if (style === 2) {
     // the layer only where the stroke is
     ctx.globalCompositeOperation = 'destination-in';
-    ctx.globalAlpha = Math.max(0, Math.min(1, (Number(v.opacity) ?? 100) / 100));
+    ctx.globalAlpha = Math.max(0, Math.min(1, Number(v.opacity ?? 100) / 100));
     ctx.strokeStyle = '#fff';
     if (total > 0) ctx.stroke(path);
     else ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   } else {
-    ctx.globalAlpha = Math.max(0, Math.min(1, (Number(v.opacity) ?? 100) / 100));
+    ctx.globalAlpha = Math.max(0, Math.min(1, Number(v.opacity ?? 100) / 100));
     ctx.strokeStyle = v.color || '#ffffff';
     ctx.stroke(path);
   }

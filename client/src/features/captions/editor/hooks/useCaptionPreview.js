@@ -34,6 +34,8 @@ export function useCaptionPreview() {
   const segments = useEditorStore((s) => s.segments);
   const style = useEditorStore((s) => s.style);
 
+  const { maxWordsPerLine, maxCharsPerLine } = style;
+
   // the renderer can't draw emoji, so the preview doesn't either
   const optionsKey = JSON.stringify(groupingOptions(style, { autoEmoji: false }));
   const captions = useMemo(() => regroupSegments(segments, JSON.parse(optionsKey)), [segments, optionsKey]);

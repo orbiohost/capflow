@@ -57,6 +57,7 @@ onmessage = async (e) => {
 };`;
 
 // the iframe only starts the worker and passes messages both ways
+/* eslint-disable no-useless-escape -- the escaped closing script tag is deliberate */
 const frameHtml = (policy) => `<!doctype html><meta charset="utf-8">${policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : ''}<script>
 const w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(WORKER)}], { type: 'text/javascript' })));
 w.onmessage = (e) => parent.postMessage(e.data, '*');
@@ -64,6 +65,7 @@ w.onerror = (e) => parent.postMessage({ type: 'fail', text: e.message || 'Script
 addEventListener('message', (e) => { if (e.source === parent) w.postMessage(e.data); });
 parent.postMessage({ type: 'ready' }, '*');
 <\/script>`;
+/* eslint-enable no-useless-escape */
 
 // what scripts may set on a layer through addLayer / update
 const FIELDS = ['name', 'start', 'duration', 'hidden', 'locked', 'shy', 'solo', 'blend', 'label', 'fill', 'threeD', 'motionBlur', 'guide', 'fxOff'];

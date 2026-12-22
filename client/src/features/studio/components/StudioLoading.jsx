@@ -18,7 +18,6 @@ export function StudioLoading({ name, thumb, label = 'Loading', progress = null,
       <div className="st-open-center">
         <div className="st-open-frame">
           {thumb ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img src={thumb} alt="" />
           ) : (
             <span className="st-open-placeholder"><Clapperboard className="w-8 h-8" /></span>

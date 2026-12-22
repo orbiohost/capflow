@@ -129,6 +129,7 @@ export function UploadModal({ onClose, initialFile = null }) {
   useEffect(() => {
     if (!plan || !initialFile || file !== initialFile) return;
     if (needsRoom(initialFile)) askRoom(initialFile);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the plan loads, or it would ask again
   }, [plan]);
 
   const chooseFile = (chosen) => {

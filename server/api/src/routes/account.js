@@ -189,7 +189,7 @@ function firstOfNextMonth() {
 // Closes the account for good. Needs the password and the word DELETE typed out.
 // Projects and files go; invoices stay (tax records) but are no longer tied to a login.
 router.delete('/', passwordLimit, async (req, res) => {
-  const { password, confirm } = z
+  const { password } = z
     .object({ password: z.string().min(1).max(200), confirm: z.literal('DELETE', { message: 'Type DELETE to confirm' }) })
     .parse(req.body ?? {});
   if (req.user.role === 'admin') throw new HttpError(403, 'Admin accounts can only be removed by another admin.');

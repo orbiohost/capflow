@@ -34,7 +34,10 @@ export function PresetsTab() {
   const [newPresetName, setNewPresetName] = useState('');
 
   const designs = useDesigns();
-  const CATEGORIES = designs.length ? [BASE_CATEGORIES[0], STUDIO_CATEGORY, ...BASE_CATEGORIES.slice(1)] : BASE_CATEGORIES;
+  const CATEGORIES = useMemo(
+    () => (designs.length ? [BASE_CATEGORIES[0], STUDIO_CATEGORY, ...BASE_CATEGORIES.slice(1)] : BASE_CATEGORIES),
+    [designs],
+  );
   const counts = useMemo(
     () => Object.fromEntries(CATEGORIES.map((c) => [
       c.id,

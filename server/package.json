@@ -21,6 +21,7 @@
     "db:studio": "node api/scripts/prisma.js studio",
     "seed": "node api/scripts/seed.js",
     "make-admin": "node api/scripts/make-admin.js",
+    "lint": "eslint .",
     "check:mcp": "node api/scripts/check-mcp.js",
     "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",
     "gpu:deploy": "node worker/start.js modal_cli.py deploy modal_app.py"
@@ -41,6 +42,9 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1",
     "prisma": "^5.14.0"
   }
 }

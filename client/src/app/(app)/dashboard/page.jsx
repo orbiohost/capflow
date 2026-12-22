@@ -30,6 +30,7 @@ export default function HomePage() {
     const params = new URLSearchParams(window.location.search);
     if (pendingTemplate() || params.has('new')) openUpload();
     if (params.has('new')) window.history.replaceState(null, '', '/dashboard');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on arrival
   }, []);
 
   const hour = new Date().getHours();

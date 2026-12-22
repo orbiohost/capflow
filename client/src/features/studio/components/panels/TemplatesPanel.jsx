@@ -42,7 +42,7 @@ export function TemplatesPanel() {
   useEffect(() => {
     reelTemplatesApi.list().then(setReels).catch(() => setReels([]));
   }, []);
-  const useReel = async (tpl) => {
+  const openReel = async (tpl) => {
     if (opening) return;
     setOpening(tpl.id);
     try {
@@ -81,7 +81,7 @@ export function TemplatesPanel() {
         {reels?.length === 0 && <p className="st-label">No reel templates yet.</p>}
         <div className="grid grid-cols-2 gap-2">
           {(reels || []).map((tpl) => (
-            <button key={tpl.id} type="button" className="st-tile !p-1.5 !text-left flex flex-col gap-1" onClick={() => useReel(tpl)} disabled={!!opening} title={tpl.description}>
+            <button key={tpl.id} type="button" className="st-tile !p-1.5 !text-left flex flex-col gap-1" onClick={() => openReel(tpl)} disabled={!!opening} title={tpl.description}>
               <div className="w-full aspect-[9/16] rounded-md overflow-hidden bg-black/30 flex items-center justify-center">
                 {tpl.cover ? <img src={tpl.cover} alt="" className="w-full h-full object-cover" /> : <LayoutTemplate className="w-5 h-5 opacity-50" />}
               </div>

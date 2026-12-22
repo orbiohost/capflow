@@ -182,6 +182,7 @@ function useSaved(key, initial, allowed) {
       const saved = localStorage.getItem(key);
       if (allowed.includes(saved)) setValue(saved);
     } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- read once; later changes go through `change`
   }, []);
   const change = (next) => {
     setValue(next);
@@ -288,9 +289,7 @@ function Thumb({ item, className, icon = 'w-7 h-7', zoom }) {
     <div className={cn('relative overflow-hidden bg-[#141212]', className)}>
       {item.thumb ? (
         <>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={item.thumb} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover scale-125 blur-2xl opacity-40" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={item.thumb} alt="" loading="lazy" className={cn('relative w-full h-full object-contain', zoom && 'transition-transform duration-300 group-hover:scale-[1.03]')} />
         </>
       ) : (
@@ -468,12 +467,13 @@ export function RecentProjects({ projects, loading, duplicate: duplicateCaption,
   // re-reads every card's sync state when a sync starts or ends
   const account = useStudio((s) => s.sync?.state);
   const syncedAt = useStudio((s) => s.sync?.at);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- syncedAt: see above
   const all = useMemo(() => toItems(projects, edits || [], account), [projects, edits, account, syncedAt]);
   const ready = !loading && edits !== null;
 
   useEffect(() => {
     if (ready) onCount?.(all.length);
-  }, [ready, all.length]);
+  }, [ready, all.length, onCount]);
 
   const q = query.trim().toLowerCase();
   const items = useMemo(() => {

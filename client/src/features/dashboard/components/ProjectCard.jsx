@@ -13,7 +13,6 @@ export function ProjectCard({ project, onDuplicate, onDelete }) {
       <div>
         <Link href={editorUrl} className="block relative aspect-[9/12] bg-black/40 overflow-hidden cursor-pointer">
           {project.thumbnailPath ? (
-            // eslint-disable-next-line @next/next/no-img-element
             <img
               src={project.thumbnailPath}
               alt={project.title}

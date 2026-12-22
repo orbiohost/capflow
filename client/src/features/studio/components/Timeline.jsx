@@ -24,7 +24,6 @@ export function Timeline({ mobile = false, bare = false } = {}) {
   const zoom = useStudio((s) => s.zoom);
   const selection = useStudio((s) => s.selection);
   const trackSize = useStudio((s) => s.prefs.trackSize);
-  const prefs = useStudio((s) => s.prefs);
   const tlTool = useStudio((s) => s.tlTool);
   const scrollRef = useRef(null);
   const innerRef = useRef(null);

@@ -107,7 +107,7 @@ export function EffectControls({ clip, onBack }) {
   useEffect(() => {
     const exists = (p) => rowById.get(p.row)?.keys.some((k) => clip.keyframes?.[k]?.some((f) => same(f.t, p.t)));
     if (picked.some((p) => !exists(p))) setPicked((ps) => ps.filter(exists));
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [picked, rowById, clip.keyframes]);
 
   const isOpen = (sec) => filter !== 'all' || forced[sec.id] || (opened[openKey(sec)] ?? openByDefault(sec));
   const toggleOpen = (sec) => {

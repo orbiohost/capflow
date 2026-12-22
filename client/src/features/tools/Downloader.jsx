@@ -18,7 +18,6 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { formatMb } from '@framity/shared';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { toast } from '@/components/ui/dialogs';
 import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';

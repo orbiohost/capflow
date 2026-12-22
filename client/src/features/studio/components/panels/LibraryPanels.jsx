@@ -5,7 +5,7 @@ import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, La
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, makeClip, projectDuration } from '../../model';
 import * as ops from '../../ops';
-import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask } from '../../actions';
+import { addAudioBuffer, addClip, addClips, addMedia, importFiles } from '../../actions';
 import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';

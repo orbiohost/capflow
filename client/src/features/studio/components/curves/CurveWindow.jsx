@@ -90,10 +90,12 @@ function usePhone() {
   return phone;
 }
 
+const NO_PATH = [];
+
 function CurveWindow({ req }) {
   const t = useT();
   const { clip, media } = useCurveClip(req);
-  const path = req.path || [];
+  const path = req.path || NO_PATH;
   const fps = useStudio((s) => s.doc?.settings.fps || 30);
   const box = useStudio((s) => s.prefs.curveBox);
   const phone = usePhone();
@@ -128,7 +130,7 @@ function CurveWindow({ req }) {
     if (sel.some((s) => !clip.keyframes?.[s.k]?.some((f) => sameT(f.t, s.t)))) setSel((ss) => ss.filter((s) => clip.keyframes?.[s.k]?.some((f) => sameT(f.t, s.t))));
     const [a, b] = view;
     if (b > clip.duration + 1e-6 || a < 0) setView(clampView(a, b, clip.duration, fps));
-  }); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [clip, sel, view, fps]);
 
   const visible = items.filter((it) => shown.has(it.k));
   const local = useLocal(clip || { duration: 0, start: 0 });

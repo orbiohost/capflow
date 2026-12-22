@@ -36,6 +36,7 @@ let opener = null;
  */
 export function openUpgradeWindow(opts) {
   if (opener) return opener(opts);
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- outside React, so there is no router
   if (typeof window !== 'undefined') window.location.assign('/billing');
   return Promise.resolve(false);
 }

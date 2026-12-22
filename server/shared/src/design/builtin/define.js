@@ -15,7 +15,7 @@ export function defineDesign({ id, name, category, tags = [], description, mood,
   try {
     parsed = parseDesign(design);
   } catch (err) {
-    throw new Error(`${where}: ${err.message}`);
+    throw new Error(`${where}: ${err.message}`, { cause: err });
   }
   for (const family of [parsed.base.fontFamily, ...parsed.wordStyles.map((w) => w.look.font?.family)]) {
     if (family && !CAPTION_FONTS[family]) throw new Error(`${where}: font "${family}" is not in assets/fonts (see fonts.js)`);

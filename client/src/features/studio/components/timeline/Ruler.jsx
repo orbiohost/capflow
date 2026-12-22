@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Clock, Film, MoreHorizontal } from 'lucide-react';
 import { useOpenStudio as useStudio, useShownTime, useTimeEffect } from '../../store';
 import { clipEnd, formatTime, formatUnit, frameAt } from '../../model';
@@ -40,6 +40,7 @@ export function Ruler({ timeAt, duration, scrollRef, mobile, onTools }) {
   const unit = useStudio((s) => s.prefs.timeUnit);
   const total = Math.max(duration + 30, 60);
   const win = useDrawWindow(0, total * zoom);
+  const [winStart, winEnd] = win || [];
 
   // label spacing that leaves ~90px between labels; `div` minor ticks per label
   const scale = useMemo(() => {
@@ -52,8 +53,8 @@ export function Ruler({ timeAt, duration, scrollRef, mobile, onTools }) {
 
   useLayoutEffect(() => {
     const c = ref.current;
-    if (!c || !win) return;
-    const [x0, x1] = win;
+    if (!c || winStart === undefined) return;
+    const x0 = winStart, x1 = winEnd;
     const dpr = window.devicePixelRatio || 1;
     c.width = Math.ceil((x1 - x0) * dpr);
     c.height = RULER_H * dpr;
@@ -84,7 +85,7 @@ export function Ruler({ timeAt, duration, scrollRef, mobile, onTools }) {
         ctx.fillText(formatUnit(tt, fps, unit, step < 1), x + 3, 11);
       }
     }
-  }, [zoom, scale, fps, unit, win?.[0], win?.[1]]);
+  }, [zoom, scale, fps, unit, winStart, winEnd]);
 
   const onPointerDown = (e) => {
     if (e.button !== 0 || e.target.closest('[data-marker]')) return;

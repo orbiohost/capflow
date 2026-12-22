@@ -1,5 +1,6 @@
 // Hindi (Devanagari) text: does a text have it, and which font draws it.
-const DEVANAGARI = /[ऀ-ॿ꣠-ꣿ]/;
+// eslint-disable-next-line no-misleading-character-class -- ranges of code points, not combined letters
+const DEVANAGARI = /[\u0900-\u097F\uA8E0-\uA8FF]/;
 /** True when the text has Devanagari letters (Hindi, Marathi, Sanskrit...). */
 export const hasDevanagari = (text) => DEVANAGARI.test(text || '');
 

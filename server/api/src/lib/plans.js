@@ -132,7 +132,6 @@ const MB = 1024 * 1024;
 /** Biggest file anyone may upload, in bytes. Plans no longer limit the size of one file (only the
  *  storage left on the plan can stop it); what remains is the optional server-wide
  *  MAX_UPLOAD_SIZE_MB and S3's own 5 TB per-object limit. `plan` is unused, kept for callers. */
-// eslint-disable-next-line no-unused-vars
 export function uploadLimitBytes(plan) {
   const serverMb = config.maxUploadMb > 0 ? config.maxUploadMb : S3_MAX_OBJECT_MB;
   return Math.min(serverMb, S3_MAX_OBJECT_MB) * MB;

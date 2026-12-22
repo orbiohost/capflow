@@ -1,7 +1,7 @@
 'use client';
 
 import { useLayoutEffect, useRef } from 'react';
-import { Diamond, Info, Link2, Magnet, Maximize2, Minus, MoreHorizontal, MousePointer2, PenTool, Pencil, PersonStanding, Plus, Scissors, Unlink } from 'lucide-react';
+import { Diamond, Info, Link2, Magnet, Maximize2, Minus, MoreHorizontal, MousePointer2, PenTool, Pencil, Plus, Scissors, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio, useShownTime, ZOOM_MAX, ZOOM_MIN } from '../../store';
 import * as ops from '../../ops';
 import { addClip, edit, KEYFRAME_VIEWS } from '../../actions';

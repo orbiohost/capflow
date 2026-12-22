@@ -7,7 +7,7 @@
 // of the frame (-0.5 .. 0.5), scale 1 = fitted to the frame.
 import { prisma } from '../../db.js';
 import { badRequest, HttpError, notFound } from '../errors.js';
-import { ID, SUMMARY_FIELDS, emitProjectEvent, loadProject, openEditors, saveProject, summary } from '../studioProjects.js';
+import { SUMMARY_FIELDS, emitProjectEvent, loadProject, openEditors, saveProject, summary } from '../studioProjects.js';
 import {
   ASPECTS, CANVAS_MAX, CANVAS_MIN, FRAME_RATES, MARKER_COLORS, setAspect, setCanvasSize, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
 } from '@framity/shared/studio/model';
@@ -20,7 +20,7 @@ import { DEFAULT_STYLE } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
-import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, clipOf, fontNote, mediaOfDoc, num, obj, oneOf, opt, pick, placeLayer, projectId, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, clipOf, fontNote, mediaOfDoc, num, obj, oneOf, pick, placeLayer, projectId, round, str } from './helpers.js';
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';

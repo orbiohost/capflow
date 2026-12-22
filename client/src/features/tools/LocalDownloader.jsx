@@ -46,6 +46,7 @@ export function useLocalDownloader() {
 const safeName = (title, ext) =>
   `${
     String(title || 'video')
+      // eslint-disable-next-line no-control-regex
       .replace(/[<>:"/\\|?*\u0000-\u001f]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()

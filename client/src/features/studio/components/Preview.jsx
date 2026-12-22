@@ -4,14 +4,14 @@ import { useBack } from '../mobile/back';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera, Eye, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
-  Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical, Loader2,
+  Layers2, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical, Loader2,
 } from 'lucide-react';
 import { PhoneKeys } from './ClipKeys';
 import { RenderButton } from './CacheSettings';
 import { create } from 'zustand';
 import { useOpenStudio as useStudio, useShownTime, useStudio as useRootStudio } from '../store';
 import { compFrame } from '@framity/shared/studio/comps';
-import { DEFAULT_MASK, clipEnd, formatTime, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
+import { DEFAULT_MASK, clipEnd, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
 import { limbOf } from '@framity/shared/studio/rig';
 import { anchorToSpot, entryBounds, hasAnchor, snapSpot, writeAnchor } from '../advanced/anchor';
@@ -64,7 +64,6 @@ export function watchViewerProbe() {
 
 /** bare: no bar under the picture (the portrait phone editor has its own). */
 export function Preview({ bare = false } = {}) {
-  const t = useT();
   const wrapRef = useRef(null);
   const boxRef = useRef(null);
   const canvasRef = useRef(null);
@@ -184,7 +183,7 @@ export function Preview({ bare = false } = {}) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [FW]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [FW]);
 
   // after a wheel zoom: scroll so the point that was under the pointer still is
   useLayoutEffect(() => {

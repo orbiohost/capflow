@@ -31,7 +31,7 @@ import { baseValue, frameSize, setBaseValue, uid } from '../model';
 import { compBox, compDuration } from '@framity/shared/studio/comps';
 import { useStudio } from '../store';
 // the data rules (shared with the MCP tools): kinds, lists, following and adding entries
-import { CONTROL_DEFAULTS, addEssential, isReplaceable, resolveEssential, splitFit } from '@framity/shared/studio/hooks';
+import { CONTROL_DEFAULTS, isReplaceable, splitFit } from '@framity/shared/studio/hooks';
 
 export { CONTROL_DEFAULTS, CONTROL_KINDS, MEDIA_FITS, MEDIA_TIMINGS, addEssential, essentialType, isReplaceable, makeControl, resolveEssential } from '@framity/shared/studio/hooks';
 

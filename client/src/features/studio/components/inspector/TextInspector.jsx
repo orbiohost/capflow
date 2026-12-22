@@ -11,7 +11,7 @@ import * as ops from '../../ops';
 import { TEXT_PATHS, TEXT_PATH_KEYS, valueAt } from '../../model';
 import { BLEND_MODES } from '../../engine/catalog';
 import {
-  Activity, BookmarkPlus, AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Bold, CaseUpper, ChevronDown,
+  Activity, BookmarkPlus, AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Ban, Bold, CaseUpper,
   Droplets, Italic, Keyboard, MoveVertical, Rainbow, Repeat, RotateCw, Sparkles, Type, Vibrate, Waves, Wind, Zap, ZoomIn, ZoomOut,
 } from 'lucide-react';
 import { useOpenStudio as useStudio, useShownTime } from '../../store';
