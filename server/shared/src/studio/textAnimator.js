@@ -1,7 +1,7 @@
 /*
  * Text animators, modelled on After Effects.
  *
- * An animator holds properties (position, scale, rotation, opacity, fill, tracking, blur, skew)
+ * An animator holds properties (position, scale, rotation, also in depth, opacity, fill, tracking, blur, skew)
  * and one or more selectors. The selectors decide how strongly (0..1, or below 0 for wiggly)
  * each unit of the text is selected; the properties are applied at that strength.
  *
@@ -10,8 +10,9 @@
  *   expression  a small formula: textIndex, textTotal, time, selectorValue, ...
  *
  * Selectors stack with a mode (add, subtract, intersect, min, max, difference) just like AE.
- * Instead of keyframes, a range selector can sweep one of its values (offset, start or end)
- * from one number to another over a stretch of the clip.
+ * A range selector can sweep one of its values (offset, start or end) from one number to another
+ * over a stretch of the clip. Selector values and properties can also be keyframed, as
+ * ta.<selector id>.<value> and ta.<animator id>.<property>.
  */
 
 import { clusters } from './graphemes.js';
@@ -52,6 +53,10 @@ export const PROPS = {
   y: { label: 'Position Y', def: 80, min: -800, max: 800, step: 1 },
   scale: { label: 'Scale', def: 0, min: 0, max: 400, step: 1, suffix: '%' },
   rotation: { label: 'Rotation', def: 90, min: -720, max: 720, step: 1, suffix: '°' },
+  // in depth: each letter turns and moves in perspective, about its own middle
+  z: { label: 'Position Z', def: 800, min: -1500, max: 6000, step: 5 },
+  rx: { label: 'Rotation X', def: 90, min: -720, max: 720, step: 1, suffix: '°' },
+  ry: { label: 'Rotation Y', def: 90, min: -720, max: 720, step: 1, suffix: '°' },
   opacity: { label: 'Opacity', def: 0, min: 0, max: 100, step: 1, suffix: '%' },
   blur: { label: 'Blur', def: 12, min: 0, max: 80, step: 0.5 },
   tracking: { label: 'Tracking', def: 30, min: -100, max: 300, step: 1 },
@@ -77,6 +82,46 @@ export function makeSelector(type) {
 
 export function makeAnimator(name = 'Animator 1', props = { opacity: 0 }) {
   return { id: uid('anim'), name, enabled: true, props: { ...props }, selectors: [makeSelector('range')] };
+}
+
+// ---- keyframes on animators ------------------------------------------------------------------
+
+/** What can be keyframed on a selector: its value's name, label and range (%). */
+export const SELECTOR_NUMBERS = {
+  start: { label: 'Start', def: 0, min: 0, max: 100, only: 'range' },
+  end: { label: 'End', def: 100, min: 0, max: 100, only: 'range' },
+  offset: { label: 'Offset', def: 0, min: -100, max: 100, only: 'range' },
+  amount: { label: 'Amount', def: 100, min: -100, max: 100 },
+};
+
+/** The object and field a `ta.<id>.<field>` key sets, or null. */
+export function animatorField(clip, key) {
+  const [group, id, field] = key.split('.');
+  if (group !== 'ta' || !field) return null;
+  for (const a of clip.text?.animators || []) {
+    if (a.id === id) return PROPS[field] && !PROPS[field].color ? { of: (a.props ||= {}), field, def: PROPS[field].def } : null;
+    const s = a.selectors?.find((x) => x.id === id);
+    if (s) return SELECTOR_NUMBERS[field] ? { of: s, field, def: SELECTOR_NUMBERS[field].def } : null;
+  }
+  return null;
+}
+
+/** A text's animators as they are now: keyframed (or expression) values put in. read(key) gives a value. */
+export function liveAnimators(clip, read) {
+  const list = clip.text?.animators;
+  const keys = [...new Set([...Object.keys(clip.keyframes || {}).filter((k) => clip.keyframes[k]?.length), ...Object.keys(clip.expr || {})])].filter((k) => k.startsWith('ta.'));
+  if (!list?.length || !keys.length) return list;
+  const out = list.map((a) => ({ ...a, props: { ...a.props }, selectors: (a.selectors || []).map((s) => ({ ...s })) }));
+  const copy = { text: { animators: out } };
+  for (const key of keys) {
+    const at = animatorField(copy, key);
+    // (a property taken off the animator keeps its old keyframes: they do nothing)
+    if (!at || !(at.field in at.of)) continue;
+    at.of[at.field] = read(key);
+    // keyframes take over from the sweep of the same value
+    if (at.of.animate?.prop === at.field) at.of.animate = { ...at.of.animate, prop: 'none' };
+  }
+  return out;
 }
 
 // ---- expressions: a tiny, safe formula language (no JS is ever run) ------------------------
@@ -350,7 +395,7 @@ const hexRgb = (hex) => {
 
 /**
  * Per-character transforms from every enabled animator at local time t.
- * Returns one { dx, dy, scale, rotation, alpha, blur, tracking, skew, color } per character
+ * Returns one { dx, dy, dz, scale, rotation, rx, ry, alpha, blur, tracking, skew, color } per character
  * (design units for distances), or null when there's nothing to animate.
  */
 export function evaluateAnimators(animators, lines, t, dur, baseColor) {
@@ -359,7 +404,7 @@ export function evaluateAnimators(animators, lines, t, dur, baseColor) {
   const { chars, totals } = indexUnits(lines);
   const base = hexRgb(baseColor);
   return chars.map((unit) => {
-    const out = { dx: 0, dy: 0, scale: 1, rotation: 0, alpha: 1, blur: 0, tracking: 0, skew: 0, color: null };
+    const out = { dx: 0, dy: 0, dz: 0, scale: 1, rotation: 0, rx: 0, ry: 0, alpha: 1, blur: 0, tracking: 0, skew: 0, color: null };
     let rgb = null;
     for (const anim of list) {
       const s = selection(anim, unit, totals, t, dur);
@@ -369,6 +414,9 @@ export function evaluateAnimators(animators, lines, t, dur, baseColor) {
       if (p.y !== undefined) out.dy += p.y * s;
       if (p.scale !== undefined) out.scale *= 1 + (p.scale / 100 - 1) * s;
       if (p.rotation !== undefined) out.rotation += p.rotation * s;
+      if (p.z !== undefined) out.dz += p.z * s;
+      if (p.rx !== undefined) out.rx += p.rx * s;
+      if (p.ry !== undefined) out.ry += p.ry * s;
       if (p.opacity !== undefined) out.alpha *= 1 + (p.opacity / 100 - 1) * s;
       if (p.blur !== undefined) out.blur += p.blur * Math.abs(s);
       if (p.tracking !== undefined) out.tracking += p.tracking * s;
@@ -406,5 +454,9 @@ export const ANIMATOR_PRESETS = [
   { id: 'waveLoop', name: 'Wave (loop)', make: () => [{ ...makeAnimator('Wave', { y: -40 }), selectors: [{ ...makeSelector('expression'), expression: 'sin(time * 6 - textIndex * 0.6) * 100' }] }] },
   { id: 'highlight', name: 'Highlight sweep', make: () => [{ ...makeAnimator('Highlight', { color: '#ffd60a', scale: 120 }), selectors: [sel({ shape: 'smooth', start: 0, end: 25 }, { from: -25, to: 100, duration: 1.5, ease: 'linear', loop: 'loop' })] }] },
   { id: 'jitter', name: 'Jitter', make: () => [{ ...makeAnimator('Jitter', { x: 8, y: 8, rotation: 8 }), selectors: [sel({}, { prop: 'none' }), { ...makeSelector('wiggly'), wigglesPerSecond: 6, correlation: 0 }] }] },
+  { id: 'flipChars', name: 'Flip in · 3D', make: () => [{ ...makeAnimator('Flip in', { opacity: 0, ry: -100 }), selectors: [sel({ shape: 'rampUp', end: 35 }, { from: -35, to: 100, duration: 1.3, ease: 'easeOut' })] }] },
+  { id: 'tiltWords', name: 'Tilt up · 3D words', make: () => [{ ...makeAnimator('Tilt up', { opacity: 0, rx: 95, y: 50 }), selectors: [sel({ basedOn: 'words', shape: 'rampUp', end: 50 }, { from: -50, to: 100, duration: 1.3, ease: 'easeOut' })] }] },
+  { id: 'flyThrough', name: 'Fly in · 3D', make: () => [{ ...makeAnimator('Fly in', { opacity: 0, z: -1100, rx: -40, ry: 60 }), selectors: [sel({ shape: 'rampUp', end: 40, randomize: true, seed: 5 }, { from: -40, to: 100, duration: 1.4, ease: 'easeOut' })] }] },
+  { id: 'spinLoop', name: 'Spin wave · 3D (loop)', make: () => [{ ...makeAnimator('Spin wave', { ry: 360 }), selectors: [{ ...makeSelector('expression'), expression: 'ease(mod(time - textIndex * 0.08, 3), 0, 1, 0, 100)' }] }] },
   { id: 'outFall', name: 'Fall out · chars', make: () => [{ ...makeAnimator('Fall out', { opacity: 0, y: 200, rotation: 45 }), selectors: [sel({ shape: 'rampDown', end: 25 }, { from: -25, to: 100, duration: 1, ease: 'easeIn', anchor: 'out' })] }] },
 ];

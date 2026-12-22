@@ -4,7 +4,7 @@
 // like one made by hand.
 import vm from 'node:vm';
 import { badRequest, notFound } from '../errors.js';
-import { ANIMATABLE, CORNERS, GLASS_DEFAULTS, SHAPE_OPS, canGlass, canRound, frameSize, makeClip, hasGlass, projectDuration, setBaseValue, shapeOperatorOf, SHAPE_OPERATORS, TEXT_PATH, valueAt } from '@framity/shared/studio/model';
+import { ANIMATABLE, CORNERS, GLASS_DEFAULTS, SHAPE_OPS, canGlass, canRound, frameSize, makeClip, hasGlass, projectDuration, setBaseValue, shapeOperatorOf, SHAPE_OPERATORS, TEXT_NUMBERS, TEXT_PATH, valueAt } from '@framity/shared/studio/model';
 import { BLEND_MODES, SHAPES } from '@framity/shared/studio/catalog';
 import { LAYER_EFFECTS } from '@framity/shared/studio/layerCatalog';
 import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, setParent, setShapeOp, oneColour, threeDefaults } from '@framity/shared/studio/layers';
@@ -17,6 +17,10 @@ import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipO
 import { keyTools } from './keyTools.js';
 import { anyOf } from './schema.js';
 import { LOOK_ARGS, applyLook } from './look.js';
+import { describeCloner } from './cloneTools.js';
+import { contentSize } from './safeArea.js';
+import { CLONER_NUMBERS, hasCloner } from '@framity/shared/studio/cloner';
+import { animatorField } from '@framity/shared/studio/textAnimator';
 import { MOTION_TOOLS, mapCatalog, motionCatalog, motionInfo } from './motionTools.js';
 import { SHAPE_TOOLS, readSvg } from './shapeTools.js';
 import { MOVE_TOOLS, wordStyles } from './moveTools.js';
@@ -118,7 +122,9 @@ const TEXT_PATH_KEYS = Object.keys(TEXT_PATH).map((k) => `text.${k}`);
 const ANIMATION_HELP = {
   any_clip: BASIC,
   shapes: ['shape.path (the outline, as SVG path data; morph_shape is easier)', 'shape.w', 'shape.h', 'shape.fill', 'shape.stroke', ...Object.keys(SHAPE_OPS).map((k) => `shape.${k}`)],
-  text: [...TEXT_PAINTS, ...TEXT_PATH_KEYS],
+  text: [...TEXT_PAINTS, ...TEXT_NUMBERS.map(([k]) => `text.${k}`), ...TEXT_PATH_KEYS],
+  text_animators: ['ta.<selector_id>.start, end, offset, amount (%)', 'ta.<animator_id>.<prop> (a prop the animator has; not color). Ids: text_animators in get_project'],
+  cloner: Object.keys(CLONER_NUMBERS).map((k) => `clone.${k} (needs set_cloner)`),
   solids: ['fill'],
   effects: ['fx.<effect_id> (intensity, from add_effect)', 'gfx.<effect_id>.<setting> (from add_layer_effect)'],
   masks: MASK_KEYS.map((k) => `mask.<mask_id>.${k}`),
@@ -149,6 +155,17 @@ function propertyType(clip, key) {
     if (clip.kind !== 'text') throw no(`${key} is for text and this is a ${clip.kind} clip`);
     if (!clip.text?.path || clip.text.path === 'none') throw no('This text is straight: set text.path with update_clip first');
     return 'number';
+  } else if (group === 'text' && field === undefined && TEXT_NUMBERS.some(([k]) => k === id)) {
+    if (clip.kind !== 'text') throw no(`${key} is for text and this is a ${clip.kind} clip`);
+    return 'number';
+  } else if (group === 'ta') {
+    if (clip.kind !== 'text' || !clip.text?.advanced) throw no('This clip has no text animators: set_text_animator first');
+    const at = animatorField(clip, key);
+    if (at && at.field in at.of) return 'number';
+    throw no('Text animator keys are ta.<selector_id>.start, end, offset or amount, and ta.<animator_id>.<a prop it has>');
+  } else if (group === 'clone') {
+    if (!hasCloner(clip)) throw no('This clip has no cloner: set_cloner first');
+    if (Object.hasOwn(CLONER_NUMBERS, id) && field === undefined) return 'number';
   } else if (key === 'fill') {
     if (clip.kind !== 'color') throw no('fill is for solids');
     return 'paint';
@@ -245,7 +262,7 @@ function exprScope(doc, a) {
   const holder = a.comp_id ? doc.comps?.find((e) => e.id === a.comp_id)?.nested : null;
   const controls = new Map((holder?.essentials || []).filter((e) => e.type === 'control').map((e) => [e.label.toLowerCase(), e.control?.default]));
   const hook = holder ? (name) => controls.get(String(name).toLowerCase()) : null;
-  return { holder, controls, enter: () => setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources, hook, hookKey: holder ? `try:${a.comp_id}` : null }) };
+  return { holder, controls, enter: () => setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources, markers: a.comp_id ? [] : doc.markers || [], measure: (c, lt) => contentSize(doc, c, W, H, lt), hook, hookKey: holder ? `try:${a.comp_id}` : null }) };
 }
 
 /** Run `fn` with the expressions of this timeline working, and refuse when the one on `prop` has a mistake. */
@@ -646,6 +663,7 @@ export function describeLayer(c) {
   if (words) out.word_styles = words;
   if (c.corners) out.corner_radius = CORNERS.map((k) => c.corners[k] ?? 0);
   if (hasGlass(c)) out.glass = Object.fromEntries(Object.keys(GLASS_DEFAULTS).map((k) => [k, c.glass[k] ?? GLASS_DEFAULTS[k]]));
+  if (hasCloner(c)) out.cloner = describeCloner(c);
   if (c.masks?.length) out.masks = c.masks.map((m) => ({ id: m.id, name: m.name, mode: m.mode }));
   if (c.gfx?.length) out.layer_effects = c.gfx.map((e) => ({ id: e.id, type: e.type, ...(e.enabled === false ? { enabled: false } : {}) }));
   if (c.expr && Object.keys(c.expr).length) out.expressions = Object.fromEntries(Object.entries(c.expr).map(([k, e]) => [k, String(e?.code || '').slice(0, 200)]));

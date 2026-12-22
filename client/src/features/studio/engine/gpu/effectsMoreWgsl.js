@@ -572,4 +572,98 @@ fn fx(uv: vec2f) -> vec4f {
   }
   return vec4f(0.0);
 }`),
+
+  // ---- layer styles and motion design ----
+  innerShadow: [
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let a = radians(u.direction);
+  let off = vec2f(sin(a), -cos(a)) * u.distance * u.unit;
+  return vec4f(1.0 - at(t_in, pxOf(uv) - off).a);
+}` },
+    blur('u.softness * u.unit', H, (v, k) => v.softness * k),
+    blur('u.softness * u.unit', V, (v, k) => v.softness * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_in, uv));
+  let k = clamp(smp(t_tex, uv).a * u.opacity / 100.0, 0.0, 1.0);
+  return pre(vec4f(mix(c.rgb, u.color, k), c.a));
+}` },
+  ],
+  innerGlow: [
+    { fs: 'fn fx(uv: vec2f) -> vec4f { return vec4f(1.0 - smp(t_in, uv).a); }' },
+    blur('u.size * u.unit', H, (v, k) => v.size * k),
+    blur('u.size * u.unit', V, (v, k) => v.size * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_in, uv));
+  let e = clamp(smp(t_tex, uv).a * 2.0, 0.0, 1.0);
+  let k = clamp(select(e, 1.0 - e, u.source > 0.5) * u.intensity, 0.0, 1.0);
+  let g = u.color * k;
+  return pre(vec4f(1.0 - (1.0 - c.rgb) * (1.0 - g), c.a));
+}` },
+  ],
+  bevel: [
+    { fs: 'fn fx(uv: vec2f) -> vec4f { return vec4f(smp(t_in, uv).a); }' },
+    blur('u.size * u.unit', H, (v, k) => v.size * k),
+    blur('u.size * u.unit', V, (v, k) => v.size * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_in, uv));
+  let p = pxOf(uv);
+  let s = max(1.0, u.size * u.unit * 0.5);
+  let e = max(1.0, s * 0.3);
+  let g = vec2f(at(t_tex, p + vec2f(e, 0.0)).a - at(t_tex, p - vec2f(e, 0.0)).a, at(t_tex, p + vec2f(0.0, e)).a - at(t_tex, p - vec2f(0.0, e)).a) * 0.5 / e * s * 2.5 * u.depth / 100.0;
+  let a = radians(u.angle);
+  let l = select(clamp(-dot(g, vec2f(sin(a), -cos(a))), -1.0, 1.0), 0.0, u.size < 0.5);
+  var r = mix(c.rgb, u.highlight, max(0.0, l) * u.lightOpacity / 100.0);
+  r = mix(r, u.shade, max(0.0, -l) * u.shadeOpacity / 100.0);
+  return pre(vec4f(r, c.a));
+}` },
+  ],
+  motionTile: one(`fn fx(uv: vec2f) -> vec4f {
+  let p = pxOf(uv);
+  let away = abs(p - u.res * 0.5) * 2.0;
+  if (away.x > u.res.x * u.outW / 100.0 || away.y > u.res.y * u.outH / 100.0) { return vec4f(0.0); }
+  let size = max(vec2f(1.0), u.res * vec2f(u.tileW, u.tileH) / 100.0);
+  var q = (p - vec2f(u.centerX, u.centerY) * u.unit) / size + 0.5;
+  let ph = u.phase / 360.0;
+  if (u.across > 0.5) { q.x += ph * mod1(floor(q.y), 2.0); } else { q.y += ph * mod1(floor(q.x), 2.0); }
+  let cell = floor(q);
+  var f = q - cell;
+  if (u.mirror > 0.5) { f = mix(f, 1.0 - f, vec2f(mod1(cell.x, 2.0), mod1(cell.y, 2.0))); }
+  if (u.kind > 0.5) { return at(t_tex, u.res * 0.5 + (f - 0.5) * size); }
+  return at(t_tex, f * u.res);
+}`),
+  roughenEdges: [
+    { fs: 'fn fx(uv: vec2f) -> vec4f { return vec4f(smp(t_in, uv).a); }' },
+    blur('u.border * u.unit', H, (v, k) => v.border * k),
+    blur('u.border * u.unit', V, (v, k) => v.border * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = smp(t_in, uv);
+  if (u.border < 0.5) { return c; }
+  let s = vec2f(1.0 + max(0.0, u.stretch), 1.0 + max(0.0, -u.stretch));
+  let n = fbm(pxOf(uv) / (u.unit * u.scale * s) + u.seed * 7.31, u.detail, u.evolution / 360.0 * 4.0);
+  let d = clamp(smp(t_tex, uv).a * 2.0 - 1.0, 0.0, 1.0);
+  let w = 0.12 / max(0.1, u.sharp);
+  return c * smoothstep(-w, w, d - clamp(n * 1.5 - 0.35, 0.0, 0.95));
+}` },
+  ],
+  // (its radius changes over the picture: no compute version)
+  progressiveBlur: [H, V].map((dir) => blur('u.amount * u.unit * pow(clamp(dot(pxOf(uv) - vec2f(u.fromX, u.fromY) * u.unit, vec2f(u.toX - u.fromX, u.toY - u.fromY) * u.unit) / max(1.0, dot(vec2f(u.toX - u.fromX, u.toY - u.fromY), vec2f(u.toX - u.fromX, u.toY - u.fromY)) * u.unit * u.unit), 0.0, 1.0), max(0.01, u.curve))', dir)),
+  lightBeam: [{ fs: `fn fx(uv: vec2f) -> vec4f {
+  let base = select(vec4f(0.0), smp(t_tex, uv), u.over > 0.5);
+  let a = vec2f(u.fromX, u.fromY) * u.unit;
+  let d = vec2f(u.toX, u.toY) * u.unit - a;
+  let len = u.length / 100.0;
+  let head = u.travel / 100.0 * (1.0 + len);
+  let tail = head - len;
+  let h1 = clamp(head, 0.0, 1.0);
+  let h0 = clamp(tail, 0.0, 1.0);
+  if (h1 - h0 < 1e-4) { return base; }
+  let k = clamp(dot(pxOf(uv) - a, d) / max(1.0, dot(d, d)), h0, h1);
+  let w = mix(u.startW, u.endW, (k - tail) / max(1e-4, len)) * 0.5 * u.unit;
+  let r = length(pxOf(uv) - a - d * k);
+  let core = 1.0 - smoothstep(max(0.0, w - 0.75), w + 0.75, r);
+  let g = select(exp(-max(0.0, r - w) / (max(0.5, u.glow) * u.unit * 0.35)) * 0.8, 0.0, u.glow < 0.5);
+  let al = max(core, g);
+  let c = mix(u.outside, u.inside, core) * al;
+  return vec4f(base.rgb + c * (1.0 - base.rgb * 0.5), max(base.a, al));
+}` }],
 };

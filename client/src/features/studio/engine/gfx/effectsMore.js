@@ -797,6 +797,144 @@ void main() {
     ],
     draw: drawWriteOn,
   },
+
+  // ---- layer styles and motion design (step 5) ----
+  {
+    // the inside of the layer's edge in shadow, as if it were cut out of the page
+    type: 'innerShadow', heavy: true, name: 'Inner Shadow', group: 'Perspective',
+    params: [col('color', 'Shadow Color', '#000000'), pct('opacity', 'Opacity', 60), ang('direction', 'Direction', 135), num('distance', 'Distance', 12, 0, 1000, 0.5), num('softness', 'Softness', 20, 0, 500, 0.5)],
+    passes: [
+      { fs: shader(`uniform float u_direction, u_distance;
+void main() {
+  float a = radians(u_direction);
+  vec2 off = vec2(sin(a), -cos(a)) * u_distance * u_unit;
+  o = vec4(1.0 - at(u_in, pxOf() - off).a);
+}`) },
+      blurPass({ decl: 'uniform float u_softness;', expr: 'u_softness * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_softness;', expr: 'u_softness * u_unit' }, V),
+      { fs: shader(`uniform vec3 u_color; uniform float u_opacity;
+void main() {
+  vec4 c = unp(texture(u_in, v_uv));
+  float k = clamp(texture(u_tex, v_uv).a * u_opacity / 100.0, 0.0, 1.0);
+  o = pre(vec4(mix(c.rgb, u_color, k), c.a));
+}`) },
+    ],
+  },
+  {
+    type: 'innerGlow', heavy: true, name: 'Inner Glow', group: 'Light',
+    params: [col('color', 'Glow Color', '#7dd3fc'), num('intensity', 'Intensity', 1, 0, 5, 0.05), num('size', 'Size', 30, 0, 500, 0.5), sel('source', 'From', [[0, 'The edge'], [1, 'The middle']])],
+    passes: [
+      { fs: shader('void main() { o = vec4(1.0 - texture(u_in, v_uv).a); }') },
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, V),
+      { fs: shader(`uniform vec3 u_color; uniform float u_intensity, u_source;
+void main() {
+  vec4 c = unp(texture(u_in, v_uv));
+  float e = clamp(texture(u_tex, v_uv).a * 2.0, 0.0, 1.0);
+  float k = clamp((u_source > 0.5 ? 1.0 - e : e) * u_intensity, 0.0, 1.0);
+  vec3 g = u_color * k;
+  o = pre(vec4(1.0 - (1.0 - c.rgb) * (1.0 - g), c.a));
+}`) },
+    ],
+  },
+  {
+    // the layer's edge slopes: lit on the side facing the light, dark on the other
+    type: 'bevel', heavy: true, name: 'Bevel & Emboss', group: 'Perspective',
+    params: [num('size', 'Size', 14, 0, 200, 0.5), num('depth', 'Depth', 100, 0, 500, 1), ang('angle', 'Light Angle', -45), col('highlight', 'Highlight Color', '#ffffff'), pct('lightOpacity', 'Highlight Opacity', 70), col('shade', 'Shadow Color', '#000000'), pct('shadeOpacity', 'Shadow Opacity', 60)],
+    passes: [
+      { fs: shader('void main() { o = vec4(texture(u_in, v_uv).a); }') },
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_size;', expr: 'u_size * u_unit' }, V),
+      { fs: shader(`uniform float u_size, u_depth, u_angle, u_lightOpacity, u_shadeOpacity;
+uniform vec3 u_highlight, u_shade;
+void main() {
+  vec4 c = unp(texture(u_in, v_uv));
+  vec2 p = pxOf();
+  float s = max(1.0, u_size * u_unit * 0.5);
+  // (read a little apart: next-door pixels of a wide soft edge are the same in 8 bits)
+  float e = max(1.0, s * 0.3);
+  vec2 g = vec2(at(u_tex, p + vec2(e, 0.0)).a - at(u_tex, p - vec2(e, 0.0)).a, at(u_tex, p + vec2(0.0, e)).a - at(u_tex, p - vec2(0.0, e)).a) * 0.5 / e * s * 2.5 * u_depth / 100.0;
+  float a = radians(u_angle);
+  float l = u_size < 0.5 ? 0.0 : clamp(-dot(g, vec2(sin(a), -cos(a))), -1.0, 1.0);
+  vec3 r = mix(c.rgb, u_highlight, max(0.0, l) * u_lightOpacity / 100.0);
+  r = mix(r, u_shade, max(0.0, -l) * u_shadeOpacity / 100.0);
+  o = pre(vec4(r, c.a));
+}`) },
+    ],
+  },
+  {
+    // the picture repeated in every direction (After Effects' Motion Tile): move the centre for an endless scroll
+    type: 'motionTile', name: 'Motion Tile', group: 'Distort',
+    params: [pt('center', 'Tile Center'), num('tileW', 'Tile Width (%)', 50, 1, 400, 0.5), num('tileH', 'Tile Height (%)', 50, 1, 400, 0.5), sel('kind', 'The Tile', [[0, 'Whole picture, resized'], [1, 'Middle of the picture, cropped']]), num('outW', 'Output Width (%)', 100, 0, 100, 0.5), num('outH', 'Output Height (%)', 100, 0, 100, 0.5), chk('mirror', 'Mirror Edges'), ang('phase', 'Phase', 0), chk('across', 'Shift Rows (not columns)')],
+    passes: [{ fs: shader(`uniform float u_centerX, u_centerY, u_tileW, u_tileH, u_kind, u_outW, u_outH, u_mirror, u_phase, u_across;
+void main() {
+  vec2 p = pxOf();
+  vec2 away = abs(p - u_res * 0.5) * 2.0;
+  if (away.x > u_res.x * u_outW / 100.0 || away.y > u_res.y * u_outH / 100.0) { o = vec4(0.0); return; }
+  vec2 size = max(vec2(1.0), u_res * vec2(u_tileW, u_tileH) / 100.0);
+  vec2 q = (p - vec2(u_centerX, u_centerY) * u_unit) / size + 0.5;
+  float ph = u_phase / 360.0;
+  if (u_across > 0.5) q.x += ph * mod(floor(q.y), 2.0); else q.y += ph * mod(floor(q.x), 2.0);
+  vec2 cell = floor(q), f = q - cell;
+  if (u_mirror > 0.5) f = mix(f, 1.0 - f, mod(cell, 2.0));
+  o = u_kind > 0.5 ? at(u_tex, u_res * 0.5 + (f - 0.5) * size) : at(u_tex, f * u_res);
+}`) }],
+  },
+  {
+    // torn paper, worn print: the layer's edge eaten away by noise
+    type: 'roughenEdges', heavy: true, name: 'Roughen Edges', group: 'Stylize',
+    params: [num('border', 'Border', 16, 0, 300, 0.5), num('sharp', 'Edge Sharpness', 1, 0.1, 10, 0.05), num('scale', 'Scale', 40, 1, 1000, 0.5), num('detail', 'Complexity', 4, 1, 8, 1), num('stretch', 'Stretch Width or Height', 0, -5, 5, 0.05), ang('evolution', 'Evolution', 0), num('seed', 'Random Seed', 1, 0, 1000, 1)],
+    passes: [
+      { fs: shader('void main() { o = vec4(texture(u_in, v_uv).a); }') },
+      blurPass({ decl: 'uniform float u_border;', expr: 'u_border * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_border;', expr: 'u_border * u_unit' }, V),
+      { fs: shader(`uniform float u_border, u_sharp, u_scale, u_detail, u_stretch, u_evolution, u_seed;
+void main() {
+  vec4 c = texture(u_in, v_uv);
+  if (u_border < 0.5) { o = c; return; }
+  vec2 s = vec2(1.0 + max(0.0, u_stretch), 1.0 + max(0.0, -u_stretch));
+  float n = fbm(pxOf() / (u_unit * u_scale * s) + u_seed * 7.31, u_detail, u_evolution / 360.0 * 4.0);
+  // 0 on the edge, 1 a border's width inside
+  float d = clamp(texture(u_tex, v_uv).a * 2.0 - 1.0, 0.0, 1.0);
+  float w = 0.12 / max(0.1, u_sharp);
+  o = c * smoothstep(-w, w, d - clamp(n * 1.5 - 0.35, 0.0, 0.95));
+}`) },
+    ],
+  },
+  {
+    // sharp at one point, more and more blurred towards the other (glass bars, tilt shift)
+    type: 'progressiveBlur', heavy: true, name: 'Progressive Blur', group: 'Blur & Sharpen',
+    params: [num('amount', 'Blur', 60, 0, 500, 0.5), pt('from', 'Sharp At', 960, 540), pt('to', 'Blurred At', 960, 1080), num('curve', 'Curve', 1, 0.2, 5, 0.05)],
+    passes: [H, V].map((dir) => blurPass({ decl: `uniform float u_amount, u_fromX, u_fromY, u_toX, u_toY, u_curve;
+float reach() {
+  vec2 a = vec2(u_fromX, u_fromY) * u_unit, d = vec2(u_toX, u_toY) * u_unit - a;
+  return pow(clamp(dot(pxOf() - a, d) / max(1.0, dot(d, d)), 0.0, 1.0), max(0.01, u_curve));
+}`, expr: 'u_amount * u_unit * reach()' }, dir)),
+  },
+  {
+    // a glowing line shooting from one point to the other
+    type: 'lightBeam', name: 'Light Beam', group: 'Generate',
+    params: [pt('from', 'Starting Point', 360, 540), pt('to', 'Ending Point', 1560, 540), pct('travel', 'Travel', 50), pct('length', 'Length', 40), num('startW', 'Starting Thickness', 2, 0, 400, 0.5), num('endW', 'Ending Thickness', 10, 0, 400, 0.5), num('glow', 'Glow', 40, 0, 500, 0.5), col('inside', 'Inside Color', '#ffffff'), col('outside', 'Outside Color', '#38bdf8'), chk('over', 'Composite on Original', 1)],
+    passes: [{ fs: shader(`uniform float u_fromX, u_fromY, u_toX, u_toY, u_travel, u_length, u_startW, u_endW, u_glow, u_over;
+uniform vec3 u_inside, u_outside;
+void main() {
+  vec4 base = u_over > 0.5 ? texture(u_tex, v_uv) : vec4(0.0);
+  vec2 a = vec2(u_fromX, u_fromY) * u_unit, d = vec2(u_toX, u_toY) * u_unit - a;
+  float len = u_length / 100.0;
+  // time 0: all of it still before the start, 100: past the end
+  float head = u_travel / 100.0 * (1.0 + len), tail = head - len;
+  float h1 = clamp(head, 0.0, 1.0), h0 = clamp(tail, 0.0, 1.0);
+  if (h1 - h0 < 1e-4) { o = base; return; }
+  float k = clamp(dot(pxOf() - a, d) / max(1.0, dot(d, d)), h0, h1);
+  float w = mix(u_startW, u_endW, (k - tail) / max(1e-4, len)) * 0.5 * u_unit;
+  float r = length(pxOf() - a - d * k);
+  float core = 1.0 - smoothstep(max(0.0, w - 0.75), w + 0.75, r);
+  float g = u_glow < 0.5 ? 0.0 : exp(-max(0.0, r - w) / (u_glow * u_unit * 0.35)) * 0.8;
+  float al = max(core, g);
+  vec3 c = mix(u_outside, u_inside, core) * al;
+  o = vec4(base.rgb + c * (1.0 - base.rgb * 0.5), max(base.a, al));
+}`) }],
+  },
 ];
 
 // Write-on: the part of the mask outline from `start` to `end` (offset along it, wrapping round a
@@ -895,4 +1033,4 @@ function levelsOf(source, v) {
 }
 
 /** Texture reads a pixel of the heavier ones (gpuGuard.js), merged into effects.js' COST. */
-export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104, keyCleaner: 98, rain: 10, snow: 10, cardWipe: 4 };
+export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104, keyCleaner: 98, rain: 10, snow: 10, cardWipe: 4, innerShadow: 100, innerGlow: 100, bevel: 104, motionTile: 1, roughenEdges: 118, progressiveBlur: 98, lightBeam: 1 };

@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../../store';
 import { CORNERS, GLASS_DEFAULTS, baseValue, joinScale, setBaseValue, uid } from '../../../model';
+import { CLONER_NUMBERS } from '@framity/shared/studio/cloner';
 import { useT } from '../../../i18n';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { Popover } from '../../Popover';
@@ -51,10 +52,12 @@ const FIXED_KEYS = {
   volume: ['volume'],
   corners: CORNERS.map((k) => `corner.${k}`),
   glass: Object.keys(GLASS_DEFAULTS).map((k) => `glass.${k}`),
+  cloner: Object.keys(CLONER_NUMBERS).map((k) => `clone.${k}`),
 };
 const FIXED_DEFAULTS = { ...MOTION_DEFAULTS, opacity: 1, 'crop.l': 0, 'crop.r': 0, 'crop.t': 0, 'crop.b': 0, volume: 1,
   ...Object.fromEntries(CORNERS.map((k) => [`corner.${k}`, 0])),
   ...Object.fromEntries(Object.entries(GLASS_DEFAULTS).map(([k, v]) => [`glass.${k}`, v])),
+  ...Object.fromEntries(Object.entries(CLONER_NUMBERS).map(([k, n]) => [`clone.${k}`, n.def])),
 };
 
 /** Where a section's open / closed state is kept (per clip kind; effects by type). */

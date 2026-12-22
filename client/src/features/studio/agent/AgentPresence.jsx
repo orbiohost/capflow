@@ -24,7 +24,7 @@ const FADE_AFTER = 12_000; // the cursor goes away this long after the last sign
 // changes you see in the picture: the cursor goes to the canvas when the clip is on it
 const ON_CANVAS = new Set(['add_text', 'update_clip', 'set_keyframes', 'add_effect', 'remove_effect', 'set_filter', 'move_into_safe_area', 'update_captions',
   'add_shape', 'update_shape', 'import_svg', 'animate_along_path', 'set_motion_path', 'morph_shape', 'style_words', 'add_motion', 'update_motion', 'add_map', 'update_map', 'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_expression',
-  'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene', 'set_text_animator', 'add_data_chart', 'align_clips', 'grade_color', 'track_video', 'remove_object']);
+  'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene', 'set_text_animator', 'add_data_chart', 'align_clips', 'grade_color', 'track_video', 'remove_object', 'set_cloner', 'import_figma']);
 const WHOLE_CANVAS = new Set(['get_frame', 'get_frames', 'check_safe_area', 'update_project', 'set_social_guide']);
 
 const visible = (r) => !!r && r.width > 2 && r.height > 2;

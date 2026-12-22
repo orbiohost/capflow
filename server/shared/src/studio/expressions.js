@@ -519,12 +519,46 @@ function layerObj(clip, compT, depth) {
     outPoint: () => clipEnd(clip),
     startTime: () => clip.start,
     transform: () => transform,
+    // the layer's own size in project pixels, before its scale: { width, height, left, top } from its middle
+    sourceRectAtTime: () => (T = compT) => rectOf(clip, T - clip.start),
+    // the words of a title: thisComp.layer("Title").text.sourceText
+    text: () => {
+      if (clip.kind !== 'text') throw new ExprError(`"${clip.name || clip.kind}" is not a text layer`);
+      return bag({ sourceText: depth > 4 ? clip.text?.content ?? '' : exprText(clip, lt, depth + 1) ?? clip.text?.content ?? '' });
+    },
     position: () => transform.position,
     anchorPoint: () => transform.anchorPoint,
     scale: () => transform.scale,
     rotation: () => transform.rotation,
     opacity: () => transform.opacity,
     effect: () => (name) => controlFn(clip, name, lt),
+  });
+}
+
+// (a text's own size expression may ask for the text that asks for the size: stop there)
+let measuring = 0;
+function rectOf(clip, lt) {
+  measuring++;
+  try {
+    const r = measuring < 4 && scope.measure?.(clip, Math.max(0, Math.min(clip.duration, lt)));
+    if (!r) throw new ExprError(`The size of "${clip.name || clip.kind}" is not known`);
+    return bag({ width: r.w, height: r.h, left: -r.w / 2, top: -r.h / 2 });
+  } finally {
+    measuring--;
+  }
+}
+
+/** thisComp.marker: the timeline's markers. key(n) counts from 1, key("label") finds one by its label. */
+function markerObj() {
+  const list = [...(scope.markers || [])].sort((a, b) => a.time - b.time);
+  const one = (i) => {
+    if (!list[i]) throw new ExprError('There is no such marker on the timeline');
+    return bag({ time: list[i].time, comment: list[i].label || '', index: i + 1 });
+  };
+  return bag({
+    numKeys: list.length,
+    key: (k) => one(typeof k === 'string' ? list.findIndex((m) => (m.label || '').toLowerCase() === k.toLowerCase()) : Math.round(k) - 1),
+    nearestKey: (t) => one(list.reduce((best, m, i) => (best < 0 || Math.abs(m.time - t) < Math.abs(list[best].time - t) ? i : best), -1)),
   });
 }
 
@@ -575,8 +609,9 @@ function globalsFor(clip, prop, t, depth) {
     height: scope.H,
     frameDuration: 1 / (scope.fps || 30),
     numLayers: scope.clips.length,
+    marker: markerObj(),
   });
-  return {
+  const g = {
     time: compT, value, thisLayer: me, thisComp: comp, index: layerIndexOf(clip),
     inPoint: clip.start, outPoint: clipEnd(clip),
     transform: me.transform, position: me.position, scale: me.scale, rotation: me.rotation, opacity: me.opacity, anchorPoint: me.anchorPoint,
@@ -598,6 +633,14 @@ function globalsFor(clip, prop, t, depth) {
     loopIn: (type = 'cycle', num = 0) => looped(clip, prop, t, type, num, -1),
     valueAtTime,
     velocity,
+    sourceRectAtTime: me.sourceRectAtTime,
+    // from here on, time (and value, wiggle…) moves in steps of this many a second
+    posterizeTime: (fps) => {
+      const step = Math.max(0.01, Number(fps) || 1);
+      const { posterizeTime: _once, ...held } = globalsFor(clip, prop, Math.floor(compT * step + 1e-6) / step - clip.start, depth);
+      Object.assign(g, held);
+      return 0;
+    },
     linear: interp((k) => k),
     ease: interp((k) => easeCurve('easeInOut', k)),
     easeIn: interp((k) => easeCurve('easeIn', k)),
@@ -630,6 +673,7 @@ function globalsFor(clip, prop, t, depth) {
       return r[col];
     },
   };
+  return g;
 }
 
 // ---- data sources --------------------------------------------------------------------------
@@ -683,7 +727,7 @@ function evaluated(clip, prop, t, depth = 0) {
   // inside a pre-comp with hooks, the same layer gives another result for each use's values
   const mk = scope.hookKey ? `${key}@${t}#${scope.hookKey}` : `${key}@${t}`;
   const m = memo.get(mk);
-  if (m && m.code === e.code && m.clip === clip) return m.v;
+  if (m && m.code === e.code && m.clip === clip && m.clips === scope.clips) return m.v;
   const c = compile(e.code);
   let v;
   if (c.error) {
@@ -701,12 +745,12 @@ function evaluated(clip, prop, t, depth = 0) {
     }
   }
   if (memo.size > 4000) memo.clear();
-  memo.set(mk, { v, code: e.code, clip });
+  memo.set(mk, { v, code: e.code, clip, clips: scope.clips });
   return v;
 }
 
 /** A text layer's Source Text expression at layer time t, or null when it has none. */
-export function exprText(clip, t) {
+export function exprText(clip, t, depth = 0) {
   const e = clip.expr?.text;
   if (!e?.code || e.on === false) return null;
   const c = compile(e.code);
@@ -716,7 +760,7 @@ export function exprText(clip, t) {
     return null;
   }
   try {
-    const v = run(c.program, { locals: new Map(), globals: globalsFor(clip, 'text', t, 0) });
+    const v = run(c.program, { locals: new Map(), globals: globalsFor(clip, 'text', t, depth) });
     errors.delete(key);
     if (v == null) return '';
     return Array.isArray(v) ? v.join(', ') : String(typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 1000) / 1000 : v);
@@ -744,5 +788,8 @@ export const EXPRESSION_PRESETS = [
   ['Bounce in', 'freq = 3; decay = 5\nt = time - inPoint\nvalue * (1 - Math.cos(freq * t * 2 * Math.PI) * Math.exp(-decay * t) * (t < 2 ? 1 : 0))'],
   ['Follow a slider', 'effect("Slider")()'],
   ['Follow a pre-comp hook', 'hook("Size")'],
+  ['Fit a box behind a title (Size of a shape)', 'r = thisComp.layer("Title").sourceRectAtTime()\n[r.width + 80, r.height + 50]'],
+  ['Wiggle in steps, 8 a second', 'posterizeTime(8)\nwiggle(4, 30)'],
+  ['Pop on the nearest marker', 't = time - thisComp.marker.nearestKey(time).time\ns = 100 + (t < 0 ? 0 : 25 * Math.exp(-6 * t))\n[s, s]'],
   ['Fade in over 1 second', 'linear(time, inPoint, inPoint + 1, 0, 100)'],
 ];

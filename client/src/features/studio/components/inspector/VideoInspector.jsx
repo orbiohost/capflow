@@ -30,6 +30,7 @@ import { perfProfile } from '../../engine/perf';
 import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
 import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
+import { ClonerCard } from './ClonerCard';
 import { findClip, localTime } from '../../scope';
 import { compFrame } from '@framity/shared/studio/comps';
 import { pairKeys, pathKeys, smoothPath, straightPath } from '@framity/shared/studio/motionPath';
@@ -217,6 +218,7 @@ export function VideoBasicTab({ clip, local }) {
 
       {canRound(clip) && <CornersCard key={`corners-${clip.id}`} clip={clip} local={local} />}
       {canGlass(clip) && <GlassCard key={`glass-${clip.id}`} clip={clip} local={local} />}
+      <ClonerCard key={`cloner-${clip.id}`} clip={clip} local={local} />
 
       {isMedia && !['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) && (
         <Card title="Fit & crop" defaultOpen={cropped}>

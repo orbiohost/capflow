@@ -28,6 +28,7 @@ export const BASIC_GFX = [
   // from Advanced: colour, distortion and wipes people reach for
   'brightnessContrast', 'exposure', 'hueSaturation', 'vibrance', 'tint', 'blackWhite', 'threshold',
   'turbulentDisplace', 'echo', 'offset', 'cornerPin', 'radialWipe', 'venetianBlinds', 'fill', 'gradientRamp',
+  'innerShadow', 'innerGlow', 'bevel', 'motionTile', 'roughenEdges', 'progressiveBlur', 'lightBeam',
 ];
 
 /** Friendlier names for a few Advanced effects in the Basic list. */

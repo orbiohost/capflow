@@ -5,7 +5,7 @@
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
 import { soloTest } from './visibility';
-import { CORNERS, SHAPE_OPERATORS, SHAPE_OPS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, hasGlass, sectionOff, sourceTimeAt, valueAt } from '../model';
+import { CORNERS, SHAPE_OPERATORS, SHAPE_OPS, TEXT_NUMBERS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, hasGlass, scaleSplit, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
 import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
@@ -16,7 +16,10 @@ import { perfProfile } from './perf';
 import { LITE_ECHOES, LITE_SHUTTER, SAMPLED_FX } from './gpuGuard';
 import { CAPTIONS_ID } from '../captions';
 import { colorIsNeutral, createFx, effectiveColor } from './gl';
-import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs, turnOf } from './layerMath';
+import { layerSize } from './layerSize';
+import { liveAnimators } from './textAnimator';
+import { CLONER_NUMBERS, cloneList, hasCloner } from '@framity/shared/studio/cloner';
+import { IDENTITY, applyDir, decompose, invert, lumaFilter, lumaToAlpha, mul, parentMatrix, trs, turnOf } from './layerMath';
 import { shapeWithOutlines } from '@framity/shared/studio/morph';
 import { exprText, restoreExprScope, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
@@ -154,7 +157,7 @@ export class Compositor {
     // hook("Name"): the pre-comp uses being drawn around these layers, nearest first
     const stack = this.hookStack;
     const hooks = stack.length ? { hook: (name) => lookupHook(stack, name), hookKey: hookKeyOf(stack) } : { hook: null, hookKey: null };
-    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [], ...hooks });
+    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [], markers: depth ? [] : doc?.markers || [], measure: (c, lt) => layerSize(c, lt, doc), ...hooks });
     try {
       this.drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc);
     } finally {
@@ -363,7 +366,8 @@ export class Compositor {
   }
 
   drawLayerOn(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition, behind) {
-    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    // (with a cloner the masks cut every copy, in drawClones)
+    const masks = !hasCloner(clip) && clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
     const blur = clip.motionBlur && doc?.settings?.motionBlur && this.shutter(clip, t, doc);
     const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
     if (matte === 'hide') return;
@@ -427,7 +431,7 @@ export class Compositor {
   }
 
   /** The outline of a layer's glass, drawn solid into lctx. False when the layer isn't there. */
-  drawPane(lctx, clip, t, W, H, opts, depth, doc, { masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2), matte = null, blur = null } = {}) {
+  drawPane(lctx, clip, t, W, H, opts, depth, doc, { masks = !hasCloner(clip) && clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2), matte = null, blur = null } = {}) {
     const solid = glassPane(clip), local = [];
     const { behind } = this;
     this.behind = null;
@@ -753,7 +757,7 @@ export class Compositor {
     }
     const w = e.x1 - e.x0, h = e.y1 - e.y0, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
     for (const m of masks) {
-      const one = this.layer(slot(depth, 10), W, H);
+      const one = this.layer(slot(depth, 22), W, H);
       const c = one.ctx;
       const pts = valueAt(clip, `mask.${m.id}.path`, lt);
       if (!Array.isArray(pts) || pts.length < 3) continue;
@@ -823,6 +827,9 @@ export class Compositor {
 
   /** Does the layer (or a parent) move between comp times a and b? */
   moving(clip, a, b, depth) {
+    if (hasCloner(clip)) for (const k of Object.keys(CLONER_NUMBERS)) {
+      if (Math.abs(valueAt(clip, `clone.${k}`, a - clip.start) - valueAt(clip, `clone.${k}`, b - clip.start)) > 1e-6) return true;
+    }
     for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) {
       if (Math.abs(valueAt(clip, k, a - clip.start) - valueAt(clip, k, b - clip.start)) > 1e-6) return true;
     }
@@ -1017,18 +1024,97 @@ export class Compositor {
     }
   }
 
+  /** One layer's picture, or all its copies when it has a cloner. */
   drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition) {
-    const local = t - clip.start;
-    const lt = Math.max(0, Math.min(clip.duration, local));
-    const { transform: tr, crop } = animatedState(clip, lt);
-    // part of a rigged limb: it turns to where its controller is; auto-orient: the way it moves
+    if (hasCloner(clip)) this.drawClones(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
+    else this.drawOne(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
+  }
+
+  /**
+   * The copies of a layer with a cloner (its masks cut each one). Copies are placed in the layer's
+   * own space: with P the layer's pose and C a copy's place in it, drawing the layer under
+   * P · C · P⁻¹ gives P · C. With a delay the steps between copies don't scale or turn with the
+   * animation: each copy pops, spins or slides at its own place. The selection box stays the layer's own.
+   */
+  drawClones(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition) {
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const unit = H / 1080;
+    const list = cloneList(clip.cloner, (k) => valueAt(clip, `clone.${k}`, lt));
+    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    // expensive to draw and the same in every copy: drawn once, then the picture is repeated
+    const together = list.every((c) => Math.abs(c.lag - list[0].lag) < 1e-4);
+    const costly = masks || clip.kind === 'compound' || clip.kind === 'video' || clip.cutout || clip.chroma?.enabled || clip.effects?.length || (clip.mask && clip.mask.type !== 'none') || !colorIsNeutral(effectiveColor(clip.color));
+    const at = (c) => clip.start + Math.max(0, Math.min(clip.duration - 1e-4, t - clip.start - c.lag));
+    const poseMatrix = (time) => {
+      const p = this.poseOf(clip, time, W, H);
+      const m = trs(p.cx, p.cy, p.rot, p.sx, p.sy);
+      return p.sh ? mul(m, [1, 0, p.sh, 1, 0, 0]) : m;
+    };
+    const steps = together ? null : this.restingPose(clip, lt, t, W, H);
+    let entry = null, once = null;
+    const copies = [];
+    const picture = (time) => {
+      const one = this.layer(slot(depth, 20), W, H), got = [];
+      this.drawOne(one.ctx, clip, time, W, H, got, opts, depth, doc, true);
+      const e = got.find((x) => x.id === clip.id);
+      entry ||= e;
+      if (masks && e) this.applyMasks(one.ctx, clip, time, e, W, H, depth);
+      return one.canvas;
+    };
+    for (const c of list) {
+      if (c.opacity <= 0.001 || c.scale <= 0.0001) continue;
+      const time = at(c);
+      const P = poseMatrix(time);
+      if (Math.abs(P[0] * P[3] - P[1] * P[2]) < 1e-9) continue; // scaled to nothing
+      const M = steps
+        ? mul(mul(mul([1, 0, 0, 1, ...applyDir(steps, c.x * unit, c.y * unit)], P), trs(0, 0, c.rot, c.scale, c.scale)), invert(P))
+        : mul(mul(P, trs(c.x * unit, c.y * unit, c.rot, c.scale, c.scale)), invert(P));
+      if (layout) copies.push(invert(M));
+      ctx.save();
+      ctx.transform(...M);
+      ctx.globalAlpha *= c.opacity;
+      if (costly) {
+        const pic = together ? (once ||= picture(time)) : picture(time);
+        ctx.globalCompositeOperation = inTransition ? 'source-over' : layerOp(clip);
+        ctx.drawImage(pic, 0, 0);
+      } else {
+        const got = entry ? null : [];
+        this.drawOne(ctx, clip, time, W, H, got, opts, depth, doc, inTransition);
+        entry ||= got?.find((x) => x.id === clip.id);
+      }
+      ctx.restore();
+    }
+    // the layer itself, where it is now (a copy may lag behind it)
+    if (layout && entry) {
+      const { cx, cy, rot, sx, sy, sh } = this.poseOf(clip, t, W, H);
+      layout.push({ ...entry, cx, cy, rot, sx, sy, sh, copies });
+    }
+  }
+
+  /** The layer's turn and size once its own animation is out of the way: at its largest, as it ends up turned. */
+  restingPose(clip, lt, t, W, H) {
+    const { transform: tr } = animatedState(clip, lt);
+    const keys = (k) => clip.keyframes?.[k];
+    const most = (k) => keys(k).reduce((m, f) => (Math.abs(f.v) > Math.abs(m) ? f.v : m), 0);
+    if (keys('scale')?.length) tr.scale = most('scale');
+    if (keys('scaleY')?.length) tr.scaleY = most('scaleY');
+    else if (keys('scale')?.length && !scaleSplit(clip)) tr.scaleY = tr.scale;
+    if (keys('rotation')?.length) tr.rotation = keys('rotation').at(-1).v;
+    const p = this.placeOf(clip, tr, lt, t, W, H);
+    return trs(0, 0, p.rot, p.sx, p.sy);
+  }
+
+  /** Where the layer is at t, as drawOne() places it. */
+  poseOf(clip, t, W, H) {
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const { transform: tr } = animatedState(clip, lt);
     const turn = turnOf(this.clips || [], clip, t, W, H);
     if (turn != null) tr.rotation = turn;
-    tr.opacity *= fadeFactor(clip, lt);
-    if (tr.opacity <= 0.001) return;
-    const unit = H / 1080;
+    return this.placeOf(clip, tr, lt, t, W, H);
+  }
+
+  placeOf(clip, tr, lt, t, W, H) {
     const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
-    const bx = box.x * W, by = box.y * H, bw = box.w * W, bh = box.h * H;
     let { scale, scaleY } = tr;
     let ox = tr.x * W, oy = tr.y * H;
     if (clip.kenBurns) {
@@ -1040,8 +1126,23 @@ export class Compositor {
       ox += (from.x + (to.x - from.x) * k) * W;
       oy += (from.y + (to.y - from.y) * k) * H;
     }
+    return { scale, scaleY, ...this.pose(clip, t, (box.x + box.w / 2) * W + ox, (box.y + box.h / 2) * H + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scaleY * (tr.flipV ? -1 : 1), W, H) };
+  }
+
+  drawOne(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition) {
+    const local = t - clip.start;
+    const lt = Math.max(0, Math.min(clip.duration, local));
+    const { transform: tr, crop } = animatedState(clip, lt);
+    // part of a rigged limb: it turns to where its controller is; auto-orient: the way it moves
+    const turn = turnOf(this.clips || [], clip, t, W, H);
+    if (turn != null) tr.rotation = turn;
+    tr.opacity *= fadeFactor(clip, lt);
+    if (tr.opacity <= 0.001) return;
+    const unit = H / 1080;
+    const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
+    const bx = box.x * W, by = box.y * H, bw = box.w * W, bh = box.h * H;
     const effects = this.effects(clip, lt);
-    const { cx, cy, rot, sx, sy, sh } = this.pose(clip, t, bx + bw / 2 + ox, by + bh / 2 + oy, (tr.rotation * Math.PI) / 180, scale * (tr.flipH ? -1 : 1), scaleY * (tr.flipV ? -1 : 1), W, H);
+    const { cx, cy, rot, sx, sy, sh, scale, scaleY } = this.placeOf(clip, tr, lt, t, W, H);
     // anchor point: the spot of the layer that sits at its position and that it turns around
     const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
 
@@ -1090,6 +1191,10 @@ export class Compositor {
         // Source Text expression (data-driven titles, counters)
         const content = clip.expr?.text ? exprText(clip, lt) : null;
         let tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
+        // keyframed size, spacing and outline, and keyframes on its animators
+        const moved = TEXT_NUMBERS.filter(([k]) => clip.keyframes?.[`text.${k}`]?.length || clip.expr?.[`text.${k}`]);
+        if (moved.length) tx = { ...tx, ...Object.fromEntries(moved.map(([k, , lo, hi]) => [k, Math.max(lo, Math.min(hi, valueAt(clip, `text.${k}`, lt)))])) };
+        if (tx.advanced) tx = { ...tx, animators: liveAnimators(clip, (k) => valueAt(clip, k, lt)) };
         if (TEXT_PATH_KEYS[tx.path]) tx = { ...tx, ...Object.fromEntries(TEXT_PATH_KEYS[tx.path].map((k) => [k, valueAt(clip, `text.${k}`, lt)])) };
         // preview on a slow device skips the per-letter blur (export always draws it)
         size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low', markerImage: tx.list?.type === 'image' ? assetImage(tx.list.mediaId) : null });

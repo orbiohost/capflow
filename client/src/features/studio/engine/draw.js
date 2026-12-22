@@ -989,6 +989,8 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       if (a.color) fill = a.color;
       scale = a.scale;
       blur = a.blur;
+      // letters turned in depth fade out as they pass the camera
+      if (a.dz < -CAMERA * 0.6) alpha *= clamp01((a.dz + CAMERA * 0.95) / (CAMERA * 0.35));
       // slow devices: a blur filter per letter is too costly; fade and grow a little instead
       if (fast && blur > 0.3) {
         alpha *= 1 / (1 + blur * 0.06);
@@ -1000,13 +1002,30 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
   });
 
   const paintPiece = (L2, mode) => {
-    const { p, a, dy, dx, alpha, scale, blur, wipe, mark, ss } = L2;
+    const { p, a, dy, dx, alpha, blur, wipe, mark, ss } = L2;
+    let { scale } = L2;
     if (alpha <= 0.001 || scale <= 0.001 || wipe <= 0.001) return;
     ctx.save();
     ctx.globalAlpha *= alpha;
     if (a) {
       // transform around the letter's own centre, like AE's per-character anchor
-      const ox = p.x + p.w / 2 + a.dx * px, oy = p.y + dy + a.dy * px;
+      let ox = p.x + p.w / 2 + a.dx * px, oy = p.y + dy + a.dy * px;
+      if (a.rx || a.ry) {
+        paintInDepth(ctx, p, a, { ox, oy, scale, blur: blur * px, px, size, area, stroke: ss.strokeWidth || 0, shadow: ss.shadow ? ss.shadowBlur || 0 : 0 }, (c, cx, cy) => {
+          const local = gradText ? { x: area.x - cx, y: area.y - cy, w: area.w, h: area.h } : area;
+          paintText(c, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
+        });
+        ctx.restore();
+        return;
+      }
+      if (a.dz) {
+        // straight on, nearer or further: bigger or smaller, towards the middle of the text
+        const f = CAMERA / Math.max(CAMERA * 0.05, CAMERA + a.dz);
+        const vx = area.x + area.w / 2, vy = area.y + area.h / 2;
+        ox = vx + (ox - vx) * f;
+        oy = vy + (oy - vy) * f;
+        scale *= f;
+      }
       ctx.translate(ox, oy);
       if (a.rotation) ctx.rotate((a.rotation * Math.PI) / 180);
       if (a.skew) ctx.transform(1, 0, Math.tan((-a.skew * Math.PI) / 180), 1, 0, 0);
@@ -1046,11 +1065,105 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       return l ? { alpha: l.alpha, dx: l.dx, dy: l.dy } : null;
     },
   });
+  // letters at different depths: the far ones first
+  if (per && looks.some((l) => l.a?.dz)) looks.sort((x, y) => (y.a?.dz || 0) - (x.a?.dz || 0));
   // with an outline: every outline first, then every fill, so no outline covers its neighbour
   if (s.strokeWidth > 0) {
     for (const l of looks) paintPiece(l, 'stroke');
     for (const l of looks) paintPiece(l, 'fill');
   } else for (const l of looks) paintPiece(l, 'all');
+}
+
+// how far the camera is from letters that move in depth, px of a 1080-high frame (a 50 mm lens)
+const CAMERA = 1500;
+
+// canvases that only grow: every letter has its own size
+const glyphCanvases = {};
+function glyphCanvas(key, w, h) {
+  const c = (glyphCanvases[key] ||= typeof document !== 'undefined' ? document.createElement('canvas') : new OffscreenCanvas(w, h));
+  // (a little more than asked for: scaling reads just past the edge, where an older letter could be)
+  if (c.width < w + 4) c.width = w + 4;
+  if (c.height < h + 4) c.height = h + 4;
+  const x = c.getContext('2d');
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.clearRect(0, 0, w + 4, h + 4);
+  return x;
+}
+
+/**
+ * One letter turned about its own middle in perspective (rx, ry, and dz away from the viewer), the
+ * way a 3D layer turns. The canvas can only shear, so the letter is painted flat, then put down in
+ * thin strips across the way it recedes.
+ * `paint(ctx, cx, cy)` draws it flat with its middle at 0, 0 (cx, cy: where that is in the text).
+ */
+function paintInDepth(ctx, p, a, { ox, oy, scale, blur, px, size, area, stroke, shadow }, paint) {
+  const rad = Math.PI / 180, D = CAMERA * px;
+  const [sx, cx, sy, cy, sz, cz] = [Math.sin(a.rx * rad), Math.cos(a.rx * rad), Math.sin(a.ry * rad), Math.cos(a.ry * rad), Math.sin(a.rotation * rad), Math.cos(a.rotation * rad)];
+  const skew = Math.tan((-a.skew * Math.PI) / 180);
+  const vx = area.x + area.w / 2, vy = area.y + area.h / 2;
+  // a point of the flat letter -> where it lands, and how near it is
+  const land = (u, v) => {
+    const x0 = (u + skew * v) * scale, y0 = v * scale;
+    const x = x0 * cz - y0 * sz, y = x0 * sz + y0 * cz;
+    const z1 = -x * sy, x1 = x * cy;
+    const y2 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+    const f = D / Math.max(D * 0.05, D + a.dz * px + z2);
+    return [vx + (ox + x1 - vx) * f, vy + (oy + y2 - vy) * f, f];
+  };
+  const pad = size * 0.35 + (stroke * 2 + shadow * 2 + 4) * px;
+  const hw = p.w / 2 + pad, hh = size * 0.75 + pad;
+  const corners = [land(-hw, -hh), land(hw, -hh), land(-hw, hh), land(hw, hh)];
+  const m = ctx.getTransform();
+  const zoom = Math.max(0.05, Math.hypot(m.a, m.b));
+  // paint it as sharp as its nearest edge is shown
+  const res = Math.max(0.1, Math.min(4, zoom * scale * Math.max(...corners.map((c) => c[2])), 2048 / Math.max(hw * 2, hh * 2)));
+  const w = Math.max(1, Math.ceil(hw * 2 * res)), h = Math.max(1, Math.ceil(hh * 2 * res));
+  const flat = glyphCanvas('flat', w, h);
+  flat.save();
+  flat.setTransform(res, 0, 0, res, w / 2, h / 2);
+  flat.font = ctx.font;
+  flat.textAlign = 'left';
+  flat.textBaseline = ctx.textBaseline;
+  if ('letterSpacing' in ctx) flat.letterSpacing = ctx.letterSpacing;
+  paint(flat, ox, oy);
+  flat.restore();
+
+  // strips run across the direction that recedes most
+  const across = Math.abs(sy * cx) * hw >= Math.abs(sx) * hh;
+  const long = across ? w : h;
+  const shown = Math.max(Math.hypot(corners[1][0] - corners[0][0], corners[1][1] - corners[0][1]), Math.hypot(corners[2][0] - corners[0][0], corners[2][1] - corners[0][1])) * zoom;
+  const n = Math.max(4, Math.min(64, Math.ceil(shown / 4), long));
+  const strips = (c) => {
+    for (let i = 0; i < n; i++) {
+      const s0 = Math.floor((i / n) * long), s1 = Math.min(long, Math.ceil(((i + 1) / n) * long) + (i < n - 1 ? 1 : 0));
+      if (s1 <= s0) continue;
+      const [u0, u1, v0, v1] = across ? [s0 / res - hw, s1 / res - hw, -hh, hh] : [-hw, hw, s0 / res - hh, s1 / res - hh];
+      const um = (u0 + u1) / 2, vm = (v0 + v1) / 2;
+      const [l, r, t, b] = [land(u0, vm), land(u1, vm), land(um, v0), land(um, v1)];
+      const mid = [(l[0] + r[0] + t[0] + b[0]) / 4, (l[1] + r[1] + t[1] + b[1]) / 4];
+      const A = [(r[0] - l[0]) / (u1 - u0), (r[1] - l[1]) / (u1 - u0)], B = [(b[0] - t[0]) / (v1 - v0), (b[1] - t[1]) / (v1 - v0)];
+      if (Math.abs(A[0] * B[1] - A[1] * B[0]) < 1e-5) continue; // edge on: nothing to see
+      c.save();
+      c.transform(A[0], A[1], B[0], B[1], mid[0], mid[1]);
+      const [sx0, sy0, sw, sh] = across ? [s0, 0, s1 - s0, h] : [0, s0, w, s1 - s0];
+      c.drawImage(flat.canvas, sx0, sy0, sw, sh, u0 - um, v0 - vm, u1 - u0, v1 - v0);
+      c.restore();
+    }
+  };
+  const filtered = ctx.filter && ctx.filter !== 'none';
+  if (ctx.globalAlpha > 0.999 && blur <= 0.3 && !filtered) return strips(ctx);
+  // see-through or blurred: put together first, or the strips' overlaps would show
+  const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
+  const x0 = Math.min(...xs) - 2, y0 = Math.min(...ys) - 2;
+  const k = Math.min(zoom, 2048 / Math.max(1, Math.max(...xs) - x0, Math.max(...ys) - y0));
+  const W = Math.max(1, Math.ceil((Math.max(...xs) - x0 + 2) * k)), H = Math.max(1, Math.ceil((Math.max(...ys) - y0 + 2) * k));
+  const whole = glyphCanvas('whole', W, H);
+  whole.save();
+  whole.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+  strips(whole);
+  whole.restore();
+  if (blur > 0.3) ctx.filter = `${filtered ? `${ctx.filter} ` : ''}blur(${blur}px)`;
+  ctx.drawImage(whole.canvas, 0, 0, W, H, x0, y0, W / k, H / k);
 }
 
 /** Paint text with the clip's stroke, shadow and fill. mode: 'all', 'stroke' or 'fill'. */

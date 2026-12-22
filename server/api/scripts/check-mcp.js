@@ -21,6 +21,9 @@ const { TEXT_STYLES } = await import('@framity/shared/studio/textStyles');
 const { soloHides } = await import('@framity/shared/studio/visibility');
 const { describeLayer, layerCatalog } = await import('../src/lib/mcp/layerTools.js');
 const { slimSvg } = await import('@framity/shared/studio/svg');
+const { cloneList } = await import('@framity/shared/studio/cloner');
+const { evaluateAnimators, liveAnimators } = await import('@framity/shared/studio/textAnimator');
+const { figmaLink, planFigma } = await import('@framity/shared/studio/figma');
 const { TOOLS, TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
 
 const rows = new Map();
@@ -322,6 +325,101 @@ await check('set_control: made, animated, read, deleted', () => {
   run(doc, 'set_control', { clip_id, control_id: c.control_id, delete: true });
   const nul = doc.clips.find((x) => x.id === clip_id);
   assert.deepEqual([nul.controls.length, Object.keys(nul.keyframes)], [0, []]);
+});
+await check('set_cloner: modes, keyframes, off, wrong settings', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', width: 0.1, height: 0.1 });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  assert.equal(run(doc, 'set_cloner', { clip_id, mode: 'circle', count: 8, radius: 260, align: true, delay: 0.05, order: 'center' }).cloner.radius, 260);
+  assert.throws(() => run(doc, 'set_cloner', { clip_id, cols: 4 }), /not for a circle/);
+  run(doc, 'set_keyframes', { clip_id, property: 'clone.count', keyframes: [{ time: 0, value: 1 }, { time: 1, value: 9 }] });
+  assert.equal(valueAt(clip, 'clone.count', 0.5) > 1, true);
+  const list = cloneList(clip.cloner, (k) => valueAt(clip, `clone.${k}`, 1));
+  assert.equal(list.length, 9);
+  assert.ok(Math.abs(Math.hypot(list[4].x, list[4].y) - 260) < 1e-6);
+  assert.equal(run(doc, 'set_cloner', { clip_id, mode: 'grid', cols: 5, rows: 4 }).cloner.gapY, 220);
+  assert.throws(() => run(doc, 'set_cloner', { clip_id, cols: 40, rows: 40 }), /more than 200/);
+  assert.equal(describeLayer(clip).cloner.cols, 5);
+  run(doc, 'set_cloner', { clip_id, off: true });
+  assert.equal(clip.keyframes['clone.count'], undefined);
+  assert.throws(() => run(doc, 'set_keyframes', { clip_id, property: 'clone.count', keyframes: [{ time: 0, value: 1 }] }), /no cloner/);
+});
+await check('keyframes on text animators, 3D letters and text numbers', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'Hello there' });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  assert.throws(() => run(doc, 'set_keyframes', { clip_id, property: 'ta.x.start', keyframes: [{ time: 0, value: 1 }] }), /set_text_animator first/);
+  const [an] = run(doc, 'set_text_animator', { clip_id, animators: [{ props: { ry: 90, z: 500 }, selectors: [{ type: 'range', animate: { prop: 'end', from: 0, to: 100 } }] }] }).text_animators;
+  const key = `ta.${an.selectors[0].id}.end`;
+  run(doc, 'set_keyframes', { clip_id, property: key, keyframes: [{ time: 0, value: 0 }, { time: 2, value: 100, ease: 'linear' }] });
+  run(doc, 'set_keyframes', { clip_id, property: `ta.${an.id}.ry`, keyframes: [{ time: 0, value: 45 }] });
+  const live = liveAnimators(clip, (k) => valueAt(clip, k, 2));
+  assert.equal(live[0].selectors[0].end, 100);
+  assert.equal(live[0].selectors[0].animate.prop, 'none'); // keyframes instead of the sweep
+  const letters = evaluateAnimators(live, ['Hello there'], 2, 4, '#fff');
+  assert.equal(letters[0].ry, 45);
+  assert.equal(letters[0].dz, 500);
+  assert.throws(() => run(doc, 'set_keyframes', { clip_id, property: `ta.${an.id}.blur`, keyframes: [{ time: 0, value: 1 }] }), /a prop it has/);
+  run(doc, 'set_keyframes', { clip_id, property: 'text.size', keyframes: [{ time: 0, value: 40 }, { time: 1, value: 120 }] });
+  assert.equal(valueAt(clip, 'text.size', 1), 120);
+});
+await check('expressions: sourceRectAtTime, posterizeTime, markers, another title\'s words', () => {
+  const doc = reel();
+  const { clip_id: titleId } = run(doc, 'add_text', { text: 'A long title' });
+  const title = doc.clips.find((c) => c.id === titleId);
+  title.name = 'Title';
+  const box = run(doc, 'add_shape', { type: 'rect', width: 0.1, height: 0.1 }).clip_id;
+  doc.markers = [{ id: 'm', time: 1, label: 'Drop' }];
+  run(doc, 'set_expression', { clip_id: box, property: 'shape.size', code: 'r = thisComp.layer("Title").sourceRectAtTime()\n[r.width + 80, r.height + 50]' });
+  run(doc, 'set_expression', { clip_id: box, property: 'rotation', code: 'posterizeTime(4)\ntime * 90' });
+  run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'time > thisComp.marker.key("drop").time ? 100 : 0' });
+  assert.throws(() => run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'thisComp.marker.key(3).time' }), /no such marker/);
+  assert.throws(() => run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'thisComp.layer(1).text.sourceText.length' }), /not a text layer|mistake/);
+});
+const figmaFrame = () => {
+  const at = (x, y, w, h) => ({ absoluteBoundingBox: { x: x + 1000, y: y + 500, width: w, height: h }, size: { x: w, y: h } });
+  const solid = (r, g, b, extra = {}) => [{ type: 'SOLID', color: { r, g, b, a: 1 }, ...extra }];
+  const T = (x, y) => [[1, 0, x], [0, 1, y]];
+  return {
+    id: '1:2', name: 'Hero', type: 'FRAME', ...at(0, 0, 1080, 1920), relativeTransform: T(1000, 500), fills: solid(1, 1, 1), clipsContent: true, children: [
+      { id: '1:3', name: 'Card', type: 'FRAME', ...at(100, 200, 400, 300), relativeTransform: T(100, 200), cornerRadius: 24, fills: solid(0.1, 0.1, 0.2), strokes: solid(1, 0, 0), strokeWeight: 2, effects: [{ type: 'DROP_SHADOW', visible: true, color: { r: 0, g: 0, b: 0, a: 0.25 }, offset: { x: 0, y: 8 }, radius: 24 }], children: [
+        { id: '1:4', name: 'Title', type: 'TEXT', ...at(120, 220, 360, 60), relativeTransform: T(20, 20), characters: 'Ship faster', fills: solid(1, 1, 1), style: { fontFamily: 'Inter', fontWeight: 700, fontSize: 48, textAlignHorizontal: 'CENTER', lineHeightPx: 57.6, letterSpacing: -1 }, characterStyleOverrides: [0, 0, 0, 0, 0, 5, 5, 5, 5, 5, 5], styleOverrideTable: { 5: { fills: solid(1, 0.5, 0) } } },
+        { id: '1:5', name: 'Icon', type: 'GROUP', ...at(120, 300, 24, 24), relativeTransform: T(20, 100), children: [
+          { id: '1:6', name: 'Vector', type: 'VECTOR', ...at(120, 300, 24, 24), relativeTransform: T(20, 100), fills: solid(0, 1, 0), fillGeometry: [{ path: 'M0 0L24 0L12 24L0 0Z', windingRule: 'NONZERO' }] },
+        ] },
+      ] },
+      { id: '1:7', name: 'Turned', type: 'RECTANGLE', ...at(600, 200, 141.421, 141.421), size: { x: 100, y: 100 }, relativeTransform: [[0.70711, -0.70711, 670.71], [0.70711, 0.70711, 200]], fills: [{ type: 'IMAGE', imageRef: 'abc', scaleMode: 'FILL' }] },
+      { id: '1:8', name: 'Hidden', type: 'RECTANGLE', visible: false, ...at(0, 0, 5, 5), fills: solid(1, 0, 0) },
+      { id: '1:9', name: 'Bar', type: 'RECTANGLE', ...at(0, 1800, 1080, 120), relativeTransform: T(0, 1800), fills: [{ type: 'GRADIENT_LINEAR', gradientHandlePositions: [{ x: 0, y: 0.5 }, { x: 1, y: 0.5 }], gradientStops: [{ position: 0, color: { r: 1, g: 0, b: 0, a: 1 } }, { position: 1, color: { r: 0, g: 0, b: 1, a: 0 } }] }], effects: [{ type: 'BACKGROUND_BLUR', radius: 20 }] },
+    ],
+  };
+};
+await check('a Figma frame as layers', () => {
+  const plan = planFigma(figmaFrame(), 1080, 1920);
+  assert.deepEqual(plan.layers.map((l) => [l.name, l.kind]), [['Hero', 'shape'], ['Card', 'shape'], ['Title', 'text'], ['Icon', 'shape'], ['Turned', 'image'], ['Bar', 'shape']]);
+  const k = 1080 / 1920; // a 1080 x 1920 frame, in px of a 1080-high one
+  const [, card, title, icon, turned, bar] = plan.layers;
+  assert.ok(Math.abs(card.x - (300 - 540) * k) < 0.01 && Math.abs(card.y - (350 - 960) * k) < 0.01);
+  assert.ok(Math.abs(card.fields.corners.tl - 24 * k) < 0.01);
+  assert.equal(card.fields.gfx[0].params.direction, 180);
+  assert.equal(card.fields.gfx[0].params.distance, 8); // effects are in project px
+  assert.equal(title.fields.text.runs.list[0].color, '#ff8000');
+  assert.equal(title.fields.text.align, 'center');
+  assert.ok(Math.abs(icon.x - (132 - 540) * k) < 0.02 && Math.abs(icon.fields.shape.w - 24 * k) < 0.02, `icon at ${icon.x}, ${icon.fields.shape.w} wide`);
+  assert.equal(Math.round(turned.rotation), 45);
+  assert.ok(Math.abs(turned.x - (670.71 - 540) * k) < 0.02);
+  assert.equal(turned.picture.ref, 'abc');
+  assert.equal(bar.fields.shape.fill.angle, 90);
+  assert.equal(bar.fields.glass.blur, 20 * k);
+  assert.throws(() => planFigma({ type: 'FRAME' }, 1920, 1080), /not a frame/);
+});
+await check('import_figma: which links it takes, and that it needs the user\'s editor', async () => {
+  assert.deepEqual(figmaLink('https://www.figma.com/design/AbCdEf123456/My-File?node-id=12-34&t=x'), { file: 'AbCdEf123456', node: '12:34' });
+  assert.equal(figmaLink('https://www.figma.com/file/AbCdEf123456/x').node, null);
+  for (const bad of ['https://evil.com/design/AbCdEf123456/?node-id=1-2', 'https://www.figma.com.evil.com/design/AbCdEf123456', 'https://www.figma.com/design/AbCdEf123456/x?node-id=1-2%26ids', 'nonsense']) assert.equal(figmaLink(bad), null, bad);
+  const t = TOOLS_BY_NAME.get('import_figma');
+  await assert.rejects(async () => t.run({ id: 'u' }, { project_id: 'p', link: 'https://www.figma.com/design/AbCdEf123456/x' }), /one frame/);
+  await assert.rejects(async () => t.run({ id: 'u' }, { project_id: 'p', link: 'https://www.figma.com/design/AbCdEf123456/x?node-id=1-2' }), /user's own editor/);
 });
 await check('set_data and add_data_chart, also in a composition', () => {
   const doc = reel();

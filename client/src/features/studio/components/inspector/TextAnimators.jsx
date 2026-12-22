@@ -5,14 +5,16 @@
  *   Animator   properties (position, scale, rotation, opacity, fill, tracking, blur, skew)
  *   Selectors  which characters / words / lines get those properties, and how much:
  *              Range (start / end / offset + shape), Wiggly (random over time), Expression
- * A range selector sweeps its offset, start or end over time instead of needing keyframes.
+ * A range selector can sweep its offset, start or end over time, or be keyframed (ta.<id>.<field>).
  */
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Play, Plus, Trash2, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { Dropdown, InfoTip, openMenu } from '../ui';
+import { Dropdown, InfoTip, KeyframeNav, openMenu } from '../ui';
 import { Card, CardAction, Row, Swatches } from './controls';
-import { otherSelectedTexts } from './common';
+import { keyframeNav, otherSelectedTexts, useLocal } from './common';
+import { valueAt } from '../../model';
+import { edit } from '../../actions';
 import { ANIMATOR_PRESETS, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '../../engine/textAnimator';
 import { findClip } from '../../scope';
 
@@ -58,15 +60,28 @@ function playFromStart(clip) {
   st.setPlaying(true);
 }
 
-function RangeSelector({ sel, set }) {
+/** A value with keyframes: k is its key (ta.<id>.<field>). Without any, onChange sets it as before. */
+function KeyRow({ clip, k, onChange, ...row }) {
+  const local = useLocal(clip);
+  const keyed = clip.keyframes?.[k]?.length > 0;
+  return (
+    <div className="flex items-center gap-1">
+      <div className="flex-1 min-w-0"><Row {...row} value={keyed ? valueAt(clip, k, local) : row.value} onChange={(v) => (keyed ? edit.setProp(clip, k, v) : onChange(v))} /></div>
+      <KeyframeNav kf={keyframeNav(clip, k, local)} />
+    </div>
+  );
+}
+
+function RangeSelector({ clip, sel, set }) {
+  const keyed = clip.keyframes?.[`ta.${sel.id}.${sel.animate?.prop}`]?.length > 0;
   const a = sel.animate || {};
   const setA = (k, v) => set((s) => (s.animate = { ...s.animate, [k]: v }), `animate.${k}`);
   return (
     <>
       <Select label="Shape" value={sel.shape} options={SHAPES} onChange={(v) => set((s) => (s.shape = v))} />
-      <Row label="Start" value={sel.start} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.start = v), 'start')} />
-      <Row label="End" value={sel.end} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.end = v), 'end')} />
-      <Row label="Offset" value={sel.offset} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.offset = v), 'offset')} />
+      <KeyRow clip={clip} k={`ta.${sel.id}.start`} label="Start" value={sel.start} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.start = v), 'start')} />
+      <KeyRow clip={clip} k={`ta.${sel.id}.end`} label="End" value={sel.end} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.end = v), 'end')} />
+      <KeyRow clip={clip} k={`ta.${sel.id}.offset`} label="Offset" value={sel.offset} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.offset = v), 'offset')} />
       {sel.shape === 'square' && <Row label="Smoothness" value={sel.smoothness ?? 100} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.smoothness = v), 'smoothness')} />}
       <Row label="Ease high" value={sel.easeHigh || 0} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.easeHigh = v), 'easeHigh')} />
       <Row label="Ease low" value={sel.easeLow || 0} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.easeLow = v), 'easeLow')} />
@@ -77,7 +92,8 @@ function RangeSelector({ sel, set }) {
 
       <Heading>Animate over time</Heading>
       <Select label="Sweep" value={a.prop || 'none'} options={[['none', 'Nothing (static)'], ['offset', 'Offset'], ['start', 'Start'], ['end', 'End']]} onChange={(v) => setA('prop', v)} />
-      {a.prop && a.prop !== 'none' && (
+      {keyed && <p className="st-label">Its keyframes are used instead of this sweep.</p>}
+      {a.prop && a.prop !== 'none' && !keyed && (
         <>
           <Row label="From" value={a.from ?? 0} min={-200} max={200} suffix="%" onChange={(v) => setA('from', v)} />
           <Row label="To" value={a.to ?? 100} min={-200} max={200} suffix="%" onChange={(v) => setA('to', v)} />
@@ -132,7 +148,7 @@ function ExpressionSelector({ sel, set }) {
   );
 }
 
-function SelectorBlock({ sel, index, count, set, remove, move }) {
+function SelectorBlock({ clip, sel, index, count, set, remove, move }) {
   const title = { range: 'Range selector', wiggly: 'Wiggly selector', expression: 'Expression selector' }[sel.type];
   return (
     <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>
@@ -144,15 +160,15 @@ function SelectorBlock({ sel, index, count, set, remove, move }) {
       </div>
       <Select label="Mode" value={sel.mode || 'add'} options={MODES} onChange={(v) => set((s) => (s.mode = v))} />
       <Select label="Based on" value={sel.basedOn || 'chars'} options={BASED_ON} onChange={(v) => set((s) => (s.basedOn = v))} />
-      <Row label="Amount" value={sel.amount ?? 100} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.amount = v), 'amount')} />
-      {sel.type === 'range' && <RangeSelector sel={sel} set={set} />}
+      <KeyRow clip={clip} k={`ta.${sel.id}.amount`} label="Amount" value={sel.amount ?? 100} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.amount = v), 'amount')} />
+      {sel.type === 'range' && <RangeSelector clip={clip} sel={sel} set={set} />}
       {sel.type === 'wiggly' && <WigglySelector sel={sel} set={set} />}
       {sel.type === 'expression' && <ExpressionSelector sel={sel} set={set} />}
     </div>
   );
 }
 
-function AnimatorCard({ anim, index, count, edit, remove, duplicate, move }) {
+function AnimatorCard({ clip, anim, index, count, edit, remove, duplicate, move }) {
   const props = anim.props || {};
   const setProp = (k, v) => edit((a) => (a.props = { ...a.props, [k]: v }), `prop.${k}`);
   const dropProp = (k) => edit((a) => {
@@ -205,7 +221,7 @@ function AnimatorCard({ anim, index, count, edit, remove, duplicate, move }) {
                   <div className="flex-1 min-w-0"><Swatches compact value={v} onChange={(c) => setProp(k, c)} /></div>
                 </div>
               ) : (
-                <Row label={p.label} value={v} min={p.min} max={p.max} step={p.step} suffix={p.suffix} onChange={(n) => setProp(k, n)} />
+                <KeyRow clip={clip} k={`ta.${anim.id}.${k}`} label={p.label} value={v} min={p.min} max={p.max} step={p.step} suffix={p.suffix} onChange={(n) => setProp(k, n)} />
               )}
             </div>
             <CardAction title={`Remove ${p.label}`} onClick={() => dropProp(k)}><X className="w-3.5 h-3.5" /></CardAction>
@@ -218,6 +234,7 @@ function AnimatorCard({ anim, index, count, edit, remove, duplicate, move }) {
       {anim.selectors.map((sel, i) => (
         <SelectorBlock
           key={sel.id}
+          clip={clip}
           sel={sel}
           index={i}
           count={anim.selectors.length}
@@ -276,7 +293,7 @@ export function TextAnimators({ clip }) {
 
   return (
     <Card id="text.animators" title="Advanced (text animators)" defaultOpen enabled={on} onToggle={toggle}
-      info="After Effects style animators. Per character, word or line: position, scale, rotation, opacity, colour, tracking, blur and skew, picked by range, wiggly or expression selectors. They run on top of the In / Out / Loop animation. Example: Opacity 0% with a selector sweeping from -100% to 100% reveals the text one unit at a time."
+      info="After Effects style animators. Per character, word or line: position, scale, rotation, turning in 3D, opacity, colour, tracking, blur and skew, picked by range, wiggly or expression selectors. They run on top of the In / Out / Loop animation. Example: Opacity 0% with a selector sweeping from -100% to 100% reveals the text one unit at a time."
       actions={on && (
         <button type="button" className="st-linkbtn" title="Play the clip from its start" onClick={() => playFromStart(clip)}>
           <Play className="w-3 h-3" />Preview
@@ -297,6 +314,7 @@ export function TextAnimators({ clip }) {
         {animators.map((a, i) => (
           <AnimatorCard
             key={a.id}
+            clip={clip}
             anim={a}
             index={i}
             count={animators.length}

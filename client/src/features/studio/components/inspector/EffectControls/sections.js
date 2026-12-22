@@ -6,6 +6,7 @@
  * Units: `scale` turns the stored value into the shown one (0.25 -> 25 with scale 100).
  */
 import { GLASS_DEFAULTS, baseValue, canGlass, canRound, hasAudio, hasGlass, scaleSplit, valueAt } from '../../../model';
+import { CLONER_NUMBERS, clonerNumbers, hasCloner } from '@framity/shared/studio/cloner';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
 import { gpuStatus } from '../../../engine/gpu/device';
@@ -39,6 +40,8 @@ const CROP_ROWS = [['l', 'Left'], ['r', 'Right'], ['t', 'Top'], ['b', 'Bottom']]
 const CORNER_ROWS = [['tl', 'Top left'], ['tr', 'Top right'], ['br', 'Bottom right'], ['bl', 'Bottom left']].map(([e, label]) => ({ id: `corner.${e}`, label, keys: [`corner.${e}`], unit: raw(0, 300, 1, ' px'), def: [0] }));
 const GLASS_ROWS = [['blur', 'Blur', raw(0, 100, 0.5, ' px')], ['saturation', 'Saturation', raw(-100, 100)], ['brightness', 'Brightness', raw(-100, 100)]]
   .map(([k, label, unit]) => ({ id: `glass.${k}`, label, keys: [`glass.${k}`], unit, def: [GLASS_DEFAULTS[k]] }));
+
+const CLONER_ROWS = Object.fromEntries(Object.entries(CLONER_NUMBERS).map(([k, n]) => [k, { id: `clone.${k}`, label: n.random ? `Random ${n.label.toLowerCase()}` : n.label, keys: [`clone.${k}`], unit: raw(n.min, n.max, n.step, n.suffix ? (n.suffix === 'px' ? ' px' : n.suffix) : ''), def: [n.def] }]));
 
 const paintRow = (key, label) => ({ id: key, label, keys: [key], paint: true });
 
@@ -115,6 +118,7 @@ export function sectionsFor(clip, media) {
   // only once they are on: their switches are in the Inspector
   if (clip.corners && canRound(clip)) out.push({ id: 'corners', kind: 'fixed', title: 'Rounded corners', rows: CORNER_ROWS });
   if (hasGlass(clip) && canGlass(clip)) out.push({ id: 'glass', kind: 'fixed', title: 'Glass', rows: GLASS_ROWS });
+  if (hasCloner(clip)) out.push({ id: 'cloner', kind: 'fixed', title: 'Cloner', rows: clonerNumbers(clip.cloner.mode).map((k) => CLONER_ROWS[k]) });
   if (SPEEDY.includes(k)) out.push({ id: 'speed', kind: 'link', title: 'Speed', rows: [] });
   if (hasAudio(clip, media) && !clip.audioDetached) out.push({ id: 'volume', kind: 'fixed', title: 'Volume', rows: [{ id: 'volume', label: 'Level', keys: ['volume'], unit: pct(0, 400), def: [1] }] });
   if (k !== 'audio') {

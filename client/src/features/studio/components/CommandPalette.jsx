@@ -13,6 +13,7 @@ import {
  Bone, Orbit, Pencil, PersonStanding, Smartphone } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { ASPECTS, setAspect } from '../model';
+import { importFromFigma } from '../figmaImport';
 import { addClip, edit, importFiles, importSvgShapes, playback, saveFrame } from '../actions';
 import { CAPTIONS_ID } from '../captions';
 import { SOCIAL_GUIDES, moveInsideGuide, setSocialGuide } from '../socialGuide';
@@ -37,6 +38,7 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
     { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Import SVG as shape layers…', icon: Upload, run: importSvgShapes },
+    { group: 'Add', label: 'Import from Figma…', icon: Upload, run: importFromFigma },
     { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
     { group: 'Add', label: 'Draw freely (Pencil)', icon: Pencil, run: pickPencil },
     ...CHARACTER_MOVES.map(([id, label]) => ({ group: 'Add', label: `Character: ${label}`, icon: PersonStanding, run: () => addCharacter(id) })),

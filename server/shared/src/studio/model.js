@@ -2,6 +2,8 @@ import { DEFAULT_STYLE as DEFAULT_CAPTION_STYLE } from '../presets.js';
 import { springAt, springOf } from './easing.js';
 import { isOutlines, lerpOutlines, outlineOf, setOutline } from './morph.js';
 import { curveBetween, keyOnCurve, valueOnCurve } from './motionPath.js';
+import { CLONER_DEFAULTS } from './cloner.js';
+import { animatorField } from './textAnimator.js';
 /*
  * Studio project model. A project is one plain JSON document (no blobs), so it can be cloned
  * for undo, saved to IndexedDB and turned into a template. Media bytes live in IndexedDB
@@ -199,6 +201,7 @@ export function makeClip(kind, fields = {}) {
     controls: null, // [{ id, type: 'slider' | 'angle' | 'checkbox' | 'point', name, value }] expression controls
     corners: null, // { tl, tr, br, bl } rounded corners, px of a 1080-high frame (media, solids, rectangles), keys corner.<tl…>
     glass: null, // { on, blur, saturation, brightness } frosted glass: blurs what is behind the layer, keys glass.<…>
+    cloner: null, // { on, mode, … } copies of the layer in a line, grid or circle (cloner.js), keys clone.<…>
     masks: null, // [{ id, name, mode, inverted, points, feather, opacity, expansion }] layer masks (Advanced mode)
     gfx: null, // [{ id, type, enabled, params }] GPU effect stack (engine/gfx), keys gfx.<id>.<param>
     threeD: false, // 3D layer switch (engine/three): z position, x / y rotation, cameras and lights
@@ -560,6 +563,8 @@ export const shapeOperatorOf = (key) => {
 /** Frosted glass (background blur) settings: blur in px of a 1080-high frame, the others -100..100. */
 export const GLASS_DEFAULTS = { blur: 24, saturation: 0, brightness: 0 };
 export const CORNERS = ['tl', 'tr', 'br', 'bl'];
+/** Numbers of a text that can be keyframed besides its colours and path: [text.<key>, label, min, max, unit]. */
+export const TEXT_NUMBERS = [['size', 'Size', 4, 1000, ' px'], ['letterSpacing', 'Letter Spacing', -200, 500, ' px'], ['wordSpacing', 'Word Spacing', -200, 500, ' px'], ['lineHeight', 'Line Height', 0.2, 5, ''], ['strokeWidth', 'Stroke Width', 0, 200, ' px']];
 /** Is the layer's glass on? */
 export const hasGlass = (clip) => !!clip.glass && clip.glass.on !== false;
 /** Can the layer have glass? */
@@ -581,6 +586,7 @@ const THREE_GROUPS = {
   light: { field: 'light', defaults: { intensity: 100, cone: 90, feather: 50 } },
   ex: { field: 'extrude', defaults: { depth: 0 } },
   glass: { field: 'glass', defaults: GLASS_DEFAULTS },
+  clone: { field: 'cloner', defaults: CLONER_DEFAULTS },
   corner: { field: 'corners', defaults: { tl: 0, tr: 0, br: 0, bl: 0 } },
 };
 
@@ -588,6 +594,10 @@ const THREE_GROUPS = {
 export function baseValue(clip, key) {
   if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
   if (key.startsWith('text.')) return clip.text?.[key.slice(5)] ?? DEFAULT_TEXT[key.slice(5)] ?? TEXT_PATH[key.slice(5)] ?? 0;
+  if (key.startsWith('ta.')) {
+    const at = animatorField(clip, key);
+    return at ? at.of[at.field] ?? at.def : 0;
+  }
   if (key === 'fill') return clip.fill ?? '#222222';
   if (key === 'shape.path') return outlineOf(clip.shape, clip.corners);
   if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
@@ -643,6 +653,11 @@ export function setBaseValue(clip, key, value) {
   }
   if (key.startsWith('text.')) {
     if (clip.text) clip.text[key.slice(5)] = value;
+    return;
+  }
+  if (key.startsWith('ta.')) {
+    const at = animatorField(clip, key);
+    if (at) at.of[at.field] = value;
     return;
   }
   if (key === 'fill') {

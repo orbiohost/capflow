@@ -533,6 +533,8 @@ function hit(e, px, py) {
     }
     return inside;
   }
+  // a cloner's copies: the point as each copy sees it (compositor drawClones)
+  if (e.copies) return e.copies.some((m) => hit({ ...e, copies: null }, m[0] * px + m[2] * py + m[4], m[1] * px + m[3] * py + m[5]));
   const [x, y] = toLocal(e, px, py);
   return x >= Math.min(e.x0, e.x1) && x <= Math.max(e.x0, e.x1) && y >= Math.min(e.y0, e.y1) && y <= Math.max(e.y0, e.y1);
 }

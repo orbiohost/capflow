@@ -10,7 +10,9 @@ import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } 
 import { EFFECTS } from '../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
-import { SHAPE_OPERATORS, TEXT_PATH_KEYS, canGlass, canRound, hasGlass, scaleSplit } from '../model';
+import { CLONER_NUMBERS, clonerNumbers, hasCloner } from '@framity/shared/studio/cloner';
+import { PROPS, SELECTOR_NUMBERS } from '../engine/textAnimator';
+import { SHAPE_OPERATORS, TEXT_NUMBERS, TEXT_PATH_KEYS, canGlass, canRound, hasGlass, scaleSplit } from '../model';
 import { LIGHT_TYPES } from './comp';
 
 // the Transform group, with the After Effects shortcut that reveals each property
@@ -109,6 +111,22 @@ export const CORNER_PROPS = [
   { id: 'corner.bottom', label: 'Corners · Bottom right, left', keys: ['corner.br', 'corner.bl'], group: 'Corners' },
 ];
 export const GLASS_PROPS = [['blur', 'Blur'], ['saturation', 'Saturation'], ['brightness', 'Brightness']].map(([k, label]) => ({ id: `glass.${k}`, label: `Glass · ${label}`, keys: [`glass.${k}`], group: 'Glass' }));
+const clonerProps = (clip) => clonerNumbers(clip.cloner.mode).map((k) => {
+  const n = CLONER_NUMBERS[k];
+  return { id: `clone.${k}`, label: `Cloner · ${n.random ? `Random ${n.label.toLowerCase()}` : n.label}`, keys: [`clone.${k}`], group: 'Cloner', units: { to: (v) => v, from: (d) => Math.max(n.min, Math.min(n.max, d)), step: n.step, suffix: n.suffix === 'px' ? ' px' : n.suffix } };
+});
+/** A title's text animators: what each selector picks, and the numbers its properties go to. */
+const animatorProps = (clip) => (clip.text.animators || []).flatMap((a, i) => {
+  const name = a.name || `Animator ${i + 1}`;
+  const row = (id, field, label, n) => ({ id: `ta.${id}.${field}`, label: `${name} · ${label}`, keys: [`ta.${id}.${field}`], group: 'Text Animators', units: { to: (v) => v, from: (d) => Math.max(n.min, Math.min(n.max, d)), step: n.step || 0.5, suffix: n.suffix || '' } });
+  return [
+    ...(a.selectors || []).flatMap((s, j) => Object.entries(SELECTOR_NUMBERS).filter(([, n]) => !n.only || n.only === s.type)
+      // a selector's range can start before the text and end after it
+      .map(([k, n]) => row(s.id, k, `${a.selectors.length > 1 ? `${j + 1} ` : ''}${n.label}`, { min: -300, max: 300, suffix: '%' }))),
+    ...Object.keys(a.props || {}).filter((k) => PROPS[k] && !PROPS[k].color).map((k) => row(a.id, k, PROPS[k].label, PROPS[k])),
+  ];
+});
+const TEXT_ROWS = TEXT_NUMBERS.map(([k, label, min, max, suffix]) => ({ id: `text.${k}`, label, keys: [`text.${k}`], group: 'Text', units: { to: (v) => v, from: (d) => Math.max(min, Math.min(max, d)), step: k === 'lineHeight' ? 0.01 : 0.5, suffix } }));
 export const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
 // colours and gradients: keyframed like any property, edited with the paint picker
 export const paintProp = (key, label) => ({ id: key, label, keys: [key], paint: true });
@@ -219,6 +237,8 @@ export function propsFor(clip, media) {
   if (clip.kind === 'shape') list.push(SHAPE_SIZE, { id: 'shape.path', label: 'Path', keys: ['shape.path'], path: true });
   if (clip.corners && canRound(clip)) list.push(...CORNER_PROPS);
   if (hasGlass(clip) && canGlass(clip)) list.push(...GLASS_PROPS);
+  if (hasCloner(clip)) list.push(...clonerProps(clip));
+  if (clip.kind === 'text') list.push(...TEXT_ROWS, ...(clip.text?.advanced ? animatorProps(clip) : []));
   if (clip.kind === 'text') for (const k of TEXT_PATH_KEYS[clip.text?.path] || []) list.push(TEXT_PATH_PROPS[k](clip.text.path));
   if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
   if (clip.kind === 'shape') for (const o of SHAPE_OPERATORS) if (clip.shape?.[o.id]) list.push(...SHAPE_OP_PROPS[o.id]);

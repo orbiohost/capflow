@@ -96,6 +96,8 @@ const LABELS = {
   remove_object: 'Removing an object',
   make_captions: 'Listening to the speech',
   detect_beats: 'Finding the beats',
+  set_cloner: 'Repeating a layer',
+  import_figma: 'Bringing in a Figma frame',
   check_work: 'Waiting for the result',
   delete_tracks: 'Deleting tracks',
   delete_markers: 'Deleting markers',

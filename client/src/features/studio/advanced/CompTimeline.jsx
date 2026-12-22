@@ -14,6 +14,7 @@ import { renderTimeline } from '../engine/renderTimeline';
 import { RenderBar } from '../components/CacheSettings';
 import { getPlayer } from '../engine/player';
 import { setExprScope } from '../engine/expressions';
+import { layerSize } from '../engine/layerSize';
 import { GraphEditor } from './GraphEditor';
 import { RenderQueue } from './RenderQueue';
 import { KeyVelocityDialog } from './KeyVelocity';
@@ -1037,7 +1038,7 @@ export function CompTimeline({ mobile = false } = {}) {
   }, []);
 
   // expressions read the layers of the composition on screen
-  setExprScope({ clips: comp.clips, tracks: comp.tracks, W, H, fps, data: doc.dataSources || [] });
+  setExprScope({ clips: comp.clips, tracks: comp.tracks, W, H, fps, data: doc.dataSources || [], markers: path.length ? [] : doc.markers || [], measure: (c, lt) => layerSize(c, lt, doc) });
 
   /** Keyframe Assistant items for one property row. */
   const assistantItems = (clip, prop) => {

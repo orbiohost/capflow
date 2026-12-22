@@ -8,6 +8,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
+import { importFromFigma } from '../figmaImport';
 import { addClip, edit, importFiles, importSvgShapes, playback, saveFrame, setProxies } from '../actions';
 import { align, distribute } from '../align';
 import * as ops from '../ops';
@@ -57,6 +58,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
   const quality = prefs.quality ?? 'auto';
   return [
     ['File', [
+      { label: 'Import from Figma…', onClick: importFromFigma },
       { label: 'Import…', shortcut: 'Ctrl+I', onClick: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
       { label: 'Open project file…', onClick: onOpenFile },
       '-',

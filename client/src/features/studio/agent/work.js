@@ -7,6 +7,7 @@
 import { useStudio } from '../store';
 import { clipEnd, uid } from '../model';
 import * as ops from '../ops';
+import { placeOnTop } from '@framity/shared/studio/layers';
 import { compAt } from '../advanced/comp';
 import { transcriptOf } from '../captions';
 
@@ -56,6 +57,22 @@ const OPS = {
     const out = await generateFor(e.media, { lang: e.lang, writing: e.writing }, job);
     const made = transcriptOf(S().doc.captions, e.media);
     return { ...out, segments: made?.segments?.length || 0, language: made?.language };
+  },
+  // on the project's timeline, whatever composition the user has open
+  figma: async (e) => {
+    const { figmaToken, importFigma } = await import('../figmaImport');
+    const token = figmaToken();
+    if (!token) throw new Error('There is no Figma token in this browser. Ask the user to choose File > Import from Figma in the editor once: it asks for the token and keeps it there');
+    let ids = [];
+    const out = await importFigma(e.link, token, {
+      start: e.start, duration: e.duration,
+      add: (clips, start) => useStudio.getState().commit((d) => {
+        const group = clips.length > 1 ? uid('g_') : null;
+        for (const c of clips) placeOnTop(d, Object.assign(c, { start, groupId: group }));
+        ids = clips.map((c) => c.id);
+      }),
+    });
+    return { ...out, ids };
   },
 };
 

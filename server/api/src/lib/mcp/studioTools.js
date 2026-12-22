@@ -13,6 +13,7 @@ import { activeGuide, safeRect } from '@framity/shared/studio/guides';
 import { SPOKEN_LANGUAGES } from '@framity/shared';
 import { ask } from './editorLink.js';
 import { inEditor } from './saasTools.js';
+import { clonerTool, figmaTool } from './cloneTools.js';
 import { COMP_ARG } from './compTools.js';
 import { boxAt } from './safeArea.js';
 import { BASE, P, color, editableClip, num, obj, oneOf, projectId, round, str } from './helpers.js';
@@ -102,7 +103,7 @@ export const describeAnimators = (clip) => (clip.kind === 'text' && clip.text?.a
 const animatorTool = {
   name: 'set_text_animator',
   title: 'Animate the letters of a title',
-  description: 'Text animators, as in After Effects: letters, words or lines get a position, scale, rotation, opacity, blur, tracking, skew or colour, as strongly as the selectors pick them, and the selection moves through the text. Start from a preset (list_catalog kind "text_animators") or build your own. A reveal is: props { opacity: 0, y: 60 } with one range selector { type: "range", based_on: "words", shape: "rampUp", end: 40, animate: { prop: "offset", from: -40, to: 100, duration: 1 } }. They work on top of the text\'s in / out / loop animation.',
+  description: 'Text animators, as in After Effects: letters, words or lines get a position, scale, rotation, opacity, blur, tracking, skew or colour, as strongly as the selectors pick them, and the selection moves through the text. Start from a preset (list_catalog kind "text_animators") or build your own. A reveal is: props { opacity: 0, y: 60 } with one range selector { type: "range", based_on: "words", shape: "rampUp", end: 40, animate: { prop: "offset", from: -40, to: 100, duration: 1 } }. They work on top of the text\'s in / out / loop animation. rx, ry and z turn and move letters in 3D, in perspective (presets flipChars, tiltWords, flyThrough). For your own timing, set_keyframes on ta.<selector id>.start, end, offset or amount, or on ta.<animator id>.<prop>.',
   scope: 'write',
   inputSchema: obj({
     ...P, ...BASE, clip_id: { type: 'string' }, preset: E(ANIMATOR_PRESETS.map((p) => p.id)), animators: { type: 'array', items: ANIMATOR },
@@ -494,7 +495,7 @@ const beatsTool = {
 const checkTool = {
   name: 'check_work',
   title: 'See how far it is',
-  description: 'The result of work that takes longer than one call (track_video, remove_object, make_captions, detect_beats), by the work_id it returned. It waits up to 40 seconds for it; still running: call it again.',
+  description: 'The result of work that takes longer than one call (track_video, remove_object, make_captions, detect_beats, import_figma), by the work_id it returned. It waits up to 40 seconds for it; still running: call it again.',
   scope: 'write',
   inputSchema: obj({ ...P, work_id: { type: 'string' } }, ['project_id', 'work_id']),
   annotations: { readOnlyHint: true },
@@ -547,6 +548,6 @@ const deleteMarkers = {
   },
 };
 
-export const STUDIO_TOOLS = [animatorTool, controlTool, dataTool, chartTool, alignTool, gradeTool, trackTool, removeTool, captionsTool, beatsTool, checkTool, deleteTracks, deleteMarkers];
+export const STUDIO_TOOLS = [animatorTool, controlTool, dataTool, chartTool, alignTool, gradeTool, trackTool, removeTool, captionsTool, beatsTool, clonerTool, figmaTool(workOn), checkTool, deleteTracks, deleteMarkers];
 /** list_catalog kind "text_animators". */
 export const animatorCatalog = () => ({ text_animators: ANIMATOR_PRESETS.map((p) => ({ id: p.id, name: p.name })), use: 'set_text_animator preset' });
