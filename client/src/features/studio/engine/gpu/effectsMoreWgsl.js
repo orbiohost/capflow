@@ -486,4 +486,90 @@ fn fx(uv: vec2f) -> vec4f {
   let base = select(smp(t_tex, uv), vec4f(0.0), u.only > 0.5);
   return base * (1.0 - k) + vec4f(u.color * k, k);
 }`),
+  // ---- batch 4 ----
+  keyCleaner: [
+    blur('u.radius * u.unit', H, (v, k) => v.radius * k), blur('u.radius * u.unit', V, (v, k) => v.radius * k),
+    { fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_in, uv));
+  let b = smp(t_tex, uv);
+  let e = clamp(4.0 * b.a * (1.0 - b.a), 0.0, 1.0);
+  let w = 0.5 - 0.49 * u.contrast / 100.0;
+  let a = mix(c.a, smoothstep(0.5 - w, 0.5 + w, b.a), e * u.strength / 100.0);
+  return pre(vec4f(select(unp(b).rgb, c.rgb, c.a > 0.02), a));
+}` },
+  ],
+  rain: one(`fn drops(p: vec2f, scale: f32, spd: f32, seed: f32) -> f32 {
+  let cw = 14.0 * scale * u.unit;
+  let len = max(4.0, u.length * u.unit * scale);
+  let ch = len * 3.0;
+  let q = p + vec2f(0.0, u.time * u.speed * spd * u.unit);
+  let cell = floor(q / vec2f(cw, ch));
+  let f = q - cell * vec2f(cw, ch);
+  if (hash(cell + seed) > u.amount / 100.0) { return 0.0; }
+  let x = (0.15 + 0.7 * hash(cell + seed + 17.3)) * cw;
+  let t = (f.y - hash(cell + seed + 41.9) * ch * 0.66) / len;
+  let w = max(0.5, u.width * u.unit * scale);
+  return (1.0 - smoothstep(w * 0.5 - 0.5, w * 0.5 + 0.5, abs(f.x - x))) * smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.7, 1.0, t));
+}
+fn fx(uv: vec2f) -> vec4f {
+  let a = radians(u.wind);
+  let p = pxOf(uv);
+  let r = vec2f(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y);
+  var k = drops(r, 1.0, 1.0, u.seed) + drops(r, 0.7, 0.8, u.seed + 5.0) * 0.7 + drops(r, 0.45, 0.6, u.seed + 11.0) * 0.45;
+  k = clamp(k, 0.0, 1.0) * u.opacity / 100.0;
+  let base = select(smp(t_tex, uv), vec4f(0.0), u.only > 0.5);
+  return base * (1.0 - k) + vec4f(u.color * k, k);
+}`),
+  snow: one(`fn flakes(p: vec2f, scale: f32, spd: f32, seed: f32) -> f32 {
+  let cs = 60.0 * scale * u.unit;
+  let q = p + vec2f(0.0, u.time * u.speed * spd * u.unit);
+  let cell = floor(q / cs);
+  let f = q - cell * cs;
+  if (hash(cell + seed) > u.amount / 100.0) { return 0.0; }
+  let h = hash(cell + seed + 29.1);
+  var c = vec2f(0.2 + 0.6 * hash(cell + seed + 7.3), 0.2 + 0.6 * hash(cell + seed + 13.7)) * cs;
+  c.x += sin(u.time * (0.6 + h) + h * 6.2831) * u.sway * u.unit * scale * 0.3;
+  let r = u.size * u.unit * scale * (0.5 + 0.5 * h) * 0.5;
+  return 1.0 - smoothstep(r * 0.4, r + 0.75, length(f - c));
+}
+fn fx(uv: vec2f) -> vec4f {
+  let a = radians(u.wind);
+  let p = pxOf(uv);
+  let r = vec2f(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y);
+  var k = flakes(r, 1.0, 1.0, u.seed) + flakes(r, 0.65, 0.7, u.seed + 5.0) * 0.75 + flakes(r, 0.4, 0.45, u.seed + 11.0) * 0.5;
+  k = clamp(k, 0.0, 1.0) * u.opacity / 100.0;
+  let base = select(smp(t_tex, uv), vec4f(0.0), u.only > 0.5);
+  return base * (1.0 - k) + vec4f(u.color * k, k);
+}`),
+  cardWipe: one(`fn fx(uv: vec2f) -> vec4f {
+  let p = pxOf(uv);
+  let n = vec2f(max(1.0, floor(u.cols)), max(1.0, floor(u.rows)));
+  let cs = u.res / n;
+  let cell = min(floor(p / cs), n - 1.0);
+  let l = (p - cell * cs) / cs - 0.5;
+  var ord = hash(cell + u.seed);
+  if (u.order < 0.5) { ord = cell.x / max(1.0, n.x - 1.0); } else if (u.order < 1.5) { ord = cell.y / max(1.0, n.y - 1.0); }
+  let k = smoothstep(0.0, 1.0, clamp((u.completion / 100.0 - ord * 0.65) / 0.35, 0.0, 1.0));
+  let c = cos(k * PI);
+  let s = sin(k * PI);
+  let D = max(1.0, u.distance);
+  let x = select(l.y, l.x, u.axis < 0.5);
+  let y = select(l.x, l.y, u.axis < 0.5);
+  let den = c * D - x * s;
+  let xc = select(9.0, x * D / den, abs(den) > 1e-4);
+  let yc = y * (D + xc * s) / D;
+  if (abs(xc) > 0.5 || abs(yc) > 0.5) { return vec4f(0.0); }
+  let shade = mix(0.6, 1.0, abs(c));
+  if (c >= 0.0) {
+    let q = select(vec2f(yc, xc), vec2f(xc, yc), u.axis < 0.5);
+    let f = at(t_tex, (cell + 0.5 + q) * cs);
+    return vec4f(f.rgb * shade, f.a);
+  }
+  if (u.mapLayer > 0.5) {
+    let q = select(vec2f(yc, -xc), vec2f(-xc, yc), u.axis < 0.5);
+    let b = at(t_map, (cell + 0.5 + q) * cs);
+    return vec4f(b.rgb * shade, b.a);
+  }
+  return vec4f(0.0);
+}`),
 };

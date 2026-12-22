@@ -401,7 +401,7 @@ export class Compositor {
           lctx.globalCompositeOperation = 'copy';
           lctx.drawImage(out, 0, 0, W, H);
           lctx.restore();
-        } else def.draw(lctx, values, info);
+        } else def.draw(lctx, values, def.masks ? { ...info, masks: entry ? this.maskOutlines(clip, lt, entry) : [] } : info);
         continue;
       }
       // effects that look at this frame (Auto Levels: the picture as the effects above left it;
@@ -424,6 +424,45 @@ export class Compositor {
       batch.push({ def, values, map, entry, frame });
     }
     flush();
+  }
+
+  /**
+   * The layer's masks (any mode, None included: AE's paths for strokes) as polylines in canvas
+   * pixels, placed as applyMasks() places them: [{ points: [[x, y]], closed }].
+   */
+  maskOutlines(clip, lt, e) {
+    const w = e.x1 - e.x0, h = e.y1 - e.y0, mx = (e.x0 + e.x1) / 2, my = (e.y0 + e.y1) / 2;
+    const cos = Math.cos(e.rot), sin = Math.sin(e.rot);
+    // shear, scale, rotate, translate: the canvas transform applyMasks() sets
+    const place = (x, y) => {
+      const sx = (x + (e.sh || 0) * y) * e.sx, sy = y * e.sy;
+      return [e.cx + sx * cos - sy * sin, e.cy + sx * sin + sy * cos];
+    };
+    const out = [];
+    for (const m of clip.masks || []) {
+      const pts = valueAt(clip, `mask.${m.id}.path`, lt);
+      if (!Array.isArray(pts) || pts.length < 2) continue;
+      const P = (p, dx = 0, dy = 0) => [(p.x + dx) * w + mx, (p.y + dy) * h + my];
+      const line = [place(...P(pts[0]))];
+      const seg = (a, b) => {
+        if (a.ox || a.oy || b.ix || b.iy) {
+          // a cubic, flattened
+          const p0 = P(a), p1 = P(a, a.ox || 0, a.oy || 0), p2 = P(b, b.ix || 0, b.iy || 0), p3 = P(b);
+          for (let i = 1; i <= 24; i++) {
+            const t = i / 24, u = 1 - t;
+            const x = u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0];
+            const y = u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1];
+            line.push(place(x, y));
+          }
+        } else line.push(place(...P(b)));
+      };
+      for (let i = 1; i < pts.length; i++) seg(pts[i - 1], pts[i]);
+      const closed = pts.length > 2;
+      if (closed) seg(pts[pts.length - 1], pts[0]);
+      // (a closed one already ends where it began)
+      out.push({ points: closed ? line.slice(0, -1) : line, closed });
+    }
+    return out;
   }
 
   /** What an effect with def.frame needs for this frame: its input picture, a layer's sound. */

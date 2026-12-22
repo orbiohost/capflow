@@ -495,7 +495,7 @@ export function GpuParityLab() {
     }
   };
 
-  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.wgslFor && !d.gpuParticles && !d.gpuSort && !d.audio && !d.time);
+  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.wgslFor && !d.gpuParticles && !d.gpuSort && !d.canvas2d && !d.audio && !d.time);
   const pass = (r) => !r.error && (r.ok ?? r.db >= (r.bar ?? PASS_DB));
   const passed = rows.filter(pass).length;
 

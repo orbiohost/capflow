@@ -53,7 +53,11 @@
     soundMath.js). Pixel Sort: WebGPU compute only (a bitonic sort per row or column in workgroup
     memory, gpu/pixelSort.js), the same as a CPU sort to the pixel; on WebGL the layer passes
     through and Effect Controls says "needs WebGPU". Lab 263/263.
-  - Next batches: Key Cleaner, Write-on, then the warps with their own UI (Liquify, Bezier / Mesh
+  - Batch 4 done: Key Cleaner, Rain and Snow (three depths each, from the clock alone), Card Wipe
+    (cards turning in perspective, solved per pixel, another layer on their backs), Write-on
+    (2D canvas, along one of the layer's masks: the compositor hands draw effects their masks as
+    canvas polylines). Lab 271/271.
+  - Next batches: the warps with their own UI (Liquify, Bezier / Mesh
     Warp), the time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
 - Next after Phase 4: 5 and 8; Phase 7 at any time.
 

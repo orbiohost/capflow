@@ -680,7 +680,182 @@ void main() {
     params: [sel('direction', 'Direction', [[0, 'Horizontal'], [1, 'Vertical']]), sel('sortBy', 'Sort By', [[0, 'Brightness'], [1, 'Hue'], [2, 'Saturation']]), pct('lower', 'Threshold Low', 25), pct('upper', 'Threshold High', 85), chk('reverse', 'Reverse Order'), pct('blend', 'Blend With Original', 0)],
     passes: [],
   },
+  // ---- batch 4 ----
+  {
+    // smooths a keyed matte's edge where it chatters, and gives edge pixels back their colour
+    type: 'keyCleaner', name: 'Key Cleaner', group: 'Keying', heavy: true,
+    params: [num('radius', 'Additional Edge Radius', 4, 0, 100, 0.1), pct('contrast', 'Alpha Contrast', 40), pct('strength', 'Strength', 100)],
+    passes: [
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, H),
+      blurPass({ decl: 'uniform float u_radius;', expr: 'u_radius * u_unit' }, V),
+      { fs: shader(`uniform float u_contrast, u_strength;
+void main() {
+  vec4 c = unp(texture(u_in, v_uv));
+  vec4 b = texture(u_tex, v_uv);
+  float e = clamp(4.0 * b.a * (1.0 - b.a), 0.0, 1.0);
+  float w = 0.5 - 0.49 * u_contrast / 100.0;
+  float a = mix(c.a, smoothstep(0.5 - w, 0.5 + w, b.a), e * u_strength / 100.0);
+  o = pre(vec4(c.a > 0.02 ? c.rgb : unp(b).rgb, a));
+}`) },
+    ],
+  },
+  {
+    // falling rain in three depths, from the clock alone (scrub anywhere: the same frame)
+    type: 'rain', name: 'Rain', group: 'Simulation',
+    params: [pct('amount', 'Amount', 50), num('speed', 'Speed', 1400, 0, 10000, 1), ang('wind', 'Wind Angle', 10), num('length', 'Drop Length', 60, 2, 1000, 0.5), num('width', 'Drop Width', 1.5, 0.5, 40, 0.05), col('color', 'Color', '#cfe3ff'), pct('opacity', 'Opacity', 55), num('seed', 'Random Seed', 1, 0, 9999, 1), chk('only', 'Rain Only')],
+    passes: [{ fs: shader(`uniform float u_amount, u_speed, u_wind, u_length, u_width, u_opacity, u_seed, u_only; uniform vec3 u_color;
+float drops(vec2 p, float scale, float spd, float seed) {
+  float cw = 14.0 * scale * u_unit, len = max(4.0, u_length * u_unit * scale), ch = len * 3.0;
+  vec2 q = p + vec2(0.0, u_time * u_speed * spd * u_unit);
+  vec2 cell = floor(q / vec2(cw, ch));
+  vec2 f = q - cell * vec2(cw, ch);
+  if (hash(cell + seed) > u_amount / 100.0) return 0.0;
+  float x = (0.15 + 0.7 * hash(cell + seed + 17.3)) * cw;
+  float t = (f.y - hash(cell + seed + 41.9) * ch * 0.66) / len;
+  float w = max(0.5, u_width * u_unit * scale);
+  return (1.0 - smoothstep(w * 0.5 - 0.5, w * 0.5 + 0.5, abs(f.x - x))) * smoothstep(0.0, 0.2, t) * (1.0 - smoothstep(0.7, 1.0, t));
+}
+void main() {
+  float a = radians(u_wind);
+  vec2 p = pxOf();
+  vec2 r = vec2(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y);
+  float k = drops(r, 1.0, 1.0, u_seed) + drops(r, 0.7, 0.8, u_seed + 5.0) * 0.7 + drops(r, 0.45, 0.6, u_seed + 11.0) * 0.45;
+  k = clamp(k, 0.0, 1.0) * u_opacity / 100.0;
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - k) + vec4(u_color * k, k);
+}`) }],
+  },
+  {
+    type: 'snow', name: 'Snow', group: 'Simulation',
+    params: [pct('amount', 'Amount', 45), num('speed', 'Speed', 120, 0, 3000, 0.5), ang('wind', 'Wind Angle', 0), num('size', 'Flake Size', 7, 0.5, 200, 0.05), num('sway', 'Sway', 30, 0, 500, 0.5), col('color', 'Color', '#ffffff'), pct('opacity', 'Opacity', 90), num('seed', 'Random Seed', 1, 0, 9999, 1), chk('only', 'Snow Only')],
+    passes: [{ fs: shader(`uniform float u_amount, u_speed, u_wind, u_size, u_sway, u_opacity, u_seed, u_only; uniform vec3 u_color;
+float flakes(vec2 p, float scale, float spd, float seed) {
+  float cs = 60.0 * scale * u_unit;
+  vec2 q = p + vec2(0.0, u_time * u_speed * spd * u_unit);
+  vec2 cell = floor(q / cs);
+  vec2 f = q - cell * cs;
+  if (hash(cell + seed) > u_amount / 100.0) return 0.0;
+  float h = hash(cell + seed + 29.1);
+  vec2 c = vec2(0.2 + 0.6 * hash(cell + seed + 7.3), 0.2 + 0.6 * hash(cell + seed + 13.7)) * cs;
+  c.x += sin(u_time * (0.6 + h) + h * 6.2831) * u_sway * u_unit * scale * 0.3;
+  float r = u_size * u_unit * scale * (0.5 + 0.5 * h) * 0.5;
+  return 1.0 - smoothstep(r * 0.4, r + 0.75, length(f - c));
+}
+void main() {
+  float a = radians(u_wind);
+  vec2 p = pxOf();
+  vec2 r = vec2(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y);
+  float k = flakes(r, 1.0, 1.0, u_seed) + flakes(r, 0.65, 0.7, u_seed + 5.0) * 0.75 + flakes(r, 0.4, 0.45, u_seed + 11.0) * 0.5;
+  k = clamp(k, 0.0, 1.0) * u_opacity / 100.0;
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - k) + vec4(u_color * k, k);
+}`) }],
+  },
+  {
+    // the picture on a grid of cards that turn over in perspective, one after another, showing
+    // another layer (or nothing) on their backs
+    type: 'cardWipe', name: 'Card Wipe', group: 'Transition',
+    params: [
+      pct('completion', 'Transition Completion', 0), num('rows', 'Rows', 6, 1, 100, 1), num('cols', 'Columns', 10, 1, 100, 1), sel('axis', 'Flip Axis', [[0, 'Turn sideways'], [1, 'Turn up']]),
+      sel('order', 'Flip Order', [[0, 'Left to right'], [1, 'Top to bottom'], [2, 'Random']]), num('distance', 'Camera Distance', 3, 1, 50, 0.05),
+      { key: 'mapLayer', label: 'Back Layer', type: 'layer', def: null }, num('seed', 'Random Seed', 1, 0, 9999, 1),
+    ],
+    passes: [{ fs: shader(`uniform float u_completion, u_rows, u_cols, u_axis, u_order, u_distance, u_mapLayer, u_seed;
+void main() {
+  vec2 p = pxOf();
+  vec2 n = vec2(max(1.0, floor(u_cols)), max(1.0, floor(u_rows)));
+  vec2 cs = u_res / n;
+  vec2 cell = min(floor(p / cs), n - 1.0);
+  vec2 l = (p - cell * cs) / cs - 0.5;
+  float ord = u_order < 0.5 ? cell.x / max(1.0, n.x - 1.0) : u_order < 1.5 ? cell.y / max(1.0, n.y - 1.0) : hash(cell + u_seed);
+  float k = smoothstep(0.0, 1.0, clamp((u_completion / 100.0 - ord * 0.65) / 0.35, 0.0, 1.0));
+  float c = cos(k * PI), s = sin(k * PI), D = max(1.0, u_distance);
+  float x = u_axis < 0.5 ? l.x : l.y, y = u_axis < 0.5 ? l.y : l.x;
+  float den = c * D - x * s;
+  float xc = abs(den) > 1e-4 ? x * D / den : 9.0;
+  float yc = y * (D + xc * s) / D;
+  if (abs(xc) > 0.5 || abs(yc) > 0.5) { o = vec4(0.0); return; }
+  float shade = mix(0.6, 1.0, abs(c));
+  if (c >= 0.0) {
+    vec2 q = u_axis < 0.5 ? vec2(xc, yc) : vec2(yc, xc);
+    vec4 f = at(u_tex, (cell + 0.5 + q) * cs);
+    o = vec4(f.rgb * shade, f.a);
+  } else if (u_mapLayer > 0.5) {
+    vec2 q = u_axis < 0.5 ? vec2(-xc, yc) : vec2(yc, -xc);
+    vec4 b = at(u_map, (cell + 0.5 + q) * cs);
+    o = vec4(b.rgb * shade, b.a);
+  } else o = vec4(0.0);
+}`) }],
+  },
+  {
+    // a stroke drawn along one of the layer's masks, writing itself on (2D canvas)
+    type: 'writeOn', name: 'Write-on', group: 'Generate', masks: true, canvas2d: true,
+    params: [
+      aval('mask', 'Mask (1 = the first)', 1, 1, 20, 1), pct('start', 'Start', 0), pct('end', 'End', 100), pct('offset', 'Offset', 0),
+      num('width', 'Brush Size', 8, 0.5, 400, 0.05), col('color', 'Color', '#ffffff'), pct('opacity', 'Opacity', 100),
+      sel('style', 'Paint Style', [[0, 'On original image'], [1, 'On transparent'], [2, 'Reveal original image']]),
+    ],
+    draw: drawWriteOn,
+  },
 ];
+
+// Write-on: the part of the mask outline from `start` to `end` (offset along it, wrapping round a
+// closed one), stroked onto the layer, alone, or as the window the layer shows through
+function drawWriteOn(ctx, v, info) {
+  const m = info.masks?.[Math.max(0, Math.round(Number(v.mask) || 1) - 1)];
+  const style = Number(v.style) || 0;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (style === 1) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const pts = m ? (m.closed ? [...m.points, m.points[0]] : m.points) : [];
+  const L = [0];
+  for (let i = 1; i < pts.length; i++) L.push(L[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = L[L.length - 1] || 0;
+  const path = new Path2D();
+  // the outline from length a to b, as one sub-path
+  const part = (a, b) => {
+    if (b - a <= 1e-6) return;
+    const point = (d) => {
+      let i = 1;
+      while (i < L.length - 1 && L[i] < d) i++;
+      const t = (d - L[i - 1]) / Math.max(1e-9, L[i] - L[i - 1]);
+      return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * t, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * t];
+    };
+    path.moveTo(...point(a));
+    for (let i = 1; i < L.length; i++) if (L[i] > a && L[i] < b) path.lineTo(...pts[i]);
+    path.lineTo(...point(b));
+  };
+  if (total > 0) {
+    const s = Math.max(0, Math.min(1, (Number(v.start) || 0) / 100)), e = Math.max(s, Math.min(1, (Number(v.end) ?? 100) / 100));
+    const off = (Number(v.offset) || 0) / 100;
+    let a = s + off, b = e + off;
+    if (m.closed) {
+      const k = Math.floor(a);
+      a -= k;
+      b -= k;
+      if (b > 1) {
+        part(a * total, total);
+        part(0, Math.min(1, b - 1) * total);
+      } else part(a * total, b * total);
+    } else part(Math.max(0, a) * total, Math.min(1, b) * total);
+  }
+  ctx.lineWidth = Math.max(0.5, (Number(v.width) || 0) * (info.unit || 1));
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (style === 2) {
+    // the layer only where the stroke is
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.globalAlpha = Math.max(0, Math.min(1, (Number(v.opacity) ?? 100) / 100));
+    ctx.strokeStyle = '#fff';
+    if (total > 0) ctx.stroke(path);
+    else ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  } else {
+    ctx.globalAlpha = Math.max(0, Math.min(1, (Number(v.opacity) ?? 100) / 100));
+    ctx.strokeStyle = v.color || '#ffffff';
+    ctx.stroke(path);
+  }
+  ctx.restore();
+}
 
 // Auto Levels: the frame's black and white points, read from a small copy of the picture
 let probe = null;
@@ -720,4 +895,4 @@ function levelsOf(source, v) {
 }
 
 /** Texture reads a pixel of the heavier ones (gpuGuard.js), merged into effects.js' COST. */
-export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104 };
+export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104, keyCleaner: 98, rain: 10, snow: 10, cardWipe: 4 };
