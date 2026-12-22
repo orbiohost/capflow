@@ -17,6 +17,7 @@ import {
 import { Segmented, Switch } from './inspector/controls';
 import { InfoTip } from './ui';
 import { CacheSettings } from './CacheSettings';
+import { gpuStatus } from '../engine/gpu/device';
 
 const TIER_LABEL = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra' };
 const STATE_COLOR = { fast: 'var(--s-ok, #30d158)', ok: 'var(--s-ok, #30d158)', slow: '#ffb340', software: 'var(--s-danger, #ef4444)' };
@@ -155,6 +156,7 @@ function PerfPanel({ p, live, advice, busy, onClose }) {
           {!s.hwVideo ? 'Software' : p.hwEncode == null ? 'Checking…' : p.hwEncode ? `Hardware · ${enc}` : 'Software'}
         </Row>
         <Row label="Effects & colour">GPU shaders (WebGL2{p.gpu.api ? ` on ${p.gpu.api}` : ''})</Row>
+        <Row label="Effects engine">{gpuStatus().on ? 'WebGPU for effects that have it, WebGL for the rest' : `WebGL (${gpuStatus().reason || 'WebGPU starting'})`}</Row>
         <Row label="Optical flow" ok={p.gpu.floatTargets ? undefined : false}>{p.gpu.floatTargets ? `On the GPU · ${flowNow}` : 'Not supported here: frame blending is used'}</Row>
         <Row label="GPU benchmark">{benching ? 'Measuring…' : p.bench != null ? `${p.bench} ms per 1080p pass` : 'Not measured yet'}</Row>
         {p.adapters?.dual && <Row label="GPUs found">{[p.adapters.fast?.vendor, p.adapters.low?.vendor].filter(Boolean).map((v) => v.toUpperCase()).join(' + ')} (dual GPU)</Row>}

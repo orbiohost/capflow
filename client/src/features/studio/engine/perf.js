@@ -68,9 +68,10 @@ const SETTINGS_KEY = 'studio.perf.settings';
  *  hwVideo      true: the GPU's video decoder / encoder; false: software (rare driver bugs)
  *  tier         'auto' or a fixed tier
  *  batterySaver lower the tier on a low, unplugged battery
+ *  engine       'auto' | 'webgpu' | 'webgl'  what draws effects (gpu/device.js)
  */
 // default: the device's full performance (fast GPU, hardware video, no battery throttling)
-const DEFAULT_SETTINGS = { gpu: 'auto', hwVideo: true, tier: 'auto', batterySaver: false };
+const DEFAULT_SETTINGS = { gpu: 'auto', hwVideo: true, tier: 'auto', batterySaver: false, engine: 'auto' };
 let settings = null;
 
 export function perfSettings() {

@@ -949,6 +949,8 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/ai').then((m) => (window.__studioAi = m));
   import('./engine/audio').then((m) => (window.__studioAudio = m));
   import('./engine/player').then((m) => (window.__studioPlayer = m.getPlayer));
+  import('./engine/gfx/engine').then((m) => (window.__studioGfx = m));
+  Promise.all([import('./db'), import('./model')]).then(([d, m]) => (window.__studioDb = { db: d.db, newProject: m.newProject }));
   import('./engine/loudness').then((m) => (window.__studioLoudness = m));
   import('./media').then((m) => (window.__studioMedia = m));
   import('./engine/captionRender').then((m) => (window.__studioCaptions = m));

@@ -38,6 +38,27 @@ void main() {
   uniforms: () => ({ u_dir: dir }),
 });
 
+// the same blur in WGSL (gpu/wgsl.js): `expr` is the radius in canvas pixels, from u.<param>
+const wgslBlurPass = (expr, dir) => ({
+  fs: /* wgsl */ `fn fx(uv: vec2f) -> vec4f {
+  let r = max(0.0, ${expr});
+  if (r < 0.5) { return smp(t_tex, uv); }
+  let sigma = r / 2.0;
+  let n = select(24, 12, u.lite > 0.5);
+  let stepPx = max(1.0, r / f32(n));
+  var sum = vec4f(0.0); var wsum = 0.0;
+  for (var i = -n; i <= n; i++) {
+    let x = f32(i) * stepPx;
+    if (abs(x) > r * 1.5) { continue; }
+    let w = exp(-0.5 * x * x / (sigma * sigma));
+    sum += smp(t_tex, uv + u.dir * x / u.res) * w;
+    wsum += w;
+  }
+  return sum / wsum;
+}`,
+  uniforms: () => ({ u_dir: dir }),
+});
+
 const H = [1, 0], V = [0, 1];
 // a box mean of radius u_radius (canvas px) along H or V, for the guided filter
 const boxPass = (dir) => ({
@@ -99,6 +120,10 @@ export const GFX = [
     passes: [
       blurPass({ decl: 'uniform float u_blurriness, u_dims;', expr: 'u_dims == 2.0 ? 0.0 : u_blurriness * u_unit' }, H),
       blurPass({ decl: 'uniform float u_blurriness, u_dims;', expr: 'u_dims == 1.0 ? 0.0 : u_blurriness * u_unit' }, V),
+    ],
+    wgsl: [
+      wgslBlurPass('select(u.blurriness * u.unit, 0.0, u.dims == 2.0)', H),
+      wgslBlurPass('select(u.blurriness * u.unit, 0.0, u.dims == 1.0)', V),
     ],
   },
   {

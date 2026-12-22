@@ -14,7 +14,8 @@ import { Compositor } from './compositor';
 import { ExportFrames } from './frames';
 import { GifEncoder } from './gif';
 import { createFx } from './gl';
-import { createGfxEngine } from './gfx/engine';
+import { createGfxEngine, effectDefsOf } from './gfx/engine';
+import { GFX_BY_TYPE } from './gfx/effects';
 import { ensureModels, load3D, needs3D } from './three/scene3d';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
@@ -194,6 +195,9 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   canvas.height = height;
   const ctx = canvas.getContext('2d', { willReadFrequently: fmt.kind === 'gif' });
   const gfx = createGfxEngine();
+  // WebGPU shaders built before the first frame, so the whole export draws on one engine
+  await gfx()?.prepare(effectDefsOf(doc, GFX_BY_TYPE), doc.settings?.bitDepth || 8);
+  check();
   const comp = new Compositor({ fx: createFx(), frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc), gfx });
 
   try {

@@ -11,7 +11,8 @@ import { downloadBlob, exportProject, lutResolver, prepare } from '../engine/exp
 import { Compositor } from '../engine/compositor';
 import { ExportFrames } from '../engine/frames';
 import { createFx } from '../engine/gl';
-import { createGfxEngine } from '../engine/gfx/engine';
+import { createGfxEngine, effectDefsOf } from '../engine/gfx/engine';
+import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { writeZip } from '../engine/zip';
 import { exportLottie } from '../engine/lottie';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
@@ -78,6 +79,7 @@ async function renderPngSequence(doc, { from, to, width, height, fps, watermark 
   canvas.width = width;
   canvas.height = height;
   const gfx = createGfxEngine();
+  await gfx()?.prepare(effectDefsOf(doc, GFX_BY_TYPE), doc.settings?.bitDepth || 8);
   const comp = new Compositor({ fx: createFx(), frames, luts: lutResolver(doc), gfx });
   const entries = [];
   const digits = String(count).length;

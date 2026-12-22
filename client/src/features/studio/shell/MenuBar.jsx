@@ -25,10 +25,30 @@ import { currentLayout } from './workspaces';
 import { workspaceMenu, workspacePicker } from './WorkspacePicker';
 import { askExplodeText, explodableText } from '../advanced/ExplodeText';
 import { textToMasks, textToShapes } from '../advanced/textToOutlines';
+import { perfSettings, setPerfSettings } from '../engine/perf';
+import { gpuStatus, resetGpu } from '../engine/gpu/device';
 
 const S = () => useStudio.getState();
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
 const togglePref = (k) => S().setPref(k, !S().prefs[k]);
+
+/** View > Graphics engine: what draws effects on this device (WebGL stays the fallback). */
+function engineItems() {
+  const mode = perfSettings().engine || 'auto';
+  const now = gpuStatus().on ? 'WebGPU' : 'WebGL';
+  const pick = (v) => {
+    setPerfSettings({ engine: v });
+    resetGpu();
+    S().notify(v === 'webgl' ? 'Effects draw with WebGL.' : v === 'webgpu' ? 'Effects draw with WebGPU where it can, WebGL for the rest.' : 'Effects use WebGPU on computers that have it, WebGL elsewhere.');
+  };
+  return [
+    { label: check(mode === 'auto', `Auto (now: ${now})`), onClick: () => pick('auto') },
+    { label: check(mode === 'webgpu', 'WebGPU'), onClick: () => pick('webgpu') },
+    { label: check(mode === 'webgl', 'WebGL'), onClick: () => pick('webgl') },
+    '-',
+    { label: 'Compare the two engines…', onClick: () => window.open('/lab/gpu', '_blank') },
+  ];
+}
 
 function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, onReduce, onShortcuts, onPalette, onTour, onSaveTemplate, isAdmin, router, t }) {
   const prefs = S().prefs;
@@ -159,6 +179,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       '-',
       { label: 'Full-screen preview', shortcut: 'F', onClick: () => window.dispatchEvent(new Event('studio:fullscreen')) },
       { label: prefs.theme === 'dark' ? 'Light theme' : 'Dark theme', onClick: () => S().setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark') },
+      { label: 'Graphics engine', items: engineItems() },
       { label: 'Interface size', items: [[0.8, '80%'], [0.9, '90% (default)'], [1, '100%'], [1.1, '110%']].map(([v, l]) => ({ label: check((prefs.uiScale ?? 0.9) === v, l), onClick: () => S().setPref('uiScale', v) })) },
       { label: 'Language', items: LANGUAGES.map(([v, l]) => ({ label: check(prefs.lang === v, l), onClick: () => S().setPref('lang', v) })) },
     ]],

@@ -17,6 +17,8 @@
  */
 
 import { glPowerPreference, reportContextLost } from '../perf';
+import { gpuStatus, whenGpuReady } from '../gpu/device';
+import { makeGpuFxEngine } from '../gpu/fxEngine';
 
 const VS = `#version 300 es
 in vec2 a_pos;
@@ -98,7 +100,8 @@ const hexToRgb = (hex) => {
 };
 
 class GfxEngine {
-  constructor() {
+  /** owner: the engine reported as lost when this context goes (the router that holds it). */
+  constructor(owner = null) {
     this.canvas = document.createElement('canvas');
     // the same GPU the rest of the studio renders on (the fast one on dual-GPU laptops)
     const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: true, powerPreference: glPowerPreference() });
@@ -109,7 +112,7 @@ class GfxEngine {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.lost = true;
-      reportContextLost(this);
+      reportContextLost(owner || this);
     });
     this.gl = gl;
     this.float = !!gl.getExtension('EXT_color_buffer_float');
@@ -411,19 +414,146 @@ function set(gl, uniforms, name, v) {
   } else gl.uniform1f(loc, v);
 }
 
+/**
+ * What the rest of the studio calls "the effect engine": a WebGPU engine and a WebGL engine behind
+ * one run(). A layer's stack goes to WebGPU when every effect in it has WGSL and its pipelines are
+ * built (gpu/fxEngine.js), otherwise to WebGL, so a frame is never missing an effect and nothing
+ * waits for WebGPU to start or compile. Fields the GPU guard reads (ran, fresh, gl, waiting) are
+ * the WebGL engine's: the guard only runs on phones, which use WebGL unless the user picks WebGPU.
+ */
+class EffectRouter {
+  constructor() {
+    this.webgl = null;
+    this.webgpu = null;
+    this.glMissing = false;
+    this.backend = null; // the engine the last run() used: 'webgpu' | 'webgl'
+    this.webgpuRuns = 0;
+    this.webglRuns = 0;
+  }
+
+  glEngine() {
+    if (this.webgl || this.glMissing) return this.webgl;
+    try {
+      this.webgl = new GfxEngine(this);
+    } catch (e) {
+      console.warn('[effects] WebGL effects are off:', e.message);
+      this.glMissing = true;
+    }
+    return this.webgl;
+  }
+
+  gpuEngine() {
+    if (!gpuStatus().on && !this.webgpu) {
+      makeGpuFxEngine(); // asks for the device the first time
+      return null;
+    }
+    if (!gpuStatus().on || this.webgpu?.broken) {
+      this.webgpu?.dispose();
+      this.webgpu = null;
+      return null;
+    }
+    this.webgpu ||= makeGpuFxEngine();
+    return this.webgpu;
+  }
+
+  /** Is there any engine to run effects on (WebGL, or a WebGPU device that is up)? */
+  usable() {
+    return !!(this.glEngine() || this.gpuEngine());
+  }
+
+  get lost() {
+    return !!this.webgl?.lost;
+  }
+  get gl() {
+    return this.webgl?.gl;
+  }
+  get ran() {
+    return !!this.webgl?.ran;
+  }
+  set ran(v) {
+    if (this.webgl) this.webgl.ran = v;
+  }
+  get fresh() {
+    return !!this.webgl?.fresh;
+  }
+  set fresh(v) {
+    if (this.webgl) this.webgl.fresh = v;
+  }
+  get waiting() {
+    return !!this.webgl?.waiting;
+  }
+  set waiting(v) {
+    if (this.webgl) this.webgl.waiting = v;
+  }
+
+  /** Can this effect run now without waiting for shaders (on the engine it would run on)? */
+  ready(def) {
+    const g = this.gpuEngine();
+    if (g && g.state(def) === 'ready') return true;
+    const w = this.glEngine();
+    return w ? w.ready(def) : false;
+  }
+
+  /** The engine this stack would run on: 'webgpu' | 'webgl' | null. */
+  pick(items, depth = 8) {
+    const g = this.gpuEngine();
+    if (g && g.canRun(items, depth)) return 'webgpu';
+    return this.glEngine() ? 'webgl' : null;
+  }
+
+  run(source, items, opts = {}) {
+    const which = opts.force || this.pick(items, opts.depth);
+    if (which === 'webgpu' && this.gpuEngine()) {
+      this.backend = 'webgpu';
+      this.webgpuRuns++;
+      return this.webgpu.run(source, items, opts);
+    }
+    const w = this.glEngine();
+    if (!w) throw new Error('no GPU effect engine');
+    this.backend = 'webgl';
+    this.webglRuns++;
+    return w.run(source, items, opts);
+  }
+
+  /** Build the WebGPU pipelines of these effects ahead (export, RAM preview). Never throws. */
+  async prepare(defs, depth = 8) {
+    try {
+      if (!(await whenGpuReady())) return;
+      await this.gpuEngine()?.prepare(defs.filter(Boolean), depth);
+    } catch (e) {
+      console.warn('[webgpu] prepare failed:', e.message);
+    }
+  }
+
+  dispose() {
+    this.webgl?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.webgpu?.dispose();
+    this.webgl = this.webgpu = null;
+  }
+}
+
+/** Every effect definition a project uses (pre-comps included), for prepare(). */
+export function effectDefsOf(doc, byType) {
+  const types = new Set();
+  const seen = new Set();
+  const walk = (o) => {
+    if (!o || typeof o !== 'object' || seen.has(o)) return;
+    seen.add(o);
+    if (Array.isArray(o)) return o.forEach(walk);
+    if (Array.isArray(o.gfx)) for (const e of o.gfx) if (e?.type && e.enabled !== false) types.add(e.type);
+    for (const k in o) if (k !== 'keyframes') walk(o[k]);
+  };
+  walk(doc);
+  return [...types].map((t) => byType[t]).filter(Boolean);
+}
+
 let engine = null;
-let unavailable = false;
-/** The preview's engine, or null where WebGL2 isn't there. Rebuilt after a lost GPU context. */
+/** The preview's engine (null where neither WebGL2 nor WebGPU is there). Rebuilt after a lost context. */
 export function gfxEngine() {
   if (engine?.lost) engine = null;
-  if (engine || unavailable || typeof document === 'undefined') return engine;
-  try {
-    engine = new GfxEngine();
-  } catch (e) {
-    console.warn('[effects] GPU effects are off:', e.message);
-    unavailable = true;
-  }
-  return engine;
+  if (typeof document === 'undefined') return null;
+  engine ||= new EffectRouter();
+  return engine.usable() ? engine : null;
 }
 
 /**
@@ -434,17 +564,11 @@ export function createGfxEngine() {
   let own = null;
   const get = () => {
     if (own?.lost) own = null;
-    if (!own && !unavailable && typeof document !== 'undefined') {
-      try {
-        own = new GfxEngine();
-      } catch {
-        return null;
-      }
-    }
-    return own;
+    if (!own && typeof document !== 'undefined') own = new EffectRouter();
+    return own?.usable() ? own : null;
   };
   get.dispose = () => {
-    own?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    own?.dispose();
     own = null;
   };
   return get;
