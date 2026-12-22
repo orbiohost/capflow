@@ -31,7 +31,7 @@ function retimerFor(w, h) {
   if (pool.size >= 2) {
     // drop the least recently made one (e.g. the transition-thumbnail size)
     const [oldKey, old] = pool.entries().next().value;
-    old?.gl?.getExtension('WEBGL_lose_context')?.loseContext();
+    old?.dispose();
     pool.delete(oldKey);
   }
   const r = createRetimer();

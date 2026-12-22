@@ -79,7 +79,7 @@ async function open() {
   const info = adapter.info || (await adapter.requestAdapterInfo?.()) || {};
   // a software adapter (SwiftShader, WARP) is slower than WebGL on the same machine
   if ((info.isFallbackAdapter || adapter.isFallbackAdapter) && engineSetting() === 'auto') throw new Error('only a software adapter');
-  const optional = ['float32-filterable', 'timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f));
+  const optional = ['float32-filterable', 'float32-blendable', 'timestamp-query', 'shader-f16'].filter((f) => adapter.features.has(f));
   const device = await adapter.requestDevice({
     requiredFeatures: optional,
     requiredLimits: {

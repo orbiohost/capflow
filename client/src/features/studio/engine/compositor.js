@@ -390,7 +390,17 @@ export class Compositor {
       for (const p of def.params) if (isAnimatable(p)) for (const k of paramKeys(p)) values[k] = valueAt(clip, `gfx.${e.id}.${k}`, lt);
       if (def.draw) {
         flush();
-        def.draw(lctx, values, info);
+        // Particle World: instanced on WebGPU where it can run now, else the 2D canvas
+        const engine = def.gpuParticles && this.gfx();
+        const item = { def, values, adjustment: info.adjustment };
+        if (engine && engine.pick([item], info.depth) === 'webgpu') {
+          const out = engine.run(lctx.canvas, [item], info);
+          lctx.save();
+          lctx.setTransform(1, 0, 0, 1, 0, 0);
+          lctx.globalCompositeOperation = 'copy';
+          lctx.drawImage(out, 0, 0, W, H);
+          lctx.restore();
+        } else def.draw(lctx, values, info);
         continue;
       }
       // a layer parameter (Displacement Map): that layer drawn on its own

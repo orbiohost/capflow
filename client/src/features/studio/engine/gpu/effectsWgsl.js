@@ -12,7 +12,9 @@
 const H = [1, 0], V = [0, 1];
 
 // separable gaussian, radius `expr` in canvas pixels (twin of blurPass)
-const blur = (expr, dir) => ({
+// `radius(values, unit)`: the same radius in JS, for the compute version of big blurs (compute.js)
+const blur = (expr, dir, radius) => ({
+  cblur: radius && { dir, radius },
   fs: /* wgsl */ `fn fx(uv: vec2f) -> vec4f {
   let r = max(0.0, ${expr});
   if (r < 0.5) { return smp(t_tex, uv); }
@@ -34,6 +36,7 @@ const blur = (expr, dir) => ({
 
 // box mean of radius u.radius along dir (twin of boxPass, for the guided filter)
 const box = (dir) => ({
+  cblur: { dir, box: true, min: 16, radius: (v, unit) => Math.max(1, (Number(v.radius) || 0) * unit) },
   fs: /* wgsl */ `fn fx(uv: vec2f) -> vec4f {
   let r = max(1.0, u.radius * u.unit);
   let taps = select(16, 8, u.lite > 0.5);
@@ -75,7 +78,10 @@ const one = (fs) => [{ fs }];
 
 export const WGSL_EFFECTS = {
   // ---- Blur & Sharpen ----
-  gaussianBlur: [blur('select(u.blurriness * u.unit, 0.0, u.dims == 2.0)', H), blur('select(u.blurriness * u.unit, 0.0, u.dims == 1.0)', V)],
+  gaussianBlur: [
+    blur('select(u.blurriness * u.unit, 0.0, u.dims == 2.0)', H, (v, k) => (v.dims == 2 ? 0 : v.blurriness * k)),
+    blur('select(u.blurriness * u.unit, 0.0, u.dims == 1.0)', V, (v, k) => (v.dims == 1 ? 0 : v.blurriness * k)),
+  ],
   directionalBlur: one(`fn fx(uv: vec2f) -> vec4f {
   let a = radians(u.direction);
   let d = vec2f(sin(a), -cos(a)) * u.length * u.unit;
@@ -367,7 +373,7 @@ export const WGSL_EFFECTS = {
   }
   return pre(vec4f(rgb, q));
 }` },
-    blur('u.feather * u.unit', H), blur('u.feather * u.unit', V),
+    blur('u.feather * u.unit', H, (v, k) => v.feather * k), blur('u.feather * u.unit', V, (v, k) => v.feather * k),
   ],
   simpleChoker: one(`fn fx(uv: vec2f) -> vec4f {
   let p = pxOf(uv);
@@ -409,7 +415,7 @@ fn fx(uv: vec2f) -> vec4f {
   let k = smoothstep(u.threshold / 100.0 - 0.05, u.threshold / 100.0 + 0.05, luma(c.rgb));
   return pre(vec4f(c.rgb * u.tint, c.a * k));
 }` },
-    blur('u.radius * u.unit', H), blur('u.radius * u.unit', V),
+    blur('u.radius * u.unit', H, (v, k) => v.radius * k), blur('u.radius * u.unit', V, (v, k) => v.radius * k),
     { fs: `fn fx(uv: vec2f) -> vec4f {
   let base = smp(t_in, uv);
   let g = smp(t_tex, uv) * u.intensity;
@@ -454,7 +460,7 @@ fn fx(uv: vec2f) -> vec4f {
   let al = at(t_in, pxOf(uv) - off).a * u.opacity / 100.0;
   return vec4f(u.color * al, al);
 }` },
-    blur('u.softness * u.unit', H), blur('u.softness * u.unit', V),
+    blur('u.softness * u.unit', H, (v, k) => v.softness * k), blur('u.softness * u.unit', V, (v, k) => v.softness * k),
     { fs: `fn fx(uv: vec2f) -> vec4f {
   let s = smp(t_tex, uv);
   let c = smp(t_in, uv);

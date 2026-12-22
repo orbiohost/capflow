@@ -11,6 +11,8 @@
  */
 import { gpuDevice } from './device';
 import { COPY_BODY, passModule, uniformLayout } from './wgsl';
+import { particlePipeline, particleUniforms } from './particles';
+import { boxMargin, boxPipeline, encodeBoxes, gaussBoxes, scratchFormat } from './compute';
 
 const hexToRgb = (hex) => {
   const h = String(hex || '#000000').replace('#', '');
@@ -161,12 +163,30 @@ export class GpuFxEngine {
     return this.s.failed;
   }
 
-  makeTexture(w, h, format) {
+  makeTexture(w, h, format, storage = false) {
     return this.device.createTexture({
       size: [w, h],
       format,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC |
+        (storage ? GPUTextureUsage.STORAGE_BINDING : 0),
     });
+  }
+
+  /**
+   * Two float textures for the compute blur's in-between boxes, `margin` px bigger on each side
+   * than the picture (made on first use, grown when a bigger blur needs more).
+   */
+  scratchFor(fmt, margin) {
+    const sf = scratchFormat(fmt);
+    const max = this.device.limits.maxTextureDimension2D;
+    const w = Math.min(max, this.size.w + 2 * margin), h = Math.min(max, this.size.h + 2 * margin);
+    const s = this.scratch;
+    if (!s || s.fmt !== sf || s.w < w || s.h < h || s.w > w * 2 || s.h > h * 2) {
+      s?.tex.forEach((t) => t.destroy());
+      this.scratch = { fmt: sf, w, h, tex: [0, 1].map(() => this.makeTexture(w, h, sf, true)) };
+    }
+    return this.scratch.tex;
   }
 
   /** The texture format of the ping-pong targets for a project bit depth. */
@@ -181,7 +201,7 @@ export class GpuFxEngine {
     for (const t of this.targets) t.destroy();
     this.depthTex?.destroy();
     this.depthTex = null; // made when a mesh effect first needs it
-    this.targets = [0, 1, 2].map(() => this.makeTexture(w, h, fmt));
+    this.targets = [0, 1, 2].map(() => this.makeTexture(w, h, fmt, true));
     this.canvas.width = w;
     this.canvas.height = h;
     this.size = { w, h, fmt };
@@ -194,7 +214,13 @@ export class GpuFxEngine {
 
   /** 'ready' | 'building' | 'no' (no WGSL, or it failed on this GPU), for a target format. */
   state(def, fmt = this.size.fmt || 'rgba8unorm') {
-    if (def.draw || this.s.failed.has(def.type)) return 'no';
+    if (this.s.failed.has(def.type)) return 'no';
+    if (def.gpuParticles) {
+      const e = particlePipeline(this.device, fmt);
+      if (e.error) return 'no';
+      return e.pipeline ? 'ready' : 'building';
+    }
+    if (def.draw) return 'no';
     if (def.mesh) {
       if (!def.wgslMesh) return 'no';
       const e = buildMesh(this.device, this.s, fmt);
@@ -203,6 +229,13 @@ export class GpuFxEngine {
     }
     if (!def.wgsl) return 'no';
     let building = false;
+    if (def.wgsl.some((p) => p.cblur)) {
+      for (const f of [fmt, scratchFormat(fmt)]) {
+        const e = boxPipeline(this.device, f);
+        if (e.error) return 'no';
+        if (!e.pipeline) building = true;
+      }
+    }
     for (const pass of def.wgsl) {
       let e;
       try {
@@ -230,7 +263,9 @@ export class GpuFxEngine {
       const fmt = this.formatFor(def.float ? Math.max(depth, 16) : depth);
       fmts.add(fmt);
       if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt).promise);
+      if (def.gpuParticles) jobs.push(particlePipeline(this.device, fmt).promise);
       if (!def.wgsl || def.mesh || def.draw) continue;
+      if (def.wgsl.some((p) => p.cblur)) jobs.push(boxPipeline(this.device, fmt).promise, boxPipeline(this.device, scratchFormat(fmt)).promise);
       for (const pass of def.wgsl) {
         try {
           jobs.push(build(this.device, this.s, layoutOf(this.s, def, pass).code, fmt, def.name).promise);
@@ -373,6 +408,28 @@ export class GpuFxEngine {
       if (textures?.u_lut) this.uploadLut(textures.u_lut);
       const enc2 = device.createCommandEncoder();
       let src = keep;
+      if (def.gpuParticles) {
+        const target = this.targets[flip];
+        flip = 1 - flip;
+        // "particles only" replaces the layer; on an adjustment layer they always go over what is below
+        const over = !!item.values.composite || !!item.adjustment;
+        if (over) this.draw(enc2, copyT, this.bindGroup(copyBuf(), keep, keep, keep), target.createView(), true);
+        const { data, count } = particleUniforms(item.values, { w, h, time, unit });
+        const pipe = particlePipeline(device, this.size.fmt);
+        const buf = this.uniformBuffer(n++, data.byteLength);
+        device.queue.writeBuffer(buf, 0, data);
+        const pass = enc2.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: over ? 'load' : 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+        if (count) {
+          pass.setPipeline(pipe.pipeline);
+          pass.setBindGroup(0, device.createBindGroup({ layout: pipe.bgl, entries: [{ binding: 0, resource: { buffer: buf } }] }));
+          pass.draw(6, count);
+        }
+        pass.end();
+        device.queue.submit([enc2.finish()]);
+        this.particlesDrawn = count;
+        cur = target;
+        continue;
+      }
       if (def.mesh) {
         const target = this.targets[flip];
         flip = 1 - flip;
@@ -387,6 +444,21 @@ export class GpuFxEngine {
       def.wgsl.forEach((pass, i) => {
         const target = this.targets[flip];
         flip = 1 - flip;
+        // a big blur: the compute version (same cost at any radius) instead of the fragment one
+        const r = pass.cblur ? Number(pass.cblur.radius(item.values, unit)) || 0 : 0;
+        if (r > (pass.cblur?.min ?? 24)) {
+          // (the margin is capped so the scratch fits the GPU's biggest texture)
+          const room = Math.floor((device.limits.maxTextureDimension2D - Math.max(w, h)) / 2);
+          let sizes = pass.cblur.box ? [2 * Math.round(r) + 1] : gaussBoxes(r / 2);
+          if (boxMargin(sizes) > room) sizes = gaussBoxes(Math.max(1, room / 3));
+          encodeBoxes(device, enc2, {
+            src: i === 0 ? keep : src, dst: target, dstFmt: this.size.fmt, scratch: this.scratchFor(this.size.fmt, boxMargin(sizes)),
+            sizes, dir: pass.cblur.dir, w, h, ubuf: () => this.uniformBuffer(n++, 32),
+          });
+          this.computeRuns = (this.computeRuns || 0) + 1;
+          src = target;
+          return;
+        }
         const layout = layoutOf(this.s, def, pass);
         const { pipeline } = build(device, this.s, layout.code, this.size.fmt, def.name);
         const buf = this.uniformBuffer(n++, layout.bytes);
@@ -442,7 +514,7 @@ export class GpuFxEngine {
   dispose() {
     for (const b of [this.meshPos, this.meshUv, this.meshIdx]) b?.destroy();
     this.depthTex?.destroy();
-    for (const t of [...this.targets, this.input, this.map, this.lut]) t?.destroy();
+    for (const t of [...this.targets, ...(this.scratch?.tex || []), this.input, this.map, this.lut]) t?.destroy();
     for (const b of this.buffers) b.destroy();
     this.targets = [];
     this.buffers = [];

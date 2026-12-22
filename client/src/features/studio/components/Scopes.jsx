@@ -2,11 +2,14 @@
 /*
  * Lumetri-style scopes, read from the program viewer's frame: luma waveform, RGB parade,
  * vectorscope (BT.709 Cb/Cr with colour targets and the skin-tone line) and histogram.
- * The frame is sampled small (256 px wide) and at most ~12 times a second, so scopes stay cheap
- * while playing.
+ * With WebGPU the whole frame is counted on the GPU (engine/gpu/scopes.js) and only the counts
+ * are read back; without it the frame is sampled small (256 px wide) and counted here. Either way
+ * at most ~12 updates a second, so scopes stay cheap while playing.
  */
 import { useEffect, useRef, useState } from 'react';
 import { getPlayer } from '../engine/player';
+import { gpuScopes, LEVELS, VEC_N } from '../engine/gpu/scopes';
+import { cbcr, cpuStats } from '../engine/scopeStats';
 import { SegmentedControl } from '../ui-kit';
 
 const MODES = [
@@ -47,30 +50,19 @@ function densityImage(ctx, dens, w, h, rgb, gain) {
   return img;
 }
 
-const LEVELS = 128; // vertical resolution of waveform / parade
+// ---- drawing ----
 
-function drawWaveform(ctx, f, W, H, parade) {
-  const chans = parade ? [[0, [255, 60, 60]], [1, [60, 230, 90]], [2, [70, 140, 255]]] : [[-1, [120, 255, 140]]];
-  const gain = 2.2 / Math.sqrt(f.h);
+function drawWaveform(ctx, st, W, H, parade) {
+  const colors = parade ? [[255, 60, 60], [60, 230, 90], [70, 140, 255]] : [[120, 255, 140]];
+  const gain = 2.2 / Math.sqrt(st.perCol);
   const off = document.createElement('canvas');
-  off.width = f.w;
+  off.width = st.cols;
   off.height = LEVELS;
   const oc = off.getContext('2d');
   const pad = 26;
-  const pw = (W - pad) / chans.length;
-  chans.forEach(([ch, rgb], n) => {
-    const dens = new Uint32Array(f.w * LEVELS);
-    const d = f.data;
-    for (let y = 0; y < f.h; y++) {
-      for (let x = 0; x < f.w; x++) {
-        const i = (y * f.w + x) * 4;
-        if (d[i + 3] < 8) continue;
-        const v = ch < 0 ? 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2] : d[i + ch];
-        const row = LEVELS - 1 - Math.min(LEVELS - 1, Math.round((v / 255) * (LEVELS - 1)));
-        dens[row * f.w + x]++;
-      }
-    }
-    oc.putImageData(densityImage(oc, dens, f.w, LEVELS, rgb, gain), 0, 0);
+  const pw = (W - pad) / colors.length;
+  colors.forEach((rgb, n) => {
+    oc.putImageData(densityImage(oc, st.chans[n], st.cols, LEVELS, rgb, gain), 0, 0);
     ctx.drawImage(off, pad + n * pw + (n ? 2 : 0), 4, pw - (n ? 2 : 0), H - 8);
   });
   // IRE graticule 0 / 25 / 50 / 75 / 100
@@ -87,32 +79,18 @@ function drawWaveform(ctx, f, W, H, parade) {
 
 // BT.709: 75% colour bar targets, in (Cb, Cr)
 const TARGETS = [['R', [191, 0, 0]], ['Mg', [191, 0, 191]], ['B', [0, 0, 191]], ['Cy', [0, 191, 191]], ['G', [0, 191, 0]], ['Yl', [191, 191, 0]]];
-const cbcr = (r, g, b) => [-0.1146 * r - 0.3854 * g + 0.5 * b, 0.5 * r - 0.4542 * g - 0.0458 * b];
 
-function drawVector(ctx, f, W, H) {
+function drawVector(ctx, st, W, H) {
   const S = Math.min(W, H) - 12;
   const cx = W / 2, cy = H / 2, R = S / 2;
-  const N = 160;
-  const dens = new Uint32Array(N * N);
-  const col = new Float32Array(N * N * 3);
-  const d = f.data;
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] < 8) continue;
-    const [u, v] = cbcr(d[i], d[i + 1], d[i + 2]);
-    // ±128 fills the circle; x = Cb, y = Cr (up)
-    const x = Math.round(((u / 255) * 1.0 + 0.5) * (N - 1));
-    const y = Math.round((0.5 - (v / 255) * 1.0) * (N - 1));
-    if (x < 0 || y < 0 || x >= N || y >= N) continue;
-    const k = y * N + x;
-    dens[k]++;
-    col[k * 3] += d[i]; col[k * 3 + 1] += d[i + 1]; col[k * 3 + 2] += d[i + 2];
-  }
+  const N = VEC_N;
+  const { dens, col } = st;
   const off = document.createElement('canvas');
   off.width = N;
   off.height = N;
   const oc = off.getContext('2d');
   const img = oc.createImageData(N, N);
-  const gain = 3 / Math.sqrt(f.w * f.h / 400);
+  const gain = 3 / Math.sqrt(st.total / 400);
   for (let k = 0; k < N * N; k++) {
     const n = dens[k];
     if (!n) continue;
@@ -152,14 +130,7 @@ function drawVector(ctx, f, W, H) {
   }
 }
 
-function drawHistogram(ctx, f, W, H) {
-  const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
-  const d = f.data;
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] < 8) continue;
-    bins[0][d[i]]++; bins[1][d[i + 1]]++; bins[2][d[i + 2]]++;
-    bins[3][Math.round(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2])]++;
-  }
+function drawHistogram(ctx, { bins }, W, H) {
   // scale to the 99th-percentile bin so one flat colour doesn't flatten the rest
   const all = [...bins[0], ...bins[1], ...bins[2]].sort((a, b) => a - b);
   const top = Math.max(1, all[Math.floor(all.length * 0.99)]);
@@ -204,9 +175,8 @@ export function Scopes({ compact = false, height }) {
   useEffect(() => {
     const scratch = document.createElement('canvas');
     let last = 0, timer = 0, raf = 0, unsub = null, poll = 0;
-    const paint = () => {
-      raf = 0;
-      last = performance.now();
+    let alive = true;
+    const draw = (m, st) => {
       const canvas = cv.current, box = wrap.current;
       if (!canvas || !box) return;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -218,12 +188,31 @@ export function Scopes({ compact = false, height }) {
       const ctx = canvas.getContext('2d');
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      const f = sampleFrame(scratch);
-      if (!f) return;
+      if (!st) return;
+      if (m === 'vector') drawVector(ctx, st, W, H);
+      else if (m === 'histogram') drawHistogram(ctx, st, W, H);
+      else drawWaveform(ctx, st, W, H, m === 'parade');
+    };
+    const paint = () => {
+      raf = 0;
+      last = performance.now();
       const m = modeRef.current;
-      if (m === 'vector') drawVector(ctx, f, W, H);
-      else if (m === 'histogram') drawHistogram(ctx, f, W, H);
-      else drawWaveform(ctx, f, W, H, m === 'parade');
+      const src = getPlayer()?.canvas;
+      // WebGPU: the whole frame counted on the GPU; the counts come back a moment later
+      const g = src?.width && src.height ? gpuScopes() : null;
+      if (g?.pipeline) {
+        g.analyse(src, m).then(
+          (st) => {
+            if (!alive) return;
+            if (!st) return schedule(); // the last count was still on its way: try again next frame
+            if (modeRef.current === m) draw(m, st);
+          },
+          () => {},
+        );
+        return;
+      }
+      const f = sampleFrame(scratch);
+      draw(m, f && cpuStats(m, f));
     };
     // at most ~12 updates a second; the last frame always lands
     const schedule = () => {
@@ -244,6 +233,7 @@ export function Scopes({ compact = false, height }) {
     const ro = new ResizeObserver(schedule);
     if (wrap.current) ro.observe(wrap.current);
     return () => {
+      alive = false;
       unsub?.();
       clearInterval(poll);
       clearTimeout(timer);

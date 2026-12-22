@@ -1,6 +1,24 @@
 # Studio: WebGPU engine, WGSL shaders, and new Advanced tools — plan
 
-## Status (2026-12-22): plan only. Nothing is built yet.
+## Status (2026-12-22)
+
+- **Phase 1 (foundation): done** (b228c4a).
+- **Phase 2 (every Advanced effect and the clip grade in WGSL): done** (b9b0342).
+- **Phase 3 (compute): done, with these notes:**
+  - Compute blurs (gpu/compute.js): Gaussian Blur, Glow, Drop Shadow and Refine Edge (feather and
+    guided-filter boxes). Three running-sum boxes, constant cost at any radius, within 46–52 dB of
+    an exact Gaussian. Below 24 px the fragment pass still runs, the same as WebGL.
+  - Simple Choker stays a fragment pass: its circular choke can't be split into rows and columns.
+  - GPU scopes (gpu/scopes.js) count every pixel of the frame with atomics. They match the CPU
+    counts (engine/scopeStats.js).
+  - GPU Particle World (gpu/particles.js): up to 1M alive, instanced, same placement as the 2D
+    canvas through a shared integer hash. Birth Rate now goes up to 100,000/s. The 2D canvas draws
+    an even share past 20,000 (it used to draw nothing).
+  - WebGPU optical flow / frame blending (gpu/retime.js) uses the same passes as WebGL (57–63 dB).
+    It is built from render passes and is not faster than WebGL. What it saves is a WebGL context.
+  - Per-pixel motion vectors move to Phase 4 (Pixel Motion Blur, built on the flow field). The
+    layer motion-blur switch keeps sub-frame sampling, which is exact for keyframed motion.
+- Next: Phase 6, then 4, 5 and 8; Phase 7 at any time.
 
 ## Where we are today
 

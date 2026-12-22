@@ -1,7 +1,8 @@
 /*
  * Retiming, all on the viewer's own device:
  *
- *  Retimer      WebGL2 (GPU) frame interpolation between two source frames, like Premiere's
+ *  Retimer      WebGL2 (GPU) frame interpolation (its WebGPU twin is gpu/retime.js; the
+ *               RetimeRouter below uses that one once its shaders are built) between two source frames, like Premiere's
  *               "Time interpolation" / Resolve's "Retime process":
  *                 blend  frame blending (cross-fade of the two frames)
  *                 flow   optical flow: a coarse-to-fine symmetric motion search over a luma
@@ -18,6 +19,8 @@
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { openVideoTrack } from '../videoTrack';
 import { decoderOptionsFor, glPowerPreference, markActivity, perfProfile } from './perf';
+import { gpuDevice, gpuStatus, whenGpuReady } from './gpu/device';
+import { makeGpuRetimer } from './gpu/retime';
 
 // ---- GPU interpolation ---------------------------------------------------------------------
 
@@ -394,29 +397,117 @@ export class Retimer {
   }
 }
 
-let shared;
-/** The preview's interpolator (null without WebGL2). */
-export function getRetimer() {
-  if (shared === null) return null;
-  if (shared?.lost) shared = undefined;
-  if (!shared) {
-    try {
-      shared = new Retimer();
-    } catch (e) {
-      console.warn('[studio] frame interpolation disabled:', e);
-      shared = null;
-    }
+/**
+ * One interpolator on whichever engine can run it: WebGPU once its shaders are built (no WebGL
+ * context needed then), WebGL meanwhile and where WebGPU is off. Same interface as Retimer;
+ * the search settings (coarsest, maxLevels, coarseRadius) set on it reach both engines.
+ */
+class RetimeRouter {
+  constructor() {
+    this.webgl = null; // made only when needed
+    this.webgpu = null;
+    this.glMissing = false;
+    this.coarsest = 40;
+    this.maxLevels = 6;
+    this.coarseRadius = 5;
+    this.backend = null;
   }
+
+  gpuEngine() {
+    if (!gpuStatus().on) {
+      if (this.webgpu) {
+        this.webgpu.dispose();
+        this.webgpu = null;
+      }
+      gpuDevice(); // asks for the device the first time
+      return null;
+    }
+    this.webgpu ||= makeGpuRetimer();
+    return this.webgpu && !this.webgpu.failed ? this.webgpu : null;
+  }
+
+  glEngine() {
+    if (this.webgl?.lost) this.webgl = null;
+    if (!this.webgl && !this.glMissing) {
+      try {
+        this.webgl = new Retimer();
+      } catch (e) {
+        console.warn('[studio] WebGL frame interpolation unavailable:', e.message || e);
+        this.glMissing = true;
+      }
+    }
+    return this.webgl;
+  }
+
+  /** Optical flow (not just blending) is possible: always on WebGPU, with float targets on WebGL. */
+  get flowOk() {
+    if (this.gpuEngine()) return true;
+    return !!this.glEngine()?.flowOk;
+  }
+
+  get lost() {
+    return false; // each engine is replaced inside when it is lost
+  }
+
+  get gl() {
+    return this.webgl?.gl;
+  }
+
+  setup(r) {
+    r.coarsest = this.coarsest;
+    r.maxLevels = this.maxLevels;
+    r.coarseRadius = this.coarseRadius;
+    return r;
+  }
+
+  render(a, b, t, mode, keyA, keyB, scale = 1) {
+    const g = this.gpuEngine();
+    if (g?.ready) {
+      try {
+        const out = this.setup(g).render(a, b, t, mode, keyA, keyB, scale);
+        if (out) {
+          this.backend = 'webgpu';
+          return out;
+        }
+      } catch (e) {
+        console.warn('[webgpu] retime failed, using WebGL:', e.message || e);
+        g.dispose();
+        this.webgpu = null;
+      }
+    }
+    const w = this.glEngine();
+    if (!w) return null;
+    this.backend = 'webgl';
+    return this.setup(w).render(a, b, t, mode, keyA, keyB, scale);
+  }
+
+  /** Wait for the WebGPU shaders (export, Lab); never throws. */
+  async prepare() {
+    try {
+      if (!(await whenGpuReady())) return;
+      await this.gpuEngine()?.s.ready;
+    } catch {}
+  }
+
+  dispose() {
+    this.webgl?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.webgpu?.dispose();
+    this.webgl = this.webgpu = null;
+  }
+}
+
+let shared;
+/** The preview's interpolator. */
+export function getRetimer() {
+  if (typeof document === 'undefined') return null;
+  shared ||= new RetimeRouter();
   return shared;
 }
 
 /** A separate interpolator (the export runs alongside the preview). */
 export function createRetimer() {
-  try {
-    return new Retimer();
-  } catch {
-    return null;
-  }
+  if (typeof document === 'undefined') return null;
+  return new RetimeRouter();
 }
 
 /** Whether a clip draws in-between frames (and with what). */

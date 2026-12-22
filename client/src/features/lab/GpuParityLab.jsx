@@ -12,10 +12,16 @@ import { GFX, makeEffect } from '@/features/studio/engine/gfx/effects';
 import { createGfxEngine } from '@/features/studio/engine/gfx/engine';
 import { gpuStatus, whenGpuReady } from '@/features/studio/engine/gpu/device';
 import { createFx } from '@/features/studio/engine/gl';
+import { gpuScopes } from '@/features/studio/engine/gpu/scopes';
+import { cpuStats } from '@/features/studio/engine/scopeStats';
+import { Retimer } from '@/features/studio/engine/retime';
+import { makeGpuRetimer } from '@/features/studio/engine/gpu/retime';
 import { DEFAULT_COLOR } from '@/features/studio/model';
 
 const W = 640, H = 360;
 const PASS_DB = 45;
+// a compute blur against WebGL's (which skips pixels at big radii): alike, not the same
+const COMPUTE_DB = 30;
 
 /** A test picture with colour ramps, hard edges, text, soft alpha and a transparent corner. */
 function testPicture() {
@@ -157,6 +163,38 @@ function blockPsnr(a, b, k = 8) {
   };
   return psnr(avg(a), avg(b));
 }
+/** Premultiplied copy of canvas pixels (what the engines blur), as floats 0..255. */
+function premul(d) {
+  const o = new Float32Array(d.length);
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3] / 255;
+    o[i] = d[i] * a; o[i + 1] = d[i + 1] * a; o[i + 2] = d[i + 2] * a; o[i + 3] = d[i + 3];
+  }
+  return o;
+}
+
+/** An exact separable Gaussian (sigma = r / 2, taps to 3 sigma, edges clamped), the reference for the compute blur. */
+function cpuGaussian(src, r) {
+  const sigma = r / 2, n = Math.ceil(sigma * 3);
+  const k = Array.from({ length: 2 * n + 1 }, (_, i) => Math.exp(-0.5 * ((i - n) / sigma) ** 2));
+  const ks = k.reduce((a, b) => a + b, 0);
+  const pass = (a, horiz) => {
+    const o = new Float32Array(a.length);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let r0 = 0, g0 = 0, b0 = 0, a0 = 0;
+      for (let i = -n; i <= n; i++) {
+        const xx = horiz ? Math.min(W - 1, Math.max(0, x + i)) : x, yy = horiz ? y : Math.min(H - 1, Math.max(0, y + i));
+        const j = (yy * W + xx) * 4, w = k[i + n];
+        r0 += a[j] * w; g0 += a[j + 1] * w; b0 += a[j + 2] * w; a0 += a[j + 3] * w;
+      }
+      const j = (y * W + x) * 4;
+      o[j] = r0 / ks; o[j + 1] = g0 / ks; o[j + 2] = b0 / ks; o[j + 3] = a0 / ks;
+    }
+    return o;
+  };
+  return pass(pass(src, true), false);
+}
+
 const NOISY = new Set(['vhs', 'grain', 'oldFilm', 'sketch', 'nightVision']);
 
 function time(fn, n = 10) {
@@ -187,7 +225,7 @@ export function GpuParityLab() {
       const router = get();
       // ?only=type1,type2 compares just those effects
       const only = new URLSearchParams(location.search).get('only')?.split(',');
-      const ported = GFX.filter((d) => (d.wgsl || d.wgslMesh) && (!only || only.includes(d.type)));
+      const ported = GFX.filter((d) => (d.wgsl || d.wgslMesh || d.gpuParticles) && (!only || only.includes(d.type)));
       await router.prepare(ported, depth);
       const src = testPicture();
       for (const def of ported) {
@@ -196,14 +234,31 @@ export function GpuParityLab() {
           const opts = { time: 1.25, unit: H / 1080, depth };
           let row;
           try {
-            const gl = pixels(router.run(src, items, { ...opts, force: 'webgl' }));
+            // Particle World: the 2D canvas version is the reference
+            const draw2d = () => {
+              const c = document.createElement('canvas');
+              c.width = W;
+              c.height = H;
+              const x = c.getContext('2d');
+              x.drawImage(src, 0, 0);
+              def.draw(x, values, { ...opts, adjustment: false });
+              return c;
+            };
+            const glRun = () => (def.draw ? draw2d() : router.run(src, items, { ...opts, force: 'webgl' }));
+            const gl = pixels(glRun());
+            const runs0 = router.webgpu?.computeRuns || 0;
             const gpu = pixels(router.run(src, items, { ...opts, force: 'webgpu' }));
             if (router.webgpu?.skipped) throw new Error('WebGPU left the effect out (its pipeline was not built)');
-            const { db, max } = psnr(gl.data, gpu.data);
+            // a big blur ran as the compute blur: an exact Gaussian, where WebGL skips pixels (and
+            // shows ghost copies), so the two only look alike; the compute rows below check it exactly
+            const compute = (router.webgpu?.computeRuns || 0) > runs0;
+            // particles: compared premultiplied (their soft edges are mostly transparent, where
+            // unpremultiplied colour means little), the 2D canvas rounding its edges its own way
+            const { db, max } = def.draw ? psnr(premul(gl.data), premul(gpu.data)) : psnr(gl.data, gpu.data);
             // timings include reading the result back, so both engines finish their work
-            const msGl = time(() => pixels(router.run(src, items, { ...opts, force: 'webgl' })));
+            const msGl = time(() => pixels(glRun()));
             const msGpu = time(() => pixels(router.run(src, items, { ...opts, force: 'webgpu' })));
-            row = { name: def.name, set, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
+            row = { name: def.name, set: compute ? `${set} · compute blur` : set, bar: compute ? COMPUTE_DB : PASS_DB, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
           } catch (e) {
             row = { name: def.name, set, error: e.message };
           }
@@ -211,6 +266,139 @@ export function GpuParityLab() {
           if (failed) row = { name: def.name, set, error: `WGSL failed: ${failed}` };
           setRows((r) => [...r, row]);
           await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      // the compute blur against an exact Gaussian on the CPU (three running-sum boxes ~ a Gaussian)
+      const gdef = GFX.find((d) => d.type === 'gaussianBlur');
+      if (!only || only.includes('computeBlur')) {
+        const ref = premul(pixels(src).data);
+        for (const r of [40, 120, 300]) {
+          let row;
+          try {
+            const unit = H / 1080;
+            const items = [{ def: gdef, values: { blurriness: r / unit, dims: 0 } }];
+            const opts = { time: 0, unit, depth, force: 'webgpu' };
+            const runs0 = router.webgpu?.computeRuns || 0;
+            const gpu = pixels(router.run(src, items, opts));
+            if ((router.webgpu?.computeRuns || 0) - runs0 !== 2) throw new Error('the compute blur did not run');
+            const want = cpuGaussian(ref, r);
+            const got = premul(gpu.data);
+            const { db, max } = psnr(want, got);
+            const refCanvas = document.createElement('canvas');
+            refCanvas.width = W;
+            refCanvas.height = H;
+            const img = refCanvas.getContext('2d').createImageData(W, H);
+            for (let i = 0; i < want.length; i += 4) {
+              const a = want[i + 3] / 255;
+              for (let c = 0; c < 3; c++) img.data[i + c] = a > 0 ? want[i + c] / a : 0;
+              img.data[i + 3] = want[i + 3];
+            }
+            refCanvas.getContext('2d').putImageData(img, 0, 0);
+            const msGl = time(() => pixels(router.run(src, items, { ...opts, force: 'webgl' })));
+            const msGpu = time(() => pixels(router.run(src, items, opts)));
+            const refPx = pixels(refCanvas);
+            row = { name: 'Compute blur', set: `${r} px vs exact Gaussian`, db, max: Math.round(max), msGl, msGpu, gl: refCanvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(refPx.data, gpu.data) };
+          } catch (e) {
+            row = { name: 'Compute blur', set: `${r} px`, error: e.message };
+          }
+          setRows((rs) => [...rs, row]);
+          await new Promise((res) => setTimeout(res, 0));
+        }
+      }
+      // a million particles alive at once (the 2D canvas would draw an even 2% of them)
+      const pdef = GFX.find((d) => d.type === 'particles');
+      if (!only || only.includes('particles')) {
+        let row;
+        try {
+          const values = { ...makeEffect('particles').params, emitterX: 960, emitterY: 300, rate: 100000, life: 9.999, radius: 300, spread: 360, size: 3, sizeEnd: 1 };
+          const items = [{ def: pdef, values }];
+          const opts = { time: 10, unit: H / 1080, depth, force: 'webgpu' };
+          const gpu = pixels(router.run(src, items, opts));
+          const drawn = router.webgpu?.particlesDrawn || 0;
+          const msGpu = time(() => pixels(router.run(src, items, opts)), 5);
+          row = { name: 'Particle World', set: '1,000,000 alive', ok: drawn >= 999000, text: `${drawn.toLocaleString()} drawn`, max: 0, msGl: NaN, msGpu, gpu: gpu.canvas.toDataURL() };
+        } catch (e) {
+          row = { name: 'Particle World', set: '1,000,000 alive', error: e.message };
+        }
+        setRows((rs) => [...rs, row]);
+      }
+      // retime (Smooth slow-mo / frame blending): two frames of a picture moving, the in-between
+      // frame made by both engines
+      if (!only || only.includes('retime')) {
+        const frame = (dx, dy) => {
+          const c = document.createElement('canvas');
+          c.width = W;
+          c.height = H;
+          const x = c.getContext('2d');
+          x.fillStyle = '#000';
+          x.fillRect(0, 0, W, H);
+          x.drawImage(testPicture(), dx, dy);
+          return c;
+        };
+        const fa = frame(0, 0), fb = frame(14, 6);
+        let glR = null, gpuR = null;
+        try {
+          glR = new Retimer();
+          gpuR = makeGpuRetimer();
+          await gpuR?.s.ready;
+        } catch (e) {
+          setRows((rs) => [...rs, { name: 'Retime', set: 'start', error: e.message }]);
+        }
+        if (glR && gpuR) {
+          if (gpuR.failed) setRows((rs) => [...rs, { name: 'Retime', set: 'compile', error: gpuR.failed }]);
+          else for (const [mode, t] of [['blend', 0.5], ['flow', 0.5], ['flow', 0.3]]) {
+            let row;
+            try {
+              let k = 0;
+              const go = (r) => r.render(fa, fb, t, mode, `a${++k}`, `b${k}`);
+              const gl = pixels(go(glR));
+              const gpu = pixels(go(gpuR));
+              const { db, max } = psnr(gl.data, gpu.data);
+              const msGl = time(() => pixels(go(glR)), 5);
+              const msGpu = time(() => pixels(go(gpuR)), 5);
+              row = { name: 'Retime', set: `${mode === 'flow' ? 'optical flow' : 'frame blending'} at ${t}`, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
+            } catch (e) {
+              row = { name: 'Retime', set: mode, error: e.message };
+            }
+            setRows((rs) => [...rs, row]);
+          }
+        }
+        glR?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+        gpuR?.dispose();
+      }
+      // GPU scopes: the counts must equal the CPU's for the same pixels (a 512 px wide picture, so
+      // both count the same columns)
+      const scopes = gpuScopes();
+      if (scopes && (!only || only.includes('scopes'))) {
+        await scopes.ready;
+        const pic = document.createElement('canvas');
+        pic.width = 512;
+        pic.height = 288;
+        pic.getContext('2d').drawImage(testPicture(), 0, 0, 512, 288);
+        const f = { data: pic.getContext('2d').getImageData(0, 0, 512, 288).data, w: 512, h: 288 };
+        const flat = (st) => [...(st.chans || []), ...(st.bins || []), ...(st.dens ? [st.dens, st.col] : [])].flatMap((a) => Array.from(a, Math.round));
+        for (const mode of ['waveform', 'parade', 'vector', 'histogram']) {
+          let row;
+          try {
+            const t0 = performance.now();
+            const want = flat(cpuStats(mode, f));
+            const msGl = performance.now() - t0;
+            const t1 = performance.now();
+            const st = await scopes.analyse(pic, mode);
+            const msGpu = performance.now() - t1;
+            if (!st) throw new Error('the GPU count did not run');
+            const got = flat(st);
+            let off = 0, sum = 0;
+            for (let i = 0; i < want.length; i++) {
+              off += Math.abs(want[i] - (got[i] || 0));
+              sum += want[i];
+            }
+            const share = sum ? off / sum : 0;
+            row = { name: 'Scopes', set: mode, ok: share <= 0.001, text: off ? `${(100 - share * 100).toFixed(3)} % same` : 'identical', max: off, msGl, msGpu };
+          } catch (e) {
+            row = { name: 'Scopes', set: mode, error: e.message };
+          }
+          setRows((rs) => [...rs, row]);
         }
       }
       // the clip grade: every colour tool, key, mask and Basic effect
@@ -247,7 +435,8 @@ export function GpuParityLab() {
   };
 
   const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.audio && !d.time);
-  const passed = rows.filter((r) => !r.error && r.db >= PASS_DB).length;
+  const pass = (r) => !r.error && (r.ok ?? r.db >= (r.bar ?? PASS_DB));
+  const passed = rows.filter(pass).length;
 
   return (
     <div className="font-apple mx-auto max-w-6xl px-4 py-10 text-white">
@@ -276,6 +465,10 @@ export function GpuParityLab() {
 
       {rows.length > 0 && (
         <table className="mt-6 w-full text-[13px]">
+          <caption className="caption-bottom pt-3 text-left text-[12px] text-white/40">
+            Compute blur rows show the exact CPU Gaussian in place of WebGL. Rows marked “compute blur” pass at {COMPUTE_DB} dB:
+            above 24 px WebGPU blurs every pixel, while WebGL skips some.
+          </caption>
           <thead className="text-left text-white/45">
             <tr>
               <th className="py-2 pr-3 font-medium">Effect</th>
@@ -289,7 +482,7 @@ export function GpuParityLab() {
           </thead>
           <tbody>
             {rows.map((r, i) => {
-              const ok = !r.error && r.db >= PASS_DB;
+              const ok = pass(r);
               return (
                 <tr key={i} className="border-t border-white/[0.06] align-top" data-parity={ok ? 'pass' : 'fail'}>
                   <td className="py-2 pr-3">
@@ -303,12 +496,12 @@ export function GpuParityLab() {
                     <td colSpan={5} className="text-rose-300 whitespace-pre-wrap font-mono text-[11px]">{r.error}</td>
                   ) : (
                     <>
-                      <td className="pr-3 tabular-nums">{r.db === Infinity ? 'identical' : `${r.db.toFixed(1)} dB`}</td>
+                      <td className="pr-3 tabular-nums">{r.text || (r.db === Infinity ? 'identical' : `${r.db.toFixed(1)} dB`)}</td>
                       <td className="pr-3 tabular-nums">{r.max}</td>
-                      <td className="pr-3 tabular-nums">{r.msGl.toFixed(1)}</td>
+                      <td className="pr-3 tabular-nums">{Number.isFinite(r.msGl) ? r.msGl.toFixed(1) : '–'}</td>
                       <td className="pr-3 tabular-nums">{r.msGpu.toFixed(1)}</td>
                       <td className="flex gap-1 py-1">
-                        {[r.gl, r.gpu, r.diff].map((u, k) => <img key={k} src={u} alt="" className="w-40 rounded bg-[repeating-conic-gradient(#333_0_25%,#222_0_50%)] bg-[length:12px_12px]" />)}
+                        {[r.gl, r.gpu, r.diff].filter(Boolean).map((u, k) => <img key={k} src={u} alt="" className="w-40 rounded bg-[repeating-conic-gradient(#333_0_25%,#222_0_50%)] bg-[length:12px_12px]" />)}
                       </td>
                     </>
                   )}

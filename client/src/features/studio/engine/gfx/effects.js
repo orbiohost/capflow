@@ -13,6 +13,7 @@ import { fitHomography } from '../track/klt';
 import { pinIndexes, puppetMesh } from './puppet';
 import { isGradient, renderStops, rgba, sampleRamp } from '../paint';
 import { attachWgsl } from '../gpu/effectsWgsl';
+import { liveParticles } from '../gpu/particles';
 
 const shader = (body) => `${COMMON}\n${body}`;
 
@@ -876,13 +877,15 @@ void main() {
   {
     type: 'particles', name: 'Particle World', group: 'Simulation',
     params: [
-      pt('emitter', 'Producer Position'), num('radius', 'Producer Radius', 20, 0, 4000, 0.5), num('rate', 'Birth Rate', 60, 0, 2000, 0.5),
+      pt('emitter', 'Producer Position'), num('radius', 'Producer Radius', 20, 0, 4000, 0.5), num('rate', 'Birth Rate', 60, 0, 100000, 0.5),
       num('life', 'Longevity (sec)', 2, 0.05, 30, 0.01), num('velocity', 'Velocity', 300, 0, 5000, 1), ang('direction', 'Direction', 0),
       num('spread', 'Spread', 60, 0, 360, 0.5), num('gravity', 'Gravity', 400, -5000, 5000, 1), num('size', 'Birth Size', 12, 0, 400, 0.1),
       num('sizeEnd', 'Death Size', 2, 0, 400, 0.1), col('color', 'Birth Color', '#ffd166'), col('colorEnd', 'Death Color', '#ff3377'),
       num('seed', 'Random Seed', 1, 0, 9999, 1), sel('composite', 'Composite', [[0, 'Particles only'], [1, 'Over the layer']]),
     ],
     draw: drawParticles,
+    // WebGPU draws it instanced (gpu/particles.js), up to a million alive at once
+    gpuParticles: true,
   },
 ];
 
@@ -927,29 +930,37 @@ const hx = (s) => {
   const n = parseInt(String(s || '#fff').replace('#', '').padEnd(6, '0').slice(0, 6), 16) || 0;
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 };
+/**
+ * 0..1 from (seed, particle, k): a PCG-style integer hash, the twin of rnd() in gpu/particles.js,
+ * so the 2D canvas and WebGPU place every particle in the same spot.
+ */
 function rand(seed, i, k) {
-  const x = Math.sin(seed * 91.17 + i * 12.9898 + k * 78.233) * 43758.5453;
-  return x - Math.floor(x);
+  let h = (Math.imul(i, 747796405) + Math.imul(Math.max(0, Math.round(seed)), 1013904223) + Math.imul(k, -1403630843)) >>> 0;
+  h = Math.imul((h >>> ((h >>> 28) + 4)) ^ h, 277803737) >>> 0;
+  h = ((h >>> 22) ^ h) >>> 0;
+  return (h >>> 8) / 16777216;
 }
+
+// the most particles the 2D canvas draws at once; past it an even share of them (WebGPU: 1M)
+const MAX_2D_PARTICLES = 20000;
 
 function drawParticles(ctx, v, info) {
   const { time, unit } = info;
   const W = ctx.canvas.width, H = ctx.canvas.height;
   // "particles only" replaces the layer; on an adjustment layer they always go over what is below
   if (!v.composite && !info.adjustment) ctx.clearRect(0, 0, W, H);
-  const rate = Math.max(0, v.rate), life = Math.max(0.05, v.life);
-  if (!rate) return;
-  // only the particles still alive can show: born in (time - life, time]
-  const first = Math.max(0, Math.floor((time - life) * rate)), last = Math.floor(time * rate);
-  if (last - first > 20000) return;
-  // a phone's preview while something moves: a share of them, spread evenly
-  const every = info.lite ? Math.max(1, Math.ceil((last - first) / 2500)) : 1;
+  const life = Math.max(0.05, v.life);
+  // only the particles still alive can show: born in (time - life, time]; past the cap (a
+  // phone's preview while something moves: a smaller one) every n-th of them, spread evenly
+  const { first, every, count } = liveParticles(v, time, info.lite ? 2500 : MAX_2D_PARTICLES);
+  if (!count) return;
+  const rate = v.rate, last = first + (count - 1) * every;
   const c0 = hx(v.color), c1 = hx(v.colorEnd);
   const dir = ((v.direction - 90) * Math.PI) / 180;
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
-  for (let i = Math.ceil(first / every) * every; i <= last; i += every) {
+  for (let i = first; i <= last; i += every) {
     const born = i / rate;
     const age = time - born;
     if (age < 0 || age > life) continue;
