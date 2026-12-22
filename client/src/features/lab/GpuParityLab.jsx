@@ -16,6 +16,10 @@ import { gpuScopes } from '@/features/studio/engine/gpu/scopes';
 import { cpuStats } from '@/features/studio/engine/scopeStats';
 import { Retimer } from '@/features/studio/engine/retime';
 import { makeGpuRetimer } from '@/features/studio/engine/gpu/retime';
+import { testSound } from '@/features/studio/engine/soundMath';
+import { sortLine } from '@/features/studio/engine/gpu/pixelSort';
+
+const TEST_SOUND = testSound();
 import { SHADER_TEMPLATES, compileShader } from '@/features/studio/engine/gpu/customShader';
 import { DEFAULT_COLOR } from '@/features/studio/model';
 
@@ -232,7 +236,9 @@ export function GpuParityLab() {
       const src = testPicture();
       for (const def of ported) {
         for (const [set, values] of paramSets(def)) {
-          const items = [{ def, values }];
+          // effects that look at the frame (Auto Levels, Audio Spectrum): the test picture and a test sound
+          const frame = def.frame?.({ source: src, values, sound: TEST_SOUND, soundTime: 1.25 }) || undefined;
+          const items = [{ def, values, frame }];
           const opts = { time: 1.25, unit: H / 1080, depth };
           let row;
           try {
@@ -307,6 +313,33 @@ export function GpuParityLab() {
           }
           setRows((rs) => [...rs, row]);
           await new Promise((res) => setTimeout(res, 0));
+        }
+      }
+      // Pixel Sort (compute only, no WebGL twin): the same sort done on the CPU, which it must match
+      if (!only || only.includes('pixelSort')) {
+        const sdef = GFX.find((d) => d.type === 'pixelSort');
+        const base = { ...makeEffect('pixelSort').params };
+        await router.prepare([sdef], depth);
+        for (const [set, values] of [['rows', base], ['rows, reversed', { ...base, reverse: 1 }], ['columns', { ...base, direction: 1 }], ['columns, reversed, 40-100%', { ...base, direction: 1, reverse: 1, lower: 40, upper: 100 }]]) {
+          let row;
+          try {
+            const opts = { time: 0, unit: H / 1080, depth, force: 'webgpu' };
+            const gpu = pixels(router.run(src, [{ def: sdef, values }], opts));
+            if (router.webgpu?.skipped) throw new Error('WebGPU left the effect out (its pipeline was not built)');
+            const ref = pixels(src);
+            const out = new Uint8ClampedArray(ref.data);
+            const v = !!values.direction;
+            const idx = (line, i) => 4 * (v ? i * W + line : line * W + i);
+            for (let line = 0; line < (v ? W : H); line++) {
+              sortLine(v ? H : W, (i) => Array.from(ref.data.subarray(idx(line, i), idx(line, i) + 4)), (i, c) => out.set(c, idx(line, i)), { lower: values.lower, upper: values.upper, reverse: values.reverse });
+            }
+            const { db, max } = psnr(out, gpu.data);
+            const msGpu = time(() => pixels(router.run(src, [{ def: sdef, values }], opts)), 5);
+            row = { name: 'Pixel Sort', set: `${set} (vs the CPU sort)`, db, max, msGl: NaN, msGpu, gpu: gpu.canvas.toDataURL() };
+          } catch (e) {
+            row = { name: 'Pixel Sort', set, error: e.message };
+          }
+          setRows((rs) => [...rs, row]);
         }
       }
       // a million particles alive at once (the 2D canvas would draw an even 2% of them)
@@ -462,7 +495,7 @@ export function GpuParityLab() {
     }
   };
 
-  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.wgslFor && !d.gpuParticles && !d.audio && !d.time);
+  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.wgslFor && !d.gpuParticles && !d.gpuSort && !d.audio && !d.time);
   const pass = (r) => !r.error && (r.ok ?? r.db >= (r.bar ?? PASS_DB));
   const passed = rows.filter(pass).length;
 

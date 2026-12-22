@@ -412,4 +412,78 @@ fn fx(uv: vec2f) -> vec4f {
   return pre(vec4f(clamp(x, vec3f(0.0), vec3f(1.0)), c.a));
 }` },
   ],
+  // ---- batch 3 ----
+  autoLevels: (def) => [{ uniforms: def.passes[0].uniforms, fs: `fn fx(uv: vec2f) -> vec4f {
+  let c = unp(smp(t_tex, uv));
+  if (c.a <= 0.0) { return vec4f(0.0); }
+  let x = (c.rgb - u.lo) / max(u.hi - u.lo, vec3f(0.02));
+  return pre(vec4f(clamp(mix(x, c.rgb, u.blend / 100.0), vec3f(0.0), vec3f(1.0)), c.a));
+}` }],
+  audioSpectrum: (def) => [{ uniforms: def.passes[0].uniforms, fs: `fn band(i: f32) -> f32 { return smp(t_lut, vec2f((i + 0.5) / 256.0, 0.5)).r; }
+fn lineH(s: f32, n: f32) -> f32 { let x = clamp(s * n - 0.5, 0.0, n - 1.0); return mix(band(floor(x)), band(min(n - 1.0, floor(x) + 1.0)), fract(x)); }
+fn fx(uv: vec2f) -> vec4f {
+  let A = vec2f(u.startX, u.startY) * u.unit;
+  let B = vec2f(u.endX, u.endY) * u.unit;
+  let L = max(1.0, length(B - A));
+  let dir = (B - A) / L;
+  let nrm = vec2f(dir.y, -dir.x);
+  let d = pxOf(uv) - A;
+  let s = dot(d, dir) / L;
+  let h = dot(d, nrm);
+  let n = max(1.0, u.n);
+  let Hmax = u.height * u.unit;
+  var hh = -h;
+  if (u.side < 0.5) { hh = h; } else if (u.side < 1.5) { hh = abs(h) * 2.0; }
+  var k = 0.0;
+  if (s >= 0.0 && s < 1.0) {
+    if (u.display < 0.5) {
+      let H = band(floor(s * n)) * Hmax;
+      let aa = 0.5 * n / L;
+      let w = u.fill / 200.0;
+      k = (1.0 - smoothstep(w - aa, w + aa, abs(fract(s * n) - 0.5))) * smoothstep(-0.5, 0.5, hh) * (1.0 - smoothstep(H - 0.5, H + 0.5, hh)) * clamp(H, 0.0, 1.0);
+    } else {
+      let H = lineH(s, n) * Hmax;
+      let Hn = lineH(s + 1.0 / L, n) * Hmax;
+      let t = u.thickness * u.unit * 0.5;
+      let lo = min(H, Hn) - t;
+      let hi = max(H, Hn) + t;
+      k = smoothstep(lo - 0.5, lo + 0.5, hh) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, hh));
+    }
+  }
+  let c = mix(u.color, u.color2, clamp(hh / max(1.0, Hmax), 0.0, 1.0));
+  let base = select(smp(t_tex, uv), vec4f(0.0), u.only > 0.5);
+  return base * (1.0 - k) + vec4f(c * k, k);
+}` }],
+  audioWaveform: one(`fn fx(uv: vec2f) -> vec4f {
+  let A = vec2f(u.startX, u.startY) * u.unit;
+  let B = vec2f(u.endX, u.endY) * u.unit;
+  let L = max(1.0, length(B - A));
+  let dir = (B - A) / L;
+  let nrm = vec2f(dir.y, -dir.x);
+  let d = pxOf(uv) - A;
+  let s = dot(d, dir) / L;
+  let h = dot(d, nrm);
+  var k = 0.0;
+  if (s >= 0.0 && s < 1.0) {
+    let w = smp(t_lut, vec2f((s * 255.0 + 0.5) / 256.0, 0.5));
+    let Hmax = u.height * u.unit;
+    let t = u.thickness * u.unit * 0.5;
+    let mn = (w.r * 2.0 - 1.0) * Hmax;
+    let mx = (w.g * 2.0 - 1.0) * Hmax;
+    if (u.display < 0.5) {
+      let lo = min(mn, -t);
+      let hi = max(mx, t);
+      k = smoothstep(lo - 0.5, lo + 0.5, h) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, h));
+    } else {
+      let wn = smp(t_lut, vec2f(((s + 1.0 / L) * 255.0 + 0.5) / 256.0, 0.5));
+      let m0 = (w.r + w.g - 1.0) * Hmax;
+      let m1 = (wn.r + wn.g - 1.0) * Hmax;
+      let lo = min(m0, m1) - t;
+      let hi = max(m0, m1) + t;
+      k = smoothstep(lo - 0.5, lo + 0.5, h) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, h));
+    }
+  }
+  let base = select(smp(t_tex, uv), vec4f(0.0), u.only > 0.5);
+  return base * (1.0 - k) + vec4f(u.color * k, k);
+}`),
 };

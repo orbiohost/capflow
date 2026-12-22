@@ -46,9 +46,15 @@
     Matte, Matte Choker, Film Look (print curve, halation, grain). Lab 253/253. The "compute blur"
     rows now pass at 25 dB: they compare with WebGL's blur, which skips pixels at big radii (Bloom
     and Edge Glow at their strong settings); the compute blur's own rows check it exactly.
-  - Next batches: Pixel Sort (compute), Key Cleaner, Auto Color / Levels (GPU histogram),
-    Write-on, Audio Spectrum / Waveform (need audio data in the effect), then the warps with their own UI (Liquify, Bezier / Mesh Warp), the
-    time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
+  - Batch 3 done: effects can now look at the frame (def.frame: numbers or a lookup texture worked
+    out from the effect's input picture or a layer's decoded sound before its shader runs, on both
+    engines). Auto Levels (per channel or together), Audio Spectrum (bars or line, log bands from
+    an FFT), Audio Waveform; sounds load before an export's first frame (engine/soundFrame.js,
+    soundMath.js). Pixel Sort: WebGPU compute only (a bitonic sort per row or column in workgroup
+    memory, gpu/pixelSort.js), the same as a CPU sort to the pixel; on WebGL the layer passes
+    through and Effect Controls says "needs WebGPU". Lab 263/263.
+  - Next batches: Key Cleaner, Write-on, then the warps with their own UI (Liquify, Bezier / Mesh
+    Warp), the time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
 - Next after Phase 4: 5 and 8; Phase 7 at any time.
 
 ## Where we are today

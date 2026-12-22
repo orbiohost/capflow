@@ -2,7 +2,8 @@
  * More Advanced effects (WebGPU plan, phase 4), written like gfx/effects.js: each has GLSL passes
  * for WebGL and a WGSL twin in gpu/effectsMoreWgsl.js that must pass Lab > GPU parity.
  */
-import { H, V, ang, blurPass, chk, col, colorFx, num, pct, pt, sel, shader, warpFx } from './fxKit';
+import { LUT_W, lutOf, spectrum, waveform } from '../soundMath';
+import { H, V, aval, ang, blurPass, chk, col, colorFx, num, pct, pt, sel, shader, warpFx } from './fxKit';
 
 // cell noise: (nearest feature distance, second nearest, the nearest cell's id, 0), cells of
 // size 1; `evo` swings each feature point round its cell
@@ -570,7 +571,153 @@ void main() {
 }`) },
     ],
   },
+  // ---- batch 3: effects that look at the frame ----
+  {
+    // black and white points found in this frame's picture (Auto Color / Auto Contrast)
+    type: 'autoLevels', name: 'Auto Levels', group: 'Color Correction',
+    params: [sel('mode', 'Method', [[0, 'Per channel (Auto Color)'], [1, 'Together (Auto Contrast)']]), num('clipLo', 'Black Clip (%)', 0.1, 0, 20, 0.05), num('clipHi', 'White Clip (%)', 0.1, 0, 20, 0.05), pct('blend', 'Blend With Original', 0)],
+    frame: ({ source, values }) => levelsOf(source, values),
+    passes: [{
+      fs: shader(`uniform vec3 u_lo, u_hi; uniform float u_blend;
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  if (c.a <= 0.0) { o = vec4(0.0); return; }
+  vec3 x = (c.rgb - u_lo) / max(u_hi - u_lo, vec3(0.02));
+  o = pre(vec4(clamp(mix(x, c.rgb, u_blend / 100.0), 0.0, 1.0), c.a));
+}`),
+      uniforms: (v, ctx) => ({ u_lo: ctx?.frame?.lo || [0, 0, 0], u_hi: ctx?.frame?.hi || [1, 1, 1] }),
+    }],
+  },
+  {
+    type: 'audioSpectrum', name: 'Audio Spectrum', group: 'Generate', sound: 'audioLayer',
+    params: [
+      { key: 'audioLayer', label: 'Audio Layer (none: this layer)', type: 'layer', def: null }, pt('start', 'Start Point', 360, 860), pt('end', 'End Point', 1560, 860),
+      aval('bands', 'Frequency Bands', 64, 4, 256, 1), aval('fMin', 'Start Frequency (Hz)', 40, 20, 20000, 1), aval('fMax', 'End Frequency (Hz)', 12000, 20, 20000, 10),
+      num('height', 'Maximum Height', 360, 0, 4000, 0.5), pct('fill', 'Bar Width', 70), num('thickness', 'Line Thickness', 4, 0.5, 200, 0.05),
+      sel('display', 'Display Options', [[0, 'Bars'], [1, 'Line']]), sel('side', 'Side Options', [[0, 'Side A'], [1, 'Both Sides'], [2, 'Side B']]),
+      col('color', 'Inside Color', '#00e5ff'), col('color2', 'Outside Color', '#ff3bd4'), chk('only', 'Spectrum Only'),
+    ],
+    frame: ({ values, sound, soundTime }) => {
+      const n = Math.max(4, Math.min(LUT_W, Math.round(Number(values.bands) || 64)));
+      return { lut: lutOf(spectrum(sound, soundTime, n, Number(values.fMin) || 40, Number(values.fMax) || 12000)), n };
+    },
+    passes: [{
+      fs: shader(`uniform float u_startX, u_startY, u_endX, u_endY, u_height, u_fill, u_thickness, u_display, u_side, u_only, u_n;
+uniform vec3 u_color, u_color2;
+float band(float i) { return texture(u_lut, vec2((i + 0.5) / 256.0, 0.5)).r; }
+float lineH(float s, float n) { float x = clamp(s * n - 0.5, 0.0, n - 1.0); return mix(band(floor(x)), band(min(n - 1.0, floor(x) + 1.0)), fract(x)); }
+void main() {
+  vec2 A = vec2(u_startX, u_startY) * u_unit, B = vec2(u_endX, u_endY) * u_unit;
+  float L = max(1.0, length(B - A));
+  vec2 dir = (B - A) / L, nrm = vec2(dir.y, -dir.x);
+  vec2 d = pxOf() - A;
+  float s = dot(d, dir) / L, h = dot(d, nrm);
+  float n = max(1.0, u_n), Hmax = u_height * u_unit;
+  float hh = u_side < 0.5 ? h : u_side < 1.5 ? abs(h) * 2.0 : -h;
+  float k = 0.0;
+  if (s >= 0.0 && s < 1.0) {
+    if (u_display < 0.5) {
+      float H = band(floor(s * n)) * Hmax;
+      float aa = 0.5 * n / L, w = u_fill / 200.0;
+      k = (1.0 - smoothstep(w - aa, w + aa, abs(fract(s * n) - 0.5))) * smoothstep(-0.5, 0.5, hh) * (1.0 - smoothstep(H - 0.5, H + 0.5, hh)) * clamp(H, 0.0, 1.0);
+    } else {
+      // the line from here to one pixel on, so steep parts stay joined
+      float H = lineH(s, n) * Hmax, Hn = lineH(s + 1.0 / L, n) * Hmax;
+      float t = u_thickness * u_unit * 0.5, lo = min(H, Hn) - t, hi = max(H, Hn) + t;
+      k = smoothstep(lo - 0.5, lo + 0.5, hh) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, hh));
+    }
+  }
+  vec3 c = mix(u_color, u_color2, clamp(hh / max(1.0, Hmax), 0.0, 1.0));
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - k) + vec4(c * k, k);
+}`),
+      uniforms: (v, ctx) => ({ u_n: ctx?.frame?.n || 64 }),
+    }],
+  },
+  {
+    type: 'audioWaveform', name: 'Audio Waveform', group: 'Generate', sound: 'audioLayer',
+    params: [
+      { key: 'audioLayer', label: 'Audio Layer (none: this layer)', type: 'layer', def: null }, pt('start', 'Start Point', 360, 540), pt('end', 'End Point', 1560, 540),
+      aval('span', 'Displayed Time (sec)', 0.25, 0.01, 10, 0.01), num('height', 'Maximum Height', 260, 0, 4000, 0.5), num('thickness', 'Thickness', 3, 0.5, 200, 0.05),
+      sel('display', 'Display Options', [[0, 'Filled'], [1, 'Line']]), col('color', 'Color', '#ffffff'), chk('only', 'Waveform Only'),
+    ],
+    frame: ({ values, sound, soundTime }) => {
+      const { lo, hi } = waveform(sound, soundTime, Math.max(0.01, Number(values.span) || 0.25), LUT_W);
+      return { lut: lutOf(lo.map((x) => x * 0.5 + 0.5), hi.map((x) => x * 0.5 + 0.5)) };
+    },
+    passes: [{ fs: shader(`uniform float u_startX, u_startY, u_endX, u_endY, u_height, u_thickness, u_display, u_only;
+uniform vec3 u_color;
+void main() {
+  vec2 A = vec2(u_startX, u_startY) * u_unit, B = vec2(u_endX, u_endY) * u_unit;
+  float L = max(1.0, length(B - A));
+  vec2 dir = (B - A) / L, nrm = vec2(dir.y, -dir.x);
+  vec2 d = pxOf() - A;
+  float s = dot(d, dir) / L, h = dot(d, nrm);
+  float k = 0.0;
+  if (s >= 0.0 && s < 1.0) {
+    vec4 w = texture(u_lut, vec2((s * 255.0 + 0.5) / 256.0, 0.5));
+    float Hmax = u_height * u_unit, t = u_thickness * u_unit * 0.5;
+    float mn = (w.r * 2.0 - 1.0) * Hmax, mx = (w.g * 2.0 - 1.0) * Hmax;
+    if (u_display < 0.5) {
+      float lo = min(mn, -t), hi = max(mx, t);
+      k = smoothstep(lo - 0.5, lo + 0.5, h) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, h));
+    } else {
+      // the middle of each slice, joined to the next pixel's
+      vec4 wn = texture(u_lut, vec2(((s + 1.0 / L) * 255.0 + 0.5) / 256.0, 0.5));
+      float m0 = (w.r + w.g - 1.0) * Hmax, m1 = (wn.r + wn.g - 1.0) * Hmax;
+      float lo = min(m0, m1) - t, hi = max(m0, m1) + t;
+      k = smoothstep(lo - 0.5, lo + 0.5, h) * (1.0 - smoothstep(hi - 0.5, hi + 0.5, h));
+    }
+  }
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - k) + vec4(u_color * k, k);
+}`) }],
+  },
+  {
+    // runs of pixels in a brightness (hue, saturation) range sorted along each row or column;
+    // a compute pass on WebGPU only (gpu/pixelSort.js): on WebGL the layer is drawn as it is
+    type: 'pixelSort', name: 'Pixel Sort', group: 'Stylize', needsWebGPU: true, gpuSort: true,
+    params: [sel('direction', 'Direction', [[0, 'Horizontal'], [1, 'Vertical']]), sel('sortBy', 'Sort By', [[0, 'Brightness'], [1, 'Hue'], [2, 'Saturation']]), pct('lower', 'Threshold Low', 25), pct('upper', 'Threshold High', 85), chk('reverse', 'Reverse Order'), pct('blend', 'Blend With Original', 0)],
+    passes: [],
+  },
 ];
+
+// Auto Levels: the frame's black and white points, read from a small copy of the picture
+let probe = null;
+function levelsOf(source, v) {
+  const W = 160, H = 90;
+  probe ||= typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const x = probe.getContext('2d', { willReadFrequently: true });
+  x.clearRect(0, 0, W, H);
+  x.drawImage(source, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data;
+  const hist = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 8) continue;
+    hist[0][d[i]]++;
+    hist[1][d[i + 1]]++;
+    hist[2][d[i + 2]]++;
+    n++;
+  }
+  if (!n) return null;
+  const cutLo = (n * Math.max(0, Number(v.clipLo) || 0)) / 100, cutHi = (n * Math.max(0, Number(v.clipHi) || 0)) / 100;
+  const lo = [], hi = [];
+  for (const h of hist) {
+    let a = 0, s = 0;
+    while (a < 255 && s + h[a] <= cutLo) s += h[a++];
+    let b = 255;
+    s = 0;
+    while (b > 0 && s + h[b] <= cutHi) s += h[b--];
+    lo.push(a / 255);
+    hi.push(Math.max(a + 1, b) / 255);
+  }
+  if (Number(v.mode) === 1) {
+    const a = Math.min(...lo), b = Math.max(...hi);
+    return { lo: [a, a, a], hi: [b, b, b] };
+  }
+  return { lo, hi };
+}
 
 /** Texture reads a pixel of the heavier ones (gpuGuard.js), merged into effects.js' COST. */
 export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12, bloom: 102, edgeGlow: 106, lensFlare: 8, matteChoker: 98, filmLook: 104 };

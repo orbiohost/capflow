@@ -15,6 +15,7 @@ import { ExportFrames } from './frames';
 import { GifEncoder } from './gif';
 import { createFx } from './gl';
 import { createGfxEngine, effectDefsOf } from './gfx/engine';
+import { loadSounds } from './soundFrame';
 import { GFX_BY_TYPE } from './gfx/effects';
 import { ensureModels, load3D, needs3D } from './three/scene3d';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
@@ -94,6 +95,15 @@ const isMorph = (tr) => !!tr?.type && tr.type.startsWith('morph') && tr.type !==
 const usesMorph = (clips) => clips.some((c) => isMorph(c.transitionIn) || isMorph(c.transitionOut) || (c.nested && usesMorph(c.nested.clips)));
 const isSubjectCut = (tr) => !!tr?.type && tr.type.startsWith('cutout');
 const usesSubjectCut = (clips) => clips.some((c) => isSubjectCut(c.transitionIn) || isSubjectCut(c.transitionOut) || (c.nested && usesSubjectCut(c.nested.clips)));
+// every media file of the project, when an effect draws a layer's sound (Audio Spectrum)
+const soundFx = (clips) => clips.some((c) => c.gfx?.some((e) => GFX_BY_TYPE[e.type]?.sound) || (c.nested && soundFx(c.nested.clips)));
+const mediaIdsOf = (clips, out = []) => {
+  for (const c of clips) {
+    if (c.mediaId) out.push(c.mediaId);
+    if (c.nested) mediaIdsOf(c.nested.clips, out);
+  }
+  return out;
+};
 const usesCutout = (clips) => clips.some((c) => c.cutout || (c.nested && usesCutout(c.nested.clips)));
 
 /** Fonts, images and AI models a render needs, loaded before the first frame. */
@@ -102,6 +112,7 @@ export async function prepare(doc) {
   await ensureAssets(doc);
   await document.fonts.ready;
   if (usesCutout(doc.clips)) await loadSegmenter();
+  if (soundFx(doc.clips)) await loadSounds(mediaIdsOf(doc.clips));
   // morph transitions use the face mesh when both shots show a face: load it before frame one
   if (usesMorph(doc.clips)) await loadFaceLandmarker().catch(() => {});
   // cutout transitions find the subject with on-device models: load them before frame one

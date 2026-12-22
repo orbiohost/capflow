@@ -8,6 +8,7 @@
 import { baseValue, hasAudio, scaleSplit, valueAt } from '../../../model';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
+import { gpuStatus } from '../../../engine/gpu/device';
 
 const pct = (min, max, step = 0.5) => ({ scale: 100, suffix: '%', min, max, step });
 const raw = (min, max, step = 1, suffix = '') => ({ scale: 1, suffix, min, max, step });
@@ -82,7 +83,9 @@ function gfxSection(clip, e) {
     }
     return { id: `gfx.${e.id}.${p.key}`, label: p.label, static: true, param: p };
   });
-  return { id: `gfx:${e.id}`, kind: 'gfx', title: def.name, effect: e, rows, on: e.enabled !== false };
+  // compute-only effects (Pixel Sort) pass the layer through without WebGPU: say so
+  const title = def.needsWebGPU && def.type !== 'customShader' && !gpuStatus().on ? `${def.name} (needs WebGPU)` : def.name;
+  return { id: `gfx:${e.id}`, kind: 'gfx', title, effect: e, rows, on: e.enabled !== false };
 }
 
 /**

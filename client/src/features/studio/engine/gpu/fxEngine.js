@@ -46,6 +46,7 @@ export function shaderProblem(key, device = gpuDevice()?.device) {
 }
 import { COPY_BODY, passModule, uniformLayout } from './wgsl';
 import { particlePipeline, particleUniforms } from './particles';
+import { encodeSort, sortPipeline } from './pixelSort';
 import { boxMargin, boxPipeline, encodeBoxes, gaussBoxes, scratchFormat } from './compute';
 
 const hexToRgb = (hex) => {
@@ -254,6 +255,11 @@ export class GpuFxEngine {
       if (e.error) return 'no';
       return e.pipeline ? 'ready' : 'building';
     }
+    if (def.gpuSort) {
+      const e = sortPipeline(this.device, fmt);
+      if (e.error) return 'no';
+      return e.pipeline ? 'ready' : 'building';
+    }
     if (def.draw) return 'no';
     if (def.mesh) {
       if (!def.wgslMesh) return 'no';
@@ -301,6 +307,7 @@ export class GpuFxEngine {
       fmts.add(fmt);
       if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt).promise);
       if (def.gpuParticles) jobs.push(particlePipeline(this.device, fmt).promise);
+      if (def.gpuSort) jobs.push(sortPipeline(this.device, fmt).promise);
       const list = passesOf(def);
       if (!list?.length || def.mesh || def.draw) continue;
       if (list.some((p) => p.cblur)) jobs.push(boxPipeline(this.device, fmt).promise, boxPipeline(this.device, scratchFormat(fmt)).promise);
@@ -366,7 +373,7 @@ export class GpuFxEngine {
   /** Fill one pass's uniform buffer from the effect's values. */
   writeUniforms(buf, layout, def, pass, item, common) {
     const data = new Float32Array(layout.bytes / 4);
-    const extra = pass.uniforms ? pass.uniforms(item.values, { w: common.res[0], h: common.res[1], unit: common.unit }) || {} : {};
+    const extra = pass.uniforms ? pass.uniforms(item.values, { w: common.res[0], h: common.res[1], unit: common.unit, frame: item.frame }) || {} : {};
     for (const f of layout.fields) {
       let v;
       if (f.from === 'common') v = common[f.key];
@@ -443,7 +450,7 @@ export class GpuFxEngine {
       this.draw(enc, copyT, this.bindGroup(copyBuf(), cur, cur, cur), keep.createView(), true);
       device.queue.submit([enc.finish()]);
       const map = item.map ? this.upload(item.map, 'map') : keep;
-      const textures = def.textures?.(item.values);
+      const textures = item.frame?.lut ? { u_lut: item.frame.lut } : def.textures?.(item.values);
       if (textures?.u_lut) this.uploadLut(textures.u_lut);
       const enc2 = device.createCommandEncoder();
       let src = keep;
@@ -466,6 +473,15 @@ export class GpuFxEngine {
         pass.end();
         device.queue.submit([enc2.finish()]);
         this.particlesDrawn = count;
+        cur = target;
+        continue;
+      }
+      if (def.gpuSort) {
+        // Pixel Sort: a compute pass straight into the next target
+        const target = this.targets[flip];
+        flip = 1 - flip;
+        encodeSort(device, enc2, { src: keep, dst: target, fmt: this.size.fmt, values: item.values, w, h, ubuf: (bytes) => this.uniformBuffer(n++, bytes) });
+        device.queue.submit([enc2.finish()]);
         cur = target;
         continue;
       }

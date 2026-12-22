@@ -241,7 +241,8 @@ class GfxEngine {
 
   /**
    * Run effects on `source` (a canvas) and return the engine canvas with the result.
-   * items: [{ def, values: { param: number | string }, map?: canvas }]
+   * items: [{ def, values: { param: number | string }, map?: canvas, frame?: what def.frame() worked out
+ * for this frame ({ lut?, ...uniforms }) }]
    * lite: fewer reads of the picture. lazy: leave out effects whose shaders are still compiling
    * (`waiting` is then true: draw again in a moment) instead of stopping the page for them.
    */
@@ -266,8 +267,8 @@ class GfxEngine {
         continue;
       }
       if (item.map) this.upload(this.map, item.map);
-      // lookup tables an effect computes from its settings (Curves)
-      const textures = def.textures?.(item.values);
+      // lookup tables an effect computes from its settings (Curves), or this frame (item.frame: Audio Spectrum)
+      const textures = item.frame?.lut ? { u_lut: item.frame.lut } : def.textures?.(item.values);
       if (textures?.u_lut) {
         const { width, height, data } = textures.u_lut;
         gl.bindTexture(gl.TEXTURE_2D, this.lut);
@@ -311,7 +312,7 @@ class GfxEngine {
             const v = item.values[p.key];
             set(gl, uniforms, `u_${p.key}`, p.type === 'color' ? hexToRgb(v) : p.type === 'layer' ? (item.map ? 1 : 0) : Number(v) || 0);
           }
-          if (pass.uniforms) for (const [k, v] of Object.entries(pass.uniforms(item.values, { w, h, unit }))) set(gl, uniforms, k, v);
+          if (pass.uniforms) for (const [k, v] of Object.entries(pass.uniforms(item.values, { w, h, unit, frame: item.frame }))) set(gl, uniforms, k, v);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
           src = target.tex;
         });

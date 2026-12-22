@@ -17,6 +17,7 @@ import { getFx } from './gl';
 import { gfxEngine } from './gfx/engine';
 import { GpuGuard } from './gpuGuard';
 import { onAiModelReady, segmentFrame } from './ai';
+import { onSoundReady } from './soundFrame';
 import { onPerfChange, perfProfile, probePerformance } from './perf';
 
 /** "Auto" playback resolution steps (fraction of the on-screen size). */
@@ -69,6 +70,8 @@ export class Player {
     probePerformance();
     // a model finishing its download (e.g. the cutout transitions'): redraw so its result shows
     this.offAi = onAiModelReady(() => this.invalidate());
+    // a layer's sound decoded: Audio Spectrum / Waveform can draw it now
+    this.offSound = onSoundReady(() => this.invalidate());
     // a file that wasn't on this device yet (cloud download, import) just arrived: show it now
     this.offArrived = onMediaArrived((mediaId) => {
       this.frames.retry(mediaId);
@@ -150,6 +153,7 @@ export class Player {
     this.off3d?.();
     this.offPerf?.();
     this.offAi?.();
+    this.offSound?.();
     this.offArrived?.();
     this.audio.stop();
     this.frames.destroy();

@@ -37,6 +37,7 @@ function animatedPaints(clip, prefix, obj, fields, t) {
 import { hookKeyOf, lookupHook, withEssentials } from '../advanced/essentials';
 import { compFrame } from '@framity/shared/studio/comps';
 import { gfxEngine } from './gfx/engine';
+import { soundNow } from './soundFrame';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
 import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
 
@@ -403,9 +404,16 @@ export class Compositor {
         } else def.draw(lctx, values, info);
         continue;
       }
-      // a layer parameter (Displacement Map): that layer drawn on its own
+      // effects that look at this frame (Auto Levels: the picture as the effects above left it;
+      // Audio Spectrum: a layer's sound now) work it out before their shader runs
+      let frame = null;
+      if (def.frame) {
+        flush();
+        frame = this.effectFrame(def, values, clip, t, lctx.canvas);
+      }
+      // a layer parameter (Displacement Map): that layer drawn on its own (not a sound source)
       let map = null;
-      const lp = def.params.find((p) => p.type === 'layer');
+      const lp = !def.sound && def.params.find((p) => p.type === 'layer');
       const src = lp && values[lp.key] && this.clips?.find((c) => c.id === values[lp.key]);
       if (src && t >= src.start && t < clipEnd(src)) {
         const m = this.layer(slot(depth, 12), W, H);
@@ -413,9 +421,27 @@ export class Compositor {
         map = m.canvas;
       }
       if (def.type === 'refineEdge') map = this.preMask || null;
-      batch.push({ def, values, map, entry });
+      batch.push({ def, values, map, entry, frame });
     }
     flush();
+  }
+
+  /** What an effect with def.frame needs for this frame: its input picture, a layer's sound. */
+  effectFrame(def, values, clip, t, source) {
+    let sound = null, soundTime = 0;
+    if (def.sound) {
+      // the chosen layer's sound, else the layer's own
+      const id = values[def.sound];
+      const src = (id && this.clips?.find((c) => c.id === id)) || clip;
+      sound = soundNow(src.mediaId);
+      soundTime = sourceTimeAt(src, t - src.start);
+    }
+    try {
+      return def.frame({ source, values, sound, soundTime }) || null;
+    } catch (e) {
+      console.warn(`[effects] ${def.name}: frame data failed`, e);
+      return null;
+    }
   }
 
   /** Echo: copies of the layer from `echoTime` apart, each weaker by `decay`. */
