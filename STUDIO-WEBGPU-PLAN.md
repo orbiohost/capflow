@@ -58,7 +58,7 @@
     (2D canvas, along one of the layer's masks: the compositor hands draw effects their masks as
     canvas polylines). Lab 271/271.
   - Next batches: the warps with their own UI (Liquify, Bezier / Mesh
-    Warp), the time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
+    Warp), the time effects on the flow field, the compute simulations and Shatter, and Depth.
 - Next after Phase 4: 5 and 8; Phase 7 at any time.
 
 ## Where we are today
