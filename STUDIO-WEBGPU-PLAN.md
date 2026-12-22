@@ -59,7 +59,24 @@
     canvas polylines). Lab 271/271.
   - Next batches: the warps with their own UI (Liquify, Bezier / Mesh
     Warp), the time effects on the flow field, the compute simulations and Shatter, and Depth.
-- Next after Phase 4: 5 and 8; Phase 7 at any time.
+- **Phase 5 (3D on WebGPU): done, with these notes:**
+  - While the effects run on WebGPU, 3D layers draw with three.js's `WebGPURenderer` (one shared
+    by every scene of the page). Everywhere else (WebGL picked, phones, the server, a lost device)
+    the classic `WebGLRenderer` draws, as before. An export waits for the WebGPU 3D renderer
+    before frame one. The same scene renders 43.7 dB apart on the two (edges only).
+  - Materials stay the classic ones: `WebGPURenderer` turns them into node materials itself, so
+    no TSL rewrite was needed. TSL is used for the new post passes.
+  - New: Environment light (lights the scene from a panorama layer: rotation, show as
+    background; layers lit by it use the physical material with Reflection Intensity and
+    Sharpness). Ambient occlusion (GTAO) on ambient and environment lights, WebGPU only. Camera
+    Blur Mode "Lens": the rendered scene blurred by its depth (models and extrusions included),
+    scatter-as-gather so sharp things don't halo; WebGPU only, per-layer blur elsewhere.
+    Extrusions get bevel segments and per-face materials (front, sides, bevel colour, back colour).
+  - Fixed on both renderers: spot lights never cast a visible shadow (the shadow bias was worth
+    hundreds of pixels with the near plane at 1 px).
+  - Shadow Diffusion already softened shadows (three's PCF uses the shadow radius).
+  - Not done: 3D GPU particles.
+- Next: 7 and 8.
 
 ## Where we are today
 

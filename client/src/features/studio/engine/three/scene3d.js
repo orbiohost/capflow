@@ -14,6 +14,7 @@ import { clipEnd, valueAt } from '../../model';
 import { limbTurn } from '../layerMath';
 import { getBlob } from '../../media';
 import { glPowerPreference } from '../perf';
+import { gpuStatus, whenGpuReady } from '../gpu/device';
 
 let THREE = null;
 let loaders = null;
@@ -21,6 +22,7 @@ let loading = null;
 const readyListeners = new Set();
 
 export const threeReady = () => !!THREE;
+const ready = () => readyListeners.forEach((fn) => fn());
 export const on3DReady = (fn) => (readyListeners.add(fn), () => readyListeners.delete(fn));
 
 export function load3D() {
@@ -29,7 +31,9 @@ export function load3D() {
       .then(([t, g, o]) => {
         THREE = t;
         loaders = { GLTFLoader: g.GLTFLoader, OBJLoader: o.OBJLoader };
-        readyListeners.forEach((fn) => fn());
+        ready();
+        // the WebGPU renderer comes along when the effects run on WebGPU (WebGL draws meanwhile)
+        load3DGpu();
       })
       .catch((e) => {
         console.error('[3d] Three.js failed to load', e);
@@ -39,14 +43,70 @@ export function load3D() {
   return loading;
 }
 
+/*
+ * 3D on WebGPU: while the effect engine runs on WebGPU, 3D layers are drawn by three.js's
+ * WebGPURenderer (one shared by every scene of the page: each scene's picture is copied out as
+ * soon as it is drawn). Everywhere else (WebGL picked, phones, the server renderer, a lost
+ * device) the classic WebGLRenderer draws, as before. Both draw the same scene; the WebGPU one
+ * adds what needs its node post-processing: ambient occlusion and the lens depth of field.
+ */
+let GPU = null; // { w (three/webgpu), tsl, ao, renderer }
+let gpuLoading = null;
+let gpuLost = false;
+
+/** Start (once) the WebGPU 3D renderer; resolves with it, or null when 3D stays on WebGL. */
+export function load3DGpu() {
+  if (!gpuLoading) {
+    gpuLoading = (async () => {
+      if (!(await whenGpuReady())) return null;
+      const [w, tsl, gtao] = await Promise.all([import('three/webgpu'), import('three/tsl'), import('three/addons/tsl/display/GTAONode.js')]);
+      const renderer = new w.WebGPURenderer({ canvas: document.createElement('canvas'), alpha: true, antialias: true, powerPreference: glPowerPreference() });
+      await renderer.init();
+      if (renderer.backend?.isWebGPUBackend !== true) {
+        renderer.dispose();
+        return null;
+      }
+      renderer.setPixelRatio(1);
+      renderer.setClearColor(0x000000, 0);
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = w.PCFShadowMap;
+      renderer.onDeviceLost = () => {
+        console.warn('[3d] WebGPU device lost: 3D draws on WebGL from now on');
+        gpuLost = true;
+        GPU = null;
+        ready();
+      };
+      GPU = { w, tsl, ao: gtao.ao, renderer };
+      ready();
+      return GPU;
+    })().catch((e) => {
+      console.warn('[3d] the WebGPU renderer failed to start: 3D draws on WebGL', e);
+      return null;
+    });
+  }
+  return gpuLoading;
+}
+
+/** The WebGPU 3D renderer when it should draw now, else null (WebGL). */
+const gpu3D = () => (GPU && !gpuLost && gpuStatus().on ? GPU : null);
+/** Which renderer draws 3D right now: 'webgpu' or 'webgl'. */
+export const backend3D = () => (gpu3D() ? 'webgpu' : 'webgl');
+
 /** Does this set of layers need the 3D renderer? */
 export const is3D = (c) => !!c.threeD || c.kind === 'model';
 export const needs3D = (clips) => clips.some((c) => is3D(c) || c.kind === 'camera' || (c.nested && needs3D(c.nested.clips)));
 
-export const CAMERA_DEFAULTS = { zoom: null, poiX: null, poiY: null, poiZ: 0, twoNode: 1, dof: 0, focus: null, aperture: 25, blur: 100 };
-export const LIGHT_DEFAULTS = { type: 'point', color: '#ffffff', intensity: 100, cone: 90, feather: 50, shadows: 0, darkness: 100, diffusion: 0 };
-export const MATERIAL_DEFAULTS = { castsShadows: 0, acceptsShadows: 1, acceptsLights: 1, ambient: 100, diffuse: 50, specular: 50, shininess: 5, metal: 100 };
-export const EXTRUDE_DEFAULTS = { depth: 0, bevel: 0, sideColor: '#7a7a7a' };
+// dofMode: 'layers' blurs each layer's picture by its distance (any renderer); 'lens' blurs the
+// rendered scene by its depth, models and extrusions included (WebGPU; 'layers' elsewhere)
+export const CAMERA_DEFAULTS = { zoom: null, poiX: null, poiY: null, poiZ: 0, twoNode: 1, dof: 0, dofMode: 'layers', focus: null, aperture: 25, blur: 100 };
+// environment lights light the scene from a layer's picture (an equirectangular panorama):
+// source = that layer's id; ao = ambient occlusion amount (environment and ambient lights, WebGPU)
+export const LIGHT_DEFAULTS = { type: 'point', color: '#ffffff', intensity: 100, cone: 90, feather: 50, shadows: 0, darkness: 100, diffusion: 0, source: null, envRotation: 0, envBackground: 0, ao: 0 };
+// reflection / sharpness: how the layer mirrors an environment light (as After Effects' Reflection
+// Intensity and Sharpness)
+export const MATERIAL_DEFAULTS = { castsShadows: 0, acceptsShadows: 1, acceptsLights: 1, ambient: 100, diffuse: 50, specular: 50, shininess: 5, metal: 100, reflection: 0, sharpness: 50 };
+// bevelColor '' = the side colour; backFace 'picture' = the layer's picture on the back too
+export const EXTRUDE_DEFAULTS = { depth: 0, bevel: 0, sideColor: '#7a7a7a', bevelSegments: 2, bevelColor: '', backFace: 'picture', backColor: '#ffffff' };
 
 /** AE's default comp camera: a 50 mm lens, which for a 1920 wide comp is a zoom of 2666.7 px. */
 export const defaultZoom = (W) => W * 1.38889;
@@ -245,7 +305,36 @@ export class Renderer3D {
     return { canvas: c, ctx };
   }
 
+  /** Forget everything uploaded to the current renderer (it is changing). */
+  dropScene() {
+    for (const it of this.items.values()) disposeItem(it);
+    this.items.clear();
+    for (const l of this.lights.values()) l.shadow?.map?.dispose();
+    this.lights.clear();
+    this.post?.dispose();
+    this.post = null;
+    this.env?.texture.dispose();
+    this.env = null;
+    this.scene = new THREE.Scene();
+  }
+
   ensure(W, H) {
+    const gpu = gpu3D();
+    const backend = gpu ? 'webgpu' : 'webgl';
+    if (backend !== this.backend) {
+      this.dropScene();
+      if (gpu && this.renderer) {
+        this.renderer.dispose();
+        this.renderer.forceContextLoss?.();
+        this.renderer = null;
+      }
+      this.backend = backend;
+    }
+    if (gpu) {
+      const size = gpu.renderer.getSize(new THREE.Vector2());
+      if (size.x !== W || size.y !== H) gpu.renderer.setSize(W, H, false);
+      return gpu.renderer;
+    }
     if (!this.renderer || this.lost) {
       const canvas = document.createElement('canvas');
       this.lost = false;
@@ -257,7 +346,8 @@ export class Renderer3D {
       this.renderer.setPixelRatio(1);
       this.renderer.setClearColor(0x000000, 0);
       this.renderer.shadowMap.enabled = true;
-      this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      // PCF filters by each light's shadow radius (Shadow Diffusion); PCFSoft is gone from three
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
       this.scene = new THREE.Scene();
       this.items.clear();
       this.lights.clear();
@@ -272,6 +362,11 @@ export class Renderer3D {
     this.items.clear();
     for (const l of this.lights.values()) l.shadow?.map?.dispose();
     this.lights.clear();
+    this.post?.dispose();
+    this.post = null;
+    this.env?.texture.dispose();
+    this.env = null;
+    this.backend = null;
     this.renderer?.dispose();
     this.renderer?.forceContextLoss?.();
     this.renderer = null;
@@ -366,10 +461,18 @@ export class Renderer3D {
     const lightLayers = all.filter((c) => c.kind === 'light' && live(c) && !c.hidden);
     const lit = lightLayers.length > 0;
     const seenLights = new Set();
+    let env = null;
+    let ao = 0;
     for (const c of lightLayers) {
       seenLights.add(c.id);
       const lt = local(c);
       const o = { ...LIGHT_DEFAULTS, ...(c.light || {}) };
+      if (o.type === 'ambient' || o.type === 'environment') ao = Math.max(ao, Math.max(0, Math.min(100, o.ao || 0)) / 100);
+      if (o.type === 'environment') {
+        // the first environment light wins, as in After Effects
+        if (!env) env = { c, o, intensity: Math.max(0, valueAt(c, 'light.intensity', lt)) / 100 };
+        continue;
+      }
       let l = this.lights.get(c.id);
       if (!l || l.userData.type !== o.type) {
         if (l) l.shadow?.map?.dispose();
@@ -402,6 +505,15 @@ export class Renderer3D {
             const ext = Math.max(PW, PH) * 1.2;
             Object.assign(l.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 50000 });
             l.shadow.camera.updateProjectionMatrix();
+          } else if (l.isSpotLight) {
+            // a spot's shadow map holds perspective depth: with the near plane at 1 px a bias of
+            // -0.0005 is worth hundreds of pixels at a normal distance and no shadow ever lands.
+            // A near plane at 1/50 of the distance to the target keeps the bias about 0.5% of it.
+            scene.updateMatrixWorld(true);
+            const d = l.getWorldPosition(new THREE.Vector3()).distanceTo(l.target.position);
+            l.shadow.camera.near = Math.max(1, d / 50);
+            l.shadow.camera.far = 50000;
+            l.shadow.bias = -0.0001;
           } else {
             l.shadow.camera.near = 1;
             l.shadow.camera.far = 50000;
@@ -415,6 +527,26 @@ export class Renderer3D {
         this.lights.delete(id);
       }
     }
+    // the environment: the source layer's picture, wrapped around the scene
+    scene.environment = null;
+    scene.background = null;
+    const envSrc = env && env.o.source && all.find((c) => c.id === env.o.source);
+    const envTex = envSrc && spec.envTexture ? this.envTexture(spec.envTexture(envSrc)) : null;
+    if (envTex) {
+      scene.environment = envTex;
+      scene.environmentIntensity = env.intensity;
+      scene.environmentRotation.set(0, rad(env.o.envRotation || 0), 0);
+      if (env.o.envBackground) {
+        scene.background = envTex;
+        scene.backgroundIntensity = env.intensity;
+        scene.backgroundRotation.set(0, rad(env.o.envRotation || 0), 0);
+      }
+    }
+    const pbr = !!envTex;
+    // the lens depth of field and ambient occlusion are post passes of the WebGPU renderer
+    const gpu = this.backend === 'webgpu' ? gpu3D() : null;
+    const lens = !!(gpu && !view && camInfo?.layer && (camInfo.layer.cam?.dof ?? 0) && camInfo.layer.cam?.dofMode === 'lens');
+
     // models need light to be seen: a soft default rig when the comp has no light layers
     if (!lit && layers.some((c) => c.kind === 'model')) {
       scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 2.2));
@@ -470,7 +602,7 @@ export class Renderer3D {
       const tex = spec.texture(c);
       if (!tex) continue;
       // depth of field: blur this layer's picture by how far it is from the focus plane
-      if (camInfo?.layer && (camInfo.layer.cam?.dof ?? 0) && spec.blur) {
+      if (!lens && camInfo?.layer && (camInfo.layer.cam?.dof ?? 0) && spec.blur) {
         scene.updateMatrixWorld(true);
         const p = new THREE.Vector3();
         n.outer.getWorldPosition(p);
@@ -482,7 +614,7 @@ export class Renderer3D {
         const coc = (aperture * camInfo.zoom * Math.abs(d - focus)) / (d * focus) * level * (W / PW);
         if (coc > 0.4) spec.blur(tex, coc);
       }
-      const it = this.planeItem(c, tex, lit && mat.acceptsLights, mat, spec, PW, PH);
+      const it = this.planeItem(c, tex, lit && mat.acceptsLights, mat, spec, PW, PH, pbr);
       it.material.opacity = opacity;
       for (const m of it.extraMaterials || []) m.opacity = opacity;
       it.mesh.castShadow = !!mat.castsShadows;
@@ -498,7 +630,18 @@ export class Renderer3D {
     }
 
     scene.updateMatrixWorld(true);
-    r.render(scene, camera);
+    if (gpu && !view && (lens || ao > 0)) {
+      const cl = camInfo.layer, lt = camInfo.lt;
+      this.renderPost(gpu, scene, camera, {
+        ao,
+        dof: lens ? {
+          focus: Math.max(1, (cl && camValue(cl, 'focus', lt)) ?? camInfo.zoom),
+          // the blur (canvas px) at distance d is k * |d - focus| / d, as in the per-layer blur
+          k: ((Math.max(0, (cl && camValue(cl, 'aperture', lt)) ?? 25) * camInfo.zoom) / Math.max(1, (cl && camValue(cl, 'focus', lt)) ?? camInfo.zoom)) * (Math.max(0, (cl && camValue(cl, 'blur', lt)) ?? 100) / 100) * (W / PW),
+        } : null,
+        W, H, PW,
+      });
+    } else r.render(scene, camera);
 
     // hit boxes and gizmo axes for the viewer, in canvas pixels
     const project = (v) => {
@@ -523,6 +666,122 @@ export class Renderer3D {
     });
     this.projection = { project: (x, y, z) => project(P(x, y, z)), W, H };
     return r.domElement;
+  }
+
+  /**
+   * The environment texture from the source layer's picture. A new texture only when the
+   * picture changed (a cheap fingerprint), since its prefiltered (PMREM) copy is made per texture.
+   */
+  envTexture(canvas) {
+    if (!canvas) return null;
+    const small = (this.envPrint ||= document.createElement('canvas'));
+    small.width = 64;
+    small.height = 32;
+    const x = small.getContext('2d', { willReadFrequently: true });
+    x.clearRect(0, 0, 64, 32);
+    x.drawImage(canvas, 0, 0, 64, 32);
+    const d = x.getImageData(0, 0, 64, 32).data;
+    let h = 2166136261;
+    for (let i = 0; i < d.length; i += 4) h = Math.imul(h ^ d[i] ^ (d[i + 1] << 8) ^ (d[i + 2] << 16) ^ (i << 7), 16777619);
+    if (this.env && this.env.print === h) return this.env.texture;
+    this.env?.texture.dispose();
+    const copy = document.createElement('canvas');
+    copy.width = 1024;
+    copy.height = 512;
+    copy.getContext('2d').drawImage(canvas, 0, 0, 1024, 512);
+    const texture = new THREE.CanvasTexture(copy);
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this.env = { print: h, texture };
+    return texture;
+  }
+
+  /**
+   * Draw the scene through the WebGPU node post-processing: ambient occlusion (GTAO) and a
+   * depth-based lens blur. The pipeline is built once per combination and kept; it sees the
+   * frame's camera through a copy (the scene's camera objects are rebuilt every frame).
+   */
+  renderPost(gpu, scene, camera, o) {
+    const { w, tsl } = gpu;
+    const key = `${o.ao > 0 ? 'ao' : ''}|${o.dof ? 'dof' : ''}`;
+    if (!this.post || this.post.key !== key || this.post.scene !== scene) {
+      this.post?.dispose();
+      const { Fn, Loop, float, mix, mrt, normalView, output, pass, perspectiveDepthToViewZ, smoothstep, uniform, uv, vec2, vec4 } = tsl;
+      const cam = new THREE.PerspectiveCamera();
+      const U = { ao: uniform(0), focus: uniform(1), k: uniform(0), near: uniform(1), far: uniform(1e6), size: uniform(new THREE.Vector2(1, 1)) };
+      const scenePass = pass(scene, cam, { samples: 4 });
+      if (o.ao > 0) scenePass.setMRT(mrt({ output, normal: normalView }));
+      const color = scenePass.getTextureNode('output');
+      const depth = scenePass.getTextureNode('depth');
+      const aoNode = o.ao > 0 ? gpu.ao(depth, scenePass.getTextureNode('normal'), cam) : null;
+      const aoTex = aoNode?.getTextureNode();
+      const shade = (p) => {
+        const c = color.sample(p);
+        return aoTex ? vec4(c.rgb.mul(mix(float(1), aoTex.sample(p).r, U.ao)), c.a) : c;
+      };
+      let out;
+      if (o.dof) {
+        const N = 48;
+        // the circle of confusion (canvas px) at a point of the picture, from its depth; empty
+        // pixels are at the far plane (fully blurred)
+        const cocAt = (q) => {
+          const d = perspectiveDepthToViewZ(depth.sample(q), U.near, U.far).negate().max(1);
+          return U.k.mul(d.sub(U.focus).abs()).div(d).mul(1.6).min(96);
+        };
+        out = Fn(() => {
+          const p = uv();
+          const r = cocAt(p);
+          const acc = vec4(0).toVar();
+          const sum = float(0).toVar();
+          // a disc of taps the size of this pixel's blur; a tap counts only when its own blur
+          // reaches this far (scatter as gather), so sharp things don't bleed into blurry ones
+          Loop(N, ({ i }) => {
+            const fi = float(i);
+            const a = fi.mul(2.39996323);
+            const rr = fi.add(0.5).div(N).sqrt().mul(r);
+            const q = p.add(vec2(a.cos(), a.sin()).mul(rr).div(U.size));
+            const wt = smoothstep(rr.sub(1), rr.add(1), cocAt(q)).max(i.equal(0).select(1, 0));
+            acc.addAssign(shade(q).mul(wt));
+            sum.addAssign(wt);
+          });
+          return acc.div(sum.max(1e-4));
+        })();
+      } else out = shade(uv());
+      const pipe = new w.RenderPipeline(gpu.renderer);
+      pipe.outputNode = out;
+      this.post = {
+        key, scene, cam, U, pipe, aoNode,
+        dispose: () => {
+          pipe.dispose();
+          aoNode?.dispose();
+          scenePass.dispose();
+        },
+      };
+    }
+    const { cam, U, pipe, aoNode } = this.post;
+    if (aoNode) {
+      // GTAO measures in world units: here those are comp pixels
+      aoNode.radius.value = o.PW * 0.05;
+      aoNode.thickness.value = o.PW * 0.02;
+    }
+    if (camera.isPerspectiveCamera) {
+      cam.fov = camera.fov;
+      cam.aspect = camera.aspect;
+    }
+    cam.near = camera.near;
+    cam.far = camera.far;
+    cam.updateProjectionMatrix();
+    camera.matrixWorld.decompose(cam.position, cam.quaternion, cam.scale);
+    cam.updateMatrixWorld(true);
+    U.near.value = cam.near;
+    U.far.value = cam.far;
+    U.ao.value = o.ao;
+    if (o.dof) {
+      U.focus.value = o.dof.focus;
+      U.k.value = o.dof.k;
+    }
+    U.size.value.set(o.W, o.H);
+    pipe.render();
   }
 
   /** Orthographic views (Front, Top, Left…) and the orbiting Custom view, for the viewer only. */
@@ -555,12 +814,16 @@ export class Renderer3D {
     }
   }
 
-  planeItem(c, tex, lit, mat, spec, PW, PH) {
+  planeItem(c, tex, lit, mat, spec, PW, PH, pbr) {
     const ex = { ...EXTRUDE_DEFAULTS, ...(c.extrude || {}) };
+    if (ex.backFace !== 'color') ex.backColor = '';
     const depth = Math.max(0, valueAt(c, 'ex.depth', Math.max(0, Math.min(c.duration, spec.t - c.start))));
+    const segs = Math.max(1, Math.min(12, Math.round(ex.bevelSegments || 2)));
     // the geometry only changes when the outline does: a cheap fingerprint of the alpha decides
-    const geoKey = depth > 0.5 ? `ex:${Math.round(depth)}:${ex.bevel}:${alphaPrint(tex)}` : 'plane';
-    const matKey = `${lit ? 'lit' : 'flat'}:${mat.shininess}:${mat.specular}:${mat.diffuse}:${ex.sideColor}`;
+    const geoKey = depth > 0.5 ? `ex:${Math.round(depth)}:${ex.bevel}:${segs}:${alphaPrint(tex)}` : 'plane';
+    // lit layers under an environment light use the physical material (it reflects the environment)
+    const kind = lit ? (pbr ? 'pbr' : 'lit') : 'flat';
+    const matKey = `${kind}:${mat.shininess}:${mat.specular}:${mat.diffuse}:${mat.reflection}:${mat.sharpness}:${ex.sideColor}:${ex.bevelColor}:${ex.backColor}`;
     let it = this.items.get(c.id);
     if (it && (it.geoKey !== geoKey || it.matKey !== matKey || it.kind !== 'plane')) {
       disposeItem(it);
@@ -571,18 +834,28 @@ export class Renderer3D {
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.anisotropy = 4;
       const common = { map: texture, transparent: true, alphaTest: 0.02, side: THREE.DoubleSide };
-      const material = lit
-        ? new THREE.MeshPhongMaterial({ ...common, color: new THREE.Color().setScalar(Math.min(1, 0.5 + mat.diffuse / 100)), specular: new THREE.Color().setScalar(mat.specular / 200), shininess: Math.max(1, mat.shininess * 1.28) })
-        : new THREE.MeshBasicMaterial(common);
+      const physical = (extra) => new THREE.MeshStandardMaterial({ ...extra, roughness: 1 - Math.max(0, Math.min(100, mat.sharpness)) / 100, metalness: Math.max(0, Math.min(100, mat.reflection)) / 100 });
+      const plain = (color) => (kind === 'pbr' ? physical({ color, transparent: true }) : kind === 'lit' ? new THREE.MeshPhongMaterial({ color, shininess: Math.max(1, mat.shininess * 1.28), transparent: true }) : new THREE.MeshBasicMaterial({ color, transparent: true }));
+      const tint = new THREE.Color().setScalar(Math.min(1, 0.5 + mat.diffuse / 100));
+      const material = kind === 'pbr'
+        ? physical({ ...common, color: tint })
+        : kind === 'lit'
+          ? new THREE.MeshPhongMaterial({ ...common, color: tint, specular: new THREE.Color().setScalar(mat.specular / 200), shininess: Math.max(1, mat.shininess * 1.28) })
+          : new THREE.MeshBasicMaterial(common);
       let geometry;
       let extraMaterials = [];
+      let materials = material;
       if (geoKey === 'plane') geometry = new THREE.PlaneGeometry(PW, PH);
       else {
-        geometry = extrudeFromAlpha(tex, PW, PH, depth, ex.bevel);
-        const side = lit ? new THREE.MeshPhongMaterial({ color: ex.sideColor, shininess: Math.max(1, mat.shininess * 1.28), transparent: true }) : new THREE.MeshBasicMaterial({ color: ex.sideColor, transparent: true });
-        extraMaterials = [side];
+        geometry = extrudeFromAlpha(tex, PW, PH, depth, ex.bevel, segs);
+        // per face: front (the picture), sides, bevel, back
+        const side = plain(ex.sideColor);
+        const bevel = ex.bevelColor ? plain(ex.bevelColor) : side;
+        const back = ex.backColor ? plain(ex.backColor) : material;
+        extraMaterials = [...new Set([side, bevel, back])].filter((m) => m !== material);
+        materials = [material, side, bevel, back];
       }
-      const mesh = new THREE.Mesh(geometry, extraMaterials.length ? [material, ...extraMaterials] : material);
+      const mesh = new THREE.Mesh(geometry, materials);
       // shadows follow the picture's alpha, not the whole rectangle
       mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ map: texture, alphaTest: 0.5, depthPacking: THREE.RGBADepthPacking });
       mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial({ map: texture, alphaTest: 0.5 });
@@ -680,7 +953,7 @@ function alphaPrint(tex) {
   return (h >>> 0).toString(36);
 }
 
-function extrudeFromAlpha(tex, PW, PH, depth, bevel) {
+function extrudeFromAlpha(tex, PW, PH, depth, bevel, bevelSegments = 2) {
   const { a, w, h } = alphaGrid(tex);
   const loops = traceOutlines(a, w, h);
   const sx = PW / w, sy = PH / h;
@@ -704,8 +977,46 @@ function extrudeFromAlpha(tex, PW, PH, depth, bevel) {
     generateSideWallUV: () => [new THREE.Vector2(0, 0), new THREE.Vector2(1, 0), new THREE.Vector2(1, 1), new THREE.Vector2(0, 1)],
   };
   const b = Math.max(0, bevel || 0);
-  const geo = new THREE.ExtrudeGeometry(shapes, { depth, curveSegments: 1, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.6, bevelSegments: 2, UVGenerator: uv });
+  const geo = new THREE.ExtrudeGeometry(shapes, { depth, curveSegments: 1, bevelEnabled: b > 0, bevelThickness: b, bevelSize: b * 0.6, bevelSegments, UVGenerator: uv });
   // AE extrudes away from the viewer: the front face stays where the flat layer was
   geo.translate(0, 0, -depth);
-  return geo;
+  return faceGroups(geo, depth);
+}
+
+/**
+ * Split an extrusion's two groups (caps, walls) into four: 0 front cap, 1 side wall, 2 bevel,
+ * 3 back cap, so each can take its own material. The walls span z in [-depth, 0]; bevel faces
+ * stick out past either end.
+ */
+function faceGroups(geo, depth) {
+  const pos = geo.attributes.position;
+  const names = Object.keys(geo.attributes);
+  const tris = pos.count / 3;
+  const cls = new Uint8Array(tris);
+  const inGroup = new Uint8Array(tris);
+  for (const g of geo.groups) for (let i = g.start / 3; i < (g.start + g.count) / 3; i++) inGroup[i] = g.materialIndex;
+  const eps = 1e-3;
+  for (let t = 0; t < tris; t++) {
+    const z = (pos.getZ(t * 3) + pos.getZ(t * 3 + 1) + pos.getZ(t * 3 + 2)) / 3;
+    if (inGroup[t] === 0) cls[t] = z > -depth / 2 ? 0 : 3;
+    else cls[t] = z > eps || z < -depth - eps ? 2 : 1;
+  }
+  const out = new THREE.BufferGeometry();
+  const arrays = names.map((n) => new Float32Array(geo.attributes[n].array.length));
+  let at = 0;
+  for (let k = 0; k < 4; k++) {
+    const start = at;
+    for (let t = 0; t < tris; t++) {
+      if (cls[t] !== k) continue;
+      names.forEach((n, j) => {
+        const a = geo.attributes[n], size = a.itemSize;
+        arrays[j].set(a.array.subarray(t * 3 * size, (t + 1) * 3 * size), at * size);
+      });
+      at += 3;
+    }
+    if (at > start) out.addGroup(start, at - start, k);
+  }
+  names.forEach((n, j) => out.setAttribute(n, new THREE.BufferAttribute(arrays[j], geo.attributes[n].itemSize)));
+  geo.dispose();
+  return out;
 }

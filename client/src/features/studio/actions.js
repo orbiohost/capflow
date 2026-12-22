@@ -953,6 +953,7 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/gpu/scopes').then((m) => (window.__studioScopes = m));
   import('./engine/gfx/effects').then((m) => (window.__studioFx = m));
   import('./engine/gpu/customShader').then((m) => (window.__studioShader = m));
+  import('./engine/three/scene3d').then((m) => (window.__studio3d = m));
   import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
   import('./engine/gpu/fxEngine').then((m) => (window.__studioFxGpu = m));
   Promise.all([import('./db'), import('./model')]).then(([d, m]) => (window.__studioDb = { db: d.db, newProject: m.newProject }));

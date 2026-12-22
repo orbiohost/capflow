@@ -17,7 +17,7 @@ import { createFx } from './gl';
 import { createGfxEngine, effectDefsOf } from './gfx/engine';
 import { loadSounds } from './soundFrame';
 import { GFX_BY_TYPE } from './gfx/effects';
-import { ensureModels, load3D, needs3D } from './three/scene3d';
+import { ensureModels, load3D, load3DGpu, needs3D } from './three/scene3d';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
 import { download, isApp, saveFile } from '../../platform';
@@ -120,6 +120,8 @@ export async function prepare(doc) {
   // 3D layers: Three.js and every model file before frame one
   if (needs3D(doc.clips)) {
     await load3D();
+    // the WebGPU 3D renderer, when the effects run on WebGPU: frame one draws on the same one
+    await load3DGpu();
     await ensureModels(doc.clips);
   }
 }

@@ -75,7 +75,7 @@ export function setMatte(cd, id, matteId, mode) {
   if (src) src.hidden = true;
 }
 
-export const LIGHT_TYPES = [['point', 'Point'], ['spot', 'Spot'], ['parallel', 'Parallel'], ['ambient', 'Ambient']];
+export const LIGHT_TYPES = [['point', 'Point'], ['spot', 'Spot'], ['parallel', 'Parallel'], ['ambient', 'Ambient'], ['environment', 'Environment']];
 
 /**
  * After Effects' defaults for a new camera (50 mm, looking at the comp centre from where the

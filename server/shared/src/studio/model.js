@@ -196,7 +196,7 @@ export function makeClip(kind, fields = {}) {
     gfx: null, // [{ id, type, enabled, params }] GPU effect stack (engine/gfx), keys gfx.<id>.<param>
     threeD: false, // 3D layer switch (engine/three): z position, x / y rotation, cameras and lights
     material: null, // 3D material options (casts / accepts shadows and lights, specular…)
-    extrude: null, // { depth, bevel, sideColor }: extruded 3D layer (traced from its outline)
+    extrude: null, // { depth, bevel, bevelSegments, sideColor, bevelColor, backFace, backColor }: extruded 3D layer (traced from its outline)
   };
   const clip = { ...base, ...fields };
   if (kind === 'text') clip.text = { ...structuredClone(DEFAULT_TEXT), ...(fields.text || {}) };

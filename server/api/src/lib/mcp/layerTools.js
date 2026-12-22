@@ -248,17 +248,27 @@ const lookAt = (v) => {
   if (!Array.isArray(v) || v.length < 2) throw badRequest('look_at must be [x, y, z] in project pixels');
   return { poiX: num(v[0], 'look_at x'), poiY: num(v[1], 'look_at y'), poiZ: num(v[2] ?? 0, 'look_at z') };
 };
-const LIGHT_KINDS = ['point', 'spot', 'parallel', 'ambient'];
-const CAMERA = { zoom: n('zoom', 1, 100000), look_at: lookAt, two_node: yes('twoNode'), dof: yes('dof'), focus: n('focus', 0, 100000), aperture: n('aperture', 0, 1000), blur: n('blur', 0, 1000) };
+const LIGHT_KINDS = ['point', 'spot', 'parallel', 'ambient', 'environment'];
+const CAMERA = { zoom: n('zoom', 1, 100000), look_at: lookAt, two_node: yes('twoNode'), dof: yes('dof'), dof_mode: (v) => ({ dofMode: oneOf(v, ['layers', 'lens'], 'dof_mode') }), focus: n('focus', 0, 100000), aperture: n('aperture', 0, 1000), blur: n('blur', 0, 1000) };
 const LIGHT = {
   type: (v) => ({ type: oneOf(v, LIGHT_KINDS, 'light type') }), color: (v) => ({ color: color(v, 'light color') }), intensity: n('intensity', 0, 1000),
   cone: n('cone', 1, 180), feather: n('feather', 0, 100), shadows: yes('shadows'), darkness: n('darkness', 0, 100), diffusion: n('diffusion', 0, 200),
+  source: (v) => {
+    if (v !== null && typeof v !== 'string') throw badRequest('source must be the clip id of the panorama layer, or null');
+    return { source: v };
+  },
+  env_rotation: n('envRotation', -360, 360), env_background: yes('envBackground'), ao: n('ao', 0, 100),
 };
 const MATERIAL = {
   casts_shadows: yes('castsShadows'), accepts_shadows: yes('acceptsShadows'), accepts_lights: yes('acceptsLights'), ambient: n('ambient', 0, 100),
   diffuse: n('diffuse', 0, 100), specular: n('specular', 0, 100), shininess: n('shininess', 0, 100), metal: n('metal', 0, 100),
+  reflection: n('reflection', 0, 100), sharpness: n('sharpness', 0, 100),
 };
-const EXTRUDE = { depth: n('depth', 0, 2000), bevel: n('bevel', 0, 100), side_color: (v) => ({ sideColor: color(v, 'side_color') }) };
+const EXTRUDE = {
+  depth: n('depth', 0, 2000), bevel: n('bevel', 0, 100), bevel_segments: n('bevelSegments', 1, 12), side_color: (v) => ({ sideColor: color(v, 'side_color') }),
+  bevel_color: (v) => ({ bevelColor: v == null ? '' : color(v, 'bevel_color') }),
+  back_color: (v) => (v == null ? { backFace: 'picture' } : { backFace: 'color', backColor: color(v, 'back_color') }),
+};
 
 const NEEDS_3D = 'This only shows on a 3D layer: also give three_d true';
 
@@ -330,10 +340,10 @@ const LAYER_ARGS = {
   three_d: { type: 'boolean', description: '3D layer: can turn in space, and cameras and lights see it' },
   position_3d: { type: 'object', description: 'z in project pixels (positive = further away), rx / ry rotation in degrees', properties: { z: { type: 'number' }, rx: { type: 'number' }, ry: { type: 'number' } } },
   anchor: { type: 'object', description: 'Point the layer turns and scales around, as an offset from its centre in fractions of the frame', properties: { x: { type: 'number' }, y: { type: 'number' } } },
-  extrude: { type: 'object', description: 'Thickness of a 3D layer (3D text): depth, bevel (px), side_color' },
-  material: { type: 'object', description: `How light falls on a 3D layer: ${Object.keys(MATERIAL).join(', ')}` },
-  camera: { type: 'object', description: 'Cameras: zoom (px, larger = closer), look_at [x, y, z] in project pixels, two_node, dof, focus, aperture, blur. Move it with transform x / y and position_3d.z' },
-  light: { type: 'object', description: `Lights: ${Object.keys(LIGHT).join(', ')}, look_at (spot, parallel). type: ${LIGHT_KINDS.join(' | ')}` },
+  extrude: { type: 'object', description: 'Thickness of a 3D layer (3D text): depth, bevel (px), bevel_segments, side_color, bevel_color (null = side color), back_color (null = the layer\'s picture on the back too)' },
+  material: { type: 'object', description: `How light falls on a 3D layer: ${Object.keys(MATERIAL).join(', ')}. reflection / sharpness: how it mirrors an environment light` },
+  camera: { type: 'object', description: 'Cameras: zoom (px, larger = closer), look_at [x, y, z] in project pixels, two_node, dof, dof_mode (layers: blur each layer by its distance | lens: blur the rendered scene by depth, models and extrusions included; WebGPU only, layers elsewhere), focus, aperture, blur. Move it with transform x / y and position_3d.z' },
+  light: { type: 'object', description: `Lights: ${Object.keys(LIGHT).join(', ')}, look_at (spot, parallel). type: ${LIGHT_KINDS.join(' | ')}. environment: lights the scene from a panorama layer (source = its clip id; hide that layer), env_rotation (degrees), env_background. ao: ambient occlusion amount 0-100 on ambient / environment lights (WebGPU only)` },
   fill: paintArg(`Solids. ${PAINT}`),
   hidden: { type: 'boolean' },
   preserve_transparency: { type: 'boolean', description: 'Draw only where the layers below already have a picture' },

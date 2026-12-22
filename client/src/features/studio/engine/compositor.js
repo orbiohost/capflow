@@ -255,6 +255,12 @@ export class Compositor {
           r3d.rects.set(c.id, e ? { x0: e.cx + Math.min(e.x0, e.x1) * Math.abs(e.sx), y0: e.cy + Math.min(e.y0, e.y1) * Math.abs(e.sy), x1: e.cx + Math.max(e.x0, e.x1) * Math.abs(e.sx), y1: e.cy + Math.max(e.y0, e.y1) * Math.abs(e.sy) } : null);
           return tex.canvas;
         },
+        // an environment light's source: that layer's whole picture (shown or hidden), untransformed
+        envTexture: (c) => {
+          const tex = r3d.texture(`env:${c.id}`, W, H);
+          this.drawLayer(tex.ctx, { ...flatLayer(c), hidden: false }, t, W, H, [], opts, depth, doc, true);
+          return tex.canvas;
+        },
         // depth of field: a gaussian blur of that picture, on the effect engine
         blur: (canvas, px) => {
           const engine = this.gfx();

@@ -49,6 +49,7 @@ export function cameraProps(clip) {
     { id: 'cam.zoom', label: 'Zoom', keys: ['cam.zoom'] },
     field('cam', 'dof', 'Depth of Field', 'checkbox', CAMERA_DEFAULTS),
     ...(o.dof ? [
+      field('cam', 'dofMode', 'Blur Mode', 'select', CAMERA_DEFAULTS, { options: [['layers', 'Per layer'], ['lens', 'Lens (by depth, WebGPU)']] }),
       { id: 'cam.focus', label: 'Focus Distance', keys: ['cam.focus'] },
       { id: 'cam.aperture', label: 'Aperture', keys: ['cam.aperture'] },
       { id: 'cam.blur', label: 'Blur Level', keys: ['cam.blur'] },
@@ -59,14 +60,23 @@ export function cameraProps(clip) {
 export function lightProps(clip) {
   const o = { ...LIGHT_DEFAULTS, ...(clip.light || {}) };
   const aimed = o.type === 'spot' || o.type === 'parallel';
+  const env = o.type === 'environment';
+  const placed = o.type !== 'ambient' && !env;
+  const ao = field('light', 'ao', 'Ambient Occlusion (%, WebGPU)', 'value', LIGHT_DEFAULTS, { min: 0, max: 100, step: 0.5 });
   return [
     field('light', 'type', 'Light Type', 'select', LIGHT_DEFAULTS, { options: LIGHT_TYPES }),
     ...(aimed ? [POI] : []),
-    ...(o.type !== 'ambient' ? [POS3] : []),
+    ...(placed ? [POS3] : []),
     { id: 'light.intensity', label: 'Intensity', keys: ['light.intensity'] },
-    field('light', 'color', 'Color', 'color', LIGHT_DEFAULTS),
+    ...(env ? [
+      field('light', 'source', 'Source (a panorama layer)', 'layer', LIGHT_DEFAULTS),
+      field('light', 'envRotation', 'Rotation (°)', 'value', LIGHT_DEFAULTS, { min: -360, max: 360, step: 0.5 }),
+      field('light', 'envBackground', 'Show as Background', 'checkbox', LIGHT_DEFAULTS),
+      ao,
+    ] : [field('light', 'color', 'Color', 'color', LIGHT_DEFAULTS)]),
+    ...(o.type === 'ambient' ? [ao] : []),
     ...(o.type === 'spot' ? [{ id: 'light.cone', label: 'Cone Angle', keys: ['light.cone'] }, { id: 'light.feather', label: 'Cone Feather', keys: ['light.feather'] }] : []),
-    ...(o.type !== 'ambient' ? [
+    ...(placed ? [
       field('light', 'shadows', 'Casts Shadows', 'checkbox', LIGHT_DEFAULTS),
       field('light', 'darkness', 'Shadow Darkness (%)', 'value', LIGHT_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
       field('light', 'diffusion', 'Shadow Diffusion (px)', 'value', LIGHT_DEFAULTS, { min: 0, max: 200, step: 0.5 }),
@@ -78,7 +88,11 @@ export const materialProps = (clip) => [
   ...(clip.kind !== 'model' ? [
     { id: 'ex.depth', label: 'Extrusion Depth', keys: ['ex.depth'], group: '3D' },
     field('extrude', 'bevel', 'Bevel Depth (px)', 'value', EXTRUDE_DEFAULTS, { min: 0, max: 100, step: 0.25 }),
+    field('extrude', 'bevelSegments', 'Bevel Segments', 'value', EXTRUDE_DEFAULTS, { min: 1, max: 12, step: 0.05 }),
     field('extrude', 'sideColor', 'Side Color', 'color', EXTRUDE_DEFAULTS),
+    field('extrude', 'bevelColor', 'Bevel Color', 'color', { bevelColor: clip.extrude?.sideColor || EXTRUDE_DEFAULTS.sideColor }),
+    field('extrude', 'backFace', 'Back', 'select', EXTRUDE_DEFAULTS, { options: [['picture', 'The layer'], ['color', 'A color']] }),
+    ...(clip.extrude?.backFace === 'color' ? [field('extrude', 'backColor', 'Back Color', 'color', EXTRUDE_DEFAULTS)] : []),
   ] : [field('model', 'shadowCatcher', 'Shadow Catcher (ground plane)', 'checkbox', { shadowCatcher: 0 })]),
   field('material', 'castsShadows', 'Casts Shadows', 'checkbox', MATERIAL_DEFAULTS),
   field('material', 'acceptsShadows', 'Accepts Shadows', 'checkbox', MATERIAL_DEFAULTS),
@@ -86,6 +100,9 @@ export const materialProps = (clip) => [
   field('material', 'diffuse', 'Diffuse (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
   field('material', 'specular', 'Specular Intensity (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
   field('material', 'shininess', 'Specular Shininess (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+  // with an Environment light
+  field('material', 'reflection', 'Reflection Intensity (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+  field('material', 'sharpness', 'Reflection Sharpness (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
 ];
 export const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
 // colours and gradients: keyframed like any property, edited with the paint picker
