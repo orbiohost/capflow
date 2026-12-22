@@ -113,7 +113,7 @@ export function LayerRow({ row, ctx }) {
             {clip.locked ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3 opacity-30" />}
           </button>
         </span>
-        <span className="ae-col-num">
+        <span className="ae-col-num" onPointerDown={(e) => ctx.startReorder(e, layer)}>
           <span className="ae-label" style={{ background: color }} />
           {layer.index}
         </span>

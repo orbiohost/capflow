@@ -117,6 +117,7 @@ export function CompTimeline({ mobile = false } = {}) {
   const [scriptsOpen, setScriptsOpen] = useState(false);
   const laneRef = useRef(null);
   const bodyRef = useRef(null);
+  const pickAnchor = useRef(null); // the layer a Shift + click range starts from
   const keySelRef = useRef(keySel);
   keySelRef.current = keySel;
 
@@ -609,12 +610,38 @@ export function CompTimeline({ mobile = false } = {}) {
     });
   };
 
+  /**
+   * Click selection, the same on a layer's name, number and bar: a click selects one layer,
+   * Ctrl / ⌘ adds or removes one, Shift selects every shown layer from the last one clicked to
+   * this one (a second Shift + click resizes that range), Ctrl + Shift adds the range.
+   * The clicked layer always ends up last in the selection.
+   */
+  const pickLayer = (e, id) => {
+    const cur = selLayers();
+    const toggle = e.ctrlKey || e.metaKey;
+    if (e.shiftKey) {
+      const shown = rows.filter((r) => r.type === 'layer').map((r) => r.layer.clip.id);
+      const from = cur.includes(pickAnchor.current) ? pickAnchor.current : cur.at(-1);
+      const a = shown.indexOf(from), b = shown.indexOf(id);
+      const range = a < 0 ? [id] : shown.slice(Math.min(a, b), Math.max(a, b) + 1);
+      pickAnchor.current = a < 0 ? id : from;
+      S().select([...new Set([...(toggle ? cur : []), ...range])].filter((x) => x !== id).concat(id));
+      return;
+    }
+    pickAnchor.current = id;
+    if (!toggle) S().select([id]);
+    else S().select(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+  };
+
   const onBarDown = (e, layer, part) => {
     if (e.button !== 0) return;
     e.stopPropagation();
     const { clip } = layer;
-    if (clip.locked) return;
-    if (!S().selection.includes(clip.id)) S().select([clip.id], e.shiftKey || e.ctrlKey);
+    const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+    if (clip.locked) return void (mod && pickLayer(e, clip.id));
+    // on a selected layer the click counts on release, so a drag still moves the whole selection
+    const was = S().selection.includes(clip.id);
+    if (!was) pickLayer(e, clip.id);
     const x0 = e.clientX;
     let moved = false;
     const ids = part === 'body' ? selLayers().filter((id) => !comp.clips.find((c) => c.id === id)?.locked) : [clip.id];
@@ -657,6 +684,8 @@ export function CompTimeline({ mobile = false } = {}) {
         t = snapped ?? (Math.abs(t - ctiT) * pps < 6 ? ctiT : snapT(t));
         mutateComp(path, (cd, c) => trimLayer(cd, c, clip.id, part, t));
       }
+    }, (ev) => {
+      if (was && !moved && ev.type !== 'pointercancel') pickLayer(e, clip.id);
     });
   };
 
@@ -756,17 +785,10 @@ export function CompTimeline({ mobile = false } = {}) {
     const { clip } = layer;
     const add = e.ctrlKey || e.metaKey;
     const was = selLayers().includes(clip.id);
-    if (e.shiftKey) {
-      // Shift: everything between the last selected layer and this one
-      const shown = rows.filter((r) => r.type === 'layer').map((r) => r.layer.clip.id);
-      const a = shown.indexOf(selLayers().at(-1)), b = shown.indexOf(clip.id);
-      const range = a < 0 ? [clip.id] : shown.slice(Math.min(a, b), Math.max(a, b) + 1);
-      S().select([...new Set([...selLayers(), ...range].filter((id) => id !== clip.id)), clip.id]);
-    } else if (add && was) S().select(S().selection.filter((id) => id !== clip.id));
-    else if (add) S().select([...selLayers(), clip.id]);
-    else if (!was) S().select([clip.id]);
+    // a plain press on a selected layer waits for the release: it may be a drag of them all
+    if (e.shiftKey || add || !was) pickLayer(e, clip.id);
     setKeySel([]);
-    if (add && was) return;
+    if (add && was && !e.shiftKey) return;
     const ids = unlocked(selLayers());
     const y0 = e.clientY;
     let active = false;
@@ -809,7 +831,7 @@ export function CompTimeline({ mobile = false } = {}) {
       cancelAnimationFrame(raf);
       setDrop(null);
       // a click on one of several selected layers: just that one
-      if (!active) return !ev.shiftKey && !add && was && S().select([clip.id]);
+      if (!active) return void (ev.type !== 'pointercancel' && !e.shiftKey && !add && was && pickLayer(e, clip.id));
       if (ev.type === 'pointercancel') return;
       restackTo(ids, before);
     });
