@@ -6,23 +6,24 @@
  */
 import { useStudio } from '../store';
 import { frameSize, makeClip } from '../model';
-import { runTask } from '../actions';
 import { solveCameraOffThread, trackFeatures } from '../engine/track/analyze';
 import { planeThrough, toComp } from '../engine/track/sfm';
 import { commitComp, compAt, newLayer, placeOnTop } from './comp';
+import { done, fail, work } from './job';
 import { drawnSize } from './tracking';
 
 const S = useStudio.getState;
 
-export async function cameraTrack(clipId) {
+/** `job`: an AI assistant's call, see tracking.js. */
+export async function cameraTrack(clipId, job = null) {
   const st = S();
-  const comp = compAt(st.doc, st.compPath);
+  const comp = compAt(st.doc, job?.path ?? st.compPath);
   const clip = comp.clips.find((c) => c.id === clipId);
-  if (!clip || clip.kind !== 'video') return S().notify('Select a video layer to track the camera', 'error');
+  if (!clip || clip.kind !== 'video') return fail(job, 'Select a video layer to track the camera');
   const media = st.doc.media.find((m) => m.id === clip.mediaId);
   const { width: W, height: H } = frameSize(st.doc.settings);
   const fps = st.doc.settings.fps || 30;
-  await runTask('3D Camera Tracker', async (progress, signal) => {
+  return work('3D Camera Tracker', job, async (progress, signal) => {
     progress(0, 'Tracking features');
     const tr = await trackFeatures(clip, { from: 0, to: clip.duration, fps, signal, onProgress: (p) => progress(p * 0.45, 'Tracking features') });
     if (tr.tracks.length < 30) throw new Error('Not enough detail to track in this clip (it needs texture: edges, corners, surfaces)');
@@ -58,8 +59,15 @@ export async function cameraTrack(clipId) {
       const r = (v) => Math.round(v * 10) / 10;
       src.track3d = { cameraId: camId, fov: sol.fov, error: sol.error, points: points.filter(Boolean).map((p) => p.map(r)) };
     });
+    const about = `Camera solved on ${solved} of ${cams.length} frames (lens ≈ ${Math.round(sol.fov)}°, error ${sol.error.toFixed(2)} px${sol.tripod ? ', tripod pan' : ''}).`;
+    if (job) {
+      // a few of the points, spread out, as a layer's transform takes them
+      const all = points.filter(Boolean), step = Math.max(1, Math.floor(all.length / 30));
+      const r3 = (v) => Math.round(v * 1000) / 1000;
+      return done(job, about, { ids: [camId], points: all.filter((_, i) => i % step === 0).slice(0, 30).map((p) => ({ x: r3((p[0] - W / 2) / W), y: r3((p[1] - H / 2) / H), z: Math.round(p[2]) })) });
+    }
     S().select([clipId]);
-    S().notify(`Camera solved on ${solved} of ${cams.length} frames (lens ≈ ${Math.round(sol.fov)}°, error ${sol.error.toFixed(2)} px${sol.tripod ? ', tripod pan' : ''}). With the clip selected, click track points in the viewer, then Track → Create.`);
+    S().notify(`${about} With the clip selected, click track points in the viewer, then Track → Create.`);
   });
 }
 

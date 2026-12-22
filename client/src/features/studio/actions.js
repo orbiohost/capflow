@@ -991,13 +991,14 @@ export async function saveFrame(type = 'image/png') {
 
 /** Run a long job as a background task with progress (and an error toast if it fails). */
 /** Run a cancellable background task shown in the status bar. `extra` is stored on the task (e.g. { mediaId }). */
-export async function runTask(label, fn, extra = {}) {
+export async function runTask(label, fn, { rethrow = false, ...extra } = {}) {
   const id = uid('task_');
   const controller = new AbortController();
   S().addTask({ ...extra, id, label, progress: 0, cancel: () => controller.abort() });
   try {
     return await fn((p, l) => S().updateTask(id, { progress: p, ...(l ? { label: `${label}: ${l}` } : {}) }), controller.signal);
   } catch (e) {
+    if (rethrow) throw e; // an assistant asked for it: it gets to hear why it failed
     if (!controller.signal.aborted) S().notify(e.message || String(e), 'error');
     return null;
   } finally {

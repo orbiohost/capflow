@@ -248,7 +248,7 @@ export const COMP_TOOLS = [
 ];
 
 // tools that change clips, layers or tracks: they work in a composition as well
-const PROJECT_ONLY = new Set(['batch_edit', 'rename_composition', 'set_composition_size', 'add_hook', 'remove_hook', 'update_project', 'update_captions', 'set_social_guide', 'move_into_safe_area', 'cut_ranges', 'remove_words']);
+const PROJECT_ONLY = new Set(['batch_edit', 'rename_composition', 'set_composition_size', 'add_hook', 'remove_hook', 'update_project', 'update_captions', 'set_social_guide', 'move_into_safe_area', 'cut_ranges', 'remove_words', 'set_data', 'delete_markers']);
 /** Give an editing tool its comp_id argument. */
 export function worksInComps(tool) {
   if (!tool.apply || PROJECT_ONLY.has(tool.name)) return;

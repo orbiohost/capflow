@@ -17,7 +17,7 @@ import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFit
 import { TEXT_STYLES } from '@framity/shared/studio/textStyles';
 import { soloHides } from '@framity/shared/studio/visibility';
 import { isOutlines } from '@framity/shared/studio/morph';
-import { DEFAULT_STYLE } from '@framity/shared';
+import { CaptionStyleSchema, DEFAULT_STYLE, TEMPLATES, findTemplate, withoutFraming } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
@@ -29,6 +29,7 @@ import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, makeIndependent, readD
 import { HOOK_TOOLS } from './hookTools.js';
 import { TEXT_TOOLS } from './textTools.js';
 import { SAAS_TOOLS, describeFlow } from './saasTools.js';
+import { STUDIO_TOOLS, animatorCatalog, describeAnimators } from './studioTools.js';
 import { workTools } from './workTools.js';
 import { SHADER_TOOLS } from './shaderTools.js';
 
@@ -39,6 +40,9 @@ function canvasPx(a) {
   return [num(a.width, 'width', { min: CANVAS_MIN, max: CANVAS_MAX }), num(a.height, 'height', { min: CANVAS_MIN, max: CANVAS_MAX })];
 }
 
+/** The style settings of captions an assistant may set, with their types, from the shared schema. */
+const CAPTION_KEYS = Object.keys(DEFAULT_STYLE).filter((k) => !['position', 'positionX', 'positionY', 'fontSize'].includes(k));
+const CAPTION_STYLE = Object.fromEntries(CAPTION_KEYS.map((k) => [k, { type: typeof DEFAULT_STYLE[k], ...(CaptionStyleSchema.shape[k]?.def?.innerType?.options ? { enum: CaptionStyleSchema.shape[k].def.innerType.options } : {}) }]));
 const captionPlace = (doc) => {
   const s = { ...DEFAULT_STYLE, ...doc.captions?.style };
   return { position_x: s.positionX, position_y: s.positionY, font_size: s.fontSize };
@@ -120,7 +124,7 @@ function describe(doc, version) {
         const keys = Object.keys(c.keyframes || {}).filter((k) => c.keyframes[k]?.length);
         if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, keyframesOut(c.keyframes[k])]));
         if (c.audio && (c.audio.volume !== 1 || c.audio.fadeIn || c.audio.fadeOut)) out.audio = { volume: c.audio.volume, fade_in: c.audio.fadeIn, fade_out: c.audio.fadeOut };
-        Object.assign(out, describeLayer(c), describeFlow(null, c));
+        Object.assign(out, describeLayer(c), describeFlow(null, c), describeAnimators(c));
         return out;
       }),
     })),
@@ -134,7 +138,7 @@ function describe(doc, version) {
 
 const MAX_FRAMES = 12;
 const MAX_BATCH = 100;
-const BATCH_LEAVES_OUT = ['delete_clips', 'remove_effect', 'remove_hook', 'cut_ranges', 'remove_words', 'remove_silence'];
+const BATCH_LEAVES_OUT = ['delete_clips', 'remove_effect', 'remove_hook', 'cut_ranges', 'remove_words', 'remove_silence', 'delete_tracks', 'delete_markers'];
 
 /** "$2.clip_id" -> the clip_id the second edit of the batch returned. */
 function fillRefs(value, results) {
@@ -205,9 +209,9 @@ export const TOOLS = [
   {
     name: 'list_catalog',
     title: 'List effects, transitions, filters…',
-    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, text_styles (ready-made looks for text, Hindi ones too), fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
+    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, text_animators (letter by letter, for set_text_animator), text_styles (ready-made looks for text, Hindi ones too), caption_templates, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_styles', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_animators', 'text_styles', 'caption_templates', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
@@ -216,6 +220,8 @@ export const TOOLS = [
         case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name })) };
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v) };
         case 'text_styles': return { text_styles: TEXT_STYLES.map((s) => ({ id: s.id, name: s.name, category: s.category, font: s.style.font })), use: 'add_text style.preset, or update_clip text.preset (the words stay)' };
+        case 'text_animators': return animatorCatalog();
+        case 'caption_templates': return { caption_templates: TEMPLATES.map((t) => ({ id: t.id, name: t.name, category: t.category })), use: 'update_captions template' };
         case 'fonts': return { fonts: FONT_FAMILIES };
         case 'social_guides': return { for_aspect: '9:16', social_guides: SOCIAL_GUIDES.map(guideInfo) };
         default: return layerCatalog(a);
@@ -262,15 +268,22 @@ export const TOOLS = [
     title: 'Change project settings',
     description: 'Rename the project or change its canvas: aspect ratio, resolution, or a custom size in pixels (width + height), frame rate, background colour.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' }, motion_blur: { type: 'boolean', description: 'The project\'s switch: layers with motion_blur show it' }, shutter_angle: { type: 'number', description: 'How much motion blur: 0..720 degrees, 180 = film' }, work_area: { type: ['object', 'null'], description: 'The In / Out range on the timeline (what plays and can be exported). null: all of it', properties: { start: { type: 'number' }, end: { type: 'number' } } } }, ['project_id']),
     apply: (doc, a) => {
+      if (a.motion_blur !== undefined) doc.settings.motionBlur = !!a.motion_blur;
+      if (a.shutter_angle !== undefined) doc.settings.shutterAngle = Math.round(num(a.shutter_angle, 'shutter_angle', { min: 0, max: 720 }));
+      if (a.work_area === null) doc.workArea = null;
+      else if (a.work_area) {
+        const start = num(a.work_area.start ?? 0, 'work_area.start', { min: 0 });
+        doc.workArea = { start, end: num(a.work_area.end, 'work_area.end', { min: start + 0.1 }) };
+      }
       if (a.name) doc.name = str(a.name, 'name', 200);
       if (a.aspect) setAspect(doc.settings, oneOf(a.aspect, Object.keys(ASPECTS), 'aspect'));
       if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
       if (a.resolution) doc.settings.resolution = oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution');
       if (a.fps) doc.settings.fps = oneOf(Number(a.fps), FRAME_RATES, 'fps');
       if (a.background) doc.settings.background = str(a.background, 'background', 40);
-      return { settings: doc.settings, name: doc.name };
+      return { settings: doc.settings, name: doc.name, ...(doc.workArea ? { work_area: doc.workArea } : {}) };
     },
   },
   ...MEDIA_TOOLS,
@@ -502,18 +515,41 @@ export const TOOLS = [
   {
     name: 'update_captions',
     title: 'Edit captions',
-    description: 'Fix caption text (word timings are spread over the segment), move a segment\'s start / end, delete segments, turn captions on / off, or change where all captions sit and their size. Segment ids come from get_captions.',
+    description: 'Fix caption text (word timings are spread over the segment), move a segment\'s start / end, delete segments, turn captions on / off, or change the look of all of them: a ready-made template (list_catalog kind "caption_templates"), single style settings, place and size. add puts in captions of your own when the project has no transcript of speech (make_captions makes one). Segment ids come from get_captions.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, delete: { type: 'boolean' } }, required: ['id'] } }, enabled: { type: 'boolean' }, position_x: { type: 'number', description: 'Middle of the caption block, % of the frame width (50 = centre)' }, position_y: { type: 'number', description: 'Middle of the caption block, % of the frame height (0 = top). Stay inside the safe_area of the social guide' }, font_size: { type: 'number', description: 'px on a 1920 px tall frame' } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, edits: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, text: { type: 'string' }, start: { type: 'number' }, end: { type: 'number' }, delete: { type: 'boolean' } }, required: ['id'] } }, enabled: { type: 'boolean' }, position_x: { type: 'number', description: 'Middle of the caption block, % of the frame width (50 = centre)' }, position_y: { type: 'number', description: 'Middle of the caption block, % of the frame height (0 = top). Stay inside the safe_area of the social guide' }, font_size: { type: 'number', description: 'px on a 1920 px tall frame' }, template: { type: 'string' }, style: { type: 'object', description: `Any of: ${CAPTION_KEYS.join(', ')}. Colours are #rrggbb`, properties: CAPTION_STYLE }, add: { type: 'array', description: 'Captions in timeline seconds', items: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' }, text: { type: 'string' } }, required: ['start', 'end', 'text'] } } }, ['project_id']),
     apply: (doc, a) => {
       const cap = doc.captions;
       if (!cap) throw notFound('This project has no captions');
       if (a.enabled !== undefined) cap.enabled = !!a.enabled;
+      if (a.template !== undefined) {
+        const t = findTemplate(a.template);
+        if (!t) throw badRequest(`Unknown caption template "${String(a.template).slice(0, 40)}". list_catalog kind "caption_templates" has the ids`);
+        cap.style = { ...DEFAULT_STYLE, ...withoutFraming(t.style) }; // its place and size too, as in the editor
+        cap.presetId = t.id;
+      }
+      if (a.style) {
+        const wrong = Object.keys(a.style).find((k) => !CAPTION_KEYS.includes(k));
+        if (wrong) throw badRequest(`Captions have no style setting "${wrong}"`);
+        const parsed = CaptionStyleSchema.partial().safeParse(a.style);
+        if (!parsed.success) throw badRequest(`style.${parsed.error.issues[0].path.join('.')}: ${parsed.error.issues[0].message}`);
+        // only what was given: the schema fills in defaults
+        cap.style = { ...DEFAULT_STYLE, ...cap.style, ...Object.fromEntries(Object.keys(a.style).map((k) => [k, parsed.data[k]])) };
+      }
       const place = {};
       if (a.position_x !== undefined) place.positionX = num(a.position_x, 'position_x', { min: 0, max: 100 });
       if (a.position_y !== undefined) place.positionY = num(a.position_y, 'position_y', { min: 0, max: 100 });
       if (a.font_size !== undefined) place.fontSize = num(a.font_size, 'font_size', { min: 12, max: 400 });
       if (Object.keys(place).length) cap.style = { ...DEFAULT_STYLE, ...cap.style, ...place };
+      if (Array.isArray(a.add) && a.add.length) {
+        if (cap.mediaId) throw badRequest('These captions belong to the speech of a file. Change them with edits, or use add_text for other words');
+        cap.segments = [...(cap.segments || []), ...a.add.map((s) => {
+          const start = num(s?.start, 'start', { min: 0 }), end = num(s.end, 'end', { min: start + 0.05 });
+          const words = str(s.text, 'text', 2000).split(/\s+/).filter(Boolean);
+          if (!words.length) throw badRequest('A caption has no words');
+          return { id: uid('s_'), start, end, text: words.join(' '), words: words.map((word, j) => ({ word, start: round(start + ((end - start) * j) / words.length), end: round(start + ((end - start) * (j + 1)) / words.length) })) };
+        })].sort((x, y) => x.start - y.start);
+      }
       let changed = 0;
       for (const e of Array.isArray(a.edits) ? a.edits : []) {
         const i = (cap.segments || []).findIndex((s) => String(s.id) === String(e.id));
@@ -684,6 +720,7 @@ export const TOOLS = [
   ...HOOK_TOOLS,
   ...TEXT_TOOLS,
   ...SAAS_TOOLS,
+  ...STUDIO_TOOLS,
   ...workTools(asPicture),
   ...SHADER_TOOLS,
   {

@@ -292,6 +292,106 @@ await check('auto_zoom: given points', async () => {
   assert.equal(valueAt(doc.clips[0], 'scale', 7.5), 3);
   assert.throws(() => zoomAt(doc, { clip_id, points: [{ time: 20, x: 0, y: 0 }] }, {}), /outside the clip/);
 });
+await check('set_text_animator: preset, own, change, remove', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'Build faster' });
+  const clip = doc.clips[0];
+  assert.equal(run(doc, 'set_text_animator', { clip_id, preset: 'riseWords' }).text_animators.length, 1);
+  assert.equal(clip.text.advanced, true);
+  const own = { props: { opacity: 0, y: 60 }, selectors: [{ type: 'range', based_on: 'words', shape: 'rampUp', end: 40, animate: { prop: 'offset', from: -40, to: 100, duration: 1 } }, { type: 'wiggly', wiggles_per_second: 3 }] };
+  const two = run(doc, 'set_text_animator', { clip_id, animators: [own], keep: true }).text_animators;
+  assert.equal(two.length, 2);
+  run(doc, 'set_text_animator', { clip_id, animators: [{ id: two[1].id, props: { scale: 0 } }] });
+  assert.deepEqual([clip.text.animators.length, clip.text.animators[1].props], [2, { scale: 0 }]);
+  run(doc, 'set_text_animator', { clip_id, remove: [two[0].id] });
+  assert.equal(clip.text.animators.length, 1);
+  assert.throws(() => run(doc, 'set_text_animator', { clip_id, animators: [{ props: { x: 1 }, selectors: [{ type: 'expression', expression: 'alert(1)' }] }] }), /Unknown function/);
+  assert.throws(() => run(doc, 'set_text_animator', { clip_id, animators: [{ props: { x: 1 }, selectors: [{ type: 'wiggly', start: 3 }] }] }), /has no start/);
+  run(doc, 'set_text_animator', { clip_id, off: true });
+  assert.equal(clip.text.advanced, false);
+});
+await check('set_control: made, animated, read, deleted', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_layer', { kind: 'null', name: 'Controls' });
+  const c = run(doc, 'set_control', { clip_id, name: 'Speed', value: 40 });
+  assert.equal(c.read_with, 'thisComp.layer("Controls").effect("Speed")()');
+  run(doc, 'set_keyframes', { clip_id, property: c.animate_as, keyframes: [{ time: 0, value: 0 }, { time: 1, value: 1 }] });
+  const s = run(doc, 'add_shape', { type: 'rect' });
+  run(doc, 'set_expression', { clip_id: s.clip_id, property: 'rotation', code: c.read_with });
+  assert.throws(() => run(doc, 'set_control', { clip_id, name: 'Speed' }), /already has/);
+  run(doc, 'set_control', { clip_id, control_id: c.control_id, delete: true });
+  const nul = doc.clips.find((x) => x.id === clip_id);
+  assert.deepEqual([nul.controls.length, Object.keys(nul.keyframes)], [0, []]);
+});
+await check('set_data and add_data_chart, also in a composition', () => {
+  const doc = reel();
+  const d = run(doc, 'set_data', { name: 'sales.csv', csv: 'month,sales\nJan,12\nFeb,30\n' });
+  assert.deepEqual([d.rows, d.columns[1]], [2, { name: 'sales', numeric: true }]);
+  const ch = run(doc, 'add_data_chart', { name: 'sales.csv', start: 2 });
+  assert.equal(ch.new_clip_ids.length, 6);
+  assert.equal(doc.clips[0].start, 2);
+  const id = doc.dataSources[0].id;
+  run(doc, 'set_data', { name: 'sales.csv', rows: [{ month: 'Mar', sales: 5 }] });
+  assert.deepEqual([doc.dataSources.length, doc.dataSources[0].id, doc.dataSources[0].rows.length], [1, id, 1]);
+  const comp = run(doc, 'make_composition', { clip_ids: ch.new_clip_ids, name: 'Chart' });
+  assert.equal(run(doc, 'add_data_chart', { name: 'sales.csv', comp_id: comp.comp_id }).bars, 1);
+  assert.throws(() => run(doc, 'add_data_chart', { name: 'nope' }), /set_data/);
+  run(doc, 'set_data', { name: 'sales.csv', delete: true });
+  assert.equal(doc.dataSources.length, 0);
+});
+await check('align_clips: frame, selection, spread, keeps the movement', () => {
+  const doc = reel();
+  const ids = [-0.3, 0.05, 0.2].map((x) => run(doc, 'add_shape', { type: 'rect', width: 0.2, height: 0.1, transform: { x, y: x } }).clip_id);
+  const clip = (i) => doc.clips.find((c) => c.id === ids[i]);
+  run(doc, 'set_keyframes', { clip_id: ids[0], property: 'x', keyframes: [{ time: 0, value: -1 }, { time: 1, value: -0.3 }] });
+  const out = run(doc, 'align_clips', { clip_ids: ids, horizontal: 'left', margin: 54 });
+  for (const m of out.moved) assert.ok(Math.abs(m.box.left - 96 / 1080) < 0.002, JSON.stringify(m));
+  assert.ok(Math.abs(clip(0).keyframes.x[1].v - clip(0).keyframes.x[0].v - 0.7) < 1e-6);
+  const s = run(doc, 'align_clips', { clip_ids: ids, distribute: 'vertical', gap: 20 }).moved.sort((a, b) => a.box.top - b.box.top);
+  for (const i of [1, 2]) assert.ok(Math.abs(s[i].box.top - s[i - 1].box.bottom - 20 / 1080) < 0.002);
+  assert.throws(() => run(doc, 'align_clips', { clip_ids: ids, horizontal: 'left', to: 'safe' }), /social/);
+  assert.throws(() => run(doc, 'align_clips', { clip_ids: ids.slice(1), distribute: 'vertical' }), /three/);
+});
+await check('grade_color, crop, sound, backgrounds, work area, captions, deleting', async () => {
+  const doc = reel();
+  doc.media.push({ id: 'v1', type: 'video', name: 'Rec', width: 1920, height: 1080, duration: 9 });
+  const { clip_id } = run(doc, 'add_media_clip', { media_id: 'v1' });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  run(doc, 'grade_color', { clip_id, wheels: { lift: [0, 0, 0.05] }, curves: { master: [[0, 0], [0.5, 0.6], [1, 1]] }, hsl: { blue: [0, 20, 0] }, secondary: { hue: 210, saturation: 20 }, blacks: -10 });
+  assert.deepEqual([clip.color.wheels.lift[2], clip.color.hsl[5][1], clip.color.secondary.hue, clip.color.blacks], [0.05, 20, 210, -10]);
+  const cube = ['LUT_3D_SIZE 2', ...Array.from({ length: 8 }, (_, i) => `${i & 1} ${(i >> 1) & 1} ${i >> 2}`)].join('\n');
+  assert.equal(run(doc, 'grade_color', { clip_id, cube, lut_name: 'Film' }).lut, 'Film');
+  assert.throws(() => run(doc, 'grade_color', { clip_id, cube: 'x' }), /cube/);
+  run(doc, 'grade_color', { clip_id, reset: true });
+  assert.equal(clip.color.lutId, null);
+  run(doc, 'update_clip', { clip_id, crop: { left: 0.1 }, fit: 'cover', remove_background: true, green_screen: { color: '#0000ff' }, audio: { denoise: true, duck: true, voice_effect: 'deep', eq: { low: 3 } } });
+  assert.deepEqual([clip.crop.l, clip.fit, clip.cutout, clip.chroma.enabled, clip.audio.denoise, clip.audio.eq], [0.1, 'cover', true, true, true, { low: 3, mid: 0, high: 0 }]);
+  assert.throws(() => run(doc, 'update_clip', { clip_id, crop: { left: 0.6, right: 0.6 } }), /leaves nothing/);
+  run(doc, 'update_project', { work_area: { start: 1, end: 4 }, motion_blur: true, shutter_angle: 200 });
+  assert.deepEqual([doc.workArea, doc.settings.shutterAngle], [{ start: 1, end: 4 }, 200]);
+  const t = (await TOOLS_BY_NAME.get('list_catalog').run(null, { kind: 'caption_templates' })).caption_templates[0];
+  run(doc, 'update_captions', { template: t.id, style: { textColor: '#ff0000', maxWordsPerLine: 3 }, add: [{ start: 0, end: 1, text: 'Hello there' }] });
+  assert.deepEqual([doc.captions.presetId, doc.captions.style.textColor, doc.captions.segments[0].words.length], [t.id, '#ff0000', 2]);
+  assert.throws(() => run(doc, 'update_captions', { style: { textColor: 'red' } }), /textColor/);
+  assert.throws(() => run(doc, 'update_captions', { style: { colour: 'red' } }), /no style setting/);
+  const { track_id } = run(doc, 'add_track', { type: 'video' });
+  run(doc, 'add_marker', { time: 1, label: 'Beat' });
+  assert.equal(run(doc, 'delete_markers', { label: 'Beat' }).left, 0);
+  run(doc, 'delete_tracks', { track_ids: [track_id] });
+  assert.throws(() => run(doc, 'delete_tracks', { track_ids: [doc.tracks.find((x) => x.main).id] }), /main track/);
+  assert.throws(() => batch(doc, ['delete_markers', { all: true }]), /on its own/);
+});
+await check('work in the editor: wrong questions are caught before it is asked', async () => {
+  const doc = newProject('work');
+  doc.media.push({ id: 'v1', type: 'video', name: 'Rec', width: 1920, height: 1080, duration: 9 });
+  const { clip_id } = run(doc, 'add_media_clip', { media_id: 'v1' });
+  rows.set(doc.id, { id: doc.id, userId: 'u', clientId: doc.id, name: 'work', doc: JSON.stringify(doc), version: 1 });
+  const call = (tool, args) => TOOLS_BY_NAME.get(tool).run({ id: 'u' }, { project_id: doc.id, clip_id, ...args });
+  for (const [tool, args, says] of [
+    ['track_video', { what: 'corner_pin', points: [[0, 0]] }, /needs 4 points/], ['track_video', { what: 'point', points: [[0.5, 0.5]], time: 30 }, /outside the clip/], ['track_video', { what: 'mask', mask_id: 'x' }, /mask of this clip/],
+    ['track_video', { what: 'stabilize' }, /open in the editor/], ['remove_object', { mask_id: 'x' }, /own editor/], ['make_captions', {}, /own editor/], ['detect_beats', { comp_id: 'c', cut: true }, /leave comp_id out/],
+  ]) await assert.rejects(async () => call(tool, args), says);
+});
 await check('style_words: find, style, keep on edit, clear', () => {
   const doc = reel();
   const { clip_id } = run(doc, 'add_text', { text: 'Ship faster, ship better' });

@@ -2,14 +2,14 @@
 // assistant may make (position, text, audio, colour, speed).
 import { badRequest, notFound } from '../errors.js';
 import { ID } from '../studioProjects.js';
-import { EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/studio/model';
+import { DEFAULT_CHROMA, DEFAULT_CROP, EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/studio/model';
 import { SPRINGS, SPRING_LIMITS, springEase, springOf } from '@framity/shared/studio/easing';
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { readColor } from '@framity/shared/studio/svg';
 import { TEXT_STYLES, applyTextStyle, hiFontFor } from '@framity/shared/studio/textStyles';
 import { soloTest } from '@framity/shared/studio/visibility';
-import { FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS } from '@framity/shared/studio/catalog';
+import { FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS, VOICE_EFFECTS } from '@framity/shared/studio/catalog';
 import { anyOf } from './schema.js';
 
 export const num = (v, what, { min = -Infinity, max = Infinity } = {}) => {
@@ -72,6 +72,7 @@ export function fontNote(doc, clip) {
   return { note: `The font "${font}" is not one of Framity's, so it may look different on another device. The text was saved with it. A close one that always works: "${near}" (list_catalog kind "fonts" has them all).` };
 }
 
+const VOICES = VOICE_EFFECTS.map(([v]) => v), AUDIO_ROLES = ['auto', 'voice', 'music', 'sfx', 'ambience'], FITS = ['contain', 'cover', 'fill', 'width', 'height'];
 const BOX_FITS = ['shrink', 'height', 'none'], BOX_ALIGNS = ['top', 'middle', 'bottom'];
 
 /** fresh: new text, which takes the size of its style too. */
@@ -131,12 +132,39 @@ export function applyClipChanges(doc, clip, a, { fresh = false } = {}) {
     if (a.audio.volume !== undefined) au.volume = num(a.audio.volume, 'audio.volume', { min: 0, max: 4 });
     if (a.audio.fade_in !== undefined) au.fadeIn = num(a.audio.fade_in, 'audio.fade_in', { min: 0, max: clip.duration });
     if (a.audio.fade_out !== undefined) au.fadeOut = num(a.audio.fade_out, 'audio.fade_out', { min: 0, max: clip.duration });
+    for (const [k, field] of [['denoise', 'denoise'], ['enhance_voice', 'enhance'], ['duck', 'duck']]) if (a.audio[k] !== undefined) au[field] = !!a.audio[k];
+    if (a.audio.voice_effect !== undefined) au.voice = oneOf(a.audio.voice_effect, VOICES, 'voice effect');
+    if (a.audio.role !== undefined) au.role = oneOf(a.audio.role, AUDIO_ROLES, 'audio role');
+    if (a.audio.pitch !== undefined) au.pitch = Math.round(num(a.audio.pitch, 'audio.pitch', { min: -12, max: 12 }));
+    if (a.audio.eq) au.eq = { ...clip.audio?.eq, ...Object.fromEntries(Object.entries(a.audio.eq).map(([k, v]) => [oneOf(k, ['low', 'mid', 'high'], 'eq band'), num(v, `audio.eq.${k}`, { min: -12, max: 12 })])) };
     clip.audio = { ...clip.audio, ...au };
   }
   if (a.color) {
     const c = pick(a.color, COLOR_KEYS);
     for (const k of Object.keys(c)) c[k] = num(c[k], `color.${k}`, { min: -100, max: 100 });
     clip.color = { ...clip.color, ...c };
+  }
+  if (a.crop !== undefined || a.fit !== undefined) {
+    if (!['video', 'image', 'gif', 'lottie'].includes(clip.kind)) throw badRequest('crop and fit are for videos and pictures');
+    if (a.fit !== undefined) clip.fit = oneOf(a.fit, FITS, 'fit');
+    if (a.crop !== undefined) {
+      const side = { left: 'l', top: 't', right: 'r', bottom: 'b' };
+      const crop = a.crop === null ? { ...DEFAULT_CROP } : { ...DEFAULT_CROP, ...clip.crop, ...Object.fromEntries(Object.entries(a.crop).map(([k, v]) => [side[oneOf(k, Object.keys(side), 'crop side')], num(v, `crop.${k}`, { min: 0, max: 0.95 })])) };
+      if (crop.l + crop.r > 0.95 || crop.t + crop.b > 0.95) throw badRequest('That crop leaves nothing of the picture');
+      clip.crop = crop;
+    }
+  }
+  if (a.remove_background !== undefined || a.green_screen !== undefined) {
+    if (!['video', 'image', 'gif'].includes(clip.kind)) throw badRequest('Backgrounds can be removed from videos and pictures');
+    if (a.remove_background !== undefined) clip.cutout = !!a.remove_background;
+    if (a.green_screen === null) clip.chroma = { ...DEFAULT_CHROMA };
+    else if (a.green_screen) {
+      const g = a.green_screen;
+      clip.chroma = {
+        ...DEFAULT_CHROMA, ...clip.chroma, enabled: true, ...(g.color !== undefined ? { color: color(g.color, 'green_screen.color') } : {}),
+        ...Object.fromEntries(['tolerance', 'softness', 'spill'].filter((k) => g[k] !== undefined).map((k) => [k, num(g[k], `green_screen.${k}`, { min: 0, max: 1 })])),
+      };
+    }
   }
   if (a.fade) clip.fade = { in: opt(a.fade.in, (v) => num(v, 'fade.in', { min: 0 })) ?? clip.fade?.in ?? 0, out: opt(a.fade.out, (v) => num(v, 'fade.out', { min: 0 })) ?? clip.fade?.out ?? 0 };
   if (a.speed !== undefined) ops.setSpeed(doc, clip.id, num(a.speed, 'speed', { min: 0.1, max: 100 }), mediaOfDoc(doc));
@@ -196,7 +224,14 @@ export const CLIP_CHANGES = {
   name: { type: 'string' },
   transform: { type: 'object', description: 'x, y: centre offset as a fraction of the frame (-0.5..0.5); scale (1 = fitted, both axes); scaleY (only to stretch: the height on its own, scale is then the width); rotation (degrees); opacity (0..1); flipH, flipV', properties: { x: { type: 'number' }, y: { type: 'number' }, scale: { type: 'number' }, rotation: { type: 'number' }, opacity: { type: 'number' }, flipH: { type: 'boolean' }, flipV: { type: 'boolean' } } },
   text: { type: 'object', description: 'Text clips: the words and how they look', properties: { content: { type: 'string' }, ...TEXT_STYLE, animation: TEXT_ANIMATION } },
-  audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' } } },
+  audio: { type: 'object', properties: { volume: { type: 'number', description: '1 = original' }, fade_in: { type: 'number' }, fade_out: { type: 'number' },
+    denoise: { type: 'boolean', description: 'Filter hum and rumble' }, enhance_voice: { type: 'boolean', description: 'Clearer, more even speech' }, voice_effect: { type: 'string', enum: VOICES }, pitch: { type: 'number', description: 'Semitones, -12..12' },
+    eq: { type: 'object', description: 'dB, -12..12', properties: { low: { type: 'number' }, mid: { type: 'number' }, high: { type: 'number' } } },
+    role: { type: 'string', enum: AUDIO_ROLES, description: 'What it is; speech makes ducked clips quieter' }, duck: { type: 'boolean', description: 'For music: gets quieter by itself while someone speaks' } } },
+  crop: { type: ['object', 'null'], description: 'Videos and pictures: cut off each side, 0..0.95 of the picture. null: none', properties: { left: { type: 'number' }, top: { type: 'number' }, right: { type: 'number' }, bottom: { type: 'number' } } },
+  fit: { type: 'string', enum: FITS, description: 'contain: all of it shows; cover: fills the frame, the rest is cut' },
+  remove_background: { type: 'boolean', description: 'AI cut-out of the person, without a green screen' },
+  green_screen: { type: ['object', 'null'], description: 'Makes one colour see-through (default green). null takes it off', properties: { color: { type: 'string' }, tolerance: { type: 'number', description: '0..1' }, softness: { type: 'number', description: '0..1' }, spill: { type: 'number', description: '0..1' } } },
   color: { type: 'object', description: 'Colour correction, each -100..100', properties: Object.fromEntries(COLOR_KEYS.map((k) => [k, { type: 'number' }])) },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
   speed: { type: 'number', description: '1 = normal, 2 = twice as fast' },

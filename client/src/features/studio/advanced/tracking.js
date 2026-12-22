@@ -10,10 +10,14 @@
  *   Track mask        -> a mask's path follows the surface under it
  * Results are in the footage's source frame (u, v 0..1); uvToComp maps them through the layer's
  * fit, transform and parents into comp pixels at each moment.
+ *
+ * The last argument of every action, `job`, is for an AI assistant (agent/work.js): { path, time,
+ * points } instead of the open composition, the playhead and clicks in the viewer. Then a problem
+ * is thrown and what was made is returned, instead of a message on the screen.
  */
 import { useStudio } from '../store';
 import { frameSize, valueAt } from '../model';
-import { runTask } from '../actions';
+import { done, fail, work } from './job';
 import { apply, drawnSize, mul, parentMatrix, trs, layerPose } from '../engine/layerMath';
 import { applyH, fitHomography } from '../engine/track/klt';
 import { FACE_FEATURES, analyzeStabilize, rotoBrush, trackFace, trackPlanar, trackPoints } from '../engine/track/analyze';
@@ -83,20 +87,22 @@ export function pickPoints(clipId, labels) {
 
 // ---- helpers -------------------------------------------------------------------------------
 
-function context(clipId) {
+const GONE = 'The clip was removed while it was being analysed';
+
+function context(clipId, job) {
   const st = S();
-  const comp = compAt(st.doc, st.compPath);
+  const comp = compAt(st.doc, job?.path ?? st.compPath);
   const clip = comp.clips.find((c) => c.id === clipId);
   const media = clip && st.doc.media.find((m) => m.id === clip.mediaId);
   const { width: W, height: H } = frameSize(st.doc.settings);
   const fps = st.doc.settings.fps || 30;
-  const lt = clip ? Math.max(0, Math.min(clip.duration - 1 / fps, toCompTime(comp, st.time) - clip.start)) : 0;
+  const lt = clip ? Math.max(0, Math.min(clip.duration - 1 / fps, (job?.time ?? toCompTime(comp, st.time)) - clip.start)) : 0;
   return { comp, path: comp.path, clip, media, W, H, fps, lt };
 }
 
-function needFootage(ctx) {
+function needFootage(ctx, job) {
   if (!ctx.clip || ctx.clip.kind !== 'video') {
-    S().notify('Select a video layer to track', 'error');
+    fail(job, job ? 'Only a video can be tracked' : 'Select a video layer to track');
     return false;
   }
   return true;
@@ -131,15 +137,15 @@ const range = (ctx) => ({ from: ctx.lt, to: ctx.clip.duration, fps: ctx.fps });
 // ---- the actions ---------------------------------------------------------------------------
 
 /** Track Motion: one point (or two: position, rotation and scale) -> a null that follows it. */
-export async function trackMotion(clipId, twoPoint = false) {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
-  const pts = await pickPoints(clipId, twoPoint ? ['the first feature', 'the second feature'] : ['the feature to follow (a high-contrast spot)']);
+export async function trackMotion(clipId, twoPoint = false, job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  const pts = job?.points || await pickPoints(clipId, twoPoint ? ['the first feature', 'the second feature'] : ['the feature to follow (a high-contrast spot)']);
   if (!pts) return;
-  await runTask(twoPoint ? 'Two-point track' : 'Track motion', async (progress, signal) => {
+  return work(twoPoint ? 'Two-point track' : 'Track motion', job, async (progress, signal) => {
     const tracks = await trackPoints(ctx.clip, pts, { ...range(ctx), onProgress: (p) => progress(p), signal });
-    const fresh = context(clipId);
-    if (!fresh.clip) return;
+    const fresh = context(clipId, job);
+    if (!fresh.clip) return fail(job, GONE);
     const { clip, media, W, H, comp } = fresh;
     const at = (track, i) => {
       const [lt, u, v] = track.data[i];
@@ -169,29 +175,28 @@ export async function trackMotion(clipId, twoPoint = false) {
       keys.scale = keysOf(ss);
     }
     const id = commitComp(fresh.path, (cd, c) => nullWith(cd, c, twoPoint ? 'Track (2-point)' : 'Track Point', clip, keys));
-    if (id) S().select([id]);
     const lost = tracks.some((t) => (t.conf ?? 1) < 0.2);
-    S().notify(`Tracked ${n} frames. Parent layers to the new null to make them follow.${lost ? ' The point was partly lost: check the end of the track.' : ''}`);
+    return done(job, `Tracked ${n} frames. Parent layers to the new null to make them follow.${lost ? ' The point was partly lost: check the end of the track.' : ''}`, { ids: [id], select: [id] });
   });
 }
 
 /** Corner pin (planar): four corners of a flat surface -> a Corner Pin on the chosen layer. */
-export async function trackCornerPin(clipId, targetId) {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
-  const pts = await pickPoints(clipId, ['the top-left corner', 'the top-right corner', 'the bottom-right corner', 'the bottom-left corner']);
+export async function trackCornerPin(clipId, targetId, job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  const pts = job?.points || await pickPoints(clipId, ['the top-left corner', 'the top-right corner', 'the bottom-right corner', 'the bottom-left corner']);
   if (!pts) return;
-  await runTask('Corner pin track', async (progress, signal) => {
+  return work('Corner pin track', job, async (progress, signal) => {
     const data = await trackPlanar(ctx.clip, pts, { ...range(ctx), onProgress: (p) => progress(p), signal });
-    const fresh = context(clipId);
-    if (!fresh.clip) return;
+    const fresh = context(clipId, job);
+    if (!fresh.clip) return fail(job, GONE);
     const { clip, media, W, H, comp } = fresh;
     const corner = { ul: [], ur: [], lr: [], ll: [] };
     for (const [lt, quad] of data) {
       const names = ['ul', 'ur', 'lr', 'll'];
       quad.forEach(([u, v], k) => corner[names[k]].push([lt, uvToComp(comp.clips, clip, media, lt, u, v, W, H)]));
     }
-    commitComp(fresh.path, (cd, c) => {
+    const made = commitComp(fresh.path, (cd, c) => {
       let target = targetId && cd.clips.find((x) => x.id === targetId);
       if (!target) {
         const id = newLayer(cd, c, 'color', null);
@@ -210,19 +215,20 @@ export async function trackCornerPin(clipId, targetId) {
         target.keyframes[`gfx.${e.id}.${name}X`] = keysOf(list.map(([t, p]) => [clip.start + t - target.start, p[0]]), 0.05);
         target.keyframes[`gfx.${e.id}.${name}Y`] = keysOf(list.map(([t, p]) => [clip.start + t - target.start, p[1]]), 0.05);
       }
+      return target.id;
     });
-    S().notify(`Corner pin tracked over ${data.length} frames`);
+    return done(job, `Corner pin tracked over ${data.length} frames`, { ids: [made] });
   });
 }
 
 /** Warp Stabilizer: smooth the camera path, keyframe the counter-motion and the zoom that hides the edges. */
-export async function warpStabilize(clipId, smoothness = 50) {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
-  await runTask('Warp Stabilizer', async (progress, signal) => {
+export async function warpStabilize(clipId, smoothness = 50, job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  return work('Warp Stabilizer', job, async (progress, signal) => {
     const { data, zoom } = await analyzeStabilize(ctx.clip, { from: 0, to: ctx.clip.duration, fps: ctx.fps, smoothness, onProgress: (p) => progress(p), signal });
-    const fresh = context(clipId);
-    if (!fresh.clip || !data.length) return;
+    const fresh = context(clipId, job);
+    if (!fresh.clip || !data.length) return fail(job, data.length ? GONE : 'No frames could be read from this clip');
     const { W, H, media } = fresh;
     commitComp(fresh.path, (cd) => {
       const c = cd.clips.find((x) => x.id === clipId);
@@ -237,23 +243,23 @@ export async function warpStabilize(clipId, smoothness = 50) {
       c.keyframes.scale = keysOf(data.map(([lt, , , , ds]) => [lt, base.s * zoom * ds]));
       if (uneven) c.keyframes.scaleY = keysOf(data.map(([lt, , , , ds]) => [lt, base.sy * zoom * ds]));
     });
-    S().notify(`Stabilized (scaled ${Math.round((zoom - 1) * 100)}% to hide the moving edges)`);
+    return done(job, `Stabilized (scaled ${Math.round((zoom - 1) * 100)}% to hide the moving edges)`);
   });
 }
 
 /** Face tracking: the face outline as an animated mask, or nulls on the eyes, nose, mouth… */
-export async function faceTrack(clipId, mode = 'outline') {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
-  await runTask('Face tracking', async (progress, signal) => {
+export async function faceTrack(clipId, mode = 'outline', job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  return work('Face tracking', job, async (progress, signal) => {
     const { data } = await trackFace(ctx.clip, { ...range(ctx), onProgress: (p) => progress(p), signal });
     const found = data.filter((d) => d[1]);
-    if (!found.length) return S().notify('No face found from the playhead on', 'error');
-    const fresh = context(clipId);
-    if (!fresh.clip) return;
+    if (!found.length) return fail(job, `No face found from ${job ? 'that moment' : 'the playhead'} on`);
+    const fresh = context(clipId, job);
+    if (!fresh.clip) return fail(job, GONE);
     const { clip, media, W, H, comp } = fresh;
     if (mode === 'outline') {
-      commitComp(fresh.path, (cd) => {
+      const maskId = commitComp(fresh.path, (cd) => {
         const c = cd.clips.find((x) => x.id === clipId);
         const pathAt = (oval) => oval.map(([u, v]) => {
           const [x, y] = uvToMask(c, u, v);
@@ -263,11 +269,12 @@ export async function faceTrack(clipId, mode = 'outline') {
         c.masks = [...(c.masks || []), { id, name: 'Face', mode: 'add', inverted: false, points: pathAt(found[0][1]), feather: 12, opacity: 1, expansion: 0 }];
         c.keyframes ||= {};
         c.keyframes[`mask.${id}.path`] = found.map(([lt, oval]) => ({ t: lt, v: pathAt(oval), ease: 'linear' }));
+        return id;
       });
-      S().notify(`Face mask tracked over ${found.length} frames. Turn on Inverted to blur or grade around it.`);
-      return;
+      return done(job, `Face mask tracked over ${found.length} frames. Turn on Inverted to blur or grade around it.`, { mask: maskId });
     }
-    commitComp(fresh.path, (cd, c) => {
+    const nulls = commitComp(fresh.path, (cd, c) => {
+      const ids = [];
       for (const [name] of FACE_FEATURES) {
         const xs = [], ys = [];
         for (const [lt, , feats] of found) {
@@ -275,10 +282,11 @@ export async function faceTrack(clipId, mode = 'outline') {
           xs.push([lt, (px - W / 2) / W]);
           ys.push([lt, (py - H / 2) / H]);
         }
-        nullWith(cd, c, `Face: ${name}`, clip, { x: keysOf(xs), y: keysOf(ys) });
+        ids.push(nullWith(cd, c, `Face: ${name}`, clip, { x: keysOf(xs), y: keysOf(ys) }));
       }
+      return ids;
     });
-    S().notify(`Added ${FACE_FEATURES.length} face feature nulls`);
+    return done(job, `Added ${FACE_FEATURES.length} face feature nulls`, { ids: nulls });
   });
 }
 
@@ -317,12 +325,12 @@ export function alignLoop(a, b) {
 }
 
 /** Roto Brush: click the subject; the AI finds its outline on every frame -> an animated mask. */
-export async function rotoBrushLayer(clipId) {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
-  const seed = await pickPoints(clipId, ['the subject to separate']);
+export async function rotoBrushLayer(clipId, job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  const seed = job?.points || await pickPoints(clipId, ['the subject to separate']);
   if (!seed) return;
-  await runTask('Roto Brush', async (progress, signal) => {
+  return work('Roto Brush', job, async (progress, signal) => {
     // 15 frames a second is plenty for the mask's keyframes (it morphs in between)
     const { data } = await rotoBrush(ctx.clip, seed[0], { from: ctx.lt, to: ctx.clip.duration, fps: Math.min(15, ctx.fps), onProgress: (p) => progress(p), signal });
     const N = 64;
@@ -335,10 +343,10 @@ export async function rotoBrushLayer(clipId) {
       prev = loop;
       frames.push([lt, loop]);
     }
-    if (!frames.length) return S().notify('The Roto Brush found nothing there. Click right on the subject.', 'error');
-    const fresh = context(clipId);
-    if (!fresh.clip) return;
-    commitComp(fresh.path, (cd) => {
+    if (!frames.length) return fail(job, `The Roto Brush found nothing there. ${job ? 'Give a point' : 'Click'} right on the subject.`);
+    const fresh = context(clipId, job);
+    if (!fresh.clip) return fail(job, GONE);
+    const maskId = commitComp(fresh.path, (cd) => {
       const c = cd.clips.find((x) => x.id === clipId);
       const toPath = (loop) => loop.map(([u, v]) => {
         const [x, y] = uvToMask(c, u, v);
@@ -350,28 +358,29 @@ export async function rotoBrushLayer(clipId) {
       c.keyframes[`mask.${id}.path`] = frames.map(([lt, loop]) => ({ t: lt, v: toPath(loop), ease: 'linear' }));
       // Refine Edge snaps the rough outline to hair and soft edges
       if (!c.gfx?.some((e) => e.type === 'refineEdge')) c.gfx = [...(c.gfx || []), makeEffect('refineEdge')];
+      return id;
     });
-    S().notify(`Roto Brush: subject separated on ${frames.length} frames (a mask named Roto). Duplicate the layer and invert the mask to work on the background.`);
+    return done(job, `Roto Brush: subject separated on ${frames.length} frames (a mask named Roto). Duplicate the layer and invert the mask to work on the background.`, { mask: maskId });
   });
 }
 
 /** Track a mask: its path follows the surface under it (planar track of the mask's area). */
-export async function trackMask(clipId, maskId) {
-  const ctx = context(clipId);
-  if (!needFootage(ctx)) return;
+export async function trackMask(clipId, maskId, job = null) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
   const mask = ctx.clip.masks?.find((m) => m.id === maskId);
-  if (!mask) return;
+  if (!mask) return job && fail(job, 'That mask is not on this clip');
   const pts0 = valueAt(ctx.clip, `mask.${maskId}.path`, ctx.lt);
-  if (!pts0?.length) return;
+  if (!pts0?.length) return job && fail(job, 'That mask has no points');
   const uv = pts0.map((p) => maskToUv(ctx.clip, p.x, p.y));
   const xs = uv.map((p) => p[0]), ys = uv.map((p) => p[1]);
   const pad = 0.01;
   const quad = [[Math.min(...xs) - pad, Math.min(...ys) - pad], [Math.max(...xs) + pad, Math.min(...ys) - pad], [Math.max(...xs) + pad, Math.max(...ys) + pad], [Math.min(...xs) - pad, Math.max(...ys) + pad]]
     .map(([u, v]) => [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))]);
-  await runTask(`Track ${mask.name}`, async (progress, signal) => {
+  return work(`Track ${mask.name}`, job, async (progress, signal) => {
     const data = await trackPlanar(ctx.clip, quad, { ...range(ctx), onProgress: (p) => progress(p), signal });
-    const fresh = context(clipId);
-    if (!fresh.clip || !data.length) return;
+    const fresh = context(clipId, job);
+    if (!fresh.clip || !data.length) return fail(job, data.length ? GONE : 'No frames could be read from this clip');
     commitComp(fresh.path, (cd) => {
       const c = cd.clips.find((x) => x.id === clipId);
       const key = `mask.${maskId}.path`;
@@ -390,7 +399,7 @@ export async function trackMask(clipId, maskId) {
       c.keyframes ||= {};
       c.keyframes[key] = [...before, ...tracked];
     });
-    S().notify(`${mask.name} tracked over ${data.length} frames`);
+    return done(job, `${mask.name} tracked over ${data.length} frames`, { mask: maskId });
   });
 }
 

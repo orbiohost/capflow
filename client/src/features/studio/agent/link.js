@@ -69,7 +69,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys', 'zoom']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys', 'zoom', 'work']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -145,6 +145,18 @@ const ANSWERS = {
     const { autoZoom } = await import('../saas');
     const zooms = await autoZoom(e.clip_id, e.opts || {}, { path: e.comp_id ? [e.comp_id] : [] });
     return { zooms, ...(await saveNow(id, zooms > 0)) };
+  },
+  // tracking, captions and other work that can take minutes: see work.js
+  work: async (id, e) => {
+    await current(id, e);
+    await handsOff(5000);
+    const { startWork } = await import('./work');
+    return startWork(e, () => saveNow(id, S().doc?.id === id));
+  },
+  // every open editor is asked: the one that does the work knows it
+  workStatus: async (id, e) => {
+    const { checkWork } = await import('./work');
+    return checkWork(e);
   },
   // text work that needs the fonts as the browser draws them: explode, shapes or masks from text
   text: async (id, e) => {

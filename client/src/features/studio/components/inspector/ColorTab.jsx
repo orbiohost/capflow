@@ -13,7 +13,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Copy, ClipboardPaste, RotateCcw, Upload, Wand2, Sparkles, ChevronRight, Pipette, Eye } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { DEFAULT_COLOR, uid } from '../../model';
+import { COLOR_SECONDARY as SECONDARY, DEFAULT_COLOR, uid } from '../../model';
 import { edit } from '../../actions';
 import { FILTERS } from '../../engine/catalog';
 import { parseCube, sampleCurve } from '../../engine/gl';
@@ -29,7 +29,6 @@ import { findClip } from '../../scope';
 const BANDS = [['Red', '#ff3b30'], ['Orange', '#ff9500'], ['Yellow', '#ffcc00'], ['Green', '#34c759'], ['Aqua', '#30b0c7'], ['Blue', '#007aff'], ['Purple', '#af52de'], ['Magenta', '#ff2d92']];
 const FLAT = [[0, 0.5], [1, 0.5]];
 const IDENT = [[0, 0], [1, 1]];
-const SECONDARY = { on: true, hue: 30, hueRange: 25, satMin: 15, satMax: 100, lumMin: 5, lumMax: 95, soft: 10, show: false, exposure: 0, temperature: 0, tint: 0, saturation: 0, hueShift: 0 };
 
 /* --- which sections change the picture (the dot in the header) and what resetting one clears --- */
 const isFlat = (p) => !p || p.every((x) => Math.abs(x[1] - 0.5) < 1e-4);

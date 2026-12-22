@@ -268,7 +268,7 @@ export async function inEditor(user, a, kind, payload, checkClip, timeout = 55_0
   }
   const clip = a.clip_id ? clipOf(readDoc(doc, a), a.clip_id) : null;
   if (clip?.locked) throw badRequest('That clip is locked');
-  checkClip?.(clip, doc);
+  checkClip?.(clip, doc, readDoc(doc, a));
   await beforeAssistantEdit(project).catch((err) => console.warn('mcp: no checkpoint made', id, err.message));
   const answer = await ask(user.id, id, kind, { clip_id: clip?.id, comp_id: a.comp_id ?? null, version: project.version, ...payload }, timeout);
   return {

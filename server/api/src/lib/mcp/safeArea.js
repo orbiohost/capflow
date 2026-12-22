@@ -56,7 +56,7 @@ export function contentSize(doc, c, W, H, lt) {
 }
 
 /** A clip's box in frame fractions at one moment. */
-function boxAt(doc, c, lt, W, H) {
+export function boxAt(doc, c, lt, W, H) {
   const size = contentSize(doc, c, W, H, lt);
   if (!size) return null;
   const v = (k) => valueAt(c, k, lt);

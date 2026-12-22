@@ -83,6 +83,8 @@ export function makeTrack(type, extra = {}) {
 // ax / ay: anchor point, an offset from the layer's centre as a fraction of the frame (Advanced mode)
 export const DEFAULT_TRANSFORM = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false, ax: 0, ay: 0 };
 export const DEFAULT_CROP = { l: 0, t: 0, r: 0, b: 0 };
+/** HSL secondary as it starts: skin tones. */
+export const COLOR_SECONDARY = { on: true, hue: 30, hueRange: 25, satMin: 15, satMax: 100, lumMin: 5, lumMax: 95, soft: 10, show: false, exposure: 0, temperature: 0, tint: 0, saturation: 0, hueShift: 0 };
 export const DEFAULT_COLOR = {
   exposure: 0, brightness: 0, contrast: 0, saturation: 0, vibrance: 0, temperature: 0, tint: 0,
   highlights: 0, shadows: 0, sharpness: 0, vignette: 0, hue: 0,

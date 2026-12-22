@@ -6,13 +6,13 @@
  */
 import { useStudio } from '../store';
 import { makeClip, valueAt } from '../model';
-import { runTask } from '../actions';
 import { importFile } from '../media';
 import { BufferTarget, CanvasSource, Mp4OutputFormat, Output, canEncodeVideo } from 'mediabunny';
 import { goodFeatures, invertH, lkTrackChecked, pyramid, ransac, toGray } from '../engine/track/klt';
 import { dilate, fillFrame, mulH, rasterize } from '../engine/track/fill';
 import { layerFrames } from '../engine/track/analyze';
 import { commitComp, compAt, layerOrder, placeOnTop, restack } from './comp';
+import { done, fail, work } from './job';
 
 const S = useStudio.getState;
 const R = 12; // frames looked at on each side
@@ -54,22 +54,22 @@ function backgroundMotion(A, B, hole, w) {
  * Fill the object inside `maskId` on a video layer, from layer time `from` to `to`.
  * method 'object': from other frames, then spread; 'edge': spread the edges only (fast, still shots).
  */
-export async function contentAwareFill(clipId, maskId, { method = 'object', from, to } = {}) {
+export async function contentAwareFill(clipId, maskId, { method = 'object', from, to } = {}, job = null) {
   const st = S();
-  const comp = compAt(st.doc, st.compPath);
+  const comp = compAt(st.doc, job?.path ?? st.compPath);
   const path = comp.path;
   const clip = comp.clips.find((c) => c.id === clipId);
   const mask = clip?.masks?.find((m) => m.id === maskId);
-  if (!clip || clip.kind !== 'video' || !mask) return S().notify('Draw a mask around the object on a video layer first', 'error');
+  if (!clip || clip.kind !== 'video' || !mask) return fail(job, 'Draw a mask around the object on a video layer first');
   const media = st.doc.media.find((m) => m.id === clip.mediaId);
   const fps = st.doc.settings.fps || 30;
   const wa = comp.holder.workArea?.end > comp.holder.workArea?.start ? comp.holder.workArea : null;
   const a = from ?? (wa ? Math.max(0, wa.start - clip.start) : 0);
   const b = to ?? (wa ? Math.min(clip.duration, wa.end - clip.start) : clip.duration);
-  if (!(b > a)) return S().notify('The work area doesn’t cover this layer', 'error');
+  if (!(b > a)) return fail(job, 'The work area doesn’t cover this layer');
   const width = Math.min(1280, media?.width || 1280);
 
-  await runTask('Content-Aware Fill', async (progress, signal) => {
+  return work('Content-Aware Fill', job, async (progress, signal) => {
     const buf = new Map(); // frame index -> { lt, rgba, w, h, hole, pyr, toNext }
     let count = 0, emitted = 0, filledFromTime = 0;
     let output = null, video = null, canvas = null, ctx2 = null;
@@ -145,7 +145,7 @@ export async function contentAwareFill(clipId, maskId, { method = 'object', from
     const blob = new Blob([output.target.buffer], { type: 'video/mp4' });
     const entry = await importFile(new File([blob], `${clip.name || 'Clip'} – fill.mp4`, { type: 'video/mp4' }));
 
-    commitComp(path, (cd, c, d) => {
+    const made = commitComp(path, (cd, c, d) => {
       d.media.push(entry);
       const src = cd.clips.find((x) => x.id === clipId);
       if (!src) return;
@@ -169,9 +169,10 @@ export async function contentAwareFill(clipId, maskId, { method = 'object', from
       const order = layerOrder(cd).filter((id) => id !== fill.id);
       order.splice(Math.max(0, order.indexOf(src.id)), 0, fill.id);
       restack(cd, order, [fill.id]);
+      return fill.id;
     });
     const share = emitted ? filledFromTime / emitted : 0;
-    S().notify(`Content-Aware Fill done (${emitted} frames). ${method === 'object' ? `${Math.round(share * 100)}% came from other frames` : 'Edge blend'}; the fill layer sits right above the clip.`);
+    return done(job, `Content-Aware Fill done (${emitted} frames). ${method === 'object' ? `${Math.round(share * 100)}% came from other frames` : 'Edge blend'}; the fill layer sits right above the clip.`, { ids: [made] });
   });
 }
 
