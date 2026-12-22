@@ -69,7 +69,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys', 'zoom']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -138,6 +138,13 @@ const ANSWERS = {
     const made = commitComp(path, (cd) => audioToKeyframes(cd, levels, comp.duration));
     const layer = compAt(S().doc, path).clips.find((c) => c.id === made);
     return { id: made, name: layer.name, controls: layer.controls.map((c) => c.name), ...(await saveNow(id, true)) };
+  },
+  // zooms where something happens in a recording: found in its frames
+  zoom: async (id, e) => {
+    await current(id, e);
+    const { autoZoom } = await import('../saas');
+    const zooms = await autoZoom(e.clip_id, e.opts || {}, { path: e.comp_id ? [e.comp_id] : [] });
+    return { zooms, ...(await saveNow(id, zooms > 0)) };
   },
   // text work that needs the fonts as the browser draws them: explode, shapes or masks from text
   text: async (id, e) => {

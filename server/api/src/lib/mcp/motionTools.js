@@ -9,7 +9,8 @@ import { anyOf } from './schema.js';
 
 const BY_ID = new Map(MOTION_GRAPHICS.map((g) => [g.id, g]));
 const MAPS = ['map', 'region'];
-export const MOTION_IDS = MOTION_GRAPHICS.map((g) => g.id).filter((id) => !MAPS.includes(id));
+// a device is only its frame here: add_device_mockup gives it a screen
+export const MOTION_IDS = MOTION_GRAPHICS.map((g) => g.id).filter((id) => !MAPS.includes(id) && id !== 'device');
 
 /** What an assistant needs to know about one graphic's settings. */
 export const settingsOf = (g) => Object.fromEntries(g.params.map((p) => [p.key, {
@@ -152,7 +153,7 @@ export const MOTION_TOOLS = [
   {
     name: 'add_motion',
     title: 'Add an animated graphic',
-    description: 'Add a ready-made animated graphic: counter, bars (chart), progress, timer, checklist, rating, callout, arrow, circle, marker, spotlight, lowerThird, location, badge, subscribe, follow, like, notification, chat, swipe and more. Everything in it can be set. For maps use add_map.',
+    description: 'Add a ready-made animated graphic: counter, bars (chart), progress, timer, checklist, rating, callout, arrow, circle, marker, spotlight, lowerThird, location, badge, subscribe, follow, like, notification, chat, swipe, typing (a prompt or search field being typed in), stat (number card), lineChart, pie, table and more. Everything in it can be set. For maps use add_map, for a mouse cursor add_cursor.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, type: { type: 'string', enum: MOTION_IDS }, ...MOTION_ARGS, ...TIME_ARGS }, ['project_id', 'type']),
     apply: (doc, a) => {
@@ -211,4 +212,4 @@ export const mapCatalog = () => ({
   any_other_place: '{ name, lat, lon }',
   countries: MAP_COUNTRIES,
 });
-export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => !MAPS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, settings: g.params.map((p) => p.key) }));
+export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => MOTION_IDS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, settings: g.params.map((p) => p.key) }));

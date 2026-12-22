@@ -5,6 +5,7 @@
  * switches, blend mode, track matte and parent, and twirl-down property rows with keyframes.
  * It edits the same project Basic mode does (see comp.js).
  */
+import { boxAround } from '../autoLayout';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Ghost, Headphones, Lock, Sparkles, Wind, Box, Columns3 } from 'lucide-react';
 import { useRamPreview } from '../engine/ramPreview';
@@ -899,6 +900,7 @@ export function CompTimeline({ mobile = false } = {}) {
       clip.kind !== 'audio' && { label: 'Expression controls', items: CONTROL_TYPES.map(([type, label]) => ({ label, onClick: () => (commitComp(path, (cd) => addControl(cd, clip.id, type)), setOpen((o) => ({ ...o, [clip.id]: 'all' }))) })) },
       clip.kind !== 'audio' && { label: `${clip.motionBlur ? '✓  ' : '    '}Motion blur`, onClick: () => toggleSwitch(clip, 'motionBlur') },
       { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: doPrecompose },
+      clip.kind !== 'audio' && { label: ids.length > 1 ? 'Put in a box (auto layout)' : 'Put in a box that fits', onClick: () => boxAround(ids) },
       { label: 'Split layer', shortcut: 'Ctrl+Shift+D', onClick: () => commitComp(path, (cd) => splitLayers(cd, t, ids)) },
       { label: ids.some((id) => comp.clips.find((c) => c.id === id)?.kind === 'compound') ? 'Duplicate (shares the pre-comp)' : 'Duplicate', shortcut: 'Ctrl+D', onClick: () => duplicate(ids) },
       ids.some((id) => comp.clips.find((c) => c.id === id)?.kind === 'compound') && { label: 'Duplicate as new pre-comp (a separate copy)', onClick: () => duplicateUnique(ids) },

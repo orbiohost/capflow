@@ -36,7 +36,7 @@ function textSize(s, unit) {
 }
 
 /** Unscaled size of a clip's picture in frame pixels, or null when it isn't known here. */
-function contentSize(doc, c, W, H, lt) {
+export function contentSize(doc, c, W, H, lt) {
   const unit = H / 1080;
   if (c.kind === 'text') return textSize(c.text || {}, unit);
   if (c.kind === 'shape') return { w: valueAt(c, 'shape.w', lt) * unit, h: valueAt(c, 'shape.h', lt) * unit };

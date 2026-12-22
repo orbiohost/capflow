@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, Crosshair, Crop, Film, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap } from 'lucide-react';
+import { ChevronDown, Crosshair, Crop, Film, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap, ZoomIn } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, frameSize, makeClip, newProject, setAspect, uid, valueAt } from '../../model';
 import * as ops from '../../ops';
@@ -16,6 +16,7 @@ import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';
 import { silentRanges } from '../../engine/silence';
 import { useT } from '../../i18n';
+import { autoZoomTask } from '../../saas';
 import { Btn, InfoTip, Slider } from '../ui';
 
 const S = () => useStudio.getState();
@@ -82,6 +83,7 @@ export function AiPanel({ openTab }) {
   const [fillers, setFillers] = useState(FILLER_WORDS.join(', '));
   const [reframeTo, setReframeTo] = useState('9:16');
   const [highlightLen, setHighlightLen] = useState(30);
+  const [zoomTo, setZoomTo] = useState(1.8);
 
   const needClip = (kinds, what) => {
     const c = targetClip(kinds);
@@ -371,6 +373,13 @@ export function AiPanel({ openTab }) {
         <ToolRow icon={Sparkles} title={t('Remove background')} hint="Cut out the person" action={<CutoutButton onClick={cutout} />} />
         <ToolRow icon={Crop} title={t('Auto reframe')} hint={`Follow the face at ${reframeTo}`} info="Changes the project shape and keyframes each clip." action={run('Reframe', reframe)}>
           <Chips value={reframeTo} onChange={setReframeTo} options={[['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']]} />
+        </ToolRow>
+        <ToolRow icon={ZoomIn} title="Zoom in on activity" hint="For screen recordings" info="Finds clicks, typing and menus in the recording and zooms in on them. Works on a recording, or a mockup with one on its screen. The zooms are keyframes you can change."
+          action={run('Zoom', () => {
+            const c = needClip(['video', 'compound'], 'a screen recording');
+            if (c) autoZoomTask(c.id, { zoom: zoomTo });
+          })}>
+          <Slider label="Zoom" value={zoomTo} min={1.2} max={3} step={0.1} suffix="×" onChange={setZoomTo} />
         </ToolRow>
         <ToolRow icon={Film} title={t('Scene detection')} hint="Split at every shot change" action={run('Split', scenes)} />
         <ToolRow icon={Waves} title={t('Stabilize')} hint="Smooth shaky footage" action={run('Run', stabilize)} />

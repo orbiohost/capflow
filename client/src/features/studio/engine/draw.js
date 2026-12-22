@@ -461,6 +461,13 @@ function lineUnits(ctx, L) {
   return L.units;
 }
 
+/** The room a text clip takes up, in design units: its box when it has one, else its words. */
+export function drawnTextSize(s) {
+  const ctx = document.createElement('canvas').getContext('2d');
+  const r = drawText(ctx, { ...s, anim: { in: 'none', out: 'none', loop: 'none' } }, 1, 10, 1);
+  return { w: r.w, h: r.h };
+}
+
 /** Size of a text clip in design units, as it is drawn now (used to start a text box around it). */
 export function measureTextClip(s) {
   if (typeof document === 'undefined') return { w: 600, h: 200 };

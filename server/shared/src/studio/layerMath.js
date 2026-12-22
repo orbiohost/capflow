@@ -174,3 +174,17 @@ export function makesCycle(clips, id, parentId) {
   }
   return false;
 }
+
+/** How big the layer's media is drawn before its transform (comp pixels), as the compositor does. */
+export function drawnSize(clip, media, W, H) {
+  const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
+  const bw = box.w * W, bh = box.h * H;
+  const sw = media?.width || W, sh = media?.height || H;
+  let fx = bw / sw, fy = bh / sh;
+  const fit = clip.fit || 'contain';
+  if (fit === 'contain') fx = fy = Math.min(fx, fy);
+  else if (fit === 'cover') fx = fy = Math.max(fx, fy);
+  else if (fit === 'width') fy = fx;
+  else if (fit === 'height') fx = fy;
+  return { dw: sw * fx, dh: sh * fy };
+}

@@ -359,6 +359,7 @@ export function relinkCopies(doc, ids) {
     if (c?.parentId) c.parentId = swap(c.parentId);
     if (c?.matte) c.matte = { ...c.matte, id: swap(c.matte.id) };
     if (c?.ik) c.ik = { ...c.ik, target: swap(c.ik.target) };
+    if (c?.flow?.order) c.flow = { ...c.flow, order: c.flow.order.map(swap) };
   }
 }
 

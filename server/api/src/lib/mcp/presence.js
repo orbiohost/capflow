@@ -81,6 +81,11 @@ const LABELS = {
   explode_text: 'Splitting text into pieces',
   text_to_shapes: 'Turning text into shapes',
   text_to_masks: 'Turning text into masks',
+  add_device_mockup: 'Adding a mockup',
+  add_cursor: 'Moving the mouse',
+  set_layout: 'Lining things up',
+  auto_zoom: 'Zooming in on clicks',
+  add_scene: 'Building a scene',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
 };

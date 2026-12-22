@@ -6,12 +6,14 @@
  * export: a still frame at rest, the animation looping while hovered or focused.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { addClip } from '../../actions';
 import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields } from '../../engine/motion';
 import { PLACES, findPlace, onMapData } from '../../engine/mapData';
 import { Dropdown } from '../ui';
+import { DEVICES } from '@framity/shared/studio/mockups';
+import { addMockup } from '../../saas';
 import { CategorySelect, LibrarySearch, ViewPill } from './LibraryHeader';
 
 const S = () => useStudio.getState();
@@ -94,7 +96,13 @@ function addMotion(type, overrides = {}, label) {
 
 // ---- the panel ----------------------------------------------------------------------------------
 
-const GRAPHICS = MOTION.filter((g) => !g.map);
+// a device is added with a screen to fill (saas.js), so each kind has a tile of its own
+const MOCKUPS = DEVICES.map(([device, name]) => ({
+  id: `mockup:${device}`, type: 'device', name, group: 'Product', hot: device === 'browser', dur: 6,
+  overrides: { device, theme: device === 'phone' || device === 'tablet' ? 'dark' : 'light', size: device === 'phone' ? 0.85 : 0.62 },
+  add: () => addMockup(device),
+}));
+const GRAPHICS = [...MOTION.filter((g) => !g.map && g.id !== 'device'), ...MOCKUPS];
 
 export function MotionPanel() {
   const [view, setView] = useState(() => {
@@ -142,7 +150,7 @@ export function MotionPanel() {
 
 // ---- graphics -----------------------------------------------------------------------------------
 
-const GROUP_ICONS = { Social: MousePointerClick, Annotate: PenLine, Data: BarChart3, Titles: Heading };
+const GROUP_ICONS = { Social: MousePointerClick, Annotate: PenLine, Data: BarChart3, Titles: Heading, Product: AppWindow };
 // the category dropdown: All, Trending, then the groups
 const FILTERS = [['all', 'All'], ['hot', 'Trending'], ...MOTION_GROUPS];
 // tiles a section shows in the All view before "See all"
@@ -196,7 +204,7 @@ function GraphicsView({ query, filter, setFilter }) {
             {list.length ? (
               <div className="st-mg-grid">
                 {shown.map((g) => (
-                  <Tile key={`${id}:${g.id}`} id={`${id}:${g.id}`} type={g.id} name={g.name} hot={g.hot && id !== 'hot'} full={g.full} dur={g.dur} playing={hovered === `${id}:${g.id}`} hover={hover} onAdd={() => addMotion(g.id)} />
+                  <Tile key={`${id}:${g.id}`} id={`${id}:${g.id}`} type={g.type || g.id} overrides={g.overrides} name={g.name} hot={g.hot && id !== 'hot'} full={g.full} dur={g.dur} playing={hovered === `${id}:${g.id}`} hover={hover} onAdd={g.add || (() => addMotion(g.id))} />
                 ))}
               </div>
             ) : (

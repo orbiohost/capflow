@@ -1,5 +1,6 @@
 'use client';
 
+import { boxAround } from '../../autoLayout';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
@@ -76,6 +77,7 @@ export function clipMenu(e, clip) {
     sel.length > 1 && { label: 'Group', shortcut: 'Ctrl+G', onClick: edit.group },
     clip.groupId && { label: 'Ungroup', shortcut: 'Ctrl+Shift+G', onClick: edit.ungroup },
     { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: edit.precompose },
+    clip.kind !== 'audio' && { label: sel.length > 1 ? 'Put in a box (auto layout)' : 'Put in a box that fits', onClick: () => boxAround(S().selection) },
     sel.length <= 1 && ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && { label: 'Replace media…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
     clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
     S().selection.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },

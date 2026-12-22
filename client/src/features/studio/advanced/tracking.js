@@ -14,7 +14,7 @@
 import { useStudio } from '../store';
 import { frameSize, valueAt } from '../model';
 import { runTask } from '../actions';
-import { apply, mul, parentMatrix, trs, layerPose } from '../engine/layerMath';
+import { apply, drawnSize, mul, parentMatrix, trs, layerPose } from '../engine/layerMath';
 import { applyH, fitHomography } from '../engine/track/klt';
 import { FACE_FEATURES, analyzeStabilize, rotoBrush, trackFace, trackPlanar, trackPoints } from '../engine/track/analyze';
 import { makeEffect } from '../engine/gfx/effects';
@@ -23,19 +23,7 @@ import { commitComp, compAt, newLayer, toCompTime } from './comp';
 
 const S = useStudio.getState;
 
-/** How big the layer's media is drawn before its transform (comp pixels), as the compositor does. */
-export function drawnSize(clip, media, W, H) {
-  const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
-  const bw = box.w * W, bh = box.h * H;
-  const sw = media?.width || W, sh = media?.height || H;
-  let fx = bw / sw, fy = bh / sh;
-  const fit = clip.fit || 'contain';
-  if (fit === 'contain') fx = fy = Math.min(fx, fy);
-  else if (fit === 'cover') fx = fy = Math.max(fx, fy);
-  else if (fit === 'width') fy = fx;
-  else if (fit === 'height') fx = fy;
-  return { dw: sw * fx, dh: sh * fy };
-}
+export { drawnSize };
 
 /** A point of the source frame (u, v) -> comp pixels, at layer time lt. */
 export function uvToComp(clips, clip, media, lt, u, v, W, H) {

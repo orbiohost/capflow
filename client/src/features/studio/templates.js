@@ -3,6 +3,7 @@
  * text blocks added to the current project).
  */
 import { aspectLabel, clipsOnTrack, mainTrack, makeClip, makeTrack, newProject, uid } from './model';
+import { PROMO, makeScene } from '@framity/shared/studio/saasScenes';
 import { templateStyle } from './captions';
 
 /** Give a project template the look of a caption template (applies once captions are added). */
@@ -40,7 +41,16 @@ export function sequence(doc, clips, transition) {
   return t;
 }
 
+/** A whole product video: the ready-made scenes one after another. */
+function promo(aspect) {
+  const doc = newProject({ name: 'Product promo', aspect });
+  sequence(doc, PROMO.map((id) => makeScene(doc, id, {}, { theme: ['hero', 'cta'].includes(id) ? 'color' : 'light' })), 'dissolve');
+  return doc;
+}
+
 export const PROJECT_TEMPLATES = [
+  { id: 'saas-promo', name: 'SaaS promo', description: 'Opening, features, dashboard, a customer, pricing and a call to action. Change the words in the Inspector and drop your screen recording in.', aspect: '16:9', build: () => promo('16:9') },
+  { id: 'saas-promo-vertical', name: 'SaaS promo (vertical)', description: 'The same product video for Reels, Shorts and TikTok.', aspect: '9:16', build: () => promo('9:16') },
   {
     id: 'reel-hook',
     name: 'Reel: 3-shot hook',
@@ -126,11 +136,19 @@ export function instantiate(doc, name) {
     trackIds[t.id] = n;
     t.id = n;
   }
-  const groups = {};
+  const groups = {}, ids = {};
   for (const c of copy.clips) {
-    c.id = uid('c_');
+    ids[c.id] = uid('c_');
+    c.id = ids[c.id];
     c.trackId = trackIds[c.trackId] || c.trackId;
     if (c.groupId) c.groupId = groups[c.groupId] ||= uid('g_');
+  }
+  // what points at another layer still does
+  for (const c of copy.clips) {
+    if (c.parentId) c.parentId = ids[c.parentId] || null;
+    if (c.matte?.id) c.matte = ids[c.matte.id] ? { ...c.matte, id: ids[c.matte.id] } : null;
+    if (c.ik?.target) c.ik.target = ids[c.ik.target] || c.ik.target;
+    if (c.flow?.order) c.flow.order = c.flow.order.map((id) => ids[id]).filter(Boolean);
   }
   return copy;
 }

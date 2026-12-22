@@ -5,11 +5,14 @@
  * engine/motion.js, so a new graphic needs no inspector code. Maps also get the stop editor.
  */
 import { useMemo } from 'react';
-import { ArrowDown, ArrowUp, ArrowLeftRight, MapPin, Plus, RotateCcw, X } from 'lucide-react';
+import { smoothPath } from '@framity/shared/studio/motionPath';
+import { ArrowDown, ArrowUp, ArrowLeftRight, MapPin, MousePointerClick, Plus, RotateCcw, X } from 'lucide-react';
 import { MOTION_BY_ID, MOTION_FONTS } from '../../engine/motion';
 import { PLACES, findPlace } from '../../engine/mapData';
 import { Btn, ColorInput, Dropdown, InfoTip, NumberBox, Section, Select, Slider, Toggle } from '../ui';
-import { upd } from './common';
+import { frameSize, valueAt } from '../../model';
+import { useOpenStudio as useStudio } from '../../store';
+import { upd, useLocal } from './common';
 import { RegionEditor } from './RegionEditor';
 
 const FONT_OPTIONS = MOTION_FONTS.map((f) => [f, f]);
@@ -67,12 +70,49 @@ export function MotionTab({ clip }) {
   const reset = () => upd(clip, (c) => (c.motion = { type: m.type, ...structuredClone(g.defaults), ...(m.type === 'map' ? { stops: c.motion.stops } : m.type === 'region' ? { highlights: c.motion.highlights } : {}) }));
   return (
     <div>
+      {m.type === 'cursor' && <CursorMoves clip={clip} />}
       {g.region ? <RegionEditor clip={clip} /> : g.map && <StopsEditor clip={clip} />}
       <Section title={g.map ? 'Map & animation' : g.name} right={<Btn size="sm" variant="ghost" title="Back to the default look" onClick={reset}><RotateCcw className="w-3.5 h-3.5" />Reset</Btn>}>
         {g.params.map((def) => <Field key={def[0]} clip={clip} def={def} value={m[def[0]] ?? g.defaults[def[0]]} />)}
         {g.full && !g.map && <p className="st-label mt-1">Covers the whole frame. Use Transform to move or shrink it.</p>}
       </Section>
     </div>
+  );
+}
+
+// ---- the mouse cursor --------------------------------------------------------------------------
+
+/** Where the cursor goes and when it clicks, written down at the playhead. */
+function CursorMoves({ clip }) {
+  const local = useLocal(clip);
+  const at = Math.max(0, Math.min(clip.duration, Math.round(local * 100) / 100));
+  const stops = clip.keyframes?.x?.length || 0;
+  const stop = (c) => {
+    for (const k of ['x', 'y']) {
+      const v = valueAt(c, k, at);
+      const list = (c.keyframes[k] ||= []);
+      const here = list.find((f) => Math.abs(f.t - at) < 1 / 60);
+      if (!here) list.push({ t: at, v, ease: 'easeInOut' });
+      list.sort((a, b) => a.t - b.t);
+    }
+  };
+  const click = (c) => {
+    const list = String(c.motion.clicks || '').split(',').map(Number).filter((n) => Number.isFinite(n) && n >= 0);
+    c.motion.clicks = [...list.filter((n) => Math.abs(n - at) > 0.05), at].sort((a, b) => a - b).join(', ');
+    if (c.keyframes?.x?.length) stop(c);
+  };
+  const smooth = () => upd(clip, (c) => {
+    const { width, height } = frameSize(useStudio.getState().doc.settings);
+    smoothPath(c, width / height);
+  });
+  return (
+    <Section title="Moves and clicks" info="Move the playhead, press “Stop here”, and drag the cursor where it should be then. Do the same at the next moment: it glides from stop to stop.">
+      <div className="flex flex-wrap gap-1.5">
+        <Btn size="sm" onClick={() => upd(clip, stop)}><MapPin className="w-3.5 h-3.5" />Stop here</Btn>
+        <Btn size="sm" onClick={() => upd(clip, click)}><MousePointerClick className="w-3.5 h-3.5" />Click here</Btn>
+        <Btn size="sm" disabled={stops < 3} title="Round off the corners between the stops" onClick={smooth}>Smooth the way</Btn>
+      </div>
+    </Section>
   );
 }
 

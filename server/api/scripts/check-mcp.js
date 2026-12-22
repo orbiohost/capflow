@@ -242,6 +242,56 @@ await check('morph_shape: type, path, svg, another layer, one after the other', 
   assert.throws(() => run(doc, 'morph_shape', { clip_id }), /Give one of/);
   assert.throws(() => run(doc, 'morph_shape', { clip_id, into_clip_id: clip_id }), /another shape/);
 });
+await check('saas: mockup, cursor, scenes in every shape', () => {
+  const doc = reel();
+  const m = run(doc, 'add_device_mockup', { device: 'phone', theme: 'dark', transform: { x: 0.1 } });
+  assert.deepEqual(m.hooks, ['Screen']);
+  doc.media.push({ id: 'v1', type: 'video', name: 'Rec', width: 1920, height: 1080, duration: 9 });
+  const full = run(doc, 'add_device_mockup', { media_id: 'v1', url: 'x.com' });
+  assert.equal(full.duration, 9);
+  assert.throws(() => run(doc, 'add_device_mockup', { media_id: 'nope' }), /No media/);
+  const c = run(doc, 'add_cursor', { stops: [{ time: 1, x: 0.2, y: 0.2 }, { time: 2, x: 0, y: 0, click: true }, { time: 3, x: -0.2, y: 0.1, click: true }], parent: m.clip_id });
+  const cursor = doc.clips.find((x) => x.id === c.clip_id);
+  assert.deepEqual([c.clicks, cursor.start, cursor.motion.clicks, cursor.keyframes.x.length], [2, 0.5, '1.5, 2.5', 3]);
+  for (const aspect of ['16:9', '9:16', '1:1']) {
+    const d = newProject('s'); d.settings.aspect = aspect;
+    for (const scene of ['hero', 'features', 'pricing', 'logos', 'dashboard', 'testimonial', 'cta']) assert.ok(run(d, 'add_scene', { scene, theme: 'dark', accent: '#22c55e' }).hooks.length || scene === 'dashboard', scene);
+  }
+  const s = run(doc, 'add_scene', { scene: 'pricing', content: { title: 'Prices', plans: [{ name: 'One', price: 9, features: ['a', 'b'] }] } });
+  assert.ok(s.hooks.includes('Plan 1 price') && !s.hooks.includes('Plan 2 price'));
+  assert.throws(() => run(doc, 'add_scene', { scene: 'hero', content: { headline: 'x' } }), /has no "headline"/);
+  run(doc, 'add_scene', { scene: 'hero', content: { device: 'none', subtitle: null } });
+  run(doc, 'add_scene', { scene: 'dashboard', content: { chart: null } });
+  run(doc, 'add_scene', { scene: 'logos', media_ids: ['v1'] });
+});
+await check('set_layout: a new box, more clips, order, a box in a box, off', () => {
+  const doc = reel();
+  const [a, b] = ['Get started', 'Now'].map((text) => run(doc, 'add_text', { text, style: { size: 50 } }).clip_id);
+  const box = run(doc, 'set_layout', { clip_ids: [a, b], direction: 'row', gap: 30, padding: [40, 20], fill: '#ff0000' });
+  const clip = (id) => doc.clips.find((c) => c.id === id);
+  assert.ok(clip(a).transform.x < clip(b).transform.x);
+  assert.ok(doc.tracks.findIndex((t) => t.id === clip(box.clip_id).trackId) > doc.tracks.findIndex((t) => t.id === clip(b).trackId));
+  const wide = clip(box.clip_id).shape.w;
+  const c = run(doc, 'add_text', { text: 'More words', style: { size: 50 } }).clip_id;
+  assert.deepEqual(run(doc, 'set_layout', { box_id: box.clip_id, clip_ids: [c] }).auto_layout.clips, [a, b, c]);
+  assert.ok(clip(box.clip_id).shape.w > wide);
+  run(doc, 'set_layout', { box_id: box.clip_id, order: [c] });
+  assert.ok(clip(c).transform.x < clip(a).transform.x);
+  const outer = run(doc, 'set_layout', { clip_ids: [box.clip_id] });
+  assert.equal(clip(outer.clip_id).shape.w > clip(box.clip_id).shape.w, true);
+  assert.throws(() => run(doc, 'set_layout', { box_id: box.clip_id, clip_ids: [outer.clip_id] }), /inside itself/);
+  run(doc, 'set_layout', { box_id: box.clip_id, off: true });
+  assert.equal(clip(box.clip_id).flow, undefined);
+});
+await check('auto_zoom: given points', async () => {
+  const { zoomAt } = await import('../src/lib/mcp/saasTools.js');
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_device_mockup', { duration: 10 });
+  const z = zoomAt(doc, { clip_id, points: [{ time: 2, x: 0.8, y: 0.2 }, { time: 7, x: 0.1, y: 0.9, zoom: 3 }] }, {});
+  assert.equal(z.zooms, 2);
+  assert.equal(valueAt(doc.clips[0], 'scale', 7.5), 3);
+  assert.throws(() => zoomAt(doc, { clip_id, points: [{ time: 20, x: 0, y: 0 }] }, {}), /outside the clip/);
+});
 await check('style_words: find, style, keep on edit, clear', () => {
   const doc = reel();
   const { clip_id } = run(doc, 'add_text', { text: 'Ship faster, ship better' });

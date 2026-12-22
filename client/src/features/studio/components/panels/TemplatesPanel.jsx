@@ -12,7 +12,9 @@ import { SaveReelTemplateDialog } from '../SaveReelTemplate';
 import { useT } from '../../i18n';
 import * as ops from '../../ops';
 import { clipFromTemplate } from '../../advanced/essentials';
-import { Btn, Section, Select, askText } from '../ui';
+import { SAAS_SCENES, SCENE_DEFAULTS, SCENE_THEMES } from '@framity/shared/studio/saasScenes';
+import { addSaasScene } from '../../saas';
+import { Btn, ColorInput, Section, Select, askText } from '../ui';
 
 const S = () => useStudio.getState();
 
@@ -20,6 +22,27 @@ export async function createFromTemplate(tplDoc, name) {
   const doc = instantiate(tplDoc, name);
   await db.saveProject(doc);
   return doc;
+}
+
+const THEME_OPTIONS = Object.entries(SCENE_THEMES).map(([id, th]) => [id, th.name]);
+
+/** Ready-made product scenes, added at the playhead in the chosen look. */
+function SaasScenes() {
+  const [look, setLook] = useState({ theme: SCENE_DEFAULTS.theme, accent: SCENE_DEFAULTS.accent });
+  return (
+    <Section title="SaaS scenes" info="Scenes for a product video, added at the playhead. Change their words and pictures in the Inspector, or open one (double-click) to change everything.">
+      <Select label="Look" value={look.theme} onChange={(theme) => setLook({ ...look, theme })} options={THEME_OPTIONS} />
+      <ColorInput label="Main colour" value={look.accent} onChange={(accent) => setLook({ ...look, accent })} />
+      <div className="flex flex-col gap-1.5 mt-1.5">
+        {SAAS_SCENES.map((s) => (
+          <button key={s.id} type="button" className="st-tile !text-left" onClick={() => addSaasScene(s.id, look)}>
+            <div className="font-medium">{s.name}</div>
+            <div className="st-label">{s.about}</div>
+          </button>
+        ))}
+      </div>
+    </Section>
+  );
 }
 
 export function TemplatesPanel() {
@@ -92,6 +115,7 @@ export function TemplatesPanel() {
         </div>
       </Section>
       {saving && <SaveReelTemplateDialog onClose={() => setSaving(false)} />}
+      <SaasScenes />
       <Section title={t('Templates')} info="A template opens as a new project with placeholders for your clips.">
         <div className="flex flex-col gap-2">
           {PROJECT_TEMPLATES.map((tpl) => (

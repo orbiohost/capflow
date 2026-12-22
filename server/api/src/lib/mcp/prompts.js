@@ -42,6 +42,20 @@ Look at the whole video with get_frames and read get_transcript. Choose one font
 ${END}`,
   },
   {
+    name: 'make_saas_promo',
+    title: 'Make a SaaS promo',
+    description: 'A product video from scratch: opening, features, demo, prices and a call to action',
+    arguments: [PROJECT, { name: 'product', description: 'What it is called and what it does, or its web address', required: true }, { name: 'style', description: 'Brand colour, light or dark, font, length', required: false }],
+    text: (a) => `Make a product video in ${which(a)} for: ${a.product}.${a.style ? ` Style: ${a.style}.` : ''}
+1. If I gave a web address, read it with your own web tools. Write down in one short list: the promise in one sentence, three benefits, the main screens, the prices (only real ones), a real customer quote if there is one, the last call. Never invent numbers, customers or prices: ask me, or leave the scene out.
+2. Look at the project's media with get_project. If there is a screen recording, it is the heart of the video. If there is none, use an empty mockup and tell me what to record.
+3. Build 25 to 45 seconds with add_scene in one batch: hero, features, then the demo, then dashboard, logos, testimonial or pricing where there is something true to say, and cta last. Same theme, accent and font in all of them (one scene may use theme "color" to break the rhythm). Few words: titles of at most seven.
+4. The demo: add_device_mockup with the recording, auto_zoom on it, or add_cursor when it is a still picture, and a short title for each step with add_text.
+5. Soft transitions between the scenes with set_transition, nothing flashy. If I have music in the project, put it under the whole video.
+6. Look at get_frames for every scene and fix words that are too small, too long or cut off.
+${END}`,
+  },
+  {
     name: 'add_broll',
     title: 'Add b-roll',
     description: 'Find free pictures and clips on the internet and lay them over the speech',

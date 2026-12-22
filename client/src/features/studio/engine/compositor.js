@@ -994,8 +994,11 @@ export class Compositor {
       }
       case 'placeholder': {
         if (!opts.preview) return null;
-        const c = this.layer(slot(depth, 5), Math.round(W / 2), Math.round(H / 2));
+        // as big as the slot it stands for (half the pixels), so its words aren't stretched
+        const pw = Math.max(8, Math.round((W * (clip.box?.w || 1)) / 2)), ph = Math.max(8, Math.round((H * (clip.box?.h || 1)) / 2));
+        const c = this.layer(slot(depth, 5), pw, ph);
         const w = c.canvas.width, h = c.canvas.height;
+        c.ctx.clearRect(0, 0, w, h);
         c.ctx.fillStyle = 'rgba(45,140,235,0.12)';
         c.ctx.fillRect(0, 0, w, h);
         c.ctx.strokeStyle = 'rgba(45,140,235,0.9)';
@@ -1003,11 +1006,11 @@ export class Compositor {
         c.ctx.lineWidth = 4;
         c.ctx.strokeRect(4, 4, w - 8, h - 8);
         c.ctx.fillStyle = '#fff';
-        c.ctx.font = `600 ${Math.round(h * 0.07)}px Inter, sans-serif`;
+        c.ctx.font = `600 ${Math.round(Math.min(h * 0.07, w * 0.1))}px Inter, sans-serif`;
         c.ctx.textAlign = 'center';
         c.ctx.textBaseline = 'middle';
         c.ctx.fillText(clip.name || 'Drop media here', w / 2, h / 2);
-        return { src: c.canvas, w: W, h: H };
+        return { src: c.canvas, w, h };
       }
       default:
         return null;

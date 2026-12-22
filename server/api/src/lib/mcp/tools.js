@@ -28,6 +28,7 @@ import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
 import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, makeIndependent, readDoc, refusesComp, worksInComps } from './compTools.js';
 import { HOOK_TOOLS } from './hookTools.js';
 import { TEXT_TOOLS } from './textTools.js';
+import { SAAS_TOOLS, describeFlow } from './saasTools.js';
 import { workTools } from './workTools.js';
 import { SHADER_TOOLS } from './shaderTools.js';
 
@@ -119,7 +120,7 @@ function describe(doc, version) {
         const keys = Object.keys(c.keyframes || {}).filter((k) => c.keyframes[k]?.length);
         if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, keyframesOut(c.keyframes[k])]));
         if (c.audio && (c.audio.volume !== 1 || c.audio.fadeIn || c.audio.fadeOut)) out.audio = { volume: c.audio.volume, fade_in: c.audio.fadeIn, fade_out: c.audio.fadeOut };
-        Object.assign(out, describeLayer(c));
+        Object.assign(out, describeLayer(c), describeFlow(null, c));
         return out;
       }),
     })),
@@ -682,6 +683,7 @@ export const TOOLS = [
   ...COMP_TOOLS,
   ...HOOK_TOOLS,
   ...TEXT_TOOLS,
+  ...SAAS_TOOLS,
   ...workTools(asPicture),
   ...SHADER_TOOLS,
   {

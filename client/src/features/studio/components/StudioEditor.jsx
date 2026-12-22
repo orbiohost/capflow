@@ -67,6 +67,7 @@ import { clipMenu } from './timeline/ClipView';
 import { compAt } from '../advanced/comp';
 import { installLongPress } from '../mobile/longPress';
 import { CurveWindowHost } from './curves/CurveWindow';
+import '../autoLayout'; // keeps boxes fitted to what is in them, whichever panels are open
 import { useCustomShortcuts } from '../shell/keymap';
 import { useNativeMenu } from '../shell/nativeMenu';
 

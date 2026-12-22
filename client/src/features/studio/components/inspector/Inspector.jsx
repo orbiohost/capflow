@@ -30,6 +30,7 @@ import { outlineOf } from '@framity/shared/studio/morph';
 import { commitComp } from '../../advanced/comp';
 import { SHAPE_OP_PROPS } from '../../advanced/layerProps';
 import { Card, KRow } from './controls';
+import { LayoutCard } from './LayoutCard';
 
 
 /**
@@ -346,6 +347,7 @@ function ElementTab({ clip }) {
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />
         <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+        <LayoutCard clip={clip} />
         <div className="mt-2"><MorphCard key={clip.id} clip={clip} /></div>
         <ShapeOperators clip={clip} />
       </Section>

@@ -2,7 +2,7 @@
 // shapes, and words with a style of their own inside one text layer. The maths is the editor's own
 // (@framity/shared/studio), so what an assistant makes here can be changed by hand afterwards.
 import { badRequest } from '../errors.js';
-import { EASINGS, clipEnd, ease, frameSize, isPhysicsEase, valueAt } from '@framity/shared/studio/model';
+import { EASINGS, clipEnd, ease, frameSize, valueAt } from '@framity/shared/studio/model';
 import { cutBezier } from '@framity/shared/studio/easing';
 import { morphShape, morphTarget } from '@framity/shared/studio/layers';
 import { framesFromContour, pairKeys, pathKeys, setHandles, smoothPath, straightPath } from '@framity/shared/studio/motionPath';

@@ -7,6 +7,10 @@ import { partialDraft, shareRefs, timingOf } from './docRefs';
 import { findClipDeep } from '@framity/shared/studio/ops';
 import { carryTime, compAt, compDraft, compDuration, compView, linkComps } from '@framity/shared/studio/comps';
 
+// auto layout (autoLayout.js): moves layers to their places as part of the edit that made it needed
+let reflow = null;
+export const setReflow = (fn) => (reflow = fn);
+
 const COALESCE_MS = 700;
 // undo steps kept in memory: fewer on slow devices (each step can hold a whole document)
 let maxHistoryCache = 0;
@@ -259,6 +263,11 @@ export const useStudio = create((set, get) => ({
     savedAt: doc.updatedAt,
     selection: s.selection.filter((id) => doc.clips.some((c) => c.id === id)),
   })),
+  /** Auto layout put a document from elsewhere right: no undo step of its own. */
+  settleDoc: (draft) => {
+    linkComps(draft, get().doc);
+    set({ doc: draft, laidOut: draft, dirty: true });
+  },
   /** Put a whole other version of the document in place, as one undo step. */
   restore: (doc) => {
     linkComps(doc);
@@ -300,9 +309,10 @@ export const useStudio = create((set, get) => ({
     const partial = ids?.length ? partialDraft(doc, ids) : null;
     const draft = partial || structuredClone(doc);
     const result = fn(draft);
+    reflow?.(draft, doc, { top: !!partial });
     if (!partial) shareRefs(doc, draft);
     linkComps(draft, doc);
-    set({ doc: draft, dirty: true });
+    set({ doc: draft, laidOut: draft, dirty: true });
     return result;
   },
 
@@ -326,17 +336,20 @@ export const useStudio = create((set, get) => ({
       result = fn(draft);
       // the edit moved or resized a clip on a magnetic timeline: other clips follow, so copy everything
       if (draft.settings?.magnetic && timingOf(draft, ids) !== before) draft = null;
+      else reflow?.(draft, doc, { top: true });
     }
     if (!draft) {
       draft = structuredClone(doc);
       result = fn(draft);
       // the magnetic main track never has gaps or overlaps, whatever the edit did
       if (draft.settings?.magnetic) for (const t of draft.tracks) if (t.main) compactTrack(draft, t.id);
+      reflow?.(draft, doc);
       shareRefs(doc, draft);
     }
     linkComps(draft, doc);
     set({
       doc: draft,
+      laidOut: draft,
       past: merge ? past : [...past.slice(-maxHistory() + 1), doc],
       future: [],
       dirty: true,

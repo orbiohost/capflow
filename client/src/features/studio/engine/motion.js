@@ -15,6 +15,7 @@
 import { FONT_FAMILIES } from './catalog';
 import { drawMap, MAP_DEFAULTS } from './mapMotion';
 import { drawRegionMap, REGION_DEFAULTS } from './regionMotion';
+import { SAAS_GRAPHICS } from './saasKit';
 import { hash, roundRect } from './draw';
 import { backOut, clamp01, drawPin, eio, elasticOut, eo3, font, label, lerp, noShadow, partialLine, pill, shadow, win } from './motionKit';
 
@@ -992,11 +993,11 @@ const REGION_GRAPHIC = {
   draw: (ctx, p, T, D, u, W, H) => drawRegionMap(ctx, p, T, D, u, W, H),
   ownExit: true,
 };
-GRAPHICS.push(REGION_GRAPHIC);
+GRAPHICS.push(REGION_GRAPHIC, ...SAAS_GRAPHICS);
 
 export const MOTION = GRAPHICS;
 export const MOTION_BY_ID = Object.fromEntries(GRAPHICS.map((g) => [g.id, g]));
-export const MOTION_GROUPS = [['Social', 'Social & CTA'], ['Annotate', 'Highlight & annotate'], ['Data', 'Info & data'], ['Titles', 'Titles & places']];
+export const MOTION_GROUPS = [['Product', 'Product & UI'], ['Social', 'Social & CTA'], ['Annotate', 'Highlight & annotate'], ['Data', 'Info & data'], ['Titles', 'Titles & places']];
 export const MOTION_FONTS = FONT_FAMILIES;
 
 /** Fresh fields for a new motion clip of `type` (plus overrides). */
