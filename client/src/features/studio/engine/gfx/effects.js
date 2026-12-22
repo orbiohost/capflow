@@ -12,6 +12,7 @@ import { COMMON } from './engine';
 import { fitHomography } from '../track/klt';
 import { pinIndexes, puppetMesh } from './puppet';
 import { isGradient, renderStops, rgba, sampleRamp } from '../paint';
+import { attachWgsl } from '../gpu/effectsWgsl';
 
 const shader = (body) => `${COMMON}\n${body}`;
 
@@ -35,27 +36,6 @@ void main() {
   }
   o = sum / wsum;
 }`),
-  uniforms: () => ({ u_dir: dir }),
-});
-
-// the same blur in WGSL (gpu/wgsl.js): `expr` is the radius in canvas pixels, from u.<param>
-const wgslBlurPass = (expr, dir) => ({
-  fs: /* wgsl */ `fn fx(uv: vec2f) -> vec4f {
-  let r = max(0.0, ${expr});
-  if (r < 0.5) { return smp(t_tex, uv); }
-  let sigma = r / 2.0;
-  let n = select(24, 12, u.lite > 0.5);
-  let stepPx = max(1.0, r / f32(n));
-  var sum = vec4f(0.0); var wsum = 0.0;
-  for (var i = -n; i <= n; i++) {
-    let x = f32(i) * stepPx;
-    if (abs(x) > r * 1.5) { continue; }
-    let w = exp(-0.5 * x * x / (sigma * sigma));
-    sum += smp(t_tex, uv + u.dir * x / u.res) * w;
-    wsum += w;
-  }
-  return sum / wsum;
-}`,
   uniforms: () => ({ u_dir: dir }),
 });
 
@@ -120,10 +100,6 @@ export const GFX = [
     passes: [
       blurPass({ decl: 'uniform float u_blurriness, u_dims;', expr: 'u_dims == 2.0 ? 0.0 : u_blurriness * u_unit' }, H),
       blurPass({ decl: 'uniform float u_blurriness, u_dims;', expr: 'u_dims == 1.0 ? 0.0 : u_blurriness * u_unit' }, V),
-    ],
-    wgsl: [
-      wgslBlurPass('select(u.blurriness * u.unit, 0.0, u.dims == 2.0)', H),
-      wgslBlurPass('select(u.blurriness * u.unit, 0.0, u.dims == 1.0)', V),
     ],
   },
   {
@@ -517,8 +493,9 @@ void main() {
   float a = texture(u_tex, v_uv).a;
   int n = u_lite > 0.5 ? 3 : 6;
   for (int i = -n; i <= n; i++) for (int j = -n; j <= n; j++) {
+    // inside the circle, decided exactly (a float length() lands either way on its edge)
+    if (i * i + j * j > n * n) continue;
     vec2 d = vec2(float(i), float(j)) / float(n) * r;
-    if (length(d) > r) continue;
     float s = at(u_tex, p + d).a;
     a = u_choke > 0.0 ? min(a, s) : max(a, s);
   }
@@ -908,6 +885,9 @@ void main() {
     draw: drawParticles,
   },
 ];
+
+// WebGPU versions (gpu/effectsWgsl.js): an effect with them runs on WebGPU where it can
+attachWgsl(GFX);
 
 export const GFX_BY_TYPE = Object.fromEntries(GFX.map((d) => [d.type, d]));
 

@@ -86,6 +86,51 @@ function build(device, s, code, format, label) {
   return e;
 }
 
+// meshes (Puppet): vertices in canvas pixels with a clip-space depth, sampling the effect's input.
+// The mesh's uv and depth follow WebGL (v from the bottom, z in -1..1), so they are turned here.
+const MESH_WGSL = /* wgsl */ `
+struct M { res: vec2f, pad: vec2f };
+@group(0) @binding(0) var<uniform> m: M;
+@group(0) @binding(1) var samp: sampler;
+@group(0) @binding(2) var t_tex: texture_2d<f32>;
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@location(0) p: vec3f, @location(1) uv: vec2f) -> VOut {
+  var o: VOut;
+  o.pos = vec4f(p.x / m.res.x * 2.0 - 1.0, 1.0 - p.y / m.res.y * 2.0, p.z * 0.5 + 0.5, 1.0);
+  o.uv = vec2f(uv.x, 1.0 - uv.y);
+  return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4f { return textureSampleLevel(t_tex, samp, v.uv, 0.0); }
+`;
+
+function buildMesh(device, s, format) {
+  const key = `mesh\n${format}`;
+  let e = s.pipelines.get(key);
+  if (e) return e;
+  e = {};
+  s.pipelines.set(key, e);
+  const module = device.createShaderModule({ code: MESH_WGSL, label: 'mesh' });
+  e.promise = device.createRenderPipelineAsync({
+    label: 'mesh',
+    layout: s.layout,
+    vertex: {
+      module,
+      entryPoint: 'vs',
+      buffers: [
+        { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+        { arrayStride: 8, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x2' }] },
+      ],
+    },
+    fragment: { module, entryPoint: 'fs', targets: [{ format }] },
+    primitive: { topology: 'triangle-list' },
+    depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' },
+  }).then((p) => (e.pipeline = p), (err) => {
+    e.error = err;
+    console.error('[webgpu] mesh pipeline:', err.message || err);
+  });
+  return e;
+}
+
 export class GpuFxEngine {
   /** gpu: the state from gpuDevice(). */
   constructor(gpu) {
@@ -134,6 +179,8 @@ export class GpuFxEngine {
     const fmt = this.formatFor(depth);
     if (this.size.w === w && this.size.h === h && this.size.fmt === fmt) return;
     for (const t of this.targets) t.destroy();
+    this.depthTex?.destroy();
+    this.depthTex = null; // made when a mesh effect first needs it
     this.targets = [0, 1, 2].map(() => this.makeTexture(w, h, fmt));
     this.canvas.width = w;
     this.canvas.height = h;
@@ -147,8 +194,14 @@ export class GpuFxEngine {
 
   /** 'ready' | 'building' | 'no' (no WGSL, or it failed on this GPU), for a target format. */
   state(def, fmt = this.size.fmt || 'rgba8unorm') {
-    if (!def.wgsl || def.mesh || def.draw) return 'no';
-    if (this.s.failed.has(def.type)) return 'no';
+    if (def.draw || this.s.failed.has(def.type)) return 'no';
+    if (def.mesh) {
+      if (!def.wgslMesh) return 'no';
+      const e = buildMesh(this.device, this.s, fmt);
+      if (e.error) return 'no';
+      return e.pipeline ? 'ready' : 'building';
+    }
+    if (!def.wgsl) return 'no';
     let building = false;
     for (const pass of def.wgsl) {
       let e;
@@ -169,10 +222,15 @@ export class GpuFxEngine {
 
   /** Build every pipeline these effects need, for a bit depth; resolves when all are done. */
   async prepare(defs, depth = 8) {
-    const fmt = this.formatFor(depth);
     const jobs = [];
+    const fmts = new Set();
     for (const def of defs) {
-      if (!def?.wgsl || def.mesh || def.draw) continue;
+      if (!def) continue;
+      // effects that keep values outside 0..1 always run on float targets (as in run())
+      const fmt = this.formatFor(def.float ? Math.max(depth, 16) : depth);
+      fmts.add(fmt);
+      if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt).promise);
+      if (!def.wgsl || def.mesh || def.draw) continue;
       for (const pass of def.wgsl) {
         try {
           jobs.push(build(this.device, this.s, layoutOf(this.s, def, pass).code, fmt, def.name).promise);
@@ -181,9 +239,10 @@ export class GpuFxEngine {
         }
       }
     }
-    jobs.push(this.copyPipeline(this.gpu.format).promise, this.copyPipeline(fmt).promise);
+    if (!fmts.size) fmts.add(this.formatFor(depth));
+    jobs.push(this.copyPipeline(this.gpu.format).promise, ...[...fmts].map((f) => this.copyPipeline(f).promise));
     await Promise.all(jobs);
-    for (const def of defs) if (def) this.state(def, fmt);
+    for (const def of defs) if (def) this.state(def, this.formatFor(def.float ? Math.max(depth, 16) : depth));
   }
 
   copyPipeline(format) {
@@ -298,9 +357,13 @@ export class GpuFxEngine {
     // each effect: its input in target 2, its passes ping-pong between 0 and 1
     let cur = input;
     let flip = 0;
+    this.skipped = 0; // effects left out because they can't run here (the router never lets that happen)
     for (const item of items) {
       const { def } = item;
-      if (this.state(def) !== 'ready') continue;
+      if (this.state(def) !== 'ready') {
+        this.skipped++;
+        continue;
+      }
       const enc = device.createCommandEncoder();
       const keep = this.targets[2];
       this.draw(enc, copyT, this.bindGroup(copyBuf(), cur, cur, cur), keep.createView(), true);
@@ -310,6 +373,17 @@ export class GpuFxEngine {
       if (textures?.u_lut) this.uploadLut(textures.u_lut);
       const enc2 = device.createCommandEncoder();
       let src = keep;
+      if (def.mesh) {
+        const target = this.targets[flip];
+        flip = 1 - flip;
+        const mesh = def.mesh(item.values, { w, h, unit, entry: item.entry, k: item.k ?? 1 });
+        const buf = this.uniformBuffer(n++, 16);
+        device.queue.writeBuffer(buf, 0, new Float32Array([w, h, 0, 0]));
+        this.drawMesh(enc2, mesh, this.bindGroup(buf, keep, keep, keep), target);
+        device.queue.submit([enc2.finish()]);
+        cur = target;
+        continue;
+      }
       def.wgsl.forEach((pass, i) => {
         const target = this.targets[flip];
         flip = 1 - flip;
@@ -336,7 +410,38 @@ export class GpuFxEngine {
     return this.canvas;
   }
 
+  /** Draw a bent mesh (Puppet) into `target`, its input bound as t_tex. */
+  drawMesh(enc, { pos, uv, idx }, bind, target) {
+    const device = this.device;
+    const grow = (name, data, usage) => {
+      let b = this[name];
+      if (!b || b.size < data.byteLength) {
+        b?.destroy();
+        b = this[name] = device.createBuffer({ size: Math.max(256, Math.ceil(data.byteLength / 256) * 256), usage: usage | GPUBufferUsage.COPY_DST });
+      }
+      device.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const pb = grow('meshPos', pos instanceof Float32Array ? pos : new Float32Array(pos), GPUBufferUsage.VERTEX);
+    const ub = grow('meshUv', uv instanceof Float32Array ? uv : new Float32Array(uv), GPUBufferUsage.VERTEX);
+    const ib = grow('meshIdx', idx instanceof Uint32Array ? idx : new Uint32Array(idx), GPUBufferUsage.INDEX);
+    this.depthTex ||= device.createTexture({ size: [this.size.w, this.size.h], format: 'depth16unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }],
+      depthStencilAttachment: { view: this.depthTex.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+    });
+    pass.setPipeline(buildMesh(device, this.s, this.size.fmt).pipeline);
+    pass.setBindGroup(0, bind);
+    pass.setVertexBuffer(0, pb);
+    pass.setVertexBuffer(1, ub);
+    pass.setIndexBuffer(ib, 'uint32');
+    pass.drawIndexed(idx.length);
+    pass.end();
+  }
+
   dispose() {
+    for (const b of [this.meshPos, this.meshUv, this.meshIdx]) b?.destroy();
+    this.depthTex?.destroy();
     for (const t of [...this.targets, this.input, this.map, this.lut]) t?.destroy();
     for (const b of this.buffers) b.destroy();
     this.targets = [];

@@ -10,7 +10,7 @@
  *                                     colour is a vec3f; a reserved word gets a trailing _)
  *   u.<name>                          each uniform the pass's uniforms() returns as u_<name>
  *   t_tex t_in t_map t_lut            as u_tex u_in u_map u_lut in the GLSL engine
- *   pxOf(uv) at(t, px) smp(t, uv) unp pre luma hash vnoise fbm rgb2hsv hsv2rgb PI
+ *   pxOf(uv) at(t, px) smp(t, uv) unp pre luma hash vnoise fbm rgb2hsv hsv2rgb mod1 mod2 PI
  * Always sample with at() / smp() (textureSampleLevel): they work inside loops and branches.
  */
 
@@ -21,6 +21,9 @@ fn smp(t: texture_2d<f32>, uv: vec2f) -> vec4f { return textureSampleLevel(t, sa
 fn at(t: texture_2d<f32>, p: vec2f) -> vec4f { return textureSampleLevel(t, samp, p / u.res, 0.0); }
 fn unp(c: vec4f) -> vec4f { if (c.a > 1e-5) { return vec4f(c.rgb / c.a, c.a); } return vec4f(0.0); }
 fn pre(c: vec4f) -> vec4f { return vec4f(c.rgb * c.a, c.a); }
+// GLSL's mod (the sign of the divisor), which WGSL's % is not
+fn mod1(x: f32, y: f32) -> f32 { return x - y * floor(x / y); }
+fn mod2(x: vec2f, y: vec2f) -> vec2f { return x - y * floor(x / y); }
 fn luma(c: vec3f) -> f32 { return dot(c, vec3f(0.2126, 0.7152, 0.0722)); }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 fn vnoise(p: vec2f) -> f32 {
@@ -110,18 +113,40 @@ export function uniformLayout(def, pass) {
       add({ name: field(k.replace(/^u_/, '')), type, from: 'extra', key: k });
     }
   }
-  // biggest alignment first, so little padding is needed
-  const order = { vec4f: 0, vec3f: 1, vec2f: 2, f32: 3 };
-  const sorted = [fields[0], ...fields.slice(1).sort((a, b) => order[a.type] - order[b.type])];
+  return layoutStruct(fields);
+}
+
+/**
+ * Offsets for a uniform struct by WGSL's rules: fields [{ name, type }] with type f32, vec2f,
+ * vec3f, vec4f or vec4f[N]. The first field stays first; the rest are ordered biggest alignment
+ * first, so little padding is needed. Returns { fields (with offset), bytes, struct }.
+ */
+export function layoutStruct(fields, name = 'U') {
+  const order = (t) => (t.includes('[') ? -1 : { vec4f: 0, vec3f: 1, vec2f: 2, f32: 3 }[t]);
+  const sorted = [fields[0], ...fields.slice(1).sort((a, b) => order(a.type) - order(b.type))];
   let off = 0;
   for (const f of sorted) {
-    const [size, align] = SIZE[f.type];
+    const arr = /^vec4f\[(\d+)\]$/.exec(f.type);
+    const [size, align] = arr ? [16 * Number(arr[1]), 16] : SIZE[f.type];
     off = Math.ceil(off / align) * align;
     f.offset = off;
     off += size;
   }
   const bytes = Math.max(16, Math.ceil(off / 16) * 16);
-  return { fields: sorted, bytes, struct: `struct U {\n${sorted.map((f) => `  ${f.name}: ${f.type},`).join('\n')}\n};` };
+  const wgslType = (t) => (t.includes('[') ? `array<vec4f, ${t.match(/\[(\d+)\]/)[1]}>` : t);
+  return { fields: sorted, bytes, struct: `struct ${name} {\n${sorted.map((f) => `  ${f.name}: ${wgslType(f.type)},`).join('\n')}\n};` };
+}
+
+/** Write values (by field name: numbers or number arrays) into a buffer for that layout. */
+export function packStruct(layout, values) {
+  const data = new Float32Array(layout.bytes / 4);
+  for (const f of layout.fields) {
+    const v = values[f.name];
+    if (v == null) continue;
+    if (Array.isArray(v) || ArrayBuffer.isView(v)) data.set(Array.from(v).map(Number), f.offset / 4);
+    else data[f.offset / 4] = Number(v) || 0;
+  }
+  return data;
 }
 
 /** The whole module of a pass: header (bindings, vertex stage), helpers, the effect, entry point. */

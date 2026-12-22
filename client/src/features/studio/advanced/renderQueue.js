@@ -80,7 +80,10 @@ async function renderPngSequence(doc, { from, to, width, height, fps, watermark 
   canvas.height = height;
   const gfx = createGfxEngine();
   await gfx()?.prepare(effectDefsOf(doc, GFX_BY_TYPE), doc.settings?.bitDepth || 8);
-  const comp = new Compositor({ fx: createFx(), frames, luts: lutResolver(doc), gfx });
+  // the WebGPU grade built first, so every frame is graded on the same engine
+  const fx = createFx();
+  await fx?.prepare?.();
+  const comp = new Compositor({ fx, frames, luts: lutResolver(doc), gfx });
   const entries = [];
   const digits = String(count).length;
   try {

@@ -11,6 +11,8 @@ import { Check, Loader2, Play, X } from 'lucide-react';
 import { GFX, makeEffect } from '@/features/studio/engine/gfx/effects';
 import { createGfxEngine } from '@/features/studio/engine/gfx/engine';
 import { gpuStatus, whenGpuReady } from '@/features/studio/engine/gpu/device';
+import { createFx } from '@/features/studio/engine/gl';
+import { DEFAULT_COLOR } from '@/features/studio/model';
 
 const W = 640, H = 360;
 const PASS_DB = 45;
@@ -55,11 +57,52 @@ function paramSets(def) {
     if (p.type === 'number' || p.type === 'percent') {
       const max = p.max ?? 100, d = Number(base[p.key]) || 0;
       strong[p.key] = d + (max - d) * 0.15;
-    } else if (p.type === 'angle') strong[p.key] = (Number(base[p.key]) || 0) + 45;
+    // (not a round angle: a 45° seam runs exactly through pixel centres, where either side is right)
+    } else if (p.type === 'angle') strong[p.key] = (Number(base[p.key]) || 0) + 37;
     else if (p.type === 'checkbox') strong[p.key] = base[p.key] ? 0 : 1;
     else if (p.type === 'select' && p.options?.length > 1) strong[p.key] = p.options[1][0];
   }
   return [['default', base], ['strong', strong]];
+}
+
+/* ---- the clip grade (engine/gl.js and gpu/grade.js): one case per feature ---- */
+
+const color = (patch = {}) => ({ ...structuredClone(DEFAULT_COLOR), ...patch });
+// a warm, crushed test LUT (17^3): any real .cube goes through the same code
+function testLut() {
+  const n = 17, data = [];
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    const x = [r, g, b].map((v) => v / (n - 1));
+    data.push(Math.round(Math.min(1, x[0] * 1.1 + 0.05) * 255), Math.round(x[1] * 0.95 * 255), Math.round(Math.pow(x[2], 1.3) * 0.85 * 255));
+  }
+  return { id: 'lab-lut', size: n, data };
+}
+const mask = (type, extra = {}) => ({ type, x: 0.04, y: -0.03, w: 0.5, h: 0.6, rotation: 15, feather: 0.03, invert: false, ...extra });
+const FX = ['glitch', 'vhs', 'grain', 'rgbSplit', 'oldFilm', 'zoomBlur', 'pixelate', 'invert', 'flash', 'mirror', 'vignette', 'spinBlur', 'motionBlur', 'tiltShift',
+  'chromatic', 'kaleidoscope', 'fisheye', 'swirl', 'wave', 'ripple', 'jelly', 'neonEdges', 'sketch', 'comic', 'halftone', 'posterize', 'emboss',
+  'duotone', 'colorPop', 'rainbow', 'thermal', 'nightVision', 'crt', 'dither', 'bloom', 'shine', 'zoomPulse', 'strobe'];
+const MODES = { mirror: 'quad', motionBlur: 'diagonal', kaleidoscope: '8', duotone: 'neon', colorPop: 'blue' };
+
+function gradeCases() {
+  const hsl = DEFAULT_COLOR.hsl.map((_, i) => [((i * 37) % 60) - 30, ((i * 23) % 80) - 40, ((i * 53) % 50) - 25]);
+  return [
+    ['Neutral', { color: color() }],
+    ['Basic correction', { color: color({ exposure: 30, contrast: 25, saturation: 40, vibrance: 30, temperature: 30, tint: -20, highlights: -30, shadows: 40, sharpness: 50, vignette: 40, hue: 10, whites: 20, blacks: -20, fade: 15, vignetteMid: 20, vignetteRound: 50, vignetteFeather: -30 }) }],
+    ['Colour wheels', { color: color({ wheels: { lift: [0.1, -0.05, 0], gamma: [-0.1, 0.1, 0], gain: [0.05, 0, -0.1] } }) }],
+    ['HSL bands', { color: color({ hsl }) }],
+    ['Curves', { color: color({ curves: { m: [[0, 0], [0.3, 0.2], [0.7, 0.85], [1, 1]], r: [[0, 0.05], [1, 0.95]], g: [[0, 0], [0.5, 0.55], [1, 1]], b: [[0, 0], [1, 0.9]] } }) }],
+    ['Hue curves', { color: color({ hueCurves: { hh: [[0, 0.5], [0.3, 0.7], [1, 0.5]], hs: [[0, 0.5], [0.6, 0.2], [1, 0.5]], ls: [[0, 0.6], [1, 0.4]] } }) }],
+    ['HSL secondary', { color: color({ secondary: { on: true, hue: 200, hueRange: 40, satMin: 10, satMax: 100, lumMin: 0, lumMax: 100, soft: 10, exposure: 30, temperature: -20, tint: 10, saturation: 40, hueShift: 20 } }) }],
+    ['HSL secondary (matte)', { color: color({ secondary: { on: true, show: true, hue: 30, hueRange: 30 } }) }],
+    ['LUT', { color: color({ lutIntensity: 0.8 }), lut: testLut() }],
+    ['Chroma key', { color: color(), chroma: { enabled: true, color: '#34c759', tolerance: 0.3, softness: 0.1, spill: 0.5 } }],
+    ...['rect', 'ellipse', 'heart', 'star', 'linear'].map((t) => [`Mask: ${t}`, { color: color(), mask: mask(t) }]),
+    ['Mask: inverted ellipse', { color: color(), mask: mask('ellipse', { invert: true }) }],
+    ['Mask: brush', { color: color(), mask: { type: 'brush', strokes: [{ points: [[0.2, 0.3], [0.5, 0.5], [0.8, 0.4]], size: 0.08, soft: 0.01 }] } }],
+    ['Mask: pen path', { color: color(), mask: { type: 'path', feather: 0.02, points: [{ x: 0.2, y: 0.2 }, { x: 0.8, y: 0.25, ox: 0.1, oy: 0.1 }, { x: 0.7, y: 0.8 }, { x: 0.25, y: 0.7 }] } }],
+    ['Mosaic regions', { color: color(), mosaic: [{ x: 0.1, y: 0.1, w: 0.3, h: 0.3, size: 0.05 }, { x: 0.55, y: 0.5, w: 0.3, h: 0.3, size: 0.02 }] }],
+    ...FX.map((t) => [`Effect: ${t}`, { color: color(), effects: { [t]: { intensity: 0.7, ...(MODES[t] && { params: { mode: MODES[t] } }) } } }]),
+  ];
 }
 
 function pixels(canvas) {
@@ -97,6 +140,25 @@ function diffImage(a, b) {
   return c.toDataURL();
 }
 
+/**
+ * For grain and other per-pixel noise: sin() of large numbers is rounded differently by each
+ * GPU path, so the noise itself differs pixel by pixel while looking the same. Compare the
+ * pictures averaged over 8x8 blocks instead (the look, not the exact noise).
+ */
+function blockPsnr(a, b, k = 8) {
+  const avg = (d) => {
+    const out = [];
+    for (let y = 0; y + k <= H; y += k) for (let x = 0; x + k <= W; x += k) for (let c = 0; c < 4; c++) {
+      let sum = 0;
+      for (let j = 0; j < k; j++) for (let i = 0; i < k; i++) sum += d[((y + j) * W + x + i) * 4 + c];
+      out.push(sum / (k * k));
+    }
+    return out;
+  };
+  return psnr(avg(a), avg(b));
+}
+const NOISY = new Set(['vhs', 'grain', 'oldFilm', 'sketch', 'nightVision']);
+
 function time(fn, n = 10) {
   const t0 = performance.now();
   for (let i = 0; i < n; i++) fn();
@@ -107,7 +169,7 @@ export function GpuParityLab() {
   const [status, setStatus] = useState(null);
   const [rows, setRows] = useState([]);
   const [busy, setBusy] = useState(false);
-  const [depth, setDepth] = useState(8);
+  const [depth, setDepth] = useState(() => (typeof location !== 'undefined' && Number(new URLSearchParams(location.search).get('depth'))) || 8);
   const running = useRef(false);
 
   useEffect(() => {
@@ -123,7 +185,9 @@ export function GpuParityLab() {
     try {
       await whenGpuReady();
       const router = get();
-      const ported = GFX.filter((d) => d.wgsl);
+      // ?only=type1,type2 compares just those effects
+      const only = new URLSearchParams(location.search).get('only')?.split(',');
+      const ported = GFX.filter((d) => (d.wgsl || d.wgslMesh) && (!only || only.includes(d.type)));
       await router.prepare(ported, depth);
       const src = testPicture();
       for (const def of ported) {
@@ -134,6 +198,7 @@ export function GpuParityLab() {
           try {
             const gl = pixels(router.run(src, items, { ...opts, force: 'webgl' }));
             const gpu = pixels(router.run(src, items, { ...opts, force: 'webgpu' }));
+            if (router.webgpu?.skipped) throw new Error('WebGPU left the effect out (its pipeline was not built)');
             const { db, max } = psnr(gl.data, gpu.data);
             // timings include reading the result back, so both engines finish their work
             const msGl = time(() => pixels(router.run(src, items, { ...opts, force: 'webgl' })));
@@ -148,6 +213,32 @@ export function GpuParityLab() {
           await new Promise((r) => setTimeout(r, 0));
         }
       }
+      // the clip grade: every colour tool, key, mask and Basic effect
+      const fx = createFx();
+      await fx?.prepare();
+      if (fx?.webgpu?.failed) setRows((r) => [...r, { name: 'Clip grade', set: 'compile', error: fx.webgpu.failed }]);
+      else if (fx && (!only || only.includes('grade'))) {
+        const src = testPicture();
+        for (const [name, opts] of gradeCases()) {
+          let row;
+          try {
+            const o = { ...opts, time: 1.37 };
+            const gl = pixels(fx.process(src, W, H, { ...o, force: 'webgl' }));
+            const gpu = pixels(fx.process(src, W, H, { ...o, force: 'webgpu' }));
+            if (fx.backend !== 'webgpu') throw new Error('the WebGPU grade did not run');
+            const noisy = NOISY.has(name.replace('Effect: ', ''));
+            const { db, max } = noisy ? blockPsnr(gl.data, gpu.data) : psnr(gl.data, gpu.data);
+            const msGl = time(() => pixels(fx.process(src, W, H, { ...o, force: 'webgl' })));
+            const msGpu = time(() => pixels(fx.process(src, W, H, { ...o, force: 'webgpu' })));
+            row = { name: `Grade · ${name}`, set: noisy ? 'clip (noise: 8×8 average)' : 'clip', db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
+          } catch (e) {
+            row = { name: `Grade · ${name}`, set: 'clip', error: e.message };
+          }
+          setRows((r) => [...r, row]);
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      fx?.dispose();
     } finally {
       get.dispose();
       running.current = false;
@@ -155,7 +246,7 @@ export function GpuParityLab() {
     }
   };
 
-  const missing = GFX.filter((d) => !d.wgsl && !d.audio);
+  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.audio && !d.time);
   const passed = rows.filter((r) => !r.error && r.db >= PASS_DB).length;
 
   return (

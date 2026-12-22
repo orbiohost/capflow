@@ -124,7 +124,10 @@ export async function exportFrame(docIn, t, opts) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
+  // the WebGPU grade built first, so every frame is graded on the same engine
+  const fx = createFx();
+  await fx?.prepare?.();
+  const comp = new Compositor({ fx, frames, segment: (c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
   comp.render(canvas.getContext('2d'), doc, t, width, height, { watermark: opts.watermark || null });
   frames.destroy();
   comp.dispose();
@@ -198,7 +201,10 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   // WebGPU shaders built before the first frame, so the whole export draws on one engine
   await gfx()?.prepare(effectDefsOf(doc, GFX_BY_TYPE), doc.settings?.bitDepth || 8);
   check();
-  const comp = new Compositor({ fx: createFx(), frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc), gfx });
+  // the WebGPU grade built first, so every frame is graded on the same engine
+  const fx = createFx();
+  await fx?.prepare?.();
+  const comp = new Compositor({ fx, frames, segment: (c, s, t) => segmentFrame(s, t * 1000, true), luts: lutResolver(doc), gfx });
 
   try {
     if (fmt.kind === 'gif') {

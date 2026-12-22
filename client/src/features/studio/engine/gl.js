@@ -7,6 +7,8 @@ import { DEFAULT_COLOR } from '../model';
 import { FILTERS } from './catalog';
 import { tracePath } from './draw';
 import { glPowerPreference, reportContextLost } from './perf';
+import { gpuDevice, gpuStatus, whenGpuReady } from './gpu/device';
+import { GpuGrade } from './gpu/grade';
 
 const VERT = `#version 300 es
 in vec2 a_pos;
@@ -619,6 +621,87 @@ export function parseCube(text) {
   return { size, data: data.slice(0, size * size * size * 3).map((x) => Math.round(Math.max(0, Math.min(1, x)) * 255)) };
 }
 
+/* ---- the grade's lookup textures, built the same for the WebGL and the WebGPU engine ---- */
+
+/** Curves as 256x1 RGBA: the master curve first, then each channel's. */
+export function curvesPixels(curves) {
+  const m = sampleCurve(curves.m);
+  const ch = [sampleCurve(curves.r), sampleCurve(curves.g), sampleCurve(curves.b)];
+  const px = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    for (let c = 0; c < 3; c++) {
+      // master first, then the channel curve
+      const v = m[i];
+      const idx = Math.round(v * 255);
+      px[i * 4 + c] = Math.round(ch[c][idx] * 255);
+    }
+    px[i * 4 + 3] = 255;
+  }
+  return px;
+}
+
+/** Hue vs hue / hue vs saturation / luma vs saturation as one 256x1 texture (r, g, b). */
+export function hueCurvesPixels(hc) {
+  const ch = ['hh', 'hs', 'ls'].map((k) => sampleCurve(hc[k] || FLAT));
+  const px = new Uint8Array(256 * 4);
+  for (let i = 0; i < 256; i++) {
+    for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(ch[c][i] * 255);
+    px[i * 4 + 3] = 255;
+  }
+  return px;
+}
+
+/** A 3D LUT as RGBA bytes, red fastest (the .cube order). */
+export function lutPixels(lut) {
+  const n = lut.size;
+  const px = new Uint8Array(n * n * n * 4);
+  for (let i = 0; i < n * n * n; i++) {
+    px[i * 4] = lut.data[i * 3];
+    px[i * 4 + 1] = lut.data[i * 3 + 1];
+    px[i * 4 + 2] = lut.data[i * 3 + 2];
+    px[i * 4 + 3] = 255;
+  }
+  return px;
+}
+
+/** Brush strokes painted white on black, 512x512, in the clip's uv space. */
+export function brushCanvas(strokes) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  for (const s of strokes) {
+    ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+    ctx.strokeStyle = s.erase ? '#000' : '#fff';
+    ctx.lineWidth = s.size * 512;
+    ctx.filter = s.soft ? `blur(${s.soft * 512}px)` : 'none';
+    ctx.beginPath();
+    s.points.forEach(([x, y], i) => (i ? ctx.lineTo(x * 512, y * 512) : ctx.moveTo(x * 512, y * 512)));
+    if (s.points.length === 1) ctx.lineTo(s.points[0][0] * 512 + 0.1, s.points[0][1] * 512);
+    ctx.stroke();
+  }
+  return c;
+}
+
+/** A pen mask: the path filled white in the clip's uv space, softened by its feather. */
+export function pathCanvas(mask) {
+  const N = 1024;
+  const c = document.createElement('canvas');
+  c.width = c.height = N;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, N, N);
+  const blur = (mask.feather || 0) * N * 0.5;
+  if (blur > 0.3) ctx.filter = `blur(${blur}px)`;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  tracePath(ctx, mask.points, true, N, N);
+  ctx.fill();
+  return c;
+}
+
 class GLFx {
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -632,7 +715,7 @@ class GLFx {
     this.canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.lost = true;
-      reportContextLost(this);
+      reportContextLost(this.owner || this);
     });
     this.canvas.addEventListener('webglcontextrestored', () => {
       this.lost = true; // its programs and textures are gone; a fresh instance replaces it
@@ -709,18 +792,7 @@ class GLFx {
     const key = JSON.stringify(curves);
     if (key === this.curvesKey) return;
     this.curvesKey = key;
-    const m = sampleCurve(curves.m);
-    const ch = [sampleCurve(curves.r), sampleCurve(curves.g), sampleCurve(curves.b)];
-    const px = new Uint8Array(256 * 4);
-    for (let i = 0; i < 256; i++) {
-      for (let c = 0; c < 3; c++) {
-        // master first, then the channel curve
-        const v = m[i];
-        const idx = Math.round(v * 255);
-        px[i * 4 + c] = Math.round(ch[c][idx] * 255);
-      }
-      px[i * 4 + 3] = 255;
-    }
+    const px = curvesPixels(curves);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.curvesTex);
@@ -732,12 +804,7 @@ class GLFx {
     const key = JSON.stringify(hc);
     if (key === this.hcurvesKey) return;
     this.hcurvesKey = key;
-    const ch = ['hh', 'hs', 'ls'].map((k) => sampleCurve(hc[k] || FLAT));
-    const px = new Uint8Array(256 * 4);
-    for (let i = 0; i < 256; i++) {
-      for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(ch[c][i] * 255);
-      px[i * 4 + 3] = 255;
-    }
+    const px = hueCurvesPixels(hc);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, this.hcurvesTex);
@@ -748,13 +815,7 @@ class GLFx {
     if (!lut || lut.id === this.lutKey) return;
     this.lutKey = lut.id;
     const n = lut.size;
-    const px = new Uint8Array(n * n * n * 4);
-    for (let i = 0; i < n * n * n; i++) {
-      px[i * 4] = lut.data[i * 3];
-      px[i * 4 + 1] = lut.data[i * 3 + 1];
-      px[i * 4 + 2] = lut.data[i * 3 + 2];
-      px[i * 4 + 3] = 255;
-    }
+    const px = lutPixels(lut);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_3D, this.lutTex);
@@ -766,22 +827,7 @@ class GLFx {
     const key = JSON.stringify(strokes);
     if (key === this.brushKey) return;
     this.brushKey = key;
-    const c = document.createElement('canvas');
-    c.width = c.height = 512;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, 512, 512);
-    ctx.lineCap = ctx.lineJoin = 'round';
-    for (const s of strokes) {
-      ctx.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
-      ctx.strokeStyle = s.erase ? '#000' : '#fff';
-      ctx.lineWidth = s.size * 512;
-      ctx.filter = s.soft ? `blur(${s.soft * 512}px)` : 'none';
-      ctx.beginPath();
-      s.points.forEach(([x, y], i) => (i ? ctx.lineTo(x * 512, y * 512) : ctx.moveTo(x * 512, y * 512)));
-      if (s.points.length === 1) ctx.lineTo(s.points[0][0] * 512 + 0.1, s.points[0][1] * 512);
-      ctx.stroke();
-    }
+    const c = brushCanvas(strokes);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.brushTex);
@@ -794,18 +840,7 @@ class GLFx {
     const key = `path:${JSON.stringify(mask.points)}:${mask.feather}`;
     if (key === this.brushKey) return;
     this.brushKey = key;
-    const N = 1024;
-    const c = document.createElement('canvas');
-    c.width = c.height = N;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, N, N);
-    const blur = (mask.feather || 0) * N * 0.5;
-    if (blur > 0.3) ctx.filter = `blur(${blur}px)`;
-    ctx.fillStyle = '#fff';
-    ctx.beginPath();
-    tracePath(ctx, mask.points, true, N, N);
-    ctx.fill();
+    const c = pathCanvas(mask);
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.brushTex);
@@ -1007,27 +1042,122 @@ class GLFx {
   }
 }
 
-/** Shared processor (null if WebGL2 is unavailable: clips then draw without grading). */
+/**
+ * The clip grade behind one process(): the WebGPU grade (gpu/grade.js) once its pipeline is
+ * built, the WebGL one (GLFx) before that, after a lost device and where WebGPU is off. What the
+ * GPU guard reads (ran, fresh, gl, probe, lost) is the WebGL engine's, as for the effect router.
+ */
+class GradeRouter {
+  constructor() {
+    this.webgl = null;
+    this.webgpu = null;
+    this.glMissing = false;
+    this.backend = null;
+  }
+
+  glEngine() {
+    if (this.webgl?.lost) this.webgl = null;
+    if (this.webgl || this.glMissing) return this.webgl;
+    try {
+      this.webgl = new GLFx();
+      this.webgl.owner = this;
+    } catch (e) {
+      console.warn('[studio] WebGL2 grade unavailable:', e.message);
+      this.glMissing = true;
+    }
+    return this.webgl;
+  }
+
+  gpuEngine() {
+    const gpu = gpuDevice();
+    if (!gpu || !gpuStatus().on || this.webgpu?.failed) {
+      if (this.webgpu && !gpuStatus().on) {
+        this.webgpu.dispose();
+        this.webgpu = null;
+      }
+      return null;
+    }
+    if (!this.webgpu) {
+      try {
+        this.webgpu = new GpuGrade(gpu, { DEFAULT_COLOR, isIdentityCurve, isFlatCurve, curvesPixels, hueCurvesPixels, lutPixels, brushCanvas, pathCanvas });
+      } catch (e) {
+        console.warn('[webgpu] grade unavailable:', e.message);
+        return null;
+      }
+    }
+    return this.webgpu.ready ? this.webgpu : null;
+  }
+
+  usable() {
+    return !!(this.glEngine() || this.gpuEngine());
+  }
+
+  get lost() {
+    return !this.webgl && this.glMissing ? !gpuStatus().on : !!this.webgl?.lost;
+  }
+  get gl() {
+    return this.webgl?.gl;
+  }
+  get ran() {
+    return !!this.webgl?.ran;
+  }
+  set ran(v) {
+    if (this.webgl) this.webgl.ran = v;
+  }
+  get fresh() {
+    return !!this.webgl?.fresh;
+  }
+  set fresh(v) {
+    if (this.webgl) this.webgl.fresh = v;
+  }
+  get probe() {
+    const w = this.webgl;
+    return w ? (canvas) => w.probe(canvas) : undefined;
+  }
+
+  /** Same contract as GLFx.process. opts.force: 'webgl' | 'webgpu' (the Lab's comparison). */
+  process(source, w, h, opts) {
+    const g = opts.force === 'webgl' ? null : this.gpuEngine();
+    if (g && opts.force !== 'webgl') {
+      this.backend = 'webgpu';
+      return g.process(source, w, h, opts);
+    }
+    const gl = this.glEngine();
+    if (!gl) throw new Error('no GPU grade engine');
+    this.backend = 'webgl';
+    return gl.process(source, w, h, opts);
+  }
+
+  /** Resolves once the WebGPU grade is built (or can't be): export waits for it, so it draws on one engine. */
+  async prepare() {
+    try {
+      if (!(await whenGpuReady())) return;
+      this.gpuEngine();
+      await this.webgpu?.whenReady;
+    } catch {}
+  }
+
+  dispose() {
+    this.webgl?.gl.getExtension('WEBGL_lose_context')?.loseContext();
+    this.webgpu?.dispose();
+    this.webgl = this.webgpu = null;
+  }
+}
+
+/** Shared processor (null if neither WebGL2 nor WebGPU is there: clips then draw without grading). */
 export function getFx() {
   if (instance === undefined) return null;
   if (instance?.lost) instance = null;
-  if (!instance) {
-    try {
-      instance = new GLFx();
-    } catch (e) {
-      console.warn('[studio] WebGL2 effects disabled:', e);
-      instance = undefined;
-      return null;
-    }
+  if (!instance) instance = new GradeRouter();
+  if (!instance.usable()) {
+    instance = undefined;
+    return null;
   }
   return instance;
 }
 
 /** A separate processor, so the export can run while the preview keeps rendering. */
 export function createFx() {
-  try {
-    return new GLFx();
-  } catch {
-    return null;
-  }
+  const r = new GradeRouter();
+  return r.usable() ? r : null;
 }
