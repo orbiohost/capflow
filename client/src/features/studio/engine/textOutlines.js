@@ -206,17 +206,22 @@ export async function textOutlines(s, doc) {
   ctx.textBaseline = 'middle';
   const drop = up - ctx.measureText('H').actualBoundingBoxAscent;
 
-  const chain = await fontChain(s, doc);
+  const chains = new Map();
   const glyphs = [], missing = [];
   for (const p of pieces) {
-    const font = await fontFor(chain, p.text);
+    // a word with a style of its own: its font and size, on the same baseline
+    const run = p.runs?.list[0];
+    const { font: family = s.font, weight = s.weight, italic = s.italic, size: times = 1 } = run || {};
+    const key = [family, weight, italic].join('|');
+    if (!chains.has(key)) chains.set(key, await fontChain({ ...s, font: family, weight, italic }, doc));
+    const font = await fontFor(chains.get(key), p.text);
     if (!font) {
       missing.push(p.text);
       continue;
     }
-    const k = size / font.unitsPerEm;
+    const k = (size * times) / font.unitsPerEm;
     // shaped as the browser shapes it (Devanagari conjuncts and matras join up)
-    const run = font.layout(p.text);
+    const shaped = font.layout(p.text);
     const rad = (p.a * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     // in the letter's own frame: x from its left edge, y down from the middle line
     const place = (lx, ly) => {
@@ -225,13 +230,13 @@ export async function textOutlines(s, doc) {
     };
     let pen = 0;
     const contours = [];
-    run.glyphs.forEach((g, i) => {
-      const pos = run.positions[i];
+    shaped.glyphs.forEach((g, i) => {
+      const pos = shaped.positions[i];
       const gx = pen + pos.xOffset * k, gy = drop - pos.yOffset * k;
       contours.push(...toContours(g.path.commands, (x, y) => place(gx + x * k, gy - y * k)));
       pen += pos.xAdvance * k;
     });
-    if (contours.length) glyphs.push({ text: p.text, contours });
+    if (contours.length) glyphs.push({ text: p.text, contours, ...(run?.color !== undefined ? { color: run.color } : {}) });
   }
   return { glyphs, missing };
 }

@@ -5,21 +5,22 @@
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
 import { soloTest } from './visibility';
-import { SHAPE_OPERATORS, SHAPE_OPS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, sectionOff, sourceTimeAt, valueAt } from '../model';
+import { CORNERS, SHAPE_OPERATORS, SHAPE_OPS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, hasGlass, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
 import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
-import { drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash, stickerAnim, tracePath } from './draw';
+import { cornerRect, drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash, stickerAnim, tracePath } from './draw';
 import { drawCaptions, drawWatermark } from './captionRender';
 import { drawMotion } from './motion';
 import { perfProfile } from './perf';
 import { LITE_ECHOES, LITE_SHUTTER, SAMPLED_FX } from './gpuGuard';
 import { CAPTIONS_ID } from '../captions';
 import { colorIsNeutral, createFx, effectiveColor } from './gl';
-import { IDENTITY, decompose, limbTurn, lumaFilter, lumaToAlpha, mul, parentMatrix, trs } from './layerMath';
+import { IDENTITY, decompose, lumaFilter, lumaToAlpha, mul, parentMatrix, trs, turnOf } from './layerMath';
+import { shapeWithOutlines } from '@framity/shared/studio/morph';
 import { exprText, restoreExprScope, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
-import { canvasPaint, isGradient, paintColor } from './paint';
+import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 
 // colours / gradients that can be keyframed (keys `<obj>.<field>`), per kind
 const PAINT_KEYS = { text: ['color', 'strokeColor', 'bgColor'], shape: ['fill', 'stroke'] };
@@ -46,7 +47,7 @@ const MEDIA_KINDS = ['video', 'image', 'gif', 'lottie', 'compound', 'placeholder
 
 // offscreen canvases: each nesting depth (compound clips / pre-comps) gets its own block, so a
 // nested comp never draws into a canvas its parent is still using
-const slot = (depth, i) => depth * 16 + i;
+const slot = (depth, i) => depth * 24 + i;
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -69,6 +70,10 @@ export class Compositor {
     this.hookStack = []; // pre-comp uses being drawn, outside in (hook() in expressions)
     this.scratch = null;
     this.smoothing = 'high';
+    // for glass inside pre-comps: the picture behind the layer being drawn (a canvas), and what is
+    // behind the pre-comp being drawn, seen from inside it
+    this.behind = null;
+    this.through = null;
   }
 
   /** The GL processor; replaced by a fresh one after its GPU context was lost. */
@@ -187,8 +192,8 @@ export class Compositor {
           const p = (t - win.from) / tr.duration;
           const la = this.layer(slot(depth, 1), W, H);
           const lb = this.layer(slot(depth, 2), W, H);
-          if (!skip(A)) this.drawLayer(la.ctx, A, t, W, H, null, opts, depth, doc, true);
-          if (!skip(B)) this.drawLayer(lb.ctx, B, t, W, H, layout, opts, depth, doc, true);
+          if (!skip(A)) this.drawLayer(la.ctx, A, t, W, H, null, opts, depth, doc, true, ctx.canvas);
+          if (!skip(B)) this.drawLayer(lb.ctx, B, t, W, H, layout, opts, depth, doc, true, ctx.canvas);
           ctx.save();
           ctx.globalCompositeOperation = compositeOp(blendOf(B));
           // live: playing in the preview, where weaker GPUs morph at a smaller size (paused + export: full)
@@ -203,14 +208,14 @@ export class Compositor {
         if (!(t >= clip.start && t < clipEnd(clip))) continue;
         if (skip(clip)) continue;
         if (clip.kind === 'adjustment') {
-          this.applyAdjustment(ctx, clip, t - clip.start, W, H, doc, opts, depth);
+          this.applyAdjustment(ctx, clip, t - clip.start, W, H, doc, opts, depth, layout);
           continue;
         }
         // a transition at the clip's own start / end with no clip on the other side (from / to black)
         const solo = soloTransition(clip, onTrack[k - 1], onTrack[k + 1], t);
         if (solo) {
           const l = this.layer(slot(depth, 1), W, H);
-          this.drawLayer(l.ctx, clip, t, W, H, layout, opts, depth, doc, true);
+          this.drawLayer(l.ctx, clip, t, W, H, layout, opts, depth, doc, true, ctx.canvas);
           ctx.save();
           ctx.globalCompositeOperation = compositeOp(blendOf(clip));
           if (solo.side === 'in') drawTransition(ctx, solo.type, null, l.canvas, solo.p, W, H, solo.tr);
@@ -247,15 +252,42 @@ export class Compositor {
         layers: block, all: clips, t, W, H, PW: size.width, PH: size.height,
         view: opts.preview ? opts.view3d : null,
         // each 3D layer's own picture: drawn untransformed, with its masks and effects
-        texture: (c) => {
+        // under: what is behind it, in its own space (a pre-comp with glass inside)
+        texture: (c, under = null) => {
           const tex = r3d.texture(c.id, W, H);
           // the flat draw reports where the content really is: that, not the whole plane, is what
           // the viewer outlines and picks
           const flat = [];
-          this.drawLayer(tex.ctx, flatLayer(c), t, W, H, flat, opts, depth, doc, true);
+          const outside = this.through;
+          this.through = null;
+          this.drawLayer(tex.ctx, { ...flatLayer(c), glass: null }, t, W, H, flat, opts, depth, doc, true, under);
+          this.through = outside;
           const e = flat.find((x) => x.id === c.id);
           r3d.rects.set(c.id, e ? { x0: e.cx + Math.min(e.x0, e.x1) * Math.abs(e.sx), y0: e.cy + Math.min(e.y0, e.y1) * Math.abs(e.sy), x1: e.cx + Math.max(e.x0, e.x1) * Math.abs(e.sx), y1: e.cy + Math.max(e.y0, e.y1) * Math.abs(e.sy) } : null);
           return tex.canvas;
+        },
+        // which layers need what is behind them drawn first: 'glass', or 'inside' (a pre-comp with glass in it)
+        sees: (c) => (hasGlass(c) && this.glassAt(c, t - c.start, H) ? 'glass' : null) || (c.kind === 'compound' && deepGlass(c.nested?.clips) ? 'inside' : null),
+        // a glass layer's outline, untransformed like its picture
+        pane: (c) => {
+          const tex = r3d.texture(`pane:${c.id}`, W, H);
+          this.drawPane(tex.ctx, flatLayer(c), t, W, H, opts, depth, doc);
+          return tex.canvas;
+        },
+        // the outline as the camera sees it: blur what is drawn so far inside it
+        frost: (c, seen) => {
+          const pane = this.layer(slot(depth, 16), W, H);
+          pane.ctx.drawImage(seen, 0, 0);
+          const lt = Math.max(0, Math.min(c.duration, t - c.start));
+          this.frost(ctx, ctx.canvas, pane.canvas, c, lt, valueAt(c, 'opacity', lt) * fadeFactor(c, lt), W, H, opts, depth);
+        },
+        backs: () => [this.through, ctx.canvas].filter(Boolean),
+        composite: (picture) => {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(picture, 0, 0);
+          ctx.restore();
         },
         // an environment light's source: that layer's whole picture (shown or hidden), untransformed
         envTexture: (c) => {
@@ -276,11 +308,14 @@ export class Compositor {
           c2.restore();
         },
       });
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.drawImage(out, 0, 0);
-      ctx.restore();
+      // (with glass in the block, it has already drawn itself in, back to front)
+      if (out) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.drawImage(out, 0, 0);
+        ctx.restore();
+      }
       // the viewer picks 3D layers by their projected outline and moves them with the gizmo
       if (layout) {
         for (const e of r3d.lastLayout) {
@@ -300,7 +335,7 @@ export class Compositor {
         continue;
       }
       flush();
-      if (c.kind === 'adjustment') this.applyAdjustment(ctx, c, t - c.start, W, H, doc, opts, depth);
+      if (c.kind === 'adjustment') this.applyAdjustment(ctx, c, t - c.start, W, H, doc, opts, depth, layout);
       else this.drawLayer(ctx, c, t, W, H, layout, opts, depth, doc);
     }
     flush();
@@ -312,8 +347,22 @@ export class Compositor {
    * One layer of an Advanced mode composition. Plain layers draw straight in; the rest go through
    * an offscreen copy: drawn (averaged over the shutter for motion blur), cut by its masks, cut by
    * its track matte, then composited with its blending mode.
+   * under: the picture behind the layer when `ctx` isn't it (a side of a transition), for its glass.
    */
-  drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition = false) {
+  drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition = false, under = null) {
+    // frosted glass goes in first, the layer over it. A 3D layer's own picture has nothing behind it.
+    const behind = under || (inTransition ? null : ctx.canvas);
+    const before = this.behind;
+    // glass inside a pre-comp looks through it, except where its blend mode would add that picture twice
+    this.behind = behind && clip.kind === 'compound' && (blendOf(clip) || 'normal') === 'normal' ? behind : null;
+    try {
+      this.drawLayerOn(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition, behind);
+    } finally {
+      this.behind = before;
+    }
+  }
+
+  drawLayerOn(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition, behind) {
     const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
     const blur = clip.motionBlur && doc?.settings?.motionBlur && this.shutter(clip, t, doc);
     const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
@@ -328,6 +377,7 @@ export class Compositor {
       const fr = Math.max(0.5, valueAt(clip, `gfx.${post.id}.fps`, lt0));
       t = clip.start + Math.floor((t - clip.start) * fr + 1e-6) / fr;
     }
+    if (behind && hasGlass(clip)) this.drawGlass(ctx, behind, clip, t, W, H, opts, depth, doc, { masks, matte, blur });
     const paint = clip.paint?.strokes?.length > 0;
     if (!masks && !blur && !matte && !gfx && !echo && !paint) return this.drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
     const a = this.layer(slot(depth, 8), W, H);
@@ -353,6 +403,67 @@ export class Compositor {
     ctx.drawImage(a.canvas, 0, 0);
     ctx.restore();
     if (layout) layout.push(...local);
+  }
+
+  /**
+   * Frosted glass: what is behind the layer, blurred, inside the layer's outline. The outline is the
+   * layer drawn solid (a see-through fill still makes a full pane) and cut by its masks and matte;
+   * the layer's opacity fades the glass with it.
+   */
+  drawGlass(ctx, behind, clip, t, W, H, opts, depth, doc, { masks, matte, blur }) {
+    const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
+    const opacity = animatedState(clip, lt).transform.opacity * fadeFactor(clip, lt);
+    if (opacity <= 0.001 || !this.glassAt(clip, lt, H)) return;
+    const pane = this.layer(slot(depth, 16), W, H);
+    if (!this.drawPane(pane.ctx, clip, t, W, H, opts, depth, doc, { masks, matte, blur })) return;
+    this.frost(ctx, behind, pane.canvas, clip, lt, opacity, W, H, opts, depth);
+  }
+
+  /** The glass settings at local time lt in canvas px, or null when they change nothing. */
+  glassAt(clip, lt, H) {
+    const px = Math.max(0, valueAt(clip, 'glass.blur', lt)) * (H / 1080);
+    const saturation = valueAt(clip, 'glass.saturation', lt), lightness = valueAt(clip, 'glass.brightness', lt);
+    return px < 0.5 && Math.abs(saturation) < 0.5 && Math.abs(lightness) < 0.5 ? null : { px, saturation, lightness };
+  }
+
+  /** The outline of a layer's glass, drawn solid into lctx. False when the layer isn't there. */
+  drawPane(lctx, clip, t, W, H, opts, depth, doc, { masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2), matte = null, blur = null } = {}) {
+    const solid = glassPane(clip), local = [];
+    const { behind } = this;
+    this.behind = null;
+    if (blur) this.drawBlurred(lctx, solid, blur, W, H, local, opts, depth, doc);
+    else this.drawClip(lctx, solid, t, W, H, local, opts, depth, doc, true);
+    this.behind = behind;
+    const entry = local.find((e) => e.id === clip.id);
+    if (!entry) return false;
+    if (masks) this.applyMasks(lctx, clip, t, entry, W, H, depth);
+    if (matte) this.applyMatte(lctx, clip, matte, t, W, H, opts, depth, doc);
+    return true;
+  }
+
+  /** Blur `behind` inside `pane` (a canvas: where the glass is) and put that on ctx. */
+  frost(ctx, behind, pane, clip, lt, opacity, W, H, opts, depth) {
+    const at = this.glassAt(clip, lt, H);
+    if (!at) return;
+    const { px, saturation, lightness } = at;
+    // a strong blur looks the same from a smaller copy and costs far less
+    const k = Math.min(px > 24 ? 0.25 : px > 8 ? 0.5 : 1, opts.fxScale || 1);
+    const small = this.layer(slot(depth, 17), Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)));
+    // inside a pre-comp: first what shows through it
+    for (const pic of [this.through, behind]) if (pic) small.ctx.drawImage(pic, 0, 0, small.canvas.width, small.canvas.height);
+    const items = [];
+    if (px >= 0.5) items.push({ def: GFX_BY_TYPE.gaussianBlur, values: { blurriness: px * k, dims: 0 } });
+    if (saturation || lightness) items.push({ def: GFX_BY_TYPE.hueSaturation, values: { hue: 0, saturation, lightness, colorize: 0 } });
+    const engine = this.gfx();
+    const glass = this.layer(slot(depth, 18), W, H);
+    if (engine) glass.ctx.drawImage(engine.run(small.canvas, items, { unit: 1, lite: !!opts.lite, lazy: !!opts.lazy }), 0, 0, W, H);
+    else {
+      // no GPU: the 2D canvas's own blur
+      glass.ctx.filter = `blur(${px / 2}px) saturate(${1 + saturation / 100}) brightness(${1 + lightness / 100})`;
+      glass.ctx.drawImage(small.canvas, 0, 0, W, H);
+      glass.ctx.filter = 'none';
+    }
+    blendThrough(ctx, glass, pane, Math.max(0, Math.min(1, opacity)));
   }
 
   /**
@@ -425,7 +536,10 @@ export class Compositor {
       const src = lp && values[lp.key] && this.clips?.find((c) => c.id === values[lp.key]);
       if (src && t >= src.start && t < clipEnd(src)) {
         const m = this.layer(slot(depth, 12), W, H);
+        const { behind } = this;
+        this.behind = null;
         this.drawClip(m.ctx, src, t, W, H, null, opts, depth, doc, true);
+        this.behind = behind;
         map = m.canvas;
       }
       if (def.type === 'refineEdge') map = this.preMask || null;
@@ -527,7 +641,10 @@ export class Compositor {
   applyMatte(lctx, clip, src, t, W, H, opts, depth, doc) {
     const mode = clip.matte.mode || 'alpha';
     const b = this.layer(slot(depth, 9), W, H);
+    const { behind } = this;
+    this.behind = null; // a matte is only the layer itself
     this.drawClip(b.ctx, src, t, W, H, null, opts, depth, doc, true);
+    this.behind = behind;
     lctx.save();
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.globalCompositeOperation = mode.endsWith('Inv') ? 'destination-out' : 'destination-in';
@@ -711,8 +828,8 @@ export class Compositor {
     }
     if (this.clips && depth < 8) {
       const size = [1920, 1080];
-      const turn = limbTurn(this.clips, clip, a, ...size);
-      if (turn != null && Math.abs(turn - limbTurn(this.clips, clip, b, ...size)) > 1e-6) return true;
+      const turn = turnOf(this.clips, clip, a, ...size);
+      if (turn != null && Math.abs(turn - turnOf(this.clips, clip, b, ...size)) > 1e-6) return true;
     }
     const p = clip.parentId && depth < 8 && this.clips?.find((c) => c.id === clip.parentId);
     return !!p && this.moving(p, a, b, depth + 1);
@@ -727,8 +844,41 @@ export class Compositor {
     return { cx: w.x, cy: w.y, rot: w.rot, sx: w.sx, sy: w.sy, sh: w.sh || undefined };
   }
 
-  /** Adjustment layer: grade / effect everything drawn so far. */
-  applyAdjustment(ctx, clip, local, W, H, doc, opts = {}, depth = 0) {
+  /**
+   * Adjustment layer: grade / effect everything drawn so far, inside its masks and track matte when
+   * it has them. The masks move with the layer's transform; without any it covers the whole frame.
+   */
+  applyAdjustment(ctx, clip, local, W, H, doc, opts = {}, depth = 0, layout = null) {
+    const t = clip.start + local;
+    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    const lt = Math.max(0, Math.min(clip.duration, local));
+    const { transform: tr } = animatedState(clip, lt);
+    tr.rotation = turnOf(this.clips || [], clip, t, W, H) ?? tr.rotation;
+    const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
+    const at = this.pose(clip, t, W / 2 + tr.x * W, H / 2 + tr.y * H, (tr.rotation * Math.PI) / 180, tr.scale * (tr.flipH ? -1 : 1), tr.scaleY * (tr.flipV ? -1 : 1), W, H);
+    const entry = { id: clip.id, ...at, x0: -W / 2 - ax, y0: -H / 2 - ay, x1: W / 2 - ax, y1: H / 2 - ay };
+    // for drawing and editing its masks in the viewer: it is never picked by a click there
+    // (whole: it covers the frame, so there is nothing to move or scale)
+    layout?.push({ ...entry, adjustment: true, whole: !masks });
+    const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
+    if (matte === 'hide') return;
+    if (!masks && !matte) {
+      this.adjust(ctx, clip, local, W, H, doc, opts, depth);
+      return;
+    }
+    const cut = this.layer(slot(depth, 8), W, H);
+    cut.ctx.fillStyle = '#fff';
+    cut.ctx.fillRect(0, 0, W, H);
+    if (masks) this.applyMasks(cut.ctx, clip, t, entry, W, H, depth);
+    if (matte) this.applyMatte(cut.ctx, clip, matte, t, W, H, opts, depth, doc);
+    const after = this.layer(slot(depth, 3), W, H);
+    after.ctx.drawImage(ctx.canvas, 0, 0);
+    this.adjust(after.ctx, clip, local, W, H, doc, opts, depth);
+    blendThrough(ctx, after, cut.canvas, 1);
+  }
+
+  /** The adjustment itself, on the whole canvas. */
+  adjust(ctx, clip, local, W, H, doc, opts, depth) {
     const fx = this.fx;
     const color = effectiveColor(clip.color);
     const effects = this.effects(clip, local);
@@ -782,7 +932,7 @@ export class Compositor {
   }
 
   /** The drawable and its size for a media clip at time t, or null. */
-  source(clip, t, W, H, opts, depth, doc) {
+  source(clip, t, W, H, opts, depth, doc, through = null) {
     const local = t - clip.start;
     switch (clip.kind) {
       case 'video': {
@@ -810,9 +960,12 @@ export class Compositor {
         // its controls are what hook("Name") reads inside (only uses that have some go on the stack)
         const own = clip.nested.essentials?.length ? clip : null;
         if (own) this.hookStack = [...this.hookStack, own];
+        const outside = this.through;
+        this.through = through;
         try {
           this.renderTracks(l.ctx, clip.nested.tracks, withEssentials(clip), sourceTimeAt(clip, local), W, H, [], opts, depth + 1, doc);
         } finally {
+          this.through = outside;
           if (own) this.hookStack = this.hookStack.slice(0, -1);
         }
         // a comp smaller than the frame (pre-composed to the layer bounds): only its window, which
@@ -865,8 +1018,8 @@ export class Compositor {
     const local = t - clip.start;
     const lt = Math.max(0, Math.min(clip.duration, local));
     const { transform: tr, crop } = animatedState(clip, lt);
-    // part of a rigged limb: it turns to where its controller is
-    const turn = this.clips && limbTurn(this.clips, clip, t, W, H);
+    // part of a rigged limb: it turns to where its controller is; auto-orient: the way it moves
+    const turn = turnOf(this.clips || [], clip, t, W, H);
     if (turn != null) tr.rotation = turn;
     tr.opacity *= fadeFactor(clip, lt);
     if (tr.opacity <= 0.001) return;
@@ -967,42 +1120,19 @@ export class Compositor {
       return;
     }
 
-    const s = this.source(clip, t, W, H, opts, depth, doc);
+    // where the picture goes (its size on screen before the layer's own scale)
+    const place = (w, h) => {
+      const at = pictureFit(clip, w, h, bw, bh, W, H, sx, sy);
+      return { ...at, x: -at.dw / 2 - ax + at.offX, y: -at.dh / 2 - ay + at.offY };
+    };
+    const through = this.behind && clip.kind === 'compound' && deepGlass(clip.nested?.clips) ? this.seenThrough(clip, { cx, cy, rot, sx, sy, sh }, place, W, H, depth) : null;
+    const s = this.source(clip, t, W, H, opts, depth, doc, through);
     if (!s || !s.w || !s.h) {
       ctx.restore();
       return;
     }
-    // hookFit: a pre-comp a hook put in a layer's place keeps its shape in that box (older hooks)
-    const fit = clip.hookFit || (['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) ? 'fill' : clip.fit || 'contain');
-    let fx = bw / s.w, fy = bh / s.h;
-    if (fit === 'contain') fx = fy = Math.min(fx, fy);
-    else if (fit === 'cover') fx = fy = Math.max(fx, fy);
-    else if (fit === 'width') fy = fx;
-    else if (fit === 'height') fx = fy;
-    let dw = s.w * fx, dh = s.h * fy;
-    // a media hook's slot (essentials.js): the picture fills the rectangle the replaced layer showed,
-    // measured as it ends up on screen, so a solid scaled to 3:1 still shows the picture unstretched
     const hs = clip.hookSlot;
-    let sw = 0, sh2 = 0, offX = 0, offY = 0;
-    if (hs) {
-      sw = hs.w * W;
-      sh2 = hs.h * H;
-      const ax2 = Math.abs(sx) || 1e-6, ay2 = Math.abs(sy) || 1e-6;
-      if (hs.fit === 'stretch') {
-        dw = sw;
-        dh = sh2;
-      } else {
-        const kx = (sw * ax2) / s.w, ky = (sh2 * ay2) / s.h;
-        const k = hs.fit === 'contain' ? Math.min(kx, ky) : Math.max(kx, ky);
-        dw = (s.w * k) / ax2;
-        dh = (s.h * k) / ay2;
-      }
-      const zoom = hs.zoom > 0 ? hs.zoom : 1;
-      dw *= zoom;
-      dh *= zoom;
-      offX = (hs.x || 0) * sw;
-      offY = (hs.y || 0) * sh2;
-    }
+    const { dw, dh, sw, sh2, offX, offY } = place(s.w, s.h);
 
     // background fill behind the clip (vertical videos in a wide frame and the other way round)
     if (clip.bgFill && clip.bgFill.type !== 'none') {
@@ -1043,17 +1173,41 @@ export class Compositor {
     ctx.scale(sx, sy);
     if (sh) ctx.transform(1, 0, sh, 1, 0, 0);
     shakeOffset(ctx, effects, lt, unit);
+    const radii = cornersAt(clip, lt, unit);
+    const round = radii?.some((r) => r > 0.01);
     if (hs) {
       ctx.beginPath();
-      ctx.rect(-sw / 2 - ax, -sh2 / 2 - ay, sw, sh2);
+      if (round) cornerRect(ctx, -sw / 2 - ax, -sh2 / 2 - ay, sw, sh2, radii);
+      else ctx.rect(-sw / 2 - ax, -sh2 / 2 - ay, sw, sh2);
       ctx.clip();
     }
     if (effects.blur?.intensity) ctx.filter = `blur(${effects.blur.intensity * 30 * unit}px)`;
     const cl = Math.max(0, Math.min(0.95, crop.l)), ct = Math.max(0, Math.min(0.95, crop.t));
     const cr = Math.max(0, Math.min(0.95 - cl, crop.r)), cb = Math.max(0, Math.min(0.95 - ct, crop.b));
-    const srcX = cl * pw, srcY = ct * ph, srcW = pw * (1 - cl - cr), srcH = ph * (1 - ct - cb);
+    let srcX = cl * pw, srcY = ct * ph, srcW = pw * (1 - cl - cr), srcH = ph * (1 - ct - cb);
     const x0 = -dw / 2 + cl * dw - ax + offX, y0 = -dh / 2 + ct * dh - ay + offY;
     const w1 = dw * (1 - cl - cr), h1 = dh * (1 - ct - cb);
+    if (round && !hs) {
+      if (effects.blur?.intensity || effects.glow?.intensity) {
+        // these reach past the picture's edge: round a copy of it, so they aren't cut off
+        const k = Math.min(1, 4096 / Math.max(w1 * Math.abs(sx), h1 * Math.abs(sy), 1));
+        const cw = Math.max(1, Math.round(w1 * Math.abs(sx) * k)), ch = Math.max(1, Math.round(h1 * Math.abs(sy) * k));
+        const c = this.layer(slot(depth, 19), cw, ch);
+        c.ctx.save();
+        c.ctx.scale(cw / w1, ch / h1);
+        c.ctx.beginPath();
+        cornerRect(c.ctx, 0, 0, w1, h1, radii);
+        c.ctx.clip();
+        c.ctx.drawImage(drawable, srcX, srcY, srcW, srcH, 0, 0, w1, h1);
+        c.ctx.restore();
+        drawable = c.canvas;
+        [srcX, srcY, srcW, srcH] = [0, 0, cw, ch];
+      } else {
+        ctx.beginPath();
+        cornerRect(ctx, x0, y0, w1, h1, radii);
+        ctx.clip();
+      }
+    }
     ctx.drawImage(drawable, srcX, srcY, srcW, srcH, x0, y0, w1, h1);
     if (effects.glow?.intensity) {
       ctx.globalCompositeOperation = 'lighter';
@@ -1071,6 +1225,27 @@ export class Compositor {
     if (layout) layout.push(hs ? { id: clip.id, cx, cy, rot, sx, sy, x0: -sw / 2 - ax, y0: -sh2 / 2 - ay, x1: sw / 2 - ax, y1: sh2 / 2 - ay, media: true } : { id: clip.id, cx, cy, rot, sx, sy, x0, y0, x1: x0 + w1, y1: y0 + h1, media: true });
   }
 
+  /**
+   * What is behind a pre-comp, as seen from inside it: the picture so far, moved back by the
+   * pre-comp's own transform. Glass in there blurs it together with the pre-comp's own layers.
+   */
+  seenThrough(clip, p, place, W, H, depth) {
+    const f = compFrame(clip.nested);
+    const x = f ? Math.round(f.x * W) : 0, y = f ? Math.round(f.y * H) : 0;
+    const w = f ? Math.max(1, Math.min(W - x, Math.round(f.w * W))) : W, h = f ? Math.max(1, Math.min(H - y, Math.round(f.h * H))) : H;
+    const at = place(w, h);
+    // pre-comp px -> frame px, the way drawClip puts its picture down
+    const cos = Math.cos(p.rot), sin = Math.sin(p.rot);
+    const m = new DOMMatrix([cos, sin, -sin, cos, p.cx, p.cy]).multiply(new DOMMatrix([p.sx, 0, 0, p.sy, 0, 0])).multiply(new DOMMatrix([1, 0, p.sh || 0, 1, 0, 0]))
+      .multiply(new DOMMatrix([at.dw / w, 0, 0, at.dh / h, at.x, at.y])).multiply(new DOMMatrix([1, 0, 0, 1, -x, -y]));
+    if (!(Math.abs(m.a * m.d - m.b * m.c) > 1e-6)) return null; // scaled to nothing
+    const l = this.layer(slot(depth, 21), W, H);
+    l.ctx.setTransform(m.inverse());
+    for (const pic of [this.through, this.behind]) if (pic) l.ctx.drawImage(pic, 0, 0);
+    l.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    return l.canvas;
+  }
+
   drawSticker(ctx, clip, t, unit) {
     const a = stickerAnim(clip.sticker?.anim || clip.shape?.anim, t, unit * 200);
     ctx.translate(a.dx, a.dy);
@@ -1082,7 +1257,10 @@ export class Compositor {
       const shape = { ...animatedPaints(clip, 'shape', clip.shape, PAINT_KEYS.shape, t), strokeWidth: (clip.shape.strokeWidth || 0) * unit };
       // the operators' settings can be keyframed
       if (SHAPE_OPERATORS.some((o) => shape[o.id])) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
-      drawShapeLayer(ctx, shape, w, h, unit, t);
+      const radii = cornersAt(clip, t, unit);
+      if (radii) shape.corners = radii;
+      // an animated path: drawn from its outlines, whatever the shape was
+      drawShapeLayer(ctx, clip.keyframes?.['shape.path']?.length ? shapeWithOutlines(shape, valueAt(clip, 'shape.path', t)) : shape, w, h, unit, t);
       return { w, h };
     }
     const st = clip.sticker || {};
@@ -1103,6 +1281,95 @@ export class Compositor {
 }
 
 // ---- helpers -------------------------------------------------------------------------------
+
+/** Is there glass in a pre-comp's layers, or in the pre-comps inside it? */
+const deepGlass = (clips) => !!clips?.some((c) => !c.hidden && (hasGlass(c) || deepGlass(c.nested?.clips)));
+
+/** The size a w × h picture is drawn at before the layer's own scale, and its hook slot (sw × sh2) with the shift inside it. */
+function pictureFit(clip, w, h, bw, bh, W, H, sx, sy) {
+  // hookFit: a pre-comp a hook put in a layer's place keeps its shape in that box (older hooks)
+  const fit = clip.hookFit || (['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) ? 'fill' : clip.fit || 'contain');
+  let fx = bw / w, fy = bh / h;
+  if (fit === 'contain') fx = fy = Math.min(fx, fy);
+  else if (fit === 'cover') fx = fy = Math.max(fx, fy);
+  else if (fit === 'width') fy = fx;
+  else if (fit === 'height') fx = fy;
+  let dw = w * fx, dh = h * fy;
+  // a media hook's slot (essentials.js): the picture fills the rectangle the replaced layer showed,
+  // measured as it ends up on screen, so a solid scaled to 3:1 still shows the picture unstretched
+  const hs = clip.hookSlot;
+  if (!hs) return { dw, dh, sw: 0, sh2: 0, offX: 0, offY: 0 };
+  const sw = hs.w * W, sh2 = hs.h * H;
+  const ax2 = Math.abs(sx) || 1e-6, ay2 = Math.abs(sy) || 1e-6;
+  if (hs.fit === 'stretch') {
+    dw = sw;
+    dh = sh2;
+  } else {
+    const kx = (sw * ax2) / w, ky = (sh2 * ay2) / h;
+    const k = hs.fit === 'contain' ? Math.min(kx, ky) : Math.max(kx, ky);
+    dw = (w * k) / ax2;
+    dh = (h * k) / ay2;
+  }
+  const zoom = hs.zoom > 0 ? hs.zoom : 1;
+  return { dw: dw * zoom, dh: dh * zoom, sw, sh2, offX: (hs.x || 0) * sw, offY: (hs.y || 0) * sh2 };
+}
+
+/** The layer's corner radii in canvas px [tl, tr, br, bl] at local time lt, or null when it has none. */
+function cornersAt(clip, lt, unit) {
+  return clip.corners ? CORNERS.map((k) => Math.max(0, valueAt(clip, `corner.${k}`, lt)) * unit) : null;
+}
+
+/**
+ * Swap `ctx`'s picture for `pic`'s where `cut` is opaque: old × (1 − cut) + new × cut. Exact on a
+ * transparent background too. `pic` ({ canvas, ctx }) is cut in the process.
+ */
+function blendThrough(ctx, pic, cut, opacity) {
+  pic.ctx.save();
+  pic.ctx.setTransform(1, 0, 0, 1, 0, 0);
+  pic.ctx.globalAlpha = 1;
+  pic.ctx.globalCompositeOperation = 'destination-in';
+  pic.ctx.drawImage(cut, 0, 0);
+  pic.ctx.restore();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = opacity;
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.drawImage(cut, 0, 0);
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.drawImage(pic.canvas, 0, 0);
+  ctx.restore();
+}
+
+const without = (obj, keys) => (obj ? Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k))) : obj);
+const solidPaint = (p) => (isEmptyPaint(p) ? p : '#fff');
+/**
+ * The layer as its glass sees it: the same outline and motion, drawn fully opaque, with nothing
+ * around it (shadow, glow, blur). A shape without a fill is glass inside its outline as well.
+ */
+function glassPane(clip) {
+  const c = {
+    ...clip,
+    transform: { ...clip.transform, opacity: 1 },
+    keyframes: without(clip.keyframes, ['opacity', 'fill', 'shape.fill', 'shape.stroke', 'text.color', 'text.strokeColor', 'text.bgColor']),
+    expr: without(clip.expr, ['opacity']),
+    fade: null,
+    color: null,
+    bgFill: null,
+    // shake moves the layer; the rest only change how it looks
+    effects: clip.effects?.filter((e) => e.type === 'shake') || [],
+  };
+  if (clip.kind === 'color') c.fill = '#fff';
+  if (clip.kind === 'shape' && clip.shape) {
+    const s = clip.shape;
+    c.shape = { ...s, fill: '#fff', stroke: solidPaint(s.stroke) };
+    if (s.parts) c.shape.parts = s.parts.map((p) => ({ ...p, ...(p.fill === undefined ? {} : { fill: solidPaint(p.fill) }), ...(p.stroke === undefined ? {} : { stroke: solidPaint(p.stroke) }) }));
+  }
+  if (clip.kind === 'text' && clip.text) {
+    const x = clip.text;
+    c.text = { ...x, color: '#fff', strokeColor: solidPaint(x.strokeColor), bgColor: solidPaint(x.bgColor), shadow: false };
+  }
+  return c;
+}
 
 /** Opacity from the clip's fade in / fade out handles (seconds at each end). */
 export function fadeFactor(clip, lt) {

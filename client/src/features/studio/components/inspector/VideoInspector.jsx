@@ -15,8 +15,8 @@ import {
 } from 'lucide-react';
 import { useOpenStudio as useStudio, useShownTime } from '../../store';
 import {
-  CURVE_KINDS, CURVE_PRESETS, DEFAULT_TRANSFORM, MAX_RAMP_SPEED, MIN_RAMP_SPEED, clipEnd, curveHandles, curveSegment, formatTime, isCurveV2,
-  rampAt, rampPoints, rateAt, sourceLength, toCurveV2, valueAt,
+  CORNERS, CURVE_KINDS, CURVE_PRESETS, DEFAULT_TRANSFORM, GLASS_DEFAULTS, MAX_RAMP_SPEED, MIN_RAMP_SPEED, canGlass, canRound, clipEnd, curveHandles, curveSegment, formatTime,
+  frameSize, hasGlass, isCurveV2, rampAt, rampPoints, rateAt, setCorners, sourceLength, startRadius, toCurveV2, valueAt,
 } from '../../model';
 import { getRetimer } from '../../engine/retime';
 import * as ops from '../../ops';
@@ -32,6 +32,7 @@ import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
 import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 import { findClip, localTime } from '../../scope';
 import { compFrame } from '@framity/shared/studio/comps';
+import { pairKeys, pathKeys, smoothPath, straightPath } from '@framity/shared/studio/motionPath';
 
 const S = () => useStudio.getState();
 const VISUAL_MEDIA = ['video', 'image', 'gif', 'compound', 'placeholder', 'lottie', 'color', 'overlay'];
@@ -56,6 +57,79 @@ function BlurArt({ amount, thumb }) {
     <span className="w-9 h-9 rounded-lg overflow-hidden relative" style={{ background: '#333' }}>
       {thumb && <img src={thumb} alt="" className="absolute inset-0 w-full h-full object-cover" style={{ filter: `blur(${amount / 12}px)`, transform: 'scale(1.2)' }} />}
     </span>
+  );
+}
+
+const CORNER_NAMES = { tl: 'Top left', tr: 'Top right', br: 'Bottom right', bl: 'Bottom left' };
+
+/** Rounded corners: one radius for all four, or one each. */
+function CornersCard({ clip, local }) {
+  const values = CORNERS.map((k) => valueAt(clip, `corner.${k}`, local));
+  const same = values.every((v) => Math.abs(v - values[0]) < 0.01);
+  const [each, setEach] = useState(false);
+  const apart = each || !same;
+  // all four together, each with its own keyframe where it has any
+  const setAll = (v) => S().commit((d) => CORNERS.forEach((k) => ops.setAnimated(d, clip.id, `corner.${k}`, Math.max(0, v), local)), `${clip.id}:corners`, { clips: [clip.id] });
+  return (
+    <Card title="Rounded corners" enabled={!!clip.corners} onToggle={(on) => upd(clip, (c) => setCorners(c, on ? startRadius(c) : null))}>
+      {clip.corners && (
+        <>
+          {apart
+            ? CORNERS.map((k) => <KRow key={k} clip={clip} k={`corner.${k}`} label={CORNER_NAMES[k]} min={0} max={300} suffix="px" local={local} />)
+            : <Row label="Radius" value={Math.round(values[0] * 10) / 10} min={0} max={300} suffix="px" onChange={setAll} />}
+          <button type="button" className="st-btn w-full" aria-pressed={apart} onClick={() => {
+            if (apart && !same) setAll(values[0]);
+            setEach(!apart);
+          }}>
+            {apart ? 'Same radius for all corners' : 'Set each corner (and keyframe it)'}
+          </button>
+        </>
+      )}
+    </Card>
+  );
+}
+
+/** Frosted glass: blurs what is behind the layer. */
+function GlassCard({ clip, local }) {
+  return (
+    <Card
+      title="Glass"
+      info="Blurs what is behind this layer, like frosted glass. Make the layer's fill partly see-through to see it."
+      enabled={hasGlass(clip)}
+      onToggle={(on) => upd(clip, (c) => (c.glass = { ...GLASS_DEFAULTS, ...c.glass, on }))}
+    >
+      <KRow clip={clip} k="glass.blur" label="Blur" min={0} max={100} suffix="px" local={local} />
+      <KRow clip={clip} k="glass.saturation" label="Saturation" min={-100} max={100} local={local} />
+      <KRow clip={clip} k="glass.brightness" label="Brightness" min={-100} max={100} local={local} />
+    </Card>
+  );
+}
+
+/** The line a layer's position keyframes make: curved or straight, and whether the layer faces along it. */
+function PathCard({ clip }) {
+  const shown = useStudio((s) => s.prefs.motionPaths !== false);
+  const { width, height } = frameSize(useStudio((s) => s.doc.settings));
+  const keys = pathKeys(clip);
+  const curved = keys.some((q) => q.x.so || q.x.si || q.y.so || q.y.si);
+  const count = Math.max(clip.keyframes?.x?.length || 0, clip.keyframes?.y?.length || 0);
+  if (count < 2 && !clip.orient) return null;
+  return (
+    <Card title="Motion path" summary={curved ? 'Curved' : 'Straight'}
+      info="The line this layer moves along. On the preview: drag the squares (keyframes) and the round handles, double-click a square for curve / corner. The dots are frames: close together is slow.">
+      <div className="flex gap-1.5">
+        <button type="button" className="st-btn sm flex-1" disabled={count < 3} title={count < 3 ? 'Needs three position keyframes. With two, double-click a square on the preview and pull its handle' : 'One flowing line through all the keyframes'}
+          onClick={() => upd(clip, (c) => { pairKeys(c, (k, t) => valueAt(c, k, t)); smoothPath(c, width / height); })}><Spline className="w-3.5 h-3.5" />Smooth</button>
+        <button type="button" className="st-btn sm flex-1" disabled={!curved} onClick={() => upd(clip, (c) => straightPath(c))}>Straight</button>
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-[12px]" style={{ color: 'var(--s-dim)' }} title="Turns the layer to face the way it moves. Its own rotation is added: use it when the artwork doesn't point right">Face along the path</span>
+        <Switch checked={!!clip.orient} onChange={(on) => upd(clip, (c) => { if (on) c.orient = true; else delete c.orient; })} label="Face along the path" />
+      </div>
+      <div className="flex items-center justify-between">
+        <span className="text-[12px]" style={{ color: 'var(--s-dim)' }}>Show on the preview</span>
+        <Switch checked={shown} onChange={(on) => S().setPref('motionPaths', on)} label="Show motion paths on the preview" />
+      </div>
+    </Card>
   );
 }
 
@@ -131,6 +205,8 @@ export function VideoBasicTab({ clip, local }) {
         )}
       </Card>
 
+      <PathCard clip={clip} />
+
       <Card title="Opacity & blend" defaultOpen>
         <KRow clip={clip} k="opacity" label="Opacity" min={0} max={100} scale={100} suffix="%" local={local} />
         <div className="flex items-center gap-2.5">
@@ -138,6 +214,9 @@ export function VideoBasicTab({ clip, local }) {
           <Dropdown className="flex-1" value={clip.blend || 'normal'} onChange={(v) => upd(clip, (c) => (c.blend = v))} options={BLEND_MODES} ariaLabel="Blend mode" searchable={false} />
         </div>
       </Card>
+
+      {canRound(clip) && <CornersCard key={`corners-${clip.id}`} clip={clip} local={local} />}
+      {canGlass(clip) && <GlassCard key={`glass-${clip.id}`} clip={clip} local={local} />}
 
       {isMedia && !['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) && (
         <Card title="Fit & crop" defaultOpen={cropped}>

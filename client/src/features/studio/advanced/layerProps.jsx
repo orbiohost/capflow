@@ -10,7 +10,7 @@ import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } 
 import { EFFECTS } from '../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
-import { SHAPE_OPERATORS, TEXT_PATH_KEYS, scaleSplit } from '../model';
+import { SHAPE_OPERATORS, TEXT_PATH_KEYS, canGlass, canRound, hasGlass, scaleSplit } from '../model';
 import { LIGHT_TYPES } from './comp';
 
 // the Transform group, with the After Effects shortcut that reveals each property
@@ -104,6 +104,11 @@ export const materialProps = (clip) => [
   field('material', 'reflection', 'Reflection Intensity (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
   field('material', 'sharpness', 'Reflection Sharpness (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
 ];
+export const CORNER_PROPS = [
+  { id: 'corner.top', label: 'Corners · Top left, right', keys: ['corner.tl', 'corner.tr'], group: 'Corners' },
+  { id: 'corner.bottom', label: 'Corners · Bottom right, left', keys: ['corner.br', 'corner.bl'], group: 'Corners' },
+];
+export const GLASS_PROPS = [['blur', 'Blur'], ['saturation', 'Saturation'], ['brightness', 'Brightness']].map(([k, label]) => ({ id: `glass.${k}`, label: `Glass · ${label}`, keys: [`glass.${k}`], group: 'Glass' }));
 export const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
 // colours and gradients: keyframed like any property, edited with the paint picker
 export const paintProp = (key, label) => ({ id: key, label, keys: [key], paint: true });
@@ -210,7 +215,10 @@ export function propsFor(clip, media) {
   const three = clip.threeD || clip.kind === 'model';
   list.push(...(three ? TRANSFORM3 : TRANSFORM).map((p) => (p.id === 'scale' && scaleSplit(clip) ? SCALE_XY : p)));
   if (three) list.push(...materialProps(clip));
-  if (clip.kind === 'shape') list.push(SHAPE_SIZE);
+  // the outline itself: keyframes on it morph the shape
+  if (clip.kind === 'shape') list.push(SHAPE_SIZE, { id: 'shape.path', label: 'Path', keys: ['shape.path'], path: true });
+  if (clip.corners && canRound(clip)) list.push(...CORNER_PROPS);
+  if (hasGlass(clip) && canGlass(clip)) list.push(...GLASS_PROPS);
   if (clip.kind === 'text') for (const k of TEXT_PATH_KEYS[clip.text?.path] || []) list.push(TEXT_PATH_PROPS[k](clip.text.path));
   if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
   if (clip.kind === 'shape') for (const o of SHAPE_OPERATORS) if (clip.shape?.[o.id]) list.push(...SHAPE_OP_PROPS[o.id]);
@@ -243,6 +251,8 @@ export function units(key, frame, prop) {
   const { W, H, rx, ry, fps = 30 } = frame;
   const raw = (step, suffix, lo = -Infinity, hi = Infinity) => ({ to: (v) => v, from: (d) => Math.max(lo, Math.min(hi, d)), step, suffix });
   if (key === 'remap') return raw(1 / fps, 's', 0);
+  if (key.startsWith('corner.')) return raw(0.5, ' px', 0);
+  if (key.startsWith('glass.')) return key === 'glass.blur' ? raw(0.5, ' px', 0) : raw(0.5, '', -100, 100);
   if (key === 'shape.w' || key === 'shape.h') return raw(1, ' px', 0);
   if (key === 'z' || key === 'ex.depth' || key.startsWith('cam.poi') || key === 'cam.zoom' || key === 'cam.focus' || key === 'cam.aperture') return raw(1, '', key === 'cam.zoom' || key === 'cam.focus' || key === 'ex.depth' || key === 'cam.aperture' ? 0 : -Infinity);
   if (key === 'rx' || key === 'ry' || key === 'light.cone') return raw(0.5, '°', key === 'light.cone' ? 1 : -Infinity, key === 'light.cone' ? 179 : Infinity);

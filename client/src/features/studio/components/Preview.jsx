@@ -37,6 +37,7 @@ import { openMenu } from './ui';
 import { AlignViewerButton } from './AlignTools';
 import { CanvasToolBar } from './CanvasToolBar';
 import { addPencilLine, addRigJoint, currentDrawing, usePencil } from '../drawing';
+import { MotionPath } from './MotionPath';
 import { SocialGuide } from './SocialGuide';
 import { PENCIL_CURSOR, penCursor } from './penCursor';
 import { usePenOptions, useShapeStyle } from '../shell/aeTools';
@@ -627,6 +628,7 @@ function Interaction({ cssW, cssH }) {
   const activeMask = useStudio((s) => s.activeMask);
   const trackPick = useStudio((s) => s.trackPick);
   const anchorTool = useStudio((s) => s.anchorTool);
+  const motionPaths = useStudio((s) => s.prefs.motionPaths !== false);
   const [, setDrawn] = useState(0);
   const ref = useRef(null);
   const [draft, setDraft] = useState(null);
@@ -693,6 +695,8 @@ function Interaction({ cssW, cssH }) {
     return [(e.clientX - r.left) / k, (e.clientY - r.top) / k];
   };
   const selected = layout.entries.filter((e) => selection.includes(e.id));
+  // adjustment layers cover what they adjust: a click goes to the layers under them
+  const pickable = layout.entries.filter((e) => !e.adjustment);
   const primary = selected[selected.length - 1];
   const clip = primary && findClip(doc, primary.id);
   // 3D track points move with the camera: redraw them whenever the viewer draws a frame
@@ -742,7 +746,7 @@ function Interaction({ cssW, cssH }) {
       }
     }
     // topmost first (layout is in draw order)
-    const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
+    const target = [...pickable].reverse().find((x) => hit(x, px, py));
     if (!target) return startMarquee(e, px, py);
     if (target.id === CAPTIONS_ID) {
       S().select([CAPTIONS_ID]);
@@ -768,7 +772,7 @@ function Interaction({ cssW, cssH }) {
     const before = e.shiftKey ? S().selection : [];
     let box = null;
     const d = S().doc;
-    const pick = (b) => layout.entries.filter((x) => {
+    const pick = (b) => pickable.filter((x) => {
       if (x.id === CAPTIONS_ID) return false;
       const c = findClip(d, x.id);
       if (!c || c.locked || d.tracks.find((t) => t.id === c.trackId)?.locked) return false;
@@ -811,7 +815,7 @@ function Interaction({ cssW, cssH }) {
   const onOverlayDoubleClick = (e) => {
     if (tool) return;
     const [px, py] = toCanvas(e);
-    const target = [...layout.entries].reverse().find((x) => hit(x, px, py));
+    const target = [...pickable].reverse().find((x) => hit(x, px, py));
     const c = target && findClip(S().doc, target.id);
     const track = c && S().doc.tracks.find((t) => t.id === c.trackId);
     if (c?.kind !== 'text' || !c.text || c.locked || track?.locked) return;
@@ -1592,6 +1596,11 @@ function Interaction({ cssW, cssH }) {
       const pts = valueAt(clip, `mask.${am.id}.path`, localTime(clip));
       if (pts?.length) return { kind: 'layerMask', points: pts, closed: true, maskId: am.id };
     }
+    if (clip.kind === 'shape' && clip.keyframes?.['shape.path']?.length) {
+      // an animated outline (morph): the points as they are at the playhead
+      const list = valueAt(clip, 'shape.path', localTime(clip));
+      return list?.length === 1 ? { kind: 'shape', points: list[0].points, closed: list[0].closed !== false, animated: true } : null;
+    }
     if (clip.kind === 'shape' && clip.shape?.type === 'path' && clip.shape.points?.length) return { kind: 'shape', points: clip.shape.points, closed: clip.shape.closed !== false };
     if (clip.mask?.type === 'path' && clip.mask.points?.length) return { kind: 'mask', points: clip.mask.points, closed: true };
     return null;
@@ -1599,13 +1608,13 @@ function Interaction({ cssW, cssH }) {
   const space = editing && pathSpace(editing.kind === 'layerMask' ? 'layer' : editing.kind, primary, clip);
   const writePoints = (d, fn) => {
     const c = findClip(d, clip.id);
-    if (editing.kind === 'layerMask') {
-      // an animated mask path: edit (or add) the keyframe at the playhead, as After Effects does
-      const m = c.masks?.find((x) => x.id === editing.maskId);
-      if (!m) return;
-      const key = `mask.${m.id}.path`;
+    if (editing.kind === 'layerMask' || editing.animated) {
+      // an animated path: edit (or add) the keyframe at the playhead, as After Effects does
+      const m = editing.animated ? null : c.masks?.find((x) => x.id === editing.maskId);
+      if (!m && !editing.animated) return;
+      const key = m ? `mask.${m.id}.path` : 'shape.path';
       const frames = c.keyframes?.[key];
-      if (!frames?.length) return fn(m.points);
+      if (!frames?.length) return m && fn(m.points);
       const lt = Math.max(0, Math.min(c.duration, localTime(c)));
       let f = frames.find((x) => Math.abs(x.t - lt) < 1 / 120);
       if (!f) {
@@ -1613,7 +1622,7 @@ function Interaction({ cssW, cssH }) {
         frames.push(f);
         frames.sort((a, b) => a.t - b.t);
       }
-      return fn(f.v);
+      return fn(m ? f.v : f.v[0].points);
     }
     const list = editing.kind === 'mask' ? c.mask.points : c.shape.points;
     fn(list);
@@ -1672,7 +1681,7 @@ function Interaction({ cssW, cssH }) {
     return pts?.every((x) => x && !x.quad) ? pts.map((x) => [x.cx, x.cy]) : null;
   })();
   // drawing with the pencil: no box around the layer, only the lines
-  const sel = tool?.type === 'pencil' ? [] : selected.map((e) => ({ e, pts: corners(e).map(css) }));
+  const sel = tool?.type === 'pencil' ? [] : selected.filter((e) => !e.whole).map((e) => ({ e, pts: corners(e).map(css) }));
   // what a pen click does where the pointer is, for its cursor
   const penCursorKind = (() => {
     if (tool?.type !== 'pen' || !pen) return 'pen';
@@ -1706,7 +1715,7 @@ function Interaction({ cssW, cssH }) {
         e.preventDefault();
         e.stopPropagation();
         const [px, py] = toCanvas(e);
-        const target = [...layout.entries].reverse().find((x) => x.id !== CAPTIONS_ID && hit(x, px, py) && findClip(S().doc, x.id));
+        const target = [...pickable].reverse().find((x) => x.id !== CAPTIONS_ID && hit(x, px, py) && findClip(S().doc, x.id));
         edit.replaceMedia(mediaId, target?.id);
       }}
     >
@@ -1794,6 +1803,7 @@ function Interaction({ cssW, cssH }) {
           );
         })()}
       </svg>
+      {clip && !tool && !cropMode && motionPaths && <MotionPath clip={clip} layout={layout} k={k} toCanvas={toCanvas} drag={drag} />}
       {editing && (() => editing.points.map((p, i) => {
         const pt = css(space.toCanvas(p.x, p.y));
         const handles = [];
@@ -1837,7 +1847,7 @@ function Interaction({ cssW, cssH }) {
           </svg>
         );
       })()}
-      {primary && clip && !tool && !primary.three && (() => {
+      {primary && clip && !tool && !primary.three && !primary.whole && (() => {
         const pts = corners(primary).map(css);
         const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
         // outward from the middle of the box, not from the anchor (which may sit on this very edge)

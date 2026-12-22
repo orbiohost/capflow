@@ -84,7 +84,7 @@ export function explodeText(id, { unit = 'words', keep = true, parent = false, s
       if (!c) return;
       c.name = p.text.trim().slice(0, 40);
       c.hidden = false;
-      c.text = { ...c.text, content: p.text, size, box: false, list: null, path: null };
+      c.text = { ...c.text, content: p.text, runs: p.runs || null, size, box: false, list: null, path: null };
       // the piece's middle sits where its letters were: the anchor moves by the opposite amount
       const ox = (p.x * H) / 1080 / W, oy = p.y / 1080;
       c.transform.ax = (c.transform.ax ?? 0) - ox;

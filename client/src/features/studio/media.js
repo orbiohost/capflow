@@ -15,6 +15,7 @@ import { decodeAnyImage, isHeicFile as isHeic } from './heic';
 import { isDeepColor, openVideoTrack } from './videoTrack';
 import { dropPieces, makeInPieces } from './proxyPieces';
 import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
+import { MAX_SVG_CHARS, slimSvg } from '@framity/shared/studio/svg';
 
 export function mediaTypeOf(file) {
   return mediaKindOf(file.name, file.type);
@@ -219,6 +220,12 @@ async function probeLottie(file) {
   return { width: json.w || 512, height: json.h || 512, duration, thumb: null };
 }
 
+/** The source kept with an SVG's media entry (saved with the project), or null when shapes couldn't be made of it anyway. */
+export function svgToKeep(text) {
+  const svg = slimSvg(text);
+  return svg.length <= MAX_SVG_CHARS ? svg : null;
+}
+
 /** Read a dropped / picked file into a media entry and store its bytes. `id`: use this media id. */
 export async function importFile(file, folder = '', { id } = {}) {
   let type = mediaTypeOf(file);
@@ -237,6 +244,8 @@ export async function importFile(file, folder = '', { id } = {}) {
   // a converted copy (scaled-down / HEIC / SVG photo, or a MOV relabelled as MP4) is stored instead of the original
   const stored = meta.blob || file;
   delete meta.blob;
+  // an SVG is stored as a picture; its source goes along, so it can also be added as shape layers
+  const svg = type === 'image' && isSvgFile(file) ? svgToKeep(await file.text()) : null;
   const imageExt = { 'image/webp': '.webp', 'image/png': '.png', 'image/jpeg': '.jpg' }[stored.type];
   const entry = {
     id: id || uid('m_'),
@@ -249,6 +258,7 @@ export async function importFile(file, folder = '', { id } = {}) {
     proxy: 'none',
     hasAudio: type === 'audio' || (type === 'video' && meta.hasAudio !== false),
     ...meta,
+    ...(svg ? { svg } : {}),
   };
   // the file's content id lets another device that already has this file skip downloading it
   const saved = await db.putBlob(entry.id, stored);

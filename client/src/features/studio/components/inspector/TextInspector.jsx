@@ -20,6 +20,7 @@ import { brandTexts, useBrand } from '@/features/brand/store';
 import { FontPicker } from './FontPicker';
 import { TextAnimators } from './TextAnimators';
 import { ListCard, MoreSpacing } from './TextList';
+import { WordsCard } from './TextWords';
 import { Card, IconToggle, KRow, Row, Segmented, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
@@ -164,6 +165,7 @@ export function TextStyleTab({ clip }) {
   const t = useT();
   const s = clip.text;
   const area = useRef(null);
+  const [sel, setSel] = useState(null); // the characters selected in the text field
   const kits = useBrand((st) => st.kits);
   // the words belong to this layer; every other change styles all selected text layers
   const set = (k, v, key) => (k === 'content' ? upd : updText)(clip, (c) => {
@@ -233,6 +235,7 @@ export function TextStyleTab({ clip }) {
         onFocus={(e) => (e.target.style.borderColor = 'var(--s-accent)')}
         onBlur={(e) => (e.target.style.borderColor = 'var(--s-line)')}
         onChange={(e) => set('content', e.target.value, 'content')}
+        onSelect={(e) => setSel({ from: e.target.selectionStart, to: e.target.selectionEnd })}
       />
 
       <div>
@@ -260,6 +263,8 @@ export function TextStyleTab({ clip }) {
         <Card id="text.colour" title={t('Colour')} defaultOpen summary={<span className="st-card-dot" style={{ background: paintToCss(s.color) }} />}>
           <Swatches compact gradient value={s.color} onChange={(v) => set('color', v)} />
         </Card>
+
+        <WordsCard key={clip.id} clip={clip} sel={sel} weights={WEIGHTS} />
 
         <Card id="text.stroke" title={t('Stroke')} enabled={s.strokeWidth > 0} onToggle={(on) => setMany({ strokeWidth: on ? 4 : 0 })}>
           <Swatches compact gradient value={s.strokeColor} onChange={(v) => set('strokeColor', v)} />

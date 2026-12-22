@@ -140,13 +140,13 @@ function CurveWindow({ req }) {
     const c = cd.clips.find((x) => x.id === clip.id);
     if (c) fn(c);
   }, coalesce), [clip, path]);
-  const withSel = (fn) => editClip((c) => {
+  const withSel = (fn, coalesce) => editClip((c) => {
     for (const s of sel) {
       const fr = c.keyframes?.[s.k];
       const i = fr ? fr.findIndex((f) => sameT(f.t, s.t)) : -1;
-      if (i >= 0) fn(fr, i, s.k);
+      if (i >= 0) fn(fr, i, s.k, c);
     }
-  });
+  }, coalesce);
   const assist = (m) => sel.length && !clip.locked && withSel((fr, i) => applyAssist(fr, i, m));
   const onFirst = () => {
     const s = sel[0];
@@ -191,7 +191,14 @@ function CurveWindow({ req }) {
     openMenu(e, [{
       render: (close) => (
         <div className="cw-presets" onPointerDown={(ev) => ev.stopPropagation()}>
-          <EasePresets value={value} onPick={(ease) => {
+          <EasePresets value={value}
+            onTune={(ease) => withSel((fr, i) => { if (i < fr.length - 1) fr[i].ease = ease; }, `${clip.id}:spring`)}
+            onFit={(rest) => withSel((fr, i, k, c) => {
+              // the next keyframe moves; the one after it stays where it is
+              const n = fr[i + 1];
+              if (n) n.t = Math.min(fr[i].t + rest, fr[i + 2] ? fr[i + 2].t - 1 / fps : c.duration);
+            })}
+            onPick={(ease) => {
             withSel((fr, i) => { if (i < fr.length - 1) fr[i].ease = Array.isArray(ease) ? [...ease] : ease; });
             close();
           }} />

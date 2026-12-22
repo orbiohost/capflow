@@ -2,7 +2,8 @@
  * 2D affine maths for Advanced mode layers: parenting, anchor points and the pick whip.
  * A matrix is [a, b, c, d, e, f], the same order canvas ctx.transform() takes.
  */
-import { animatedState } from './model.js';
+import { animatedState, ease, sectionOff, valueAt } from './model.js';
+import { curveBetween, curveDirection, degrees, pathKeys } from './motionPath.js';
 
 export const IDENTITY = [1, 0, 0, 1, 0, 0];
 const FULL = { x: 0, y: 0, w: 1, h: 1 };
@@ -12,6 +13,9 @@ export const mul = (m, n) => [
   m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
   m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
 ];
+
+/** A direction (no shift) through a matrix. */
+export const applyDir = (m, x, y) => [m[0] * x + m[2] * y, m[1] * x + m[3] * y];
 
 export function invert(m) {
   const det = m[0] * m[3] - m[1] * m[2] || 1e-9;
@@ -40,6 +44,7 @@ export function decompose(m) {
 /** A layer's pose in comp pixels at clip-local time lt. rx / ry is where its centre sits untouched. */
 export function layerPose(clip, lt, W, H, turn) {
   const { transform: tr } = animatedState(clip, lt);
+  turn ??= orientTurn(clip, lt, W, H);
   if (turn != null) tr.rotation = turn;
   const box = clip.box || FULL;
   const rx = (box.x + box.w / 2) * W, ry = (box.y + box.h / 2) * H;
@@ -67,6 +72,52 @@ export function parentMatrix(clips, clip, t, W, H, depth = 0) {
   const own = mul(trs(q.cx, q.cy, q.rot, q.sx, q.sy), [1, 0, 0, 1, -q.ax - q.rx, -q.ay - q.ry]);
   return mul(parentMatrix(clips, p, t, W, H, depth + 1), own);
 }
+
+// ---- facing the way it moves (auto-orient) -----------------------------------------------------
+
+/** Which way the layer is going at local time lt, in degrees (0 = right), or null when it never moves. */
+export function travelAngle(clip, lt, W, H) {
+  const exprOn = clip.expr?.position?.code && clip.expr.position.on !== false;
+  const keys = exprOn ? [] : pathKeys(clip);
+  const paired = keys.length > 1 && keys.length === clip.keyframes.x.length && keys.length === clip.keyframes.y.length;
+  if (paired) {
+    // straight from the line itself, so it also has a direction where the layer stands still for a moment
+    const dir = (i, u) => {
+      const a = keys[i], b = keys[i + 1];
+      const curve = curveBetween(clip, 'x', a.x, b.x);
+      const d = curve ? curveDirection(curve, u) : [b.x.v - a.x.v, b.y.v - a.y.v];
+      return Math.hypot(d[0], d[1]) > 1e-7 && (curve ? curve.total > 1e-6 : true) ? degrees(d[0], d[1], W, H) : null;
+    };
+    let i = keys.findIndex((k, n) => n > 0 && lt <= k.t) - 1;
+    if (i < 0) i = lt <= keys[0].t ? 0 : keys.length - 2;
+    const a = keys[i], b = keys[i + 1], span = b.t - a.t;
+    const u = lt <= a.t ? 0 : lt >= b.t ? 1 : ease(a.x.ease, (lt - a.t) / span, span);
+    const here = dir(i, u);
+    if (here != null) return here;
+    // waiting between two moves: it keeps facing the way it arrived
+    for (let n = i - 1; n >= 0; n--) if (dir(n, 1) != null) return dir(n, 1);
+    for (let n = i + 1; n < keys.length - 1; n++) if (dir(n, 0) != null) return dir(n, 0);
+    return null;
+  }
+  if (!exprOn && !(clip.keyframes?.x?.length > 1) && !(clip.keyframes?.y?.length > 1)) return null;
+  for (const h of [1e-3, 0.01, 0.05, 0.25, 1, 4, 20]) {
+    const p = Math.max(0, lt - h), q = Math.min(clip.duration, lt + h);
+    const dx = valueAt(clip, 'x', q) - valueAt(clip, 'x', p), dy = valueAt(clip, 'y', q) - valueAt(clip, 'y', p);
+    if (Math.hypot(dx, dy) > 1e-6) return degrees(dx, dy, W, H);
+  }
+  return null;
+}
+
+/** The rotation of a layer that faces along its path (clip.orient), its own rotation added; null for other layers. */
+export function orientTurn(clip, lt, W, H) {
+  if (!clip?.orient || sectionOff(clip, 'motion')) return null;
+  const a = travelAngle(clip, lt, W, H);
+  return a == null ? null : a + valueAt(clip, 'rotation', lt);
+}
+
+/** The rotation a layer has instead of its own at comp time t: part of a limb, or along its path. Or null. */
+export const turnOf = (clips, clip, t, W, H) =>
+  limbTurn(clips, clip, t, W, H) ?? orientTurn(clip, Math.max(0, Math.min(clip.duration, t - clip.start)), W, H);
 
 // ---- limbs that follow a controller (two-bone IK) ----------------------------------------------
 

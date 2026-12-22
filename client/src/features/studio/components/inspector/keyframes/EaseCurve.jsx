@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { ease as easeAt } from '../../../model';
+import { SPRINGS, SPRING_LIMITS, springEase, springOf } from '@framity/shared/studio/easing';
+import { Slider } from '../../ui';
 import { useOpenStudio as useStudio } from '../../../store';
 import { BASICS, FAMILIES, curveOf, fmtCurve, isPhysics, normalizeCurve, parseCurve, sameEase, samplePoints, speedProfile } from './ease';
 import { useWidth } from './KeyframeIcon';
@@ -221,7 +223,7 @@ function Preset({ name, value, current, onPick }) {
  * A preset library like Flow's: the basics, then Penner's families as In / Out / In-Out,
  * then the user's own saved curves (kept on this device).
  */
-export function EasePresets({ value, onPick }) {
+export function EasePresets({ value, onPick, onTune = onPick, onFit }) {
   const saved = useStudio((s) => s.prefs.easePresets) || [];
   const setPref = useStudio((s) => s.setPref);
   const canSave = Array.isArray(curveOf(value)) && !saved.some((p) => sameEase(p.curve, value)) && ![...BASICS, ...FAMILIES].some((row) => row.slice(1).some((v) => sameEase(v, value)));
@@ -247,6 +249,7 @@ export function EasePresets({ value, onPick }) {
           <FamilyRow key={fam} fam={fam} list={[[`${fam} in`, a], [`${fam} out`, b], [`${fam} in-out`, c]]} value={value} onPick={onPick} />
         ))}
       </div>
+      <Springs value={value} onTune={onTune} onFit={onFit} />
       <div className="st-ease-saved">
         <span className="st-ease-col !text-left">Saved</span>
         <div className="flex flex-wrap gap-1">
@@ -260,6 +263,45 @@ export function EasePresets({ value, onPick }) {
             <Plus className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+const SPRING_ROWS = [
+  ['Stiffness', 'How hard it is pulled to the next keyframe: higher is faster'],
+  ['Damping', 'How soon the swing dies out: lower bounces more'],
+  ['Mass', 'How heavy it is: higher is slower and swings wider'],
+];
+/** Spring easing: presets, and its three numbers once one is on (they apply while you drag). */
+function Springs({ value, onTune, onFit }) {
+  const [now, setNow] = useState(value);
+  const s = springOf(now);
+  const v = s && [s.stiffness, s.damping, s.mass];
+  const use = (e) => {
+    setNow(e);
+    onTune(e);
+  };
+  return (
+    <div className="st-ease-saved">
+      <span className="st-ease-col !text-left" title="Moves like something on a spring, in real time: the same numbers as Figma and Framer Motion">Spring</span>
+      <div className="flex flex-col gap-1 min-w-0 flex-1">
+        <div className="flex flex-wrap gap-1">
+          {SPRINGS.map(([name, n]) => <Preset key={name} name={`${name} spring (${n.join(', ')})`} value={springEase(n)} current={now} onPick={use} />)}
+        </div>
+        {v && SPRING_ROWS.map(([label, tip], i) => {
+          const [min, max] = Object.values(SPRING_LIMITS)[i];
+          return (
+            <div key={label} title={tip}>
+              <Slider label={label} value={v[i]} min={min} max={i === 1 ? 60 : max} step={i === 2 ? 0.1 : 1} onChange={(x) => use(springEase(v.map((n, j) => (j === i ? x : n)), s.reversed))} />
+            </div>
+          );
+        })}
+        {v && onFit && (
+          <button type="button" className="st-btn sm" onClick={() => onFit(s.rest)} title="Moves the next keyframe to where the spring comes to rest, so none of its swing is cut short">
+            Give it the time it needs ({s.rest.toFixed(2)} s)
+          </button>
+        )}
       </div>
     </div>
   );

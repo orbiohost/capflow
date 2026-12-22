@@ -5,6 +5,8 @@
  */
 import { SHAPE_OPERATORS, clipEnd, scaleSplit, shapeOperatorOf, splitScale, valueAt } from './model.js';
 import { IDENTITY, apply, decompose, invert, makesCycle, mul, parentMatrix } from './layerMath.js';
+import { fillOf, outlineOf } from './morph.js';
+import { hasHandle } from './motionPath.js';
 import * as ops from './ops.js';
 
 const byId = (cd, id) => cd.clips.find((c) => c.id === id);
@@ -32,9 +34,23 @@ export function setParent(cd, id, parentId, t, W, H) {
     // a turned parent mixes X and Y, so both get keyframes at the same moments
     const times = [...new Set([...(kf.x || []), ...(kf.y || [])].map((f) => f.t))].sort((a, b) => a - b);
     const easeAt = (list, t) => list?.find((f) => Math.abs(f.t - t) < 1e-6)?.ease;
-    const pts = times.map((t) => ({ t, p: map(valueAt(c, 'x', t), valueAt(c, 'y', t)), ease: easeAt(kf.x, t) ?? easeAt(kf.y, t) ?? 'linear' }));
-    kf.x = pts.map(({ t, p, ease }) => ({ t, v: p[0], ease: easeAt(kf.x, t) ?? ease }));
-    kf.y = pts.map(({ t, p, ease }) => ({ t, v: p[1], ease: easeAt(kf.y, t) ?? ease }));
+    const pts = times.map((t) => {
+      const x = valueAt(c, 'x', t), y = valueAt(c, 'y', t), p = map(x, y);
+      // the handles of a curved path turn and scale with it
+      const [fx, fy] = [kf.x, kf.y].map((list) => list?.find((f) => Math.abs(f.t - t) < 1e-6));
+      const hx = {}, hy = {};
+      if (hasHandle(fx) && fy) {
+        for (const h of ['so', 'si']) {
+          const q = map(x + (fx[h] || 0), y + (fy[h] || 0));
+          hx[h] = q[0] - p[0];
+          hy[h] = q[1] - p[1];
+        }
+        hx.asp = hy.asp = W / H;
+      }
+      return { t, p, hx, hy, ease: easeAt(kf.x, t) ?? easeAt(kf.y, t) ?? 'linear' };
+    });
+    kf.x = pts.map(({ t, p, hx, ease }) => ({ t, v: p[0], ease: easeAt(kf.x, t) ?? ease, ...hx }));
+    kf.y = pts.map(({ t, p, hy, ease }) => ({ t, v: p[1], ease: easeAt(kf.y, t) ?? ease, ...hy }));
   }
   const [bx, by] = map(c.transform.x, c.transform.y);
   c.transform.x = bx;
@@ -53,6 +69,47 @@ export function setParent(cd, id, parentId, t, W, H) {
   kf.scale?.forEach((f) => (f.v *= dScale));
   c.parentId = parentId || null;
   return true;
+}
+
+// ---- shape morphing ---------------------------------------------------------------------------
+
+const clear = (p) => !p || p === 'transparent';
+
+/** What a shape layer can be morphed into: { outlines, w, h, fill }. */
+export const morphTarget = (clip) => ({
+  outlines: clip.keyframes?.['shape.path']?.length ? valueAt(clip, 'shape.path', 0) : outlineOf(clip.shape, clip.corners),
+  w: valueAt(clip, 'shape.w', 0), h: valueAt(clip, 'shape.h', 0), fill: fillOf(clip.shape),
+});
+
+/** A drawing in several colours gets one, so its outline and its colour can be animated as a whole. */
+export function oneColour(shape) {
+  if (shape.type !== 'vector' || shape.flat) return;
+  const fill = fillOf(shape);
+  if (fill !== undefined) shape.fill = fill;
+  shape.flat = true;
+}
+
+/**
+ * Shape layer `id` turns into `target` from local time `at` over `duration` seconds: keyframes on its
+ * path, and on its size and fill where those differ. target: { outlines, w?, h?, fill? }.
+ */
+export function morphShape(cd, id, target, { at = 0, duration = 0.8, ease = 'easeInOut' } = {}) {
+  const c = byId(cd, id);
+  if (c?.kind !== 'shape' || !target.outlines?.length) return false;
+  const t0 = Math.max(0, Math.min(c.duration - 0.05, at)), t1 = Math.min(c.duration, t0 + Math.max(0.05, duration));
+  c.keyframes ||= {};
+  oneColour(c.shape);
+  const put = (key, v) => {
+    const now = structuredClone(valueAt(c, key, t0));
+    const keep = (c.keyframes[key] || []).filter((f) => f.t < t0 - 1e-4 || f.t > t1 + 1e-4);
+    c.keyframes[key] = [...keep, { t: t0, v: now, ease }, { t: t1, v: structuredClone(v), ease: 'linear' }].sort((a, b) => a.t - b.t);
+  };
+  for (const [key, v] of [['shape.w', target.w], ['shape.h', target.h]]) {
+    if (v > 0 && (c.keyframes[key]?.length || Math.abs(valueAt(c, key, t0) - v) > 0.5)) put(key, v);
+  }
+  put('shape.path', target.outlines);
+  if (!clear(target.fill) && !clear(valueAt(c, 'shape.fill', t0)) && JSON.stringify(target.fill) !== JSON.stringify(valueAt(c, 'shape.fill', t0))) put('shape.fill', target.fill);
+  return { from: t0, to: t1 };
 }
 
 export const MATTE_MODES = [

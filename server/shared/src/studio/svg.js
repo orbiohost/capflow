@@ -247,9 +247,45 @@ const move = (contours, m) => contours.map((c) => ({
   })),
 }));
 
+/**
+ * The rules of the drawing's <style> blocks, as Illustrator and Inkscape write them: Map of
+ * '.class', '#id' or 'tag' -> { property: value }. Longer selectors are left out.
+ */
+function styleRules(src) {
+  const rules = new Map();
+  let i = 0;
+  while ((i = src.indexOf('<style', i)) >= 0) {
+    const from = src.indexOf('>', i), to = src.indexOf('</style', i);
+    if (from < 0 || to < from) break;
+    const css = src.slice(from + 1, to).replace(/\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\//g, '');
+    for (const block of css.split('}')) {
+      const open = block.lastIndexOf('{');
+      if (open < 0) continue;
+      const props = declarations(block.slice(open + 1));
+      for (const one of block.slice(0, open).split(',')) {
+        const sel = one.replace('<![CDATA[', '').trim();
+        if (/^[.#]?[\w-]{1,80}$/.test(sel)) rules.set(sel, { ...rules.get(sel), ...props });
+      }
+    }
+    i = to;
+  }
+  return rules;
+}
+
+/** "fill: red; stroke: blue" -> { fill: 'red', stroke: 'blue' } */
+function declarations(text) {
+  const out = {};
+  for (const rule of text.split(';')) {
+    const at = rule.indexOf(':');
+    if (at > 0) out[rule.slice(0, at).trim()] = rule.slice(at + 1).replace(/!important/i, '').trim();
+  }
+  return out;
+}
+
 /** Tags with their attributes, in order: { name, attrs, open, close }. */
 function tags(src) {
   const out = [];
+  const rules = styleRules(src);
   let i = 0;
   while ((i = src.indexOf('<', i)) >= 0) {
     if (src.startsWith('<!--', i)) {
@@ -272,12 +308,12 @@ function tags(src) {
     if (!name) continue;
     const attrs = {};
     if (!close) for (const [, k, a, b] of body.matchAll(/([\w:-]{1,40})\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs[k] = a ?? b;
-    if (attrs.style) {
-      for (const rule of attrs.style.split(';')) {
-        const at = rule.indexOf(':');
-        if (at > 0) attrs[rule.slice(0, at).trim()] = rule.slice(at + 1).trim();
-      }
+    // a stylesheet beats the attributes, and the element's own style beats the stylesheet
+    if (rules.size) {
+      const { id, class: classes } = attrs;
+      for (const sel of [name, ...(classes ? classes.trim().split(/\s+/).map((c) => `.${c}`) : []), id && `#${id}`]) if (sel && rules.has(sel)) Object.assign(attrs, rules.get(sel));
     }
+    if (attrs.style) Object.assign(attrs, declarations(attrs.style));
     out.push({ name, attrs, close, self: body.endsWith('/') });
     if (out.length > 4000) throw new SvgError('The SVG has too many elements');
   }
@@ -340,13 +376,33 @@ function gradients(list) {
   return out;
 }
 
+/** An element's id as a layer name: Illustrator writes spaces as _x20_ and repeats as _1_. */
+const partName = (id) => id.replace(/_x([0-9a-f]{2})_/gi, (_, h) => String.fromCharCode(Number.parseInt(h, 16))).replace(/_/g, ' ').trim().slice(0, 80);
+
+/** SVG source without what shapes can't show anyway (comments, editor data, embedded pictures): often most of a file. */
+export function slimSvg(src) {
+  let out = String(src);
+  for (const [open, close] of [['<!--', '-->'], ['<metadata', '</metadata>'], ['<sodipodi:namedview', '</sodipodi:namedview>'], ['<i:pgf', '</i:pgf>']]) {
+    let i = 0, kept = '';
+    for (;;) {
+      const from = out.indexOf(open, i), to = from < 0 ? -1 : out.indexOf(close, from);
+      if (to < 0) break;
+      kept += out.slice(i, from);
+      i = to + close.length;
+    }
+    out = kept + out.slice(i);
+  }
+  return out.replace(/(["'])data:[^"']*\1/g, '""').replace(/\s{2,}/g, ' ').trim();
+}
+
 /**
- * An SVG drawing as parts, bottom first: { contours, rule, fill, stroke, strokeWidth }, in the
+ * An SVG drawing as parts, bottom first: { contours, rule, fill, stroke, strokeWidth, name }, in the
  * drawing's units. fill / stroke are paints or 'transparent'; 'currentColor' stays as it is.
  * `ignored` names what was left out (text, images, filters…).
  */
 export function parseSvg(src) {
   if (typeof src !== 'string' || !src.includes('<')) throw new SvgError('That is not SVG markup');
+  if (src.length > MAX_SVG_CHARS) src = slimSvg(src);
   if (src.length > MAX_SVG_CHARS) throw new SvgError(`The SVG is longer than ${MAX_SVG_CHARS / 1000} KB`);
   const list = tags(src);
   const grads = gradients(list);
@@ -367,7 +423,7 @@ export function parseSvg(src) {
     if (HIDDEN.has(t.name)) {
       if (t.close) hidden = Math.max(0, hidden - 1);
       else if (!t.self) hidden++;
-      if (['mask', 'clipPath', 'filter', 'style', 'pattern'].includes(t.name)) ignored.add(t.name);
+      if (['mask', 'clipPath', 'filter', 'pattern'].includes(t.name)) ignored.add(t.name);
       continue;
     }
     if (hidden) continue;
@@ -398,7 +454,7 @@ export function parseSvg(src) {
     const stroke = paint(style.stroke, opacity * pct(style['stroke-opacity'], 1), 'transparent');
     const strokeWidth = stroke === 'transparent' ? 0 : len(style['stroke-width'], 1) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
     if (fill === 'transparent' && !strokeWidth) continue;
-    parts.push({ contours, rule: style['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero', fill, stroke, strokeWidth });
+    parts.push({ contours, rule: style['fill-rule'] === 'evenodd' ? 'evenodd' : 'nonzero', fill, stroke, strokeWidth, ...(t.attrs.id ? { name: partName(t.attrs.id) } : {}) });
   }
   if (!parts.length) throw new SvgError(`The SVG has nothing that can be drawn${ignored.size ? ` (it has ${[...ignored].join(', ')})` : ''}. Use path, rect, circle, ellipse, line, polyline, polygon, g`);
   return { parts, ignored: [...ignored] };

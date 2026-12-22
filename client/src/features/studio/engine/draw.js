@@ -4,6 +4,7 @@ import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
 import { evaluateAnimators } from './textAnimator';
+import { cutRuns, runsFor, visualOrder } from '@framity/shared/studio/textRuns';
 import { clusters, fontEpoch, fusedOutlines, hasDevanagari, traceRounded } from './textLayout';
 import { layTextPath, onPath } from './textPath';
 import { drawListMarker, listKey, listMarkers, listOn, markerWidth } from './textList';
@@ -38,6 +39,24 @@ export function roundRect(ctx, x, y, w, h, r) {
   ctx.arcTo(x + w, y + h, x, y + h, rr);
   ctx.arcTo(x, y + h, x, y, rr);
   ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+/**
+ * A rectangle with a radius per corner ([top left, top right, bottom right, bottom left]), added to
+ * the current path. Radii that don't fit are scaled down together, as CSS does. Built from arcTo so
+ * the shape operators' path reader (shapeOps.js) understands it too.
+ */
+export function cornerRect(ctx, x, y, w, h, radii) {
+  let [tl, tr, br, bl] = radii.map((r) => Math.max(0, r || 0));
+  const k = Math.min(1, w / (tl + tr || 1e-9), w / (bl + br || 1e-9), h / (tl + bl || 1e-9), h / (tr + br || 1e-9));
+  [tl, tr, br, bl] = [tl * k, tr * k, br * k, bl * k];
+  const turn = (cx, cy, nx, ny, r) => (r > 0.01 ? ctx.arcTo(cx, cy, nx, ny, r) : ctx.lineTo(cx, cy));
+  ctx.moveTo(x + tl, y);
+  turn(x + w, y, x + w, y + h, tr);
+  turn(x + w, y + h, x, y + h, br);
+  turn(x, y + h, x, y, bl);
+  turn(x, y, x + w, y, tl);
   ctx.closePath();
 }
 
@@ -139,6 +158,83 @@ function resetSpacing(ctx) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   if ('wordSpacing' in ctx) ctx.wordSpacing = '0px';
 }
+
+// ---- several styles in one text (text.runs, see @framity/shared/studio/textRuns) --------------
+
+/** `s` with `rr`: its style ranges in `content`, the words as they are drawn (upper case, driven by an expression…). */
+function withRuns(s, content) {
+  let list = runsFor(s.runs, s.content);
+  if (!list.length) return s;
+  if (content.length !== s.content.length) {
+    // upper case can be longer (ß -> SS)
+    const at = (i) => s.content.slice(0, i).toUpperCase().length;
+    list = list.map((r) => ({ ...r, from: at(r.from), to: at(r.to) }));
+  }
+  return { ...s, rr: list };
+}
+const runStyle = (s, r) => (r ? { ...s, font: r.font ?? s.font, weight: r.weight ?? s.weight, italic: r.italic ?? s.italic } : s);
+const runsKey = (s) => (s.rr ? s.rr.map((r) => [r.from, r.to, r.font, r.weight, r.italic, r.size].join(',')).join(';') : '');
+
+/** Width of `text`, which starts at character `at` of the content. The layout's font is set on ctx. */
+function wide(ctx, s, text, at, size) {
+  if (!s.rr) return ctx.measureText(text).width;
+  const keep = ctx.font;
+  let w = 0;
+  for (const c of cutRuns(s.rr, text, at)) {
+    ctx.font = c.run ? fontString(runStyle(s, c.run), size * (c.run.size || 1)) : keep;
+    w += ctx.measureText(c.text).width;
+  }
+  ctx.font = keep;
+  return w;
+}
+/** How much taller than the others a line is because of bigger words in it (1: not at all). */
+const tallOf = (s, text, at) => (s.rr ? Math.max(1, ...cutRuns(s.rr, text, at).map((c) => (c.text.trim() ? c.run?.size || 1 : 1))) : 1);
+
+const drops = new Map();
+/** How far below the middle line (which text is drawn on) a font's baseline is, px. */
+function baselineDrop(ctx, font) {
+  const key = `${font}|${fontEpoch()}`;
+  let d = drops.get(key);
+  if (d === undefined) {
+    const keep = [ctx.font, ctx.textBaseline];
+    ctx.font = font;
+    ctx.textBaseline = 'alphabetic';
+    d = ctx.measureText('H').actualBoundingBoxAscent;
+    ctx.textBaseline = 'middle';
+    d -= ctx.measureText('H').actualBoundingBoxAscent;
+    [ctx.font, ctx.textBaseline] = keep;
+    if (drops.size > 300) drops.clear();
+    drops.set(key, d);
+  }
+  return d;
+}
+
+/**
+ * paintGlyphs for text that may have several styles. at: which character of the content `text` starts
+ * at; size: the layout's font size; plain: an animation colours the letters, so the runs' colours wait.
+ */
+function paintText(ctx, s, text, at, size, x, y, px, area, mode = 'all', plain = false) {
+  if (!s.rr) return paintGlyphs(ctx, s, text, x, y, px, area, mode);
+  const keep = ctx.font, base = baselineDrop(ctx, keep);
+  const cuts = visualOrder(cutRuns(s.rr, text, at)).map((c) => {
+    const font = c.run ? fontString(runStyle(s, c.run), size * (c.run.size || 1)) : keep;
+    ctx.font = font;
+    const at0 = x;
+    if (ctx.textAlign !== 'center') x += ctx.measureText(c.text).width;
+    // every piece stands on the same baseline, whatever its font and size
+    return { text: c.text, font, x: at0, y: y + base - baselineDrop(ctx, font), s: c.run?.color !== undefined && !plain ? { ...s, color: c.run.color } : s };
+  });
+  // all outlines first, so no word's outline covers the word before it
+  for (const m of mode === 'all' && s.strokeWidth > 0 ? ['stroke', 'fill'] : [mode]) {
+    for (const c of cuts) {
+      ctx.font = c.font;
+      paintGlyphs(ctx, c.s, c.text, c.x, c.y, px, area, m);
+    }
+  }
+  ctx.font = keep;
+  return undefined;
+}
+
 /** Everything besides the text, font and size that changes a layout, as part of a cache key. */
 const spacingKey = (s, dev) => [spacingOf(s, dev), wordSpacingOf(s), s.paraSpacing || 0, s.indent || 0, listKey(s)].join(',');
 const lineHeightOf = (s, dev) => {
@@ -172,39 +268,46 @@ function paraInfo(ctx, s, paras, size, px) {
  * Word-wrap `content` to `maxW` pixels with the font already set on ctx, less each line's room
  * from `info` (paraInfo). Hard line breaks are kept. With `breakWords` a single word wider than
  * the box is split across lines, between whole letters (grapheme clusters), never inside one.
- * Returns rows: [{ text, pi: paragraph, first: whether it starts its paragraph }].
+ * Returns rows: [{ text, pi: paragraph, first: whether it starts its paragraph, at: its first
+ * character in the content }].
  */
-function wrapText(ctx, content, maxW, breakWords, info) {
+function wrapText(ctx, s, content, size, maxW, breakWords, info) {
   const out = [];
+  let pos = 0;
   content.split('\n').forEach((para, pi) => {
     let first = true;
     const room = () => Math.max(1, maxW - (first ? info[pi].first : info[pi].rest));
-    const fits = (str) => ctx.measureText(str).width <= room();
-    const push = (text) => {
-      out.push({ text, pi, first });
+    const fits = (str, at) => wide(ctx, s, str, at, size) <= room();
+    const push = (text, at) => {
+      out.push({ text, pi, first, at });
       first = false;
     };
-    let line = '';
+    let line = '', lineAt = pos;
     for (const word of para.split(' ')) {
+      const wordAt = pos;
+      pos += word.length + 1;
+      if (!line) lineAt = wordAt;
       const cand = line ? `${line} ${word}` : word;
-      if (fits(cand)) {
+      if (fits(cand, lineAt)) {
         line = cand;
         continue;
       }
-      if (line) push(line);
+      if (line) push(line, lineAt);
       line = word;
-      if (breakWords && !fits(word)) {
+      lineAt = wordAt;
+      if (breakWords && !fits(word, wordAt)) {
         let piece = '';
         for (const ch of clusters(word)) {
-          if (piece && !fits(piece + ch)) {
-            push(piece);
+          if (piece && !fits(piece + ch, lineAt)) {
+            push(piece, lineAt);
+            lineAt += piece.length;
             piece = ch;
           } else piece += ch;
         }
         line = piece;
       }
     }
-    push(line);
+    push(line, lineAt);
   });
   return out;
 }
@@ -217,17 +320,21 @@ function placeRows(ctx, s, rows, info, size, px, dev) {
   const lineH = size * lineHeightOf(s, dev);
   const gap = Math.max(0, s.paraSpacing || 0) * px;
   const lines = rows.map((r) => r.text);
-  const widths = lines.map((l) => ctx.measureText(l).width);
+  const ats = rows.map((r) => r.at);
+  const widths = lines.map((l, i) => wide(ctx, s, l, ats[i], size));
   const leads = rows.map((r) => (r.first ? info[r.pi].first : info[r.pi].rest));
   const markers = rows.map((r) => (r.first ? info[r.pi].marker : null));
   const ys = [];
+  // room over a line for bigger words in it
+  const above = rows.map((r) => lineH * (tallOf(s, r.text, r.at) - 1));
   let y = 0;
   rows.forEach((r, i) => {
     if (i > 0 && r.first) y += gap;
+    y += above[i];
     ys.push(y);
     y += lineH;
   });
-  return { lines, widths, leads, markers, ys, lineH, blockH: y };
+  return { lines, ats, widths, leads, markers, ys, above, lineH, blockH: y };
 }
 
 // shrink-to-fit runs a small search every frame otherwise; the answer only changes when the text does
@@ -235,14 +342,14 @@ const fitCache = new Map();
 
 /** Largest font size (px, at most maxSize) whose wrapped words fit inside innerW x innerH. */
 function fitSize(ctx, s, content, maxSize, innerW, innerH, px, dev) {
-  const key = [content, s.font, s.weight, s.italic, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, maxSize, innerW, innerH, px, fontEpoch()].join('|');
+  const key = [content, runsKey(s), s.font, s.weight, s.italic, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, maxSize, innerW, innerH, px, fontEpoch()].join('|');
   const hit = fitCache.get(key);
   if (hit) return hit;
   const paras = content.split('\n');
   const fits = (size) => {
     ctx.font = fontString(s, size);
     const info = paraInfo(ctx, s, paras, size, px);
-    const P = placeRows(ctx, s, wrapText(ctx, content, innerW, false, info), info, size, px, dev);
+    const P = placeRows(ctx, s, wrapText(ctx, s, content, size, innerW, false, info), info, size, px, dev);
     if (P.blockH > innerH + 0.5) return false;
     return P.widths.every((w, i) => w + P.leads[i] <= innerW + 0.5);
   };
@@ -267,7 +374,12 @@ function freeLayout(ctx, s, content, px, dev) {
   ctx.font = fontString(s, size);
   const paras = content.split('\n');
   const info = paraInfo(ctx, s, paras, size, px);
-  const P = placeRows(ctx, s, paras.map((text, pi) => ({ text, pi, first: true })), info, size, px, dev);
+  let at = 0;
+  const P = placeRows(ctx, s, paras.map((text, pi) => {
+    const row = { text, pi, first: true, at };
+    at += text.length + 1;
+    return row;
+  }), info, size, px, dev);
   const w = Math.max(1, ...P.widths.map((x, i) => x + P.leads[i]));
   const h = P.blockH;
   const pad = s.background ? bgPads(s) : NO_PAD;
@@ -288,7 +400,7 @@ function boxLayout(ctx, s, content, px, dev) {
   const size = fit === 'shrink' ? fitSize(ctx, s, content, s.size * px, innerW, innerH, px, dev) : s.size * px;
   ctx.font = fontString(s, size);
   const info = paraInfo(ctx, s, content.split('\n'), size, px);
-  const P = placeRows(ctx, s, wrapText(ctx, content, innerW, true, info), info, size, px, dev);
+  const P = placeRows(ctx, s, wrapText(ctx, s, content, size, innerW, true, info), info, size, px, dev);
   const { blockH } = P;
   let boxH = bh * px;
   if (fit === 'height') {
@@ -305,12 +417,13 @@ function boxLayout(ctx, s, content, px, dev) {
 const layoutCache = new Map();
 function layoutText(ctx, s, content, px, dev) {
   const key = [
-    content, s.font, s.weight, s.italic, s.size, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
+    content, runsKey(s), s.font, s.weight, s.italic, s.size, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
     s.bgPad ? `${s.bgPad.top},${s.bgPad.right},${s.bgPad.bottom},${s.bgPad.left}` : '', s.box ? 1 : 0, s.boxW, s.boxH, s.boxFit, px, fontEpoch(),
   ].join('|');
   let L = layoutCache.get(key);
   if (!L) {
     L = s.box ? boxLayout(ctx, s, content, px, dev) : freeLayout(ctx, s, content, px, dev);
+    L.s = s; // for measuring its letters later
     if (layoutCache.size > 200) layoutCache.clear();
     layoutCache.set(key, L);
   }
@@ -326,13 +439,14 @@ function layoutText(ctx, s, content, px, dev) {
 function lineUnits(ctx, L) {
   if (L.units) return L.units;
   let word = -1;
-  L.units = L.lines.map((line) => {
+  L.units = L.lines.map((line, li) => {
     const cl = clusters(line);
-    const xs = [], wd = [];
+    const xs = [], wd = [], off = [];
     let prefix = '', before = 0, inWord = false;
     for (const c of cl) {
+      off.push(prefix.length);
       prefix += c;
-      const after = ctx.measureText(prefix).width;
+      const after = wide(ctx, L.s, prefix, L.ats[li], L.size);
       xs.push({ x: before, w: after - before });
       before = after;
       const space = !c.trim();
@@ -340,7 +454,7 @@ function lineUnits(ctx, L) {
       inWord = !space;
       wd.push(Math.max(0, word));
     }
-    return { cl, xs, wd };
+    return { cl, xs, wd, off };
   });
   L.clusterTotal = L.units.reduce((n, u) => n + u.cl.length, 0);
   L.wordTotal = word + 1;
@@ -354,7 +468,7 @@ export function measureTextClip(s) {
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
   const dev = hasDevanagari(content);
   setSpacing(ctx, s, dev, 1);
-  return freeLayout(ctx, { ...s, box: false }, content, 1, dev).box;
+  return freeLayout(ctx, { ...withRuns(s, content), box: false }, content, 1, dev).box;
 }
 
 /**
@@ -363,16 +477,22 @@ export function measureTextClip(s) {
  * on its letters as they are drawn now. Text on a path is cut into characters, each turned with
  * the path (a: degrees).
  * Returns { size, pieces: [{ text, x, y, a, line, gx, gy, pw }] }; size is the font size the pieces
- * use (a shrink-to-fit box may draw smaller than s.size). gx, gy: where the piece's letters are
+ * use (a shrink-to-fit box may draw smaller than s.size). A piece with styles of its own has `runs`,
+ * as text.runs. gx, gy: where the piece's letters are
  * drawn in the whole (the middle of its width, on the middle line), pw: its width as measured.
  */
 export function textPieces(s, unit = 'words') {
   if (typeof document === 'undefined') return { size: s.size, pieces: [] };
   const ctx = document.createElement('canvas').getContext('2d');
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
+  s = withRuns(s, content);
   const dev = hasDevanagari(content);
   setSpacing(ctx, s, dev, 1);
   const L = layoutText(ctx, s, content, 1, dev);
+  const runsOf = (text, at) => {
+    const list = cutRuns(s.rr, text, at).filter((c) => c.run).map((c) => ({ ...c.run, from: c.from, to: c.from + c.text.length }));
+    return list.length ? { runs: { of: text, list } } : {};
+  };
   const { size, lineH } = L;
   ctx.font = fontString(s, size);
   const units = lineUnits(ctx, L);
@@ -384,7 +504,7 @@ export function textPieces(s, unit = 'words') {
     for (const l of along.letters) {
       if (!l.text.trim()) continue;
       const x = l.x + shiftX, y = l.y + shiftY;
-      pieces.push({ text: l.text, x, y, a: (l.a * 180) / Math.PI, line: l.line, gx: x, gy: y, pw: ctx.measureText(l.text).width });
+      pieces.push({ text: l.text, x, y, a: (l.a * 180) / Math.PI, line: l.line, gx: x, gy: y, pw: wide(ctx, s, l.text, L.ats[l.line] + units[l.line].off[l.i], size), ...runsOf(l.text, L.ats[l.line] + units[l.line].off[l.i]) });
     }
     resetSpacing(ctx);
     return { size, pieces };
@@ -418,9 +538,12 @@ export function textPieces(s, unit = 'words') {
     for (const [a, b] of runs) {
       const text = u.cl.slice(a, b + 1).join('');
       // drawn on its own the piece is centred on its full width (letter spacing included)
-      const pw = ctx.measureText(text).width;
+      const at = L.ats[li] + u.off[a];
+      const pw = wide(ctx, s, text, at, size);
+      // (bigger words make room above them, in the piece as in the whole)
+      const lift = (lineH * (tallOf(s, text, at) - 1)) / 2;
       const x = X(li) + u.xs[a].x + pw / 2, mid = top + L.ys[li] + lineH / 2 + dy;
-      pieces.push({ text, x, y: mid - capShift(ctx, s, text), a: 0, line: li, gx: x + shiftX, gy: mid + shiftY, pw });
+      pieces.push({ text, x, y: mid - capShift(ctx, s, text) - lift, a: 0, line: li, gx: x + shiftX, gy: mid + shiftY, pw, ...runsOf(text, at) });
     }
   });
   resetSpacing(ctx);
@@ -449,6 +572,7 @@ export function capShift(ctx, s, content) {
  */
 export function drawText(ctx, s, t, dur, px, opts = {}) {
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
+  s = withRuns(s, content);
   const dev = hasDevanagari(content);
   const st = textAnimState(s.anim, t, dur, s.size * px);
   setSpacing(ctx, s, dev, px);
@@ -499,7 +623,7 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
       ctx.save();
       ctx.translate(l.x, l.y);
       ctx.rotate(l.a);
-      paintGlyphs(ctx, s, l.text, 0, 0, px, null, mode);
+      paintText(ctx, s, l.text, L.ats[l.line] + L.units[l.line].off[l.i], size, 0, 0, px, null, mode);
       ctx.restore();
     });
     // outlines first, so one letter's outline never covers the letter before it
@@ -532,7 +656,7 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   if (!st.perChar && !per && !revealing) {
     ctx.textAlign = 'left';
     drawMarkers(ctx, s, L, { X, Y, px, area, image: opts.markerImage });
-    lines.forEach((line, li) => paintGlyphs(ctx, s, line, X(li), Y(li) + lineH / 2, px, area));
+    lines.forEach((line, li) => paintText(ctx, s, line, L.ats[li], size, X(li), Y(li) + lineH / 2, px, area));
   } else {
     drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast: !!opts.fast, image: opts.markerImage });
   }
@@ -617,7 +741,7 @@ function bgPieces(ctx, s, L, { px, X, Y, grow, visible }) {
     let w = lineW(li), lx = x;
     const k = grow ? grow(li, n) : 1;
     if (k < 1) { lx = anchor(lx, w, k); w *= k; }
-    return { x: lx, w, top: Y(li), bottom: Y(li) + L.lineH };
+    return { x: lx, w, top: Y(li) - (L.above?.[li] || 0), bottom: Y(li) + L.lineH };
   });
   // vertical extent of a bar on line li: the padding outside the block, half the gap between lines
   const barTop = (li) => (li === 0 ? lines[li].top - P.top : lines[li].top + gap / 2);
@@ -782,7 +906,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
     drawMarkers(ctx, s, L, { X, Y, px, area, image, look: (li) => (counts[li] > 0 || !units[li].cl.length ? { alpha: 1 } : null) });
     lines.forEach((line, li) => {
       const n = counts[li];
-      if (n > 0) paintGlyphs(ctx, s, n === units[li].cl.length ? line : units[li].cl.slice(0, n).join(''), X(li), Y(li) + lineH / 2, px, area);
+      if (n > 0) paintText(ctx, s, n === units[li].cl.length ? line : units[li].cl.slice(0, n).join(''), L.ats[li], size, X(li), Y(li) + lineH / 2, px, area);
     });
     return;
   }
@@ -799,7 +923,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
   const unitOf = (p) => (unit === 'line' ? p.li : unit === 'word' ? p.wi : p.ci);
   // whole words / lines move as one string (better shaping) unless a loop or animator needs letters
   const groupBy = groupWords ? 'word' : look && unit !== 'letter' && !per && !pc.wave && !pc.rainbow && st.reveal >= 1 && st.erase >= 1 ? unit : null;
-  const gradText = isGradient(s.color) || isGradient(s.strokeColor);
+  const gradText = isGradient(s.color) || isGradient(s.strokeColor) || !!s.rr?.some((r) => isGradient(r.color));
   const baseFilter = ctx.filter;
   const pieces = [];
   let ci = 0;
@@ -818,7 +942,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
         if (u.cl[g].trim()) last.ink = last.w; // width without trailing spaces
         continue;
       }
-      linePieces.push({ text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
+      linePieces.push({ at: L.ats[li] + u.off[g], text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
       if (per) tracked += (per[c]?.tracking || 0) * px;
     }
     const x0 = X(li, tracked);
@@ -883,7 +1007,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur * px}px)`;
       // the gradient stays put in the block while the letter moves through it
       const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
-      paintGlyphs(ctx, ss, p.text, -p.w / 2, 0, px, local, mode);
+      paintText(ctx, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
     } else if (dx || scale !== 1 || blur > 0.3 || wipe < 1 || mark > 0) {
       // a piece-by-piece animation: move / grow it around its own centre
       const ox = p.x + p.w / 2 + dx, oy = p.y + dy;
@@ -903,8 +1027,8 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       }
       if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur}px)`;
       const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
-      paintGlyphs(ctx, ss, p.text, -p.w / 2, 0, px, local, mode);
-    } else paintGlyphs(ctx, ss, p.text, p.x, p.y + dy, px, area, mode);
+      paintText(ctx, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
+    } else paintText(ctx, ss, p.text, p.at, size, p.x, p.y + dy, px, area, mode, ss !== s);
     ctx.restore();
   };
   // a line's marker moves and fades with the first piece of its line
@@ -972,7 +1096,8 @@ export function tracePath(ctx, points, closed, sx = 1, sy = 1, tx = 0, ty = 0) {
   };
   ctx.moveTo(X(points[0].x), Y(points[0].y));
   for (let i = 1; i < points.length; i++) seg(points[i - 1], points[i]);
-  if (closed && points.length > 2) {
+  // two points can close too: a heart is only its top and its tip, joined by two curves
+  if (closed && points.length > 1) {
     seg(points[points.length - 1], points[0]);
     ctx.closePath();
   }
@@ -990,7 +1115,14 @@ export function shapeParts(shape, w, h) {
     fill: p.fill ?? shape.fill, stroke: p.stroke ?? shape.stroke,
     strokeWidth: p.strokeWidth === undefined ? shape.strokeWidth : p.strokeWidth * Math.max(w, h),
     cap: shape.cap || 'round',
+    paintBox: p.box || null,
   }));
+}
+
+/** A shape's paint; a gradient spans the shape's box, or for a part of a drawing with its own gradient that part's. */
+export function shapePaint(ctx, shape, paint, w, h) {
+  const b = shape.paintBox;
+  return b ? canvasPaint(ctx, paint, b.x * w, b.y * h, b.w * w, b.h * h) : canvasPaint(ctx, paint, -w / 2, -h / 2, w, h);
 }
 
 /** Shape centred on (0, 0) inside w x h. */
@@ -1002,8 +1134,15 @@ export function drawShape(ctx, shape, w, h) {
   ctx.beginPath();
   const hw = w / 2, hh = h / 2;
   switch (shape.type) {
-    case 'rect': ctx.rect(-hw, -hh, w, h); break;
-    case 'roundRect': roundRect(ctx, -hw, -hh, w, h, Math.min(w, h) * 0.2); break;
+    // corners: the layer's own corner radii (canvas px), set by the compositor
+    case 'rect':
+      if (shape.corners) cornerRect(ctx, -hw, -hh, w, h, shape.corners);
+      else ctx.rect(-hw, -hh, w, h);
+      break;
+    case 'roundRect':
+      if (shape.corners) cornerRect(ctx, -hw, -hh, w, h, shape.corners);
+      else roundRect(ctx, -hw, -hh, w, h, Math.min(w, h) * 0.2);
+      break;
     case 'circle': ctx.ellipse(0, 0, hw, hh, 0, 0, Math.PI * 2); break;
     case 'triangle': ctx.moveTo(0, -hh); ctx.lineTo(hw, hh); ctx.lineTo(-hw, hh); ctx.closePath(); break;
     case 'star':
@@ -1044,14 +1183,14 @@ export function drawShape(ctx, shape, w, h) {
   }
   const fill = () => {
     if (isEmptyPaint(shape.fill) || (shape.type === 'path' && shape.closed === false)) return;
-    ctx.fillStyle = canvasPaint(ctx, shape.fill, -hw, -hh, w, h);
+    ctx.fillStyle = shapePaint(ctx, shape, shape.fill, w, h);
     if (shape.rule === 'evenodd') ctx.fill('evenodd');
     else ctx.fill();
   };
   const stroke = () => {
     if (!(shape.strokeWidth > 0)) return;
     if (shape.cap) ctx.lineCap = ctx.lineJoin = shape.cap;
-    ctx.strokeStyle = canvasPaint(ctx, shape.stroke || '#fff', -hw, -hh, w, h);
+    ctx.strokeStyle = shapePaint(ctx, shape, shape.stroke || '#fff', w, h);
     ctx.lineWidth = shape.strokeWidth;
     ctx.stroke();
   };

@@ -15,7 +15,7 @@
  * Computers don't use any of it.
  */
 import { create } from 'zustand';
-import { clipEnd, sourceTimeAt } from '../model';
+import { clipEnd, hasGlass, sourceTimeAt } from '../model';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isPictureFx } from './gfx/effects';
 import { transitionWindow } from './catalog';
 import { onContextLost, perfProfile } from './perf';
@@ -77,6 +77,8 @@ function addClips(clips, doc, t, lite, out, times, depth) {
     else out.canvas += cost * times;
     if (c.bgFill?.type === 'blur') out.canvas += CANVAS_BLUR * m;
     if (c.masks?.length) out.canvas += 10 * c.masks.length * times;
+    // the layer's outline again, and a blur of a small copy of what is behind it
+    if (hasGlass(c)) out.canvas += 14 * times;
     const tr = c.transitionIn;
     if (tr?.type && tr.duration > 0) {
       const w = transitionWindow(c.start, tr);

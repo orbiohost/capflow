@@ -14,12 +14,13 @@ const { prisma } = await import('../src/db.js');
 const { fontWeight } = await import('../src/lib/mcp/helpers.js');
 const { withoutValues } = await import('../src/lib/mcp/log.js');
 const { portable, schemaProblems } = await import('../src/lib/mcp/schema.js');
-const { makeClip } = await import('@framity/shared/studio/model');
+const { makeClip, valueAt } = await import('@framity/shared/studio/model');
 const { placeOnTop } = await import('@framity/shared/studio/layers');
 const { LAYER_EFFECTS } = await import('@framity/shared/studio/layerCatalog');
 const { TEXT_STYLES } = await import('@framity/shared/studio/textStyles');
 const { soloHides } = await import('@framity/shared/studio/visibility');
-const { layerCatalog } = await import('../src/lib/mcp/layerTools.js');
+const { describeLayer, layerCatalog } = await import('../src/lib/mcp/layerTools.js');
+const { slimSvg } = await import('@framity/shared/studio/svg');
 const { TOOLS, TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
 
 const rows = new Map();
@@ -98,6 +99,162 @@ await check('hooks: a solid is a stand-in, filled with a composition; loops are 
 });
 await check('explode_text and text_to_shapes are offered, with comp_id', () => {
   for (const name of ['explode_text', 'text_to_shapes', 'text_to_masks']) assert.ok(TOOLS_BY_NAME.get(name)?.inputSchema.properties.comp_id, name);
+});
+await check('corner_radius and glass: set, animate, report, refuse', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', width: 0.5, height: 0.2, fill: 'rgba(255,255,255,0.12)', corner_radius: 40, glass: { blur: 30 } });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  assert.deepEqual(clip.corners, { tl: 40, tr: 40, br: 40, bl: 40 });
+  assert.deepEqual(clip.glass, { blur: 30, saturation: 0, brightness: 0, on: true });
+  run(doc, 'set_keyframes', { clip_id, property: 'glass.blur', keyframes: [{ time: 0, value: 0 }, { time: 1, value: 30 }] });
+  run(doc, 'set_keyframes', { clip_id, property: 'corner.tl', keyframes: [{ time: 0, value: 0 }, { time: 1, value: 40 }] });
+  assert.equal(valueAt(clip, 'glass.blur', 0), 0);
+  assert.equal(valueAt(clip, 'corner.tl', 1), 40);
+  assert.equal(valueAt(clip, 'corner.tr', 0), 40);
+  run(doc, 'set_layer', { clip_id, corner_radius: [10, 20, 30, 40], glass: null });
+  assert.deepEqual(clip.corners, { tl: 10, tr: 20, br: 30, bl: 40 });
+  assert.equal(clip.glass, null);
+  assert.equal(Object.keys(clip.keyframes).filter((k) => /^(glass|corner)\./.test(k)).length, 0);
+  assert.throws(() => run(doc, 'set_keyframes', { clip_id, property: 'glass.blur', keyframes: [{ time: 0, value: 0 }] }), /no glass/);
+  assert.throws(() => run(doc, 'set_layer', { clip_id, glass: { blurr: 3 } }), /not one of/);
+  assert.throws(() => run(doc, 'set_layer', { clip_id, corner_radius: [1, 2] }), /top left/);
+  const circle = run(doc, 'add_shape', { type: 'circle' });
+  assert.throws(() => run(doc, 'update_shape', { clip_id: circle.clip_id, corner_radius: 10 }), /rect and roundRect/);
+  const adj = run(doc, 'add_layer', { kind: 'adjustment' });
+  assert.throws(() => run(doc, 'set_layer', { clip_id: adj.clip_id, glass: {} }), /can't have glass/);
+  assert.ok(run(doc, 'set_mask', { clip_id: adj.clip_id, shape: 'rect' }).mask_id);
+});
+await check('import_svg: style sheets, one layer or a layer per part, in place', () => {
+  const svg = '<svg viewBox="0 0 200 100"><style>.a,.b{fill:#ff0000}.b{fill:#00ff00;stroke:#0000ff}</style><rect id="Left_x20_box" class="a" width="100" height="100"/><circle class="b" cx="150" cy="50" r="50"/><text>hi</text></svg>';
+  const doc = reel();
+  const one = run(doc, 'import_svg', { svg, width: 0.5 });
+  assert.equal(one.layers.length, 1);
+  assert.deepEqual(one.left_out, ['text']);
+  assert.equal(one.width, 0.5);
+  const two = run(doc, 'import_svg', { svg, width: 0.5, layers: 'parts', name: 'Logo' });
+  assert.deepEqual(two.layers.map((l) => l.name), ['Left box', 'Logo 2']);
+  assert.deepEqual(two.layers.map((l) => l.x), [-0.125, 0.125]);
+  const [left, right] = two.layers.map((l) => doc.clips.find((c) => c.id === l.clip_id));
+  assert.equal(left.shape.fill, '#ff0000');
+  assert.equal(right.shape.fill, '#00ff00');
+  assert.ok(left.groupId && left.groupId === right.groupId);
+  // the first part of the drawing is the lowest layer
+  const row = (c) => doc.tracks.findIndex((t) => t.id === c.trackId);
+  assert.ok(row(left) > row(right));
+  doc.media.push({ id: 'm_svg', name: 'logo.png', type: 'image', svg }, { id: 'm_png', name: 'x.png', type: 'image' });
+  assert.equal(run(doc, 'import_svg', { media_id: 'm_svg' }).layers[0].name, 'logo');
+  assert.throws(() => run(doc, 'import_svg', { media_id: 'm_png' }), /no SVG source/);
+  assert.throws(() => run(doc, 'import_svg', { svg: '<svg><text>x</text></svg>' }), /nothing that can be drawn/);
+  const many = `<svg>${'<rect width="5" height="5"/>'.repeat(101)}</svg>`;
+  assert.throws(() => run(doc, 'import_svg', { svg: many, layers: 'parts' }), /at most 100/);
+});
+await check('import_svg: a heavy file is slimmed, a 3D layer can have glass', () => {
+  const noise = `<!--${'x'.repeat(90_000)}--><metadata>${'y'.repeat(90_000)}</metadata>`;
+  const slim = slimSvg(`<svg viewBox="0 0 10 10">${noise}<rect width="10" height="10" fill="#ff0000"/></svg>`);
+  assert.ok(slim.length < 200, `${slim.length} characters left`);
+  assert.equal(run(reel(), 'import_svg', { svg: slim }).layers.length, 1);
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'roundRect' });
+  run(doc, 'set_layer', { clip_id, three_d: true, glass: { blur: 20 } });
+  assert.equal(doc.clips[0].glass.blur, 20);
+});
+await check('animate_along_path: a few curved keyframes on the line, facing along it', () => {
+  const doc = reel(); // 1080 x 1920
+  const { clip_id } = run(doc, 'add_shape', { type: 'arrow', duration: 4 });
+  const clip = doc.clips[0];
+  const at = (t) => [(valueAt(clip, 'x', t) + 0.5) * 1080, (valueAt(clip, 'y', t) + 0.5) * 1920];
+  // a half circle, radius 300, around 540, 960
+  const path = 'M240 960 A300 300 0 0 1 840 960';
+  const out = run(doc, 'animate_along_path', { clip_id, path, duration: 2, ease: 'linear', turn: true, turn_offset: 90 });
+  assert.ok(out.keyframes <= 5, `${out.keyframes} keyframes`);
+  assert.ok(Math.abs(out.length_px - 942) < 4, `${out.length_px} px`);
+  assert.equal(clip.orient, true);
+  assert.equal(clip.transform.rotation, 90);
+  for (let i = 0; i <= 20; i++) {
+    const [x, y] = at(i / 10), a = Math.PI * (1 - i / 20);
+    assert.ok(Math.hypot(x - 540 - 300 * Math.cos(a), y - 960 + 300 * Math.sin(a)) < 3, `off the line at ${i / 10}: ${x}, ${y}`);
+  }
+  for (const ease of ['easeInOut', 'bounceOut', 'hold', 'spring(180, 9)', [0.2, 0, 0, 1]]) {
+    run(doc, 'animate_along_path', { clip_id, path: 'M100 100 C300 100 300 500 500 500 S900 900 1000 1200', duration: 3, ease, turn: true });
+    const [x, y] = at(4);
+    assert.ok(Math.hypot(x - 1000, y - 1200) < 0.1, `${ease} ends at ${x}, ${y}`);
+    for (const k of ['x', 'y']) clip.keyframes[k].forEach((f, i, all) => assert.ok(Number.isFinite(f.v) && (!i || f.t > all[i - 1].t), `${ease}: ${k} ${i}`));
+  }
+  assert.throws(() => run(doc, 'animate_along_path', { clip_id, path: 'M0 0 L10 0 M5 5 L6 6' }), /one line/);
+  assert.throws(() => run(doc, 'animate_along_path', { clip_id, path: 'M5 5 L5 5' }), /no length/);
+});
+await check('set_motion_path: points, handles, reshaping, auto_orient', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'Go', duration: 4 });
+  const clip = doc.clips[0];
+  const points = [{ time: 2, x: 0.3, y: 0.3 }, { time: 0, x: -0.3, y: 0.3 }, { time: 1, x: 0, y: -0.2 }];
+  assert.equal(run(doc, 'set_motion_path', { clip_id, points, auto_orient: true }).points, 3);
+  assert.deepEqual(clip.keyframes.x.map((k) => k.v), [-0.3, 0, 0.3]);
+  assert.ok(clip.keyframes.x[1].so > 0 && clip.keyframes.x[1].si < 0);
+  assert.equal(valueAt(clip, 'y', 1), -0.2);
+  const shown = JSON.stringify(TOOLS_BY_NAME.get('get_project') && describeLayer(clip));
+  assert.match(shown, /auto_orient/);
+  run(doc, 'set_motion_path', { clip_id, curve: 'straight', auto_orient: false });
+  assert.equal(clip.keyframes.x[1].so, undefined);
+  assert.equal(clip.orient, false);
+  run(doc, 'set_motion_path', { clip_id, points: [{ time: 0, x: 0, y: 0, out: [0, -0.3] }, { time: 1, x: 0.4, y: 0, in: [0, -0.3] }] });
+  assert.ok(valueAt(clip, 'y', 0.5) < -0.2);
+  // set_keyframes on one side takes the curve off
+  run(doc, 'set_keyframes', { clip_id, property: 'x', keyframes: [{ time: 0, value: 0, ease: 'linear' }, { time: 1, value: 1 }] });
+  assert.equal(valueAt(clip, 'y', 0.5), 0);
+  assert.throws(() => run(doc, 'set_motion_path', { clip_id, points: [points[0], points[0]] }), /time of its own/);
+  assert.throws(() => run(doc, 'set_motion_path', { clip_id }), /Give points/);
+  const still = run(doc, 'add_text', { text: 'x' });
+  assert.throws(() => run(doc, 'set_motion_path', { clip_id: still.clip_id, curve: 'smooth' }), /does not move/);
+});
+await check('springs: as an ease, checked, in real seconds', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'Go', duration: 4 });
+  const clip = doc.clips[0];
+  const set = (ease) => run(doc, 'set_keyframes', { clip_id, property: 'scale', keyframes: [{ time: 0, value: 0, ease }, { time: 2, value: 1 }] });
+  set('spring( 180, 9 )');
+  assert.equal(clip.keyframes.scale[0].ease, 'spring(180,9,1)');
+  assert.ok(Math.max(...Array.from({ length: 40 }, (_, i) => valueAt(clip, 'scale', i / 20))) > 1.2, 'it does not swing over');
+  assert.equal(valueAt(clip, 'scale', 2), 1);
+  assert.throws(() => set('spring(bouncy)'), /written/);
+  assert.throws(() => set('spring(5000, 9, 1)'), /stiffness/);
+});
+await check('morph_shape: type, path, svg, another layer, one after the other', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', width: 0.3, height: 0.1, fill: '#ff0000', duration: 6 });
+  const clip = doc.clips[0];
+  const goal = run(doc, 'add_shape', { type: 'circle', width: 0.2, fill: '#00ff00' });
+  const a = run(doc, 'morph_shape', { clip_id, into_clip_id: goal.clip_id, hide_target: true, from: 1, duration: 1, ease: 'spring(170, 26, 1)' });
+  assert.deepEqual([a.morphs_from, a.morphs_to, a.shape_keyframes], [1, 2, 2]);
+  assert.equal(doc.clips.find((c) => c.id === goal.clip_id).hidden, true);
+  assert.equal(valueAt(clip, 'shape.fill', 2), '#00ff00');
+  assert.equal(Math.round(valueAt(clip, 'shape.h', 2)), Math.round(valueAt(clip, 'shape.w', 2)));
+  assert.equal(run(doc, 'morph_shape', { clip_id, type: 'star', from: 3 }).shape_keyframes, 4);
+  run(doc, 'morph_shape', { clip_id, svg: '<svg viewBox="0 0 10 10"><path fill="#0000ff" fill-rule="evenodd" d="M0 0H10V10H0Z M3 3H7V7H3Z"/></svg>', from: 5 });
+  assert.equal(valueAt(clip, 'shape.path', 6).length, 2);
+  assert.equal(valueAt(clip, 'shape.fill', 6), '#0000ff');
+  run(doc, 'set_keyframes', { clip_id, property: 'shape.path', view_box: '0 0 100 100', keyframes: [{ time: 0, value: 'M0 0H100V100Z' }, { time: 1, value: 'M50 0L100 100H0Z' }] });
+  assert.deepEqual(valueAt(clip, 'shape.path', 0)[0].points.map((p) => [p.x, p.y]), [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]]);
+  run(doc, 'set_keyframes', { clip_id, property: 'shape.path', keyframes: [] });
+  assert.equal(clip.shape.type, 'path');
+  const text = run(doc, 'add_text', { text: 'x' });
+  assert.throws(() => run(doc, 'morph_shape', { clip_id: text.clip_id, type: 'star' }), /text_to_shapes/);
+  assert.throws(() => run(doc, 'morph_shape', { clip_id }), /Give one of/);
+  assert.throws(() => run(doc, 'morph_shape', { clip_id, into_clip_id: clip_id }), /another shape/);
+});
+await check('style_words: find, style, keep on edit, clear', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'Ship faster, ship better' });
+  const clip = doc.clips[0];
+  const out = run(doc, 'style_words', { clip_id, styles: [{ words: 'faster', color: '#ff0000', weight: 'bold', size: 1.5 }, { words: 'SHIP', occurrence: 2, italic: true, font: 'montserrat' }] });
+  assert.deepEqual(out.word_styles, [{ words: 'faster', color: '#ff0000', weight: 700, size: 1.5 }, { words: 'ship', italic: true, font: 'Montserrat' }]);
+  run(doc, 'update_clip', { clip_id, text: { content: 'Now ship faster, ship better' } });
+  assert.deepEqual(describeLayer(clip).word_styles.map((w) => w.words), ['faster', 'ship']);
+  assert.equal(run(doc, 'style_words', { clip_id, styles: [{ words: 'faster', clear: true }] }).word_styles.length, 1);
+  assert.deepEqual(run(doc, 'style_words', { clip_id, clear_all: true }).word_styles, []);
+  assert.throws(() => run(doc, 'style_words', { clip_id, styles: [{ words: 'slower', italic: true }] }), /not in this text/);
+  assert.throws(() => run(doc, 'style_words', { clip_id, styles: [{ words: 'faster', size: 60 }] }), /multiple/);
+  assert.throws(() => run(doc, 'style_words', { clip_id, styles: [{ words: 'faster' }] }), /give a color/);
 });
 await check('add_text: the reported title, weight as number, text and name', () => {
   for (const weight of [700, '700', 'bold', 'Bold']) {

@@ -7,11 +7,13 @@
  * Keyframe easing maps 1:1 (our segment curve [x1, y1, x2, y2] = Lottie's o / i handles).
  * Expressions, bounce-style eases and other things Lottie can't describe are baked per frame.
  */
-import { EASE_FUNCS, EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, scaleSplit, valueAt } from '../model';
+import { EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, hasGlass, isPhysicsEase, scaleSplit, valueAt } from '../model';
 import { drawShape, shapeParts } from './draw';
 import { alphaOf, isGradient, paintColor, renderStops } from './paint';
 import { exprText } from './expressions';
-import { limbTurn } from './layerMath';
+import { turnOf } from './layerMath';
+import { hasHandle } from '@framity/shared/studio/motionPath';
+import { shapeWithOutlines } from '@framity/shared/studio/morph';
 
 const BLEND = { normal: 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'color-dodge': 6, 'color-burn': 7, 'hard-light': 8, 'soft-light': 9, difference: 10, exclusion: 11, hue: 12, saturation: 13, color: 14, luminosity: 15, add: 16 };
 const MASK_MODE = { add: 'a', subtract: 's', intersect: 'i', lighten: 'l', darken: 'd', difference: 'f', none: 'n' };
@@ -83,7 +85,7 @@ class Exporter {
   prop(clip, key, map, t0 = 0) {
     const frames = clip.keyframes?.[key];
     const hasExpr = exprAffects(clip, key);
-    if (hasExpr || frames?.some((f) => typeof f.ease === 'string' && EASE_FUNCS[f.ease])) return this.bake(clip, (lt) => map(valueAt(clip, key, lt)), t0);
+    if (hasExpr || frames?.some((f) => isPhysicsEase(f.ease) || hasHandle(f))) return this.bake(clip, (lt) => map(valueAt(clip, key, lt)), t0);
     if (!frames?.length) return { a: 0, k: r3(map(valueAt(clip, key, 0))) };
     if (frames.length === 1) return { a: 0, k: r3(map(frames[0].v)) };
     return {
@@ -132,12 +134,24 @@ class Exporter {
         : clip.keyframes?.scale?.length || exprAffects(clip, 'scale')
         ? this.prop(clip, 'scale', (v) => [v * 100 * fx, v * 100 * fy, 100], t0)
         : { a: 0, k: r3([valueAt(clip, 'scale', 0) * 100 * fx, valueAt(clip, 'scaleY', 0) * 100 * fy, 100]) },
-      // a rigged limb turns to its controller: its own rotation, worked out for each frame
-      r: this.clips && limbTurn(this.clips, clip, clip.start, W, H) != null
-        ? this.bake(clip, (lt) => limbTurn(this.clips, clip, clip.start + lt, W, H), t0)
+      // a rigged limb turns to its controller, and a layer may face along its path: worked out for each frame
+      r: turnOf(this.clips || [], clip, clip.start, W, H) != null ? this.turned(clip, t0)
         : this.prop(clip, 'rotation', (v) => v, t0),
       o: fade ? this.bake(clip, (lt) => valueAt(clip, 'opacity', lt) * 100 * fadeK(clip, lt), t0) : this.prop(clip, 'opacity', (v) => v * 100, t0),
     };
+  }
+
+  /** The rotation of such a layer, always the short way round from one frame to the next. */
+  turned(clip, t0) {
+    let last = null;
+    const seen = new Map();
+    return this.bake(clip, (lt) => {
+      if (seen.has(lt)) return seen.get(lt);
+      let a = turnOf(this.clips || [], clip, clip.start + lt, this.W, this.H) ?? 0;
+      if (last !== null) a -= Math.round((a - last) / 360) * 360;
+      seen.set(lt, (last = a));
+      return a;
+    }, t0);
   }
 
   /** Our clips (one composition) as Lottie layers, top first. */
@@ -181,6 +195,8 @@ class Exporter {
       ip: r3((c.start - t0) * fps), op: r3((clipEnd(c) - t0) * fps),
     };
     if (c.gfx?.length || c.effects?.length) this.skip('Effects', c.name || c.kind);
+    if (hasGlass(c)) this.skip('Glass (background blur)', c.name || c.kind);
+    if (c.corners && (c.kind !== 'shape' || new Set(Object.values(c.corners)).size > 1)) this.skip(c.kind === 'shape' ? 'Different corner radii (the first one kept)' : 'Rounded corners', c.name || c.kind);
     if (c.threeD) this.skip('3D (exported flat)', c.name || c.kind);
     if (c.paint?.strokes?.length) this.skip('Paint strokes', c.name || c.kind);
     let L;
@@ -213,6 +229,7 @@ class Exporter {
     const { unit } = this;
     const tx = c.text || {};
     if (isGradient(tx.color) || isGradient(tx.strokeColor)) this.skip('Gradient text (exported as its first colour)', c.name || 'Text');
+    if (tx.runs?.list?.length) this.skip('Styles of single words (the text\'s own kept)', c.name || 'Text');
     const font = tx.font || 'Montserrat';
     const style = tx.weight >= 700 ? 'Bold' : 'Regular';
     const fName = `${font.replace(/\s+/g, '')}-${style}`;
@@ -250,7 +267,9 @@ class Exporter {
     const s = sized ? this.bake(c, size, t0) : { a: 0, k: r3(size(0)) };
     const [w, h] = size(0);
     // a drawing is one group per part, the topmost first
-    const out = shapeParts({ ...sh, strokeWidth: (sh.strokeWidth || 0) * unit }, w, h).map((p) => this.shapeGroup(c, p, w, h, s, sized, t0)).reverse();
+    const morph = c.keyframes?.['shape.path']?.length > 0;
+    const drawn = { ...sh, strokeWidth: (sh.strokeWidth || 0) * unit };
+    const out = shapeParts(morph ? { ...shapeWithOutlines(drawn, valueAt(c, 'shape.path', 0)), morph: true } : drawn, w, h).map((p) => this.shapeGroup(c, p, w, h, s, sized, t0)).reverse();
     if (sh.repeat) {
       const lt = 0;
       out.push({
@@ -267,23 +286,31 @@ class Exporter {
     return out;
   }
 
+  /** A plain colour, following its keyframes. A drawing's parts have their own, which don't change. */
+  colour(c, key, value, t0) {
+    const frames = c.keyframes?.[key];
+    if (!frames?.length || (c.shape.type === 'vector' && !c.shape.flat) || frames.some((f) => isGradient(f.v))) return { a: 0, k: rgb(value) };
+    return this.bake(c, (lt) => rgb(valueAt(c, key, lt)), t0);
+  }
+
   /** One shape (or one part of a drawing) as a Lottie group. Outline widths are in output pixels. */
   shapeGroup(c, sh, w, h, s, sized, t0) {
     const items = [];
-    if (sh.type === 'rect' || sh.type === 'roundRect') items.push({ ty: 'rc', d: 1, p: { a: 0, k: [0, 0] }, s, r: { a: 0, k: sh.type === 'roundRect' ? r3(Math.min(w, h) * 0.2) : 0 } });
+    if (sh.type === 'rect' || sh.type === 'roundRect') items.push({ ty: 'rc', d: 1, p: { a: 0, k: [0, 0] }, s, r: c.corners ? this.prop(c, 'corner.tl', (v) => v * this.unit, t0) : { a: 0, k: sh.type === 'roundRect' ? r3(Math.min(w, h) * 0.2) : 0 } });
     else if (sh.type === 'circle') items.push({ ty: 'el', d: 1, p: { a: 0, k: [0, 0] }, s });
     else if (sh.type === 'star' || sh.type === 'burst') {
       const or = Math.min(w, h) / 2;
       items.push({ ty: 'sr', sy: 1, d: 1, pt: { a: 0, k: sh.type === 'star' ? 5 : 12 }, p: { a: 0, k: [0, 0] }, r: { a: 0, k: 0 }, or: { a: 0, k: r3(or) }, ir: { a: 0, k: r3(or * (sh.type === 'star' ? 0.45 : 0.72)) }, os: { a: 0, k: 0 }, is: { a: 0, k: 0 } });
     } else {
-      if (sized) this.skip('Animated size of custom shapes', c.name || 'Shape');
-      for (const path of tracePaths(sh, w, h)) items.push({ ty: 'sh', d: 1, ks: { a: 0, k: path } });
+      if (sized && !sh.morph) this.skip('Animated size of custom shapes', c.name || 'Shape');
+      if (sh.morph) items.push(...this.morph(c, t0));
+      else for (const path of tracePaths(sh, w, h)) items.push({ ty: 'sh', d: 1, ks: { a: 0, k: path } });
     }
     const filled = sh.fill && sh.fill !== 'transparent' && !(sh.type === 'path' && sh.closed === false);
-    if (filled) items.push(isGradient(sh.fill) ? gradientItem(sh.fill, w, h, false) : { ty: 'fl', c: { a: 0, k: rgb(sh.fill) }, o: { a: 0, k: 100 }, r: sh.rule === 'evenodd' ? 2 : 1 });
+    if (filled) items.push(isGradient(sh.fill) ? gradientItem(sh.fill, w, h, false) : { ty: 'fl', c: this.colour(c, 'shape.fill', sh.fill, t0), o: { a: 0, k: 100 }, r: sh.rule === 'evenodd' ? 2 : 1 });
     if (sh.strokeWidth > 0) {
       const line = { w: { a: 0, k: r3(sh.strokeWidth) }, lc: sh.trim || sh.cap ? 2 : 1, lj: 2 };
-      items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: { a: 0, k: rgb(sh.stroke || '#ffffff') }, o: { a: 0, k: 100 }, ...line });
+      items.push(isGradient(sh.stroke) ? { ...gradientItem(sh.stroke, w, h, true), ...line, ml: 4 } : { ty: 'st', c: this.colour(c, 'shape.stroke', sh.stroke || '#ffffff', t0), o: { a: 0, k: 100 }, ...line });
     }
     if ([sh.fill, sh.stroke].some((p) => isGradient(p) && (p.type === 'angular' || p.type === 'diamond'))) this.skip('Angular / diamond gradients (exported as radial)', c.name || 'Shape');
     const lost = SHAPE_OPERATORS.filter((o) => sh[o.id] && !['trim', 'repeat'].includes(o.id)).map((o) => o.label);
@@ -298,6 +325,45 @@ class Exporter {
     }
     items.push({ ty: 'tr', p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 } });
     return { ty: 'gr', nm: c.name || 'Shape', it: items };
+  }
+
+  /**
+   * An animated outline: one path per outline, a picture of it every frame. Between two keyframes the
+   * outlines are the same ones; there may be more or fewer after the next, so each stretch has its own
+   * paths, empty the rest of the time.
+   */
+  morph(c, t0) {
+    const frames = [];
+    const n = Math.max(1, Math.round(c.duration * this.fps));
+    let most = 0;
+    for (let i = 0; i <= n; i++) {
+      const lt = Math.min(c.duration, i / this.fps);
+      const list = valueAt(c, 'shape.path', lt);
+      frames.push({ t: r3((c.start + lt - t0) * this.fps), list, w: valueAt(c, 'shape.w', lt) * this.unit, h: valueAt(c, 'shape.h', lt) * this.unit });
+      most = Math.max(most, list.length);
+    }
+    const toPath = (o, w, h) => (o ? {
+      c: o.closed !== false,
+      v: o.points.map((p) => r3([p.x * w, p.y * h])), i: o.points.map((p) => r3([(p.ix || 0) * w, (p.iy || 0) * h])), o: o.points.map((p) => r3([(p.ox || 0) * w, (p.oy || 0) * h])),
+    } : { c: true, v: [[0, 0]], i: [[0, 0]], o: [[0, 0]] });
+    // players keep the number of points the path starts with: shorter ones repeat their last point
+    const pad = (s, n) => {
+      const m = s.v.length;
+      if (m >= n) return s;
+      const more = Array.from({ length: n - m }, () => [0, 0]);
+      return { c: s.c, v: [...s.v, ...more.map(() => s.v[m - 1])], i: [...s.i, ...more], o: [...s.o.slice(0, -1), ...more, s.o[m - 1]] };
+    };
+    return Array.from({ length: most }, (_, j) => {
+      const k = [], count = Math.max(1, ...frames.map((f) => f.list[j]?.points.length || 1));
+      let last = null;
+      for (const f of frames) {
+        const s = pad(toPath(f.list[j], f.w, f.h), count), now = JSON.stringify(s);
+        if (now === last) continue;
+        last = now;
+        k.push({ t: f.t, s: [s], h: 1 });
+      }
+      return { ty: 'sh', d: 1, ks: k.length > 1 ? { a: 1, k } : { a: 0, k: k[0].s[0] } };
+    });
   }
 
   masks(c, t0) {

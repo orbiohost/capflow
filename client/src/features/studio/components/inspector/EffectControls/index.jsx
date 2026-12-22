@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../../store';
-import { baseValue, joinScale, setBaseValue, uid } from '../../../model';
+import { CORNERS, GLASS_DEFAULTS, baseValue, joinScale, setBaseValue, uid } from '../../../model';
 import { useT } from '../../../i18n';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { Popover } from '../../Popover';
@@ -49,8 +49,13 @@ const FIXED_KEYS = {
   opacity: ['opacity'],
   crop: ['crop.l', 'crop.r', 'crop.t', 'crop.b'],
   volume: ['volume'],
+  corners: CORNERS.map((k) => `corner.${k}`),
+  glass: Object.keys(GLASS_DEFAULTS).map((k) => `glass.${k}`),
 };
-const FIXED_DEFAULTS = { ...MOTION_DEFAULTS, opacity: 1, 'crop.l': 0, 'crop.r': 0, 'crop.t': 0, 'crop.b': 0, volume: 1 };
+const FIXED_DEFAULTS = { ...MOTION_DEFAULTS, opacity: 1, 'crop.l': 0, 'crop.r': 0, 'crop.t': 0, 'crop.b': 0, volume: 1,
+  ...Object.fromEntries(CORNERS.map((k) => [`corner.${k}`, 0])),
+  ...Object.fromEntries(Object.entries(GLASS_DEFAULTS).map(([k, v]) => [`glass.${k}`, v])),
+};
 
 /** Where a section's open / closed state is kept (per clip kind; effects by type). */
 const openKey = (sec) => (sec.effect ? `${sec.kind}:${sec.effect.type}` : sec.id);

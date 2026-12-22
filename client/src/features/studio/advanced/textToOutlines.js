@@ -93,16 +93,26 @@ export async function textToShapes(id, { perChar = false, agent = false, path: a
       const b = contourBounds(all);
       const bw = Math.max(1e-3, b.x1 - b.x0), bh = Math.max(1e-3, b.y1 - b.y0);
       const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
-      const contours = all.map((k) => ({
+      const boxed = (list) => list.map((k) => ({
         closed: true,
         points: k.points.map((p) => ({ x: (p.x - cx) / bw, y: (p.y - cy) / bh, ix: p.ix / bw, iy: p.iy / bh, ox: p.ox / bw, oy: p.oy / bh })),
       }));
+      // words in colours of their own: a part of the drawing per colour
+      const colours = new Map();
+      for (const g of group) {
+        const key = JSON.stringify(g.color ?? null);
+        colours.set(key, [...(colours.get(key) || []), g]);
+      }
+      const several = colours.size > 1;
       const c = copyOf(cd, id);
       c.kind = 'shape';
       c.name = perChar ? group[0].text : `${src.name || 'Text'} Outlines`;
       c.shape = {
-        type: 'contours', contours, rule: 'nonzero', w: bw, h: bh, anim: 'none',
-        fill: s.color ?? '#ffffff', stroke: s.strokeColor || '#000000',
+        ...(several
+          ? { type: 'vector', parts: [...colours.values()].map((list) => ({ contours: boxed(list.flatMap((g) => g.contours)), ...(list[0].color !== undefined ? { fill: list[0].color } : {}) })) }
+          : { type: 'contours', contours: boxed(all), rule: 'nonzero' }),
+        w: bw, h: bh, anim: 'none',
+        fill: (several ? undefined : group[0].color) ?? s.color ?? '#ffffff', stroke: s.strokeColor || '#000000',
         // text draws its outline twice as wide, behind the letters: the same look
         strokeWidth: s.strokeWidth > 0 ? s.strokeWidth * 2 : 0, strokeBehind: s.strokeWidth > 0, cap: 'round',
       };

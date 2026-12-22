@@ -5,7 +5,7 @@
  *
  * Units: `scale` turns the stored value into the shown one (0.25 -> 25 with scale 100).
  */
-import { baseValue, hasAudio, scaleSplit, valueAt } from '../../../model';
+import { GLASS_DEFAULTS, baseValue, canGlass, canRound, hasAudio, hasGlass, scaleSplit, valueAt } from '../../../model';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
 import { gpuStatus } from '../../../engine/gpu/device';
@@ -36,6 +36,10 @@ const motionRows = (clip) => (scaleSplit(clip) || clip.scaleLink === false ? MOT
 
 const CROP_ROWS = [['l', 'Left'], ['r', 'Right'], ['t', 'Top'], ['b', 'Bottom']].map(([e, label]) => ({ id: `crop.${e}`, label, keys: [`crop.${e}`], unit: pct(0, 90), def: [0] }));
 
+const CORNER_ROWS = [['tl', 'Top left'], ['tr', 'Top right'], ['br', 'Bottom right'], ['bl', 'Bottom left']].map(([e, label]) => ({ id: `corner.${e}`, label, keys: [`corner.${e}`], unit: raw(0, 300, 1, ' px'), def: [0] }));
+const GLASS_ROWS = [['blur', 'Blur', raw(0, 100, 0.5, ' px')], ['saturation', 'Saturation', raw(-100, 100)], ['brightness', 'Brightness', raw(-100, 100)]]
+  .map(([k, label, unit]) => ({ id: `glass.${k}`, label, keys: [`glass.${k}`], unit, def: [GLASS_DEFAULTS[k]] }));
+
 const paintRow = (key, label) => ({ id: key, label, keys: [key], paint: true });
 
 function textRows(clip) {
@@ -53,6 +57,7 @@ function shapeRows(clip) {
     paintRow('shape.fill', 'Fill'),
     ...(s.strokeWidth > 0 ? [paintRow('shape.stroke', 'Outline')] : []),
     { id: 'shape.size', label: 'Size', keys: ['shape.w', 'shape.h'], axes: ['W', 'H'], unit: raw(1, 4000, 1, ' px'), def: [300, 300] },
+    ...(clip.keyframes?.['shape.path']?.length ? [{ id: 'shape.path', label: 'Path (morph)', keys: ['shape.path'], path: true }] : []),
   ];
 }
 
@@ -107,6 +112,9 @@ export function sectionsFor(clip, media) {
     });
   }
   if (CROPPABLE.includes(k)) out.push({ id: 'crop', kind: 'fixed', title: 'Crop', rows: CROP_ROWS, switch: true, on: !off.has('crop') });
+  // only once they are on: their switches are in the Inspector
+  if (clip.corners && canRound(clip)) out.push({ id: 'corners', kind: 'fixed', title: 'Rounded corners', rows: CORNER_ROWS });
+  if (hasGlass(clip) && canGlass(clip)) out.push({ id: 'glass', kind: 'fixed', title: 'Glass', rows: GLASS_ROWS });
   if (SPEEDY.includes(k)) out.push({ id: 'speed', kind: 'link', title: 'Speed', rows: [] });
   if (hasAudio(clip, media) && !clip.audioDetached) out.push({ id: 'volume', kind: 'fixed', title: 'Volume', rows: [{ id: 'volume', label: 'Level', keys: ['volume'], unit: pct(0, 400), def: [1] }] });
   if (k !== 'audio') {
@@ -156,7 +164,7 @@ export function rowEdited(clip, row) {
     return false;
   }
   if (rowAnimated(clip, row)) return true;
-  if (row.paint) return false;
+  if (row.paint || row.path) return false;
   return row.keys.some((k, i) => !near(baseValue(clip, k), row.def[i]));
 }
 

@@ -3,6 +3,7 @@
 import { badRequest, notFound } from '../errors.js';
 import { ID } from '../studioProjects.js';
 import { EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/studio/model';
+import { SPRINGS, SPRING_LIMITS, springEase, springOf } from '@framity/shared/studio/easing';
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { readColor } from '@framity/shared/studio/svg';
@@ -57,7 +58,7 @@ export function fontWeight(v, what = 'text.weight') {
 
 const familiesOf = (doc) => [...FONT_FAMILIES, ...(doc.fonts || []).map((f) => f?.family).filter(Boolean)];
 /** The font as the editor spells it ("montserrat" -> "Montserrat"), or as given when it has none like it. */
-const fontName = (doc, v) => {
+export const fontName = (doc, v) => {
   const name = str(v, 'text.font', 100).trim();
   if (!name) throw badRequest('text.font is empty');
   return familiesOf(doc).find((f) => f.toLowerCase() === name.toLowerCase()) || name;
@@ -246,9 +247,15 @@ export const paintArg = (description) => anyOf(description, { type: 'string' }, 
 export const easeArg = (description) => anyOf(description, { type: 'string' }, { type: 'array', items: { type: 'number' } });
 
 const EASE_NAMES = [...Object.keys(EASINGS), ...Object.keys(EASE_FUNCS)];
-export const EASE_HELP = `${EASE_NAMES.join(', ')}, or your own curve [x1, y1, x2, y2] (CSS cubic-bezier)`;
+export const EASE_HELP = `${EASE_NAMES.join(', ')}, your own curve [x1, y1, x2, y2] (CSS cubic-bezier), or a spring "spring(stiffness, damping, mass)" in real seconds: ${SPRINGS.map(([name, v]) => `${name.toLowerCase()} spring(${v.join(', ')})`).join(', ')}`;
 export function easeOf(v, fallback = 'easeInOut') {
   if (v === undefined || v === null) return fallback;
+  if (typeof v === 'string' && v.trim().startsWith('spring')) {
+    const text = v.trim(), given = text.match(/-?[\d.]+/g)?.map(Number) || [];
+    if (!springOf(text)) throw badRequest('A spring is written "spring(stiffness, damping, mass)", e.g. "spring(180, 9, 1)"');
+    Object.entries(SPRING_LIMITS).forEach(([k, [min, max]], i) => given[i] !== undefined && num(given[i], `spring ${k}`, { min, max }));
+    return springEase([given[0], given[1], given[2] ?? 1], springOf(text).reversed);
+  }
   if (!Array.isArray(v)) return oneOf(v, EASE_NAMES, 'ease');
   if (v.length !== 4) throw badRequest('An ease curve is four numbers: [x1, y1, x2, y2]');
   return v.map((n, i) => num(n, 'ease', i % 2 ? { min: -5, max: 5 } : { min: 0, max: 1 }));

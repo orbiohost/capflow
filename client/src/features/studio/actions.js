@@ -5,7 +5,7 @@
 import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, whenNotPlaying, whenNotScrubbing, workRange } from './store';
 import * as ops from './ops';
 import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, sourceTimeAt, uid } from './model';
-import { importFile, inspectMedia, makeProxy, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
+import { importFile, inspectMedia, makeProxy, svgToKeep, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
 import { isLowEnd } from './engine/device';
 import { deviceCanvasMax, onPerfChange, perfProfile } from './engine/perf';
 import { flattenVideoClips, onVideoLate } from './engine/frames';
@@ -18,11 +18,13 @@ import { fillPlaceholder } from './templates';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from './plan';
 import { findClip, localTime } from './scope';
 import { duplicateLayers } from './advanced/order';
-import { askChoice, askConfirm, askText } from './components/ui';
+import { askChoice, askConfirm, askText, pickFiles } from './components/ui';
 import { resolveEssential } from './advanced/essentials';
 import { pickMedia } from './components/MediaPicker';
 import { askPrecompose } from './components/PrecomposeDialog';
 import { setParent } from '@framity/shared/studio/layers';
+import { parseSvg } from '@framity/shared/studio/svg';
+import { MAX_SVG_LAYERS, drawingBox, svgLayers } from '@framity/shared/studio/svgLayers';
 import { compAt, compBox, compDuration, compFrame, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
 
 const S = () => useStudio.getState();
@@ -897,6 +899,70 @@ export function addClips(clips, at = S().time) {
     }),
   );
   S().select(ids);
+}
+
+/**
+ * An SVG drawing (its source) as editable shape layers in the middle of the frame, at its own size
+ * or as large as fits comfortably. split: a layer per part, grouped; asked when it isn't given and
+ * the drawing has more than one part.
+ */
+export async function addSvgShapes(source, name = 'Drawing', { split } = {}) {
+  try {
+    const { parts, ignored } = parseSvg(source);
+    if (split === undefined && parts.length > 1 && parts.length <= MAX_SVG_LAYERS) {
+      const how = await askChoice({
+        title: 'Add as shape layers',
+        message: `"${name}" has ${parts.length} parts.`,
+        options: [
+          { value: 'one', label: 'One layer', description: 'Move and animate the whole drawing together', primary: true },
+          { value: 'parts', label: 'A layer per part', description: 'Animate each part on its own' },
+        ],
+      });
+      if (!how) return;
+      split = how === 'parts';
+    }
+    const { width, height } = frameSize(S().doc.settings);
+    const W = (width * 1080) / height, H = 1080;
+    const box = drawingBox(parts);
+    // project pixels are the drawing's own size; small icons grow to a third of the frame
+    const fit = (k) => Math.min((W * k) / (box.w || 1e-9), (H * k) / (box.h || 1e-9));
+    const scale = Math.min(fit(0.8), Math.max(1080 / height, fit(0.33)));
+    const span = advanced() ? layerSpan() : { start: S().time, duration: 4 };
+    const clips = svgLayers(parts, { scale, split: !!split, name }).map((l) => {
+      const c = makeClip('shape', { name: l.name, duration: span.duration, shape: l.shape });
+      c.transform.x = l.x / W;
+      c.transform.y = l.y / H;
+      intoOpenArea(c);
+      return c;
+    });
+    addClips(clips, span.start);
+    if (ignored.length) S().notify(`Added without what shapes can't show: ${ignored.join(', ')}`);
+  } catch (e) {
+    S().notify(e.message, 'error');
+  }
+}
+
+/** Pick an SVG file and add it as shape layers. */
+export async function importSvgShapes() {
+  const [file] = await pickFiles({ accept: '.svg,image/svg+xml', multiple: false });
+  if (file) await addSvgShapes(await file.text(), file.name.replace(/\.svg$/i, ''));
+}
+
+/**
+ * A picture in the Media panel as shape layers. One imported before its SVG source was kept (it became
+ * a PNG) asks for the SVG file once and remembers it.
+ */
+export async function addMediaShapes(media) {
+  let { svg } = media;
+  if (!svg) {
+    const [file] = await pickFiles({ accept: '.svg,image/svg+xml', multiple: false });
+    if (!file) return;
+    const text = await file.text();
+    svg = svgToKeep(text);
+    if (svg) S().commit((d) => (d.media.find((m) => m.id === media.id).svg = svg));
+    else svg = text; // too large to keep: the reader says so
+  }
+  await addSvgShapes(svg, media.name.replace(/\.\w+$/, ''));
 }
 
 /** Store an AudioBuffer (generated music, SFX, voiceover) as media and add it to the timeline. */

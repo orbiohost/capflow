@@ -4,10 +4,11 @@
 // like one made by hand.
 import vm from 'node:vm';
 import { badRequest, notFound } from '../errors.js';
-import { ANIMATABLE, SHAPE_OPS, frameSize, makeClip, projectDuration, setBaseValue, shapeOperatorOf, SHAPE_OPERATORS, TEXT_PATH, valueAt } from '@framity/shared/studio/model';
+import { ANIMATABLE, CORNERS, GLASS_DEFAULTS, SHAPE_OPS, canGlass, canRound, frameSize, makeClip, hasGlass, projectDuration, setBaseValue, shapeOperatorOf, SHAPE_OPERATORS, TEXT_PATH, valueAt } from '@framity/shared/studio/model';
 import { BLEND_MODES, SHAPES } from '@framity/shared/studio/catalog';
 import { LAYER_EFFECTS } from '@framity/shared/studio/layerCatalog';
-import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, setParent, setShapeOp, threeDefaults } from '@framity/shared/studio/layers';
+import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, setParent, setShapeOp, oneColour, threeDefaults } from '@framity/shared/studio/layers';
+import { straightPath } from '@framity/shared/studio/motionPath';
 import { EXPRESSION_PRESETS, checkExpression, exprError, exprProp, restoreExprScope, setExprScope } from '@framity/shared/studio/expressions';
 import { setSwitch, switchOn } from '@framity/shared/studio/visibility';
 import { makesCycle } from '@framity/shared/studio/layerMath';
@@ -15,8 +16,11 @@ import { intoBox, parsePath } from '@framity/shared/studio/svg';
 import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipOf, color, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, soloNote, str } from './helpers.js';
 import { keyTools } from './keyTools.js';
 import { anyOf } from './schema.js';
+import { LOOK_ARGS, applyLook } from './look.js';
 import { MOTION_TOOLS, mapCatalog, motionCatalog, motionInfo } from './motionTools.js';
 import { SHAPE_TOOLS, readSvg } from './shapeTools.js';
+import { MOVE_TOOLS, wordStyles } from './moveTools.js';
+import { outlineOf } from '@framity/shared/studio/morph';
 
 // ---- effects --------------------------------------------------------------------------------
 
@@ -113,19 +117,21 @@ const TEXT_PAINTS = ['text.color', 'text.strokeColor', 'text.bgColor'];
 const TEXT_PATH_KEYS = Object.keys(TEXT_PATH).map((k) => `text.${k}`);
 const ANIMATION_HELP = {
   any_clip: BASIC,
-  shapes: ['shape.w', 'shape.h', 'shape.fill', 'shape.stroke', ...Object.keys(SHAPE_OPS).map((k) => `shape.${k}`)],
+  shapes: ['shape.path (the outline, as SVG path data; morph_shape is easier)', 'shape.w', 'shape.h', 'shape.fill', 'shape.stroke', ...Object.keys(SHAPE_OPS).map((k) => `shape.${k}`)],
   text: [...TEXT_PAINTS, ...TEXT_PATH_KEYS],
   solids: ['fill'],
   effects: ['fx.<effect_id> (intensity, from add_effect)', 'gfx.<effect_id>.<setting> (from add_layer_effect)'],
   masks: MASK_KEYS.map((k) => `mask.<mask_id>.${k}`),
   cameras: CAMERA_KEYS,
   lights: LIGHT_KEYS,
+  corners: CORNERS.map((k) => `corner.${k} (px; pictures, solids and rectangles)`),
+  glass: Object.keys(GLASS_DEFAULTS).map((k) => `glass.${k} (needs glass on: set_layer glass)`),
   layers_3d: ['z', 'rx', 'ry', 'ex.depth'],
   time: ['remap (time remapping of video, audio, GIF and composition clips: value = the second of the source shown at that moment)'],
   controls: ['ctrl.<control_id> (sliders on a layer, see `controls` in get_project)'],
 };
 
-/** What kind of value a property takes on this clip: 'number', 'paint' or 'path'. Refuses what it does not have. */
+/** What kind of value a property takes on this clip: 'number', 'paint', 'path' (a mask) or 'outline' (a shape). Refuses what it does not have. */
 function propertyType(clip, key) {
   const no = (why) => badRequest(`${why}. list_catalog kind "animation" lists what can be animated`);
   if (typeof key !== 'string' || key.length > 80) throw no('property must be a name like "opacity"');
@@ -134,6 +140,7 @@ function propertyType(clip, key) {
   if (group === 'shape') {
     if (clip.kind !== 'shape') throw no(`${key} is for shapes and this is a ${clip.kind} clip`);
     if (['shape.fill', 'shape.stroke'].includes(key)) return 'paint';
+    if (key === 'shape.path') return 'outline';
     if (['shape.w', 'shape.h'].includes(key) || (field === undefined && Object.hasOwn(SHAPE_OPS, id))) return 'number';
   } else if (TEXT_PAINTS.includes(key)) {
     if (clip.kind !== 'text') throw no(`${key} is for text and this is a ${clip.kind} clip`);
@@ -161,6 +168,16 @@ function propertyType(clip, key) {
     const ctl = clip.controls?.find((c) => c.id === id);
     if (!ctl) throw no(`This clip has no control "${id}"`);
     if (ctl.type === 'point' ? ['x', 'y'].includes(field) : field === undefined) return 'number';
+  } else if (group === 'corner') {
+    if (!canRound(clip)) throw no(`This ${clip.kind} clip has no corners to round`);
+    if (CORNERS.includes(id) && field === undefined) {
+      // a rounded rectangle has its own look until its corners are set: keep the other three
+      if (!clip.corners) throw no('This clip has no rounded corners: set corner_radius first (0 for square)');
+      return 'number';
+    }
+  } else if (group === 'glass') {
+    if (!canGlass(clip) || !hasGlass(clip)) throw no('This clip has no glass: set_layer glass first');
+    if (Object.hasOwn(GLASS_DEFAULTS, id) && field === undefined) return 'number';
   } else if (group === 'mask') {
     if (!clip.masks?.some((m) => m.id === id)) throw no(`This clip has no mask "${id}"`);
     if (MASK_KEYS.includes(field)) return field === 'path' ? 'path' : 'number';
@@ -173,19 +190,25 @@ function propertyType(clip, key) {
   throw no(`"${key.slice(0, 60)}" can't be animated on this ${clip.kind} clip`);
 }
 
-/** One outline for a mask, in the layer's own box (0,0 top left .. 1,1 bottom right unless view is given). */
-function maskPath(d, view) {
-  const contours = readSvg(() => parsePath(str(d, 'mask path', 50_000)));
-  if (contours.length > 1) throw badRequest('One mask is one outline: add a second mask (mode "subtract" for a hole)');
-  if (contours[0].points.length < 3) throw badRequest('A mask outline needs at least 3 points');
+/** Path data in the layer's own box (0,0 top left .. 1,1 bottom right unless view is given). */
+function pathInBox(contours, view) {
   let box = { x: 0, y: 0, w: 1, h: 1 };
   if (view !== undefined) {
     const v = String(view).trim().split(/[\s,]+/).map(Number);
     if (v.length !== 4 || v.some((x) => !Number.isFinite(x)) || !(v[2] > 0) || !(v[3] > 0)) throw badRequest('view_box must be "x y width height"');
     box = { x: v[0], y: v[1], w: v[2], h: v[3] };
   }
-  return intoBox(contours, box)[0].points;
+  return intoBox(contours, box);
 }
+/** One outline for a mask. */
+function maskPath(d, view) {
+  const contours = readSvg(() => parsePath(str(d, 'mask path', 50_000)));
+  if (contours.length > 1) throw badRequest('One mask is one outline: add a second mask (mode "subtract" for a hole)');
+  if (contours[0].points.length < 3) throw badRequest('A mask outline needs at least 3 points');
+  return pathInBox(contours, view)[0].points;
+}
+/** What shape.path is at a keyframe: one or more outlines (an inner one is a hole). */
+const shapeOutline = (d, view) => outlineOf({ type: 'contours', rule: 'evenodd', contours: pathInBox(readSvg(() => parsePath(str(d, 'shape path', 50_000))), view) });
 
 // ---- expressions ------------------------------------------------------------------------------
 
@@ -338,11 +361,13 @@ function applyLayer(doc, clip, a) {
     if (clip.kind !== 'color') throw badRequest('fill is for solids. Use update_shape for shapes and update_clip for text');
     clip.fill = paint(a.fill, 'fill');
   }
+  applyLook(clip, a);
   if (a.blend !== undefined) clip.blend = oneOf(a.blend, BLEND_MODES.map(([id]) => id), 'blend mode');
   // a switch that comes from the track is turned off there, and handed to the others on it
   if (a.hidden !== undefined) setSwitch(doc, [clip.id], 'hidden', !!a.hidden);
   if (a.solo !== undefined) setSwitch(doc, [clip.id], 'solo', !!a.solo);
   if (a.preserve_transparency !== undefined) clip.preserve = !!a.preserve_transparency;
+  if (a.auto_orient !== undefined) clip.orient = !!a.auto_orient;
   if (a.motion_blur !== undefined) {
     clip.motionBlur = !!a.motion_blur;
     // the project's switch has to be on too
@@ -372,6 +397,7 @@ const LAYER_ARGS = {
   parent: { type: ['string', 'null'], description: 'Clip id this layer follows (position, scale, rotation), or null. It does not jump when linked' },
   matte: { type: ['object', 'null'], description: 'Track matte: show this layer only where another one is. { clip_id, mode: alpha | alphaInv | luma | lumaInv }. The other layer is hidden. E.g. video inside text: the video with a text clip as its matte', properties: { clip_id: { type: 'string' }, mode: { type: 'string', enum: MATTE_MODES.map(([id]) => id) } } },
   blend: { type: 'string', enum: BLEND_MODES.map(([id]) => id) },
+  ...LOOK_ARGS,
   three_d: { type: 'boolean', description: '3D layer: can turn in space, and cameras and lights see it' },
   position_3d: { type: 'object', description: 'z in project pixels (positive = further away), rx / ry rotation in degrees', properties: { z: { type: 'number' }, rx: { type: 'number' }, ry: { type: 'number' } } },
   anchor: { type: 'object', description: 'Point the layer turns and scales around, as an offset from its centre in fractions of the frame', properties: { x: { type: 'number' }, y: { type: 'number' } } },
@@ -383,6 +409,7 @@ const LAYER_ARGS = {
   hidden: { type: 'boolean' },
   solo: { type: 'boolean', description: 'Show only soloed layers (in the export too): to look at one alone, then turn it off again' },
   preserve_transparency: { type: 'boolean', description: 'Draw only where the layers below already have a picture' },
+  auto_orient: { type: 'boolean', description: 'Turn to face the direction it moves in; its own rotation is added' },
   motion_blur: { type: 'boolean', description: 'Blur fast moves (keyframed or expression-driven)' },
 };
 const LAYER_KINDS = { solid: 'color', null: 'null', adjustment: 'adjustment', camera: 'camera', light: 'light' };
@@ -399,11 +426,12 @@ function maskFromBox(shape, box) {
 
 export const LAYER_TOOLS = [
   ...SHAPE_TOOLS,
+  ...MOVE_TOOLS,
   ...MOTION_TOOLS,
   {
     name: 'add_layer',
     title: 'Add a layer',
-    description: 'Add an Advanced mode layer on top: solid (a colour or gradient over the frame), null (an invisible handle: parent several layers to it and animate it to move them together), adjustment (its effects apply to everything below it), camera (moves through 3D layers) or light (lights 3D layers). Text, shapes, graphics and maps have their own tools.',
+    description: 'Add an Advanced mode layer on top: solid (a colour or gradient over the frame), null (an invisible handle: parent several layers to it and animate it to move them together), adjustment (its effects apply to everything below it; with set_mask or a matte, only to that part: blur or darken a region), camera (moves through 3D layers) or light (lights 3D layers). Text, shapes, graphics and maps have their own tools.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, kind: { type: 'string', enum: Object.keys(LAYER_KINDS) }, ...brief(LAYER_ARGS, 'set_layer'), start: { type: 'number', description: 'Timeline seconds, default 0' }, duration: { type: 'number', description: 'Default: to the end of the video' }, track_id: { type: 'string' } }, ['project_id', 'kind']),
     apply: (doc, a) => {
@@ -424,7 +452,7 @@ export const LAYER_TOOLS = [
   {
     name: 'set_layer',
     title: 'Change layer settings',
-    description: 'Advanced settings of any clip with a picture: parent, track matte, blend mode, 3D (position, rotation, thickness, material), anchor point, motion blur, hidden, solo; and the settings of cameras, lights and solids. Only what you give changes. Animate them with set_keyframes (z, rx, ry, cam.zoom, light.intensity…).',
+    description: 'Advanced settings of any clip with a picture: parent, track matte, blend mode, rounded corners, glass (background blur), 3D (position, rotation, thickness, material), anchor point, motion blur, hidden, solo; and the settings of cameras, lights and solids. Only what you give changes. Animate them with set_keyframes (z, rx, ry, cam.zoom, light.intensity…).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, ...LAYER_ARGS }, ['project_id', 'clip_id']),
     apply: (doc, a) => {
@@ -437,7 +465,7 @@ export const LAYER_TOOLS = [
   {
     name: 'set_mask',
     title: 'Mask a layer',
-    description: 'Cut a layer with an outline: show only what is inside it (or, with mode "subtract" or inverted, outside). Give a shape + box, or your own path. With mask_id, change that mask; delete: true removes it. Animate with set_keyframes: mask.<mask_id>.path (value = path data with the same number of points), .feather, .expansion, .opacity.',
+    description: 'Cut a layer with an outline: show only what is inside it (or, with mode "subtract" or inverted, outside). On an adjustment layer it limits where its effects apply, in fractions of the frame. Give a shape + box, or your own path. With mask_id, change that mask; delete: true removes it. Animate with set_keyframes: mask.<mask_id>.path (value = path data with the same number of points), .feather, .expansion, .opacity.',
     scope: 'write',
     inputSchema: obj({
       ...P, ...BASE, clip_id: { type: 'string' }, mask_id: { type: 'string' },
@@ -555,19 +583,20 @@ export const LAYER_TOOLS = [
   {
     name: 'set_keyframes',
     title: 'Animate a property',
-    description: `Animate a clip property with keyframes (replaces that property's keyframes; an empty list removes the animation and keeps the value). Any clip: ${BASIC.join(', ')}. Also shape.w, shape.h, shape.fill, shape.trimEnd, text.color, fill, fx.<effect_id>, gfx.<effect_id>.<setting>, mask.<mask_id>.path, cam.zoom, light.intensity… (list_catalog kind "animation"). time is seconds from the clip start; x / y are frame fractions, scale 1 = fitted, rotation degrees, opacity / volume 0..1, colour -100..100; fills take a colour or gradient, mask paths take path data. ease goes from this keyframe to the next: ${EASE_HELP}.`,
+    description: `Animate a clip property with keyframes (replaces that property's keyframes; an empty list removes the animation and keeps the value). Any clip: ${BASIC.join(', ')}. Also shape.w, shape.h, shape.fill, shape.trimEnd, text.color, fill, fx.<effect_id>, gfx.<effect_id>.<setting>, mask.<mask_id>.path, cam.zoom, light.intensity… (list_catalog kind "animation"). time is seconds from the clip start; x / y are frame fractions, scale 1 = fitted, rotation degrees, opacity / volume 0..1, colour -100..100; fills take a colour or gradient, mask paths and shape.path take path data. Setting x or y takes curves off the motion path (set_motion_path makes them). ease goes from this keyframe to the next: ${EASE_HELP}.`,
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string' }, keyframes: { type: 'array', maxItems: 2000, items: { type: 'object', properties: { time: { type: 'number' }, value: anyOf('A number; a colour or gradient for fills; SVG path data for mask paths', { type: 'number' }, ...paintArg().anyOf), ease: easeArg('Default easeInOut') }, required: ['time', 'value'] } }, view_box: { type: 'string', description: 'For mask paths: the units they are drawn in' } }, ['project_id', 'clip_id', 'property', 'keyframes']),
+    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, property: { type: 'string' }, keyframes: { type: 'array', maxItems: 2000, items: { type: 'object', properties: { time: { type: 'number' }, value: anyOf('A number; a colour or gradient for fills; SVG path data for mask paths and shape.path', { type: 'number' }, ...paintArg().anyOf), ease: easeArg('Default easeInOut') }, required: ['time', 'value'] } }, view_box: { type: 'string', description: 'For mask paths and shape.path: the units they are drawn in, "x y width height". Default 0 0 1 1 = the box of the layer' } }, ['project_id', 'clip_id', 'property', 'keyframes']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
       const key = a.property;
       const type = propertyType(clip, key);
       const list = Array.isArray(a.keyframes) ? a.keyframes : [];
       if (list.length > 2000) throw badRequest('At most 2000 keyframes');
-      const value = (v) => (type === 'number' ? num(v, 'keyframe value') : type === 'paint' ? paint(v, 'keyframe value') : maskPath(v, a.view_box));
+      const value = (v) => (type === 'number' ? num(v, 'keyframe value') : type === 'paint' ? paint(v, 'keyframe value') : type === 'outline' ? shapeOutline(v, a.view_box) : maskPath(v, a.view_box));
       if (!list.length) {
         const last = clip.keyframes[key]?.at(-1);
         delete clip.keyframes[key];
+        if (key === 'x' || key === 'y') straightPath(clip);
         if (last) setBaseValue(clip, key, last.v);
         return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: 0 };
       }
@@ -578,7 +607,9 @@ export const LAYER_TOOLS = [
         .map((k) => ({ t: Math.max(0, Math.min(clip.duration, num(k?.time, 'keyframe time'))), v: value(k?.value), ease: easeOf(k?.ease) }))
         .sort((x, y) => x.t - y.t)
         .filter((k, i, all) => i === 0 || Math.abs(k.t - all[i - 1].t) > 1e-4);
+      if (type === 'outline') oneColour(clip.shape);
       clip.keyframes[key] = frames;
+      if (key === 'x' || key === 'y') straightPath(clip);
       const uneven = type === 'path' && frames.some((k) => k.v.length !== frames[0].v.length);
       return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: frames.length, ...(uneven ? { note: 'These paths have different numbers of points, so the mask jumps between them instead of morphing.' } : {}) };
     },
@@ -610,6 +641,11 @@ export function describeLayer(c) {
   if (c.solo) out.solo = true;
   if (c.controls?.length) out.controls = c.controls.map((x) => ({ id: x.id, name: x.name, type: x.type }));
   if (c.threeD) out.three_d = true;
+  if (c.orient) out.auto_orient = true;
+  const words = c.kind === 'text' && wordStyles(c);
+  if (words) out.word_styles = words;
+  if (c.corners) out.corner_radius = CORNERS.map((k) => c.corners[k] ?? 0);
+  if (hasGlass(c)) out.glass = Object.fromEntries(Object.keys(GLASS_DEFAULTS).map((k) => [k, c.glass[k] ?? GLASS_DEFAULTS[k]]));
   if (c.masks?.length) out.masks = c.masks.map((m) => ({ id: m.id, name: m.name, mode: m.mode }));
   if (c.gfx?.length) out.layer_effects = c.gfx.map((e) => ({ id: e.id, type: e.type, ...(e.enabled === false ? { enabled: false } : {}) }));
   if (c.expr && Object.keys(c.expr).length) out.expressions = Object.fromEntries(Object.entries(c.expr).map(([k, e]) => [k, String(e?.code || '').slice(0, 200)]));

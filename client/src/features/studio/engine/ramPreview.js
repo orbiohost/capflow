@@ -20,6 +20,7 @@ import { Compositor } from './compositor';
 import { ExportFrames } from './frames';
 import { createFx } from './gl';
 import { createGfxEngine } from './gfx/engine';
+import { hasGlass } from '../model';
 import { GFX_BY_TYPE } from './gfx/effects';
 import { segmentFrame } from './ai';
 import { prepare } from './export';
@@ -260,6 +261,7 @@ function clipWeight(c, doc, why) {
   const gfx = (c.gfx || []).filter((g) => g.enabled !== false && !GFX_BY_TYPE[g.type]?.audio);
   if (gfx.length && !c.fxOff) (w += gfx.length * 2.5), n('effects', gfx.length);
   if (c.masks?.length) (w += c.masks.length), n('masks', c.masks.length);
+  if (hasGlass(c)) (w += 2.5), n('glass');
   if (c.mask?.type && c.mask.type !== 'none') (w += 0.5), n('masks');
   if (c.motionBlur && doc.settings?.motionBlur) (w += 5), n('motion blur');
   if (c.cutout) (w += 6), n('AI cutouts');

@@ -14,7 +14,7 @@ import { CAPTIONS_ID } from '../../captions';
 import { StylePanel } from '@/features/captions/editor/components/style-panel/StylePanel';
 import { PaintButton } from '../../ui-kit/paint';
 import { GRADIENT_TYPES, isGradient } from '../../engine/paint';
-import { Btn, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
+import { Btn, Dropdown, InfoTip, Section, Select, Slider, Tabs, Toggle } from '../ui';
 import { ColorTab } from './ColorTab';
 import { Prop, upd, useLocal } from './common';
 import { TextAnimTab, TextStyleTab } from './TextInspector';
@@ -23,9 +23,11 @@ import { ProjectSettings } from './ProjectInspector';
 import { MotionTab } from './MotionInspector';
 import { EffectControls } from './EffectControls';
 import { EssentialControls } from '../../advanced/EssentialControls';
-import { findClip } from '../../scope';
+import { findClip, holderOf } from '../../scope';
 import { paintShape, strokeOf } from '../../drawing';
-import { setShapeOp } from '@framity/shared/studio/layers';
+import { morphShape, morphTarget, setShapeOp } from '@framity/shared/studio/layers';
+import { outlineOf } from '@framity/shared/studio/morph';
+import { commitComp } from '../../advanced/comp';
 import { SHAPE_OP_PROPS } from '../../advanced/layerProps';
 import { Card, KRow } from './controls';
 
@@ -166,7 +168,7 @@ export function ClipInspector({ clip, tab }) {
     case 'motion': return <MotionTab clip={clip} />;
     case 'controls': return <EffectControls clip={clip} />;
     case 'ess': return <EssentialControls clip={clip} />;
-    case 'adjust': return <Section title="Adjustment layer" info="Grades and effects on this layer apply to every track below it."><Prop clip={clip} k="opacity" label="Strength" min={0} max={1} local={local} /></Section>;
+    case 'adjust': return <Section title="Adjustment layer" info="Grades and effects on this layer apply to every track below it. Draw a mask on it (Advanced mode) to change only that part; the mask moves with the layer."><Prop clip={clip} k="opacity" label="Strength" min={0} max={1} local={local} /></Section>;
     default: return null;
   }
 }
@@ -276,6 +278,36 @@ function ShapeOperators({ clip }) {
   );
 }
 
+/** Turn the shape into another one from the playhead on (keyframes on its path, size and fill). */
+function MorphCard({ clip }) {
+  const local = useLocal(clip);
+  const doc = useStudio((s) => s.doc);
+  const [seconds, setSeconds] = useState(0.8);
+  const frames = clip.keyframes?.['shape.path'];
+  const { path, clips } = holderOf(doc, clip.id);
+  const others = clips.filter((c) => c.kind === 'shape' && c.id !== clip.id);
+  const into = (v) => {
+    if (!v) return;
+    const other = others.find((c) => c.id === v);
+    const target = other ? morphTarget(other) : { outlines: outlineOf({ ...clip.shape, type: v }) };
+    commitComp(path, (cd) => morphShape(cd, clip.id, target, { at: local, duration: seconds, ease: 'easeInOut' }));
+  };
+  return (
+    <Card title="Morph" summary={frames?.length ? `${frames.length} keyframes` : null}
+      info="Changes this shape into another one, starting at the playhead. Morphing into a layer also takes its size and colour; hide that layer afterwards. Shape its speed in the Curve window, or drag the points on the preview at any moment.">
+      <Dropdown className="!h-9" value="" placeholder="Morph into…" ariaLabel="Morph into"
+        options={[...SHAPES, ...others.map((c) => [c.id, `Layer: ${c.name || c.shape?.type}`])]} onChange={into} />
+      <Slider label="Seconds" value={seconds} min={0.1} max={5} step={0.1} onChange={setSeconds} />
+      {frames?.length > 0 && (
+        <button type="button" className="st-btn sm" onClick={() => commitComp(path, (cd) => {
+          const c = cd.clips.find((x) => x.id === clip.id);
+          for (const k of ['shape.path', 'shape.w', 'shape.h', 'shape.fill']) delete c.keyframes[k];
+        })}>Remove the morph</button>
+      )}
+    </Card>
+  );
+}
+
 function ElementTab({ clip }) {
   if (clip.kind === 'shape') {
     const sh = clip.shape;
@@ -314,6 +346,7 @@ function ElementTab({ clip }) {
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />
         <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+        <div className="mt-2"><MorphCard key={clip.id} clip={clip} /></div>
         <ShapeOperators clip={clip} />
       </Section>
     );

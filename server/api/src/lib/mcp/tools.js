@@ -16,6 +16,7 @@ import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EA
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { TEXT_STYLES } from '@framity/shared/studio/textStyles';
 import { soloHides } from '@framity/shared/studio/visibility';
+import { isOutlines } from '@framity/shared/studio/morph';
 import { DEFAULT_STYLE } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
@@ -68,7 +69,12 @@ const GUIDE_ARG = { type: 'string', enum: GUIDE_IDS, description: "Default: the 
 const MAX_KEYS_SHOWN = 60;
 /** Keyframes to read; a per-frame animation (audio, tracking) only in short. */
 const keyframesOut = (list) => {
-  const out = (f) => ({ time: round(f.t), value: f.v, ease: f.ease });
+  const fine = (n) => Math.round(n * 1e4) / 1e4;
+  // outlines are long: how many, not every point. A curved position shows its handles
+  const out = (f) => ({
+    time: round(f.t), value: isOutlines(f.v) ? { outlines: f.v.length, points: f.v.reduce((n, c) => n + c.points.length, 0) } : f.v, ease: f.ease,
+    ...(f.si ? { curve_in: fine(f.si) } : {}), ...(f.so ? { curve_out: fine(f.so) } : {}),
+  });
   return list.length > MAX_KEYS_SHOWN ? { count: list.length, first: out(list[0]), last: out(list[list.length - 1]) } : list.map(out);
 };
 
@@ -117,7 +123,7 @@ function describe(doc, version) {
         return out;
       }),
     })),
-    media: doc.media.map((m) => ({ id: m.id, name: m.name, type: m.type, duration: m.duration ? round(m.duration) : undefined, width: m.width, height: m.height, ...(m.origin ? { origin: m.origin } : {}) })),
+    media: doc.media.map((m) => ({ id: m.id, name: m.name, type: m.type, duration: m.duration ? round(m.duration) : undefined, width: m.width, height: m.height, ...(m.svg ? { svg: true } : {}), ...(m.origin ? { origin: m.origin } : {}) })),
     markers: (doc.markers || []).map((m) => ({ id: m.id, time: m.time, label: m.label })),
     captions: { enabled: doc.captions?.enabled !== false, segments: doc.captions?.segments?.length || 0, preset: doc.captions?.presetId, ...(doc.captions?.segments?.length ? captionPlace(doc) : {}) },
   };

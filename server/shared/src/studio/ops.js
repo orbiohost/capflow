@@ -4,9 +4,10 @@
  */
 import {
   clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
-  joinScale, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
+  joinScale, keyOnPath, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
 } from './model.js';
 import { compBox, fitFrame } from './comps.js';
+import { hasHandle } from './motionPath.js';
 
 const EPS = 1e-4;
 const byId = (doc, id) => doc.clips.find((c) => c.id === id);
@@ -293,10 +294,12 @@ export function splitAt(doc, time, ids) {
     // keyframes are split between the halves
     const kfLeft = {};
     const kfRight = {};
+    keyOnPath(clip, 'x', local, 'linear'); // a cut through a curved path keeps its line
     for (const [key, frames] of Object.entries(clip.keyframes || {})) {
       const v = valueAt(clip, key, local);
-      kfLeft[key] = [...frames.filter((f) => f.t < local), { t: local, v, ease: 'linear' }];
-      kfRight[key] = [{ t: 0, v, ease: 'linear' }, ...frames.filter((f) => f.t > local).map((f) => ({ ...f, t: f.t - local }))];
+      const on = frames.find((f) => hasHandle(f) && Math.abs(f.t - local) < 1e-4);
+      kfLeft[key] = [...frames.filter((f) => f.t < local && f !== on), { t: local, v, ease: 'linear', ...(on ? { si: on.si, asp: on.asp } : {}) }];
+      kfRight[key] = [{ t: 0, v, ease: on?.ease ?? 'linear', ...(on ? { so: on.so, asp: on.asp } : {}) }, ...frames.filter((f) => f.t > local && f !== on).map((f) => ({ ...f, t: f.t - local }))];
     }
     clip.keyframes = kfLeft;
     right.keyframes = kfRight;
@@ -686,6 +689,7 @@ function writeAnimated(clip, key, value, localT) {
     const t = Math.max(0, Math.min(clip.duration, localT));
     const existing = frames.find((f) => Math.abs(f.t - t) < 1 / 60);
     if (existing) existing.v = value;
+    else if (keyOnPath(clip, key, t, 'easeInOut')) clip.keyframes[key].find((f) => f.t === t).v = value;
     else {
       frames.push({ t, v: value, ease: 'easeInOut' });
       frames.sort((a, b) => a.t - b.t);
@@ -707,9 +711,15 @@ export function toggleKeyframe(doc, id, key, localT) {
   const frames = (clip.keyframes[key] ||= []);
   const at = frames.findIndex((f) => Math.abs(f.t - t) < 1 / 60);
   if (at >= 0) {
+    // a keyframe of a curved path goes whole: with only one axis left the line would fall apart
+    const twin = hasHandle(frames[at]) && (key === 'x' ? 'y' : 'x');
     frames.splice(at, 1);
     if (!frames.length) delete clip.keyframes[key];
-  } else {
+    if (twin && clip.keyframes[twin]) {
+      clip.keyframes[twin] = clip.keyframes[twin].filter((f) => Math.abs(f.t - t) >= 1 / 60);
+      if (!clip.keyframes[twin].length) delete clip.keyframes[twin];
+    }
+  } else if (!keyOnPath(clip, key, t, 'easeInOut')) {
     frames.push({ t, v: valueAt(clip, key, t), ease: 'easeInOut' });
     frames.sort((a, b) => a.t - b.t);
   }

@@ -3,7 +3,9 @@
  * Time-Reverse Keyframes, Sequence Layers, Wiggler, Smoother and Exponential Scale. Used by the
  * editor (advanced/assistants.js) and by the API (the MCP connector). All work on a comp doc (cd).
  */
+import { springEase, springOf } from './easing.js';
 import { clipEnd, rawValueAt, valueAt } from './model.js';
+import { hasHandle } from './motionPath.js';
 
 const byId = (cd, id) => cd.clips.find((c) => c.id === id);
 const r5 = (v) => Math.round(v * 1e5) / 1e5;
@@ -31,6 +33,8 @@ export function expressionToKeyframes(cd, id, propId, keys, fps) {
 /** A segment's curve played backwards. */
 function reverseEase(e) {
   if (Array.isArray(e)) return [1 - e[2], 1 - e[3], 1 - e[0], 1 - e[1]];
+  const s = springOf(e);
+  if (s) return springEase([s.stiffness, s.damping, s.mass], !s.reversed);
   return { easeIn: 'easeOut', easeOut: 'easeIn', elasticIn: 'elasticOut', elasticOut: 'elasticIn', bounceIn: 'bounceOut', bounceOut: 'bounceIn' }[e] || e;
 }
 
@@ -52,6 +56,8 @@ export function timeReverse(cd, id, picks) {
     chosen.forEach((f, i) => {
       f.t = t0 + t1 - f.t;
       f.ease = i > 0 ? reverseEase(eases[i - 1]) : 'linear';
+      // a curved path is walked the other way: what led in now leads out
+      if (hasHandle(f)) [f.so, f.si] = [f.si || 0, f.so || 0];
     });
     list.sort((a, b) => a.t - b.t);
   }

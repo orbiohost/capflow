@@ -13,7 +13,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { useOpenStudio, useStudio } from '../../store';
 import { formatTime } from '../../model';
 import { canReplaceWith } from '../../ops';
-import { addMedia, cancelProxy, edit, importFiles, queueProxy } from '../../actions';
+import { addMedia, addMediaShapes, cancelProxy, edit, importFiles, queueProxy } from '../../actions';
 import { eachClipList } from '@framity/shared/studio/comps';
 import { formatBytes, invalidateMedia, wantsProxy } from '../../media';
 import { forgetAsset } from '../../engine/assets';
@@ -237,6 +237,7 @@ export function MediaPanel() {
       { label: 'Preview', onClick: () => setPreviewId(m.id) },
       S().dockActive && { label: 'Open in Source monitor', onClick: () => openInSource(m) },
       { label: t('Add to timeline'), onClick: () => addMedia(m) },
+      m.type === 'image' && (m.svg || m.mime === 'image/png') && { label: m.svg ? 'Add as shape layers…' : 'Add as shape layers (choose its SVG file)…', onClick: () => addMediaShapes(m) },
       replaceTarget(m) && { label: 'Replace selected clip', shortcut: 'Alt+drag', onClick: () => edit.replaceMedia(m.id) },
       { label: t('Rename'), onClick: async () => {
         const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });

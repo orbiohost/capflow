@@ -215,6 +215,15 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-pen-pt:hover { background: var(--s-accent-text); transform: scale(1.2); }
 .st-pen-handle { position: absolute; z-index: 12; width: 8px; height: 8px; border-radius: 999px; background: #fff; border: 1px solid rgba(0,0,0,.6); cursor: crosshair; }
 .st-pen-handle:hover { background: var(--s-accent-text); transform: scale(1.25); }
+/* the motion path of the selected layer (MotionPath.jsx) */
+.st-mpath polyline { fill: none; stroke: #64d2ff; stroke-width: 1.4; opacity: .85; }
+.st-mpath circle { fill: #64d2ff; }
+.st-mpath line { stroke: rgba(255,255,255,.7); stroke-width: 1; }
+.st-mpath-key { position: absolute; z-index: 11; width: 10px; height: 10px; background: #0b2530; border: 1.5px solid #64d2ff; cursor: move; box-shadow: 0 0 0 1px rgba(0,0,0,.5); touch-action: none; }
+.st-mpath-key[data-now], .st-mpath-key:hover { background: #64d2ff; }
+/* the word buttons of Style single words */
+.st-word { padding: 3px 7px 5px; border-radius: 6px; font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; background: var(--s-raised); color: var(--s-text); border: 1px solid var(--s-line); }
+.st-word[aria-pressed='true'] { border-color: var(--s-accent); background: var(--s-accent-soft); }
 .st-pen-info { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; flex-shrink: 0; border-radius: 999px; color: var(--s-faint); cursor: help; outline: none; transition: color .15s, background .15s; }
 .st-pen-info:hover, .st-pen-info:focus-visible { color: var(--s-text); background: var(--s-hover); }
 .st-pen-tip { position: absolute; top: calc(100% + 8px); right: -6px; transform: translateY(-4px); z-index: 5; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; min-width: 230px; border-radius: 9px;

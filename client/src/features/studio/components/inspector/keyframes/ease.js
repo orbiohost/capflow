@@ -10,7 +10,7 @@
  * A side is "eased" when its handle is flat (speed 0 at the keyframe); how far the handle
  * reaches along the segment is the side's INFLUENCE (Easy Ease = 33.3%, as in AE).
  */
-import { EASINGS, EASE_FUNCS, ease } from '../../../model';
+import { EASINGS, ease, isPhysicsEase } from '../../../model';
 
 export const DEFAULT_INFLUENCE = 1 / 3;
 export const LINEAR = [0, 0, 1, 1];
@@ -21,11 +21,11 @@ const near = (a, b, eps = 0.02) => Math.abs(a - b) < eps;
 export function curveOf(e) {
   if (e === 'hold') return null;
   if (Array.isArray(e)) return e;
-  if (typeof e === 'string' && EASE_FUNCS[e]) return e;
+  if (isPhysicsEase(e)) return e;
   return EASINGS[e || 'linear'] || LINEAR;
 }
 
-export const isPhysics = (e) => typeof e === 'string' && !!EASE_FUNCS[e];
+export const isPhysics = isPhysicsEase;
 
 /** What one side of a keyframe does: 'linear' | 'ease' | 'curve' | 'hold' | null (no segment there). */
 export function sideKind(frames, i, side) {

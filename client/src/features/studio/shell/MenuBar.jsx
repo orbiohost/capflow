@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
-import { addClip, edit, importFiles, playback, saveFrame, setProxies } from '../actions';
+import { addClip, edit, importFiles, importSvgShapes, playback, saveFrame, setProxies } from '../actions';
 import { align, distribute } from '../align';
 import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
@@ -146,6 +146,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
     ['Graphics', [
       { label: 'New text layer', onClick: () => addClip('text', {}) },
       { label: 'Convert captions to text layers…', onClick: askConvertCaptions },
+      { label: 'Import SVG as shape layers…', onClick: importSvgShapes },
       { label: 'Draw a shape (Pen)', onClick: () => S().setCanvasTool({ type: 'pen', mode: 'shape' }) },
       { label: 'Draw freely (Pencil)', onClick: pickPencil },
       { label: 'Add character', items: characterItems() },

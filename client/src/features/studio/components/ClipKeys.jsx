@@ -12,7 +12,7 @@
  */
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
-import { hasAudio, scaleSplit, valueAt } from '../model';
+import { hasAudio, keyOnPath, scaleSplit, valueAt } from '../model';
 import { useOpenStudio as useStudio } from '../store';
 import { openEffectControls, playback } from '../actions';
 import { useT } from '../i18n';
@@ -32,7 +32,7 @@ export const KEY_ROW_H = coarse() ? 18 : 11;
 const MERGE_PX = 8;
 
 /** The clip's animated properties (mask paths are drawn on the mask, not here). */
-export const animatedKeys = (clip) => Object.keys(clip?.keyframes || {}).filter((k) => clip.keyframes[k]?.length && !k.endsWith('.path'));
+export const animatedKeys = (clip) => Object.keys(clip?.keyframes || {}).filter((k) => clip.keyframes[k]?.length && !/^mask\..*\.path$/.test(k));
 
 /** Every keyframe time of a clip (clip-local seconds), sorted, without repeats. */
 export function keyTimes(clip) {
@@ -376,6 +376,7 @@ export const ValueLine = memo(function ValueLine({ clip, prop, zoom, width, top,
       if (!c) return;
       const frames = (c.keyframes[k] ||= []);
       if (frames.some((f) => Math.abs(f.t - t) < 1 / 60)) return;
+      if (keyOnPath(c, k, t, 'easeInOut')) return;
       frames.push({ t, v: valueAt(c, k, t), ease: 'easeInOut' });
       frames.sort((a, b) => a.t - b.t);
     }, undefined, { clips: [clip.id] });
@@ -440,6 +441,7 @@ export function PhoneKeys({ only }) {
         } else {
           if (k === 'scaleY' && !scaleSplit(c)) continue;
           const frames = (c.keyframes[k] ||= []);
+          if (keyOnPath(c, k, at, 'easeInOut') || frames.some((f) => Math.abs(f.t - at) < 1 / 60)) continue;
           frames.push({ t: at, v: valueAt(c, k, at), ease: 'easeInOut' });
           frames.sort((a, b) => a.t - b.t);
         }

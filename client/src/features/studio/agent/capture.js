@@ -116,7 +116,7 @@ function onScreen(doc, layout, t, { width, height }) {
   const done = new Set();
   for (const l of [...layout].reverse()) {
     const clip = clips.get(l.id);
-    if ((!clip && l.id !== CAPTIONS_ID) || l.null || done.has(l.id)) continue;
+    if ((!clip && l.id !== CAPTIONS_ID) || l.null || l.adjustment || done.has(l.id)) continue;
     done.add(l.id);
     const b = boundsOf(l);
     const pct = (v, of) => round((v / of) * 100, 10);

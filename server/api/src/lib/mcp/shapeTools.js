@@ -4,10 +4,12 @@
 // A shape's w, h, outline and repeat offsets are stored in pixels of a frame 1080 px tall, whatever
 // the project's size. Assistants give width / height as fractions of the frame, like x and y.
 import { badRequest } from '../errors.js';
-import { clipEnd, ease, frameSize, makeClip } from '@framity/shared/studio/model';
+import { frameSize, makeClip, uid } from '@framity/shared/studio/model';
 import { setShapeOp } from '@framity/shared/studio/layers';
 import { SHAPES, STICKER_ANIMS } from '@framity/shared/studio/catalog';
-import { SvgError, boundsOf, flatten, intoBox, parsePath, parseSvg } from '@framity/shared/studio/svg';
+import { SvgError, boundsOf, parsePath, parseSvg } from '@framity/shared/studio/svg';
+import { MAX_SVG_LAYERS, drawing, drawingBox, svgLayers } from '@framity/shared/studio/svgLayers';
+import { LOOK_ARGS, applyLook } from './look.js';
 import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, str } from './helpers.js';
 
 /** Run the SVG reader; what is wrong with the drawing is the assistant's to fix. */
@@ -26,41 +28,10 @@ const frameUnits = (doc) => {
   return { W: (width * 1080) / height, H: 1080, px: 1080 / height, width, height };
 };
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const NONE = 'transparent';
 
-/** Parts of a drawing -> shape fields. What all parts share goes on the shape, so it can be recoloured. */
-function drawing(parts, box, size) {
-  const long = Math.max(box.w, box.h) || 1;
-  const out = { fill: NONE, stroke: '#ffffff', strokeWidth: 0 };
-  const list = parts.map((p) => ({ contours: intoBox(p.contours, box), ...(p.rule === 'evenodd' ? { rule: p.rule } : {}), fill: p.fill, stroke: p.stroke, strokeWidth: p.strokeWidth / long }));
-  for (const key of ['fill', 'stroke']) {
-    const used = list.filter((p) => p[key] !== NONE && (key === 'fill' || p.strokeWidth > 0));
-    const own = used.filter((p) => p[key] !== 'currentColor');
-    const shared = own.length ? own[0][key] : '#ffffff';
-    const one = own.every((p) => same(p[key], shared));
-    if (used.length) out[key] = one ? shared : '#ffffff';
-    else if (key === 'fill') for (const p of list) delete p.fill;
-    for (const p of used) if (one || p[key] === 'currentColor') delete p[key];
-  }
-  const widths = list.filter((p) => p.strokeWidth > 0);
-  if (widths.length && widths.every((p) => Math.abs(p.strokeWidth - widths[0].strokeWidth) < 1e-6)) {
-    out.strokeWidth = round(widths[0].strokeWidth * Math.max(size.w, size.h));
-    for (const p of widths) delete p.strokeWidth;
-  }
-  for (const p of list) if (p.stroke === NONE || p.strokeWidth === 0) delete p.stroke;
-  // one outline: an ordinary pen shape, whose points the user can drag
-  const only = list.length === 1 && list[0].contours.length === 1 ? list[0] : null;
-  if (only && !(only.strokeWidth > 0)) {
-    const c = only.contours[0];
-    const filled = out.fill !== NONE;
-    return { ...out, type: 'path', points: c.points, closed: filled || c.closed, cap: 'round' };
-  }
-  return { ...out, type: 'vector', parts: list };
-}
-
 /** The geometry asked for (type, path or svg) as shape fields, plus where it goes when it was drawn on the frame. */
-function geometry(doc, a, old) {
+export function geometry(doc, a, old) {
   const given = ['type', 'path', 'svg'].filter((k) => a[k] !== undefined);
   if (given.length !== 1) throw badRequest('Give one of: type (a built-in shape), path (SVG path data) or svg (SVG markup)');
   const F = frameUnits(doc);
@@ -203,6 +174,7 @@ const SHAPE_ARGS = {
   animation: { type: 'string', enum: STICKER_ANIMS.map(([id]) => id), description: 'A simple looping motion' },
   name: { type: 'string' },
   transform: CLIP_CHANGES.transform,
+  ...LOOK_ARGS,
 };
 
 export const SHAPE_TOOLS = [
@@ -222,6 +194,7 @@ export const SHAPE_TOOLS = [
       if (g.transform) Object.assign(clip.transform, g.transform);
       if (a.transform) applyClipChanges(doc, clip, { transform: a.transform });
       styleShape(doc, clip, a);
+      applyLook(clip, a);
       return { ...placeLayer(doc, clip, a), ...sized(clip), transform: { x: round(clip.transform.x), y: round(clip.transform.y) }, ...(g.ignored?.length ? { left_out: g.ignored } : {}) };
     },
   },
@@ -256,57 +229,60 @@ export const SHAPE_TOOLS = [
       }
       if (a.name !== undefined || a.transform) applyClipChanges(doc, clip, { name: a.name, transform: a.transform });
       styleShape(doc, clip, a);
+      applyLook(clip, a);
       return { clip_id: clip.id, start: round(clip.start), ...sized(clip), ...(ignored.length ? { left_out: ignored } : {}) };
     },
   },
   {
-    name: 'animate_along_path',
-    title: 'Move along a curve',
-    description: 'Make a clip travel along your own curve (SVG path data in project pixels, 0,0 = top left of the video): a plane across a map, a dot around a logo, a card that swoops in. The centre of the clip follows the line at an even speed, shaped by ease. Replaces its x / y animation. To also show the line, add_shape the same path with coordinates "frame" and draw_on.',
+    name: 'import_svg',
+    title: 'Import an SVG drawing',
+    description: `Bring in a whole SVG drawing (a logo, an icon, a product mockup) as editable shape layers. layers "parts" makes a layer of every part, in place and grouped (at most ${MAX_SVG_LAYERS}), so each can be animated on its own; "one" keeps it together. Give svg, or media_id of an SVG in the project's media that has \`svg\`: true in get_project. Colours, gradients and simple style sheets are kept; text, images, filters and masks are left out and reported.`,
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, path: { type: 'string', description: 'One line, e.g. "M200 900 C600 100 1300 100 1700 900"' }, from: { type: 'number', description: 'Seconds from the clip start, default 0' }, duration: { type: 'number', description: 'Seconds, default to the end of the clip' }, ease: easeArg(EASE_HELP), turn: { type: 'boolean', description: 'Also turn the clip to face along the line' }, turn_offset: { type: 'number', description: 'Degrees added when turning (90 if the artwork points up)' } }, ['project_id', 'clip_id', 'path']),
+    inputSchema: obj({
+      ...P, ...BASE, svg: SHAPE_ARGS.svg, media_id: { type: 'string' },
+      layers: { type: 'string', enum: ['one', 'parts'], description: 'Default one' },
+      coordinates: { type: 'string', enum: ['box', 'frame'], description: 'frame: the drawing is in project pixels (0,0 = top left of the video) and lands exactly there. Default box: use width / height and x / y' },
+      width: { type: 'number', description: 'Fraction of the frame width. The proportions are kept; default: about a third of the frame' }, height: { type: 'number', description: 'Fraction of the frame height' },
+      x: { type: 'number', description: 'Where the middle of the drawing goes: offset from the middle of the frame, as in transform' }, y: { type: 'number' },
+      name: { type: 'string' }, start: { type: 'number', description: 'Timeline seconds, default 0' }, duration: { type: 'number', description: 'Default 5' },
+    }, ['project_id']),
     apply: (doc, a) => {
-      const clip = editableClip(doc, a.clip_id);
-      if (clip.kind === 'audio') throw badRequest('That clip has no picture to move');
-      const lines = readSvg(() => parsePath(str(a.path, 'path', 20_000)));
-      if (lines.length > 1) throw badRequest('The path must be one line (a single M)');
-      const pts = flatten(lines[0], 40);
-      if (lines[0].closed) pts.push(pts[0]);
-      const { width, height } = frameSize(doc.settings);
-      const dist = [0];
-      for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-      const total = dist.at(-1);
-      if (!(total > 0)) throw badRequest('The path has no length');
-      const from = num(a.from ?? 0, 'from', { min: 0, max: clip.duration });
-      const len = Math.min(num(a.duration ?? clip.duration - from, 'duration', { min: 0.05 }), Math.max(0.05, clip.duration - from));
-      const curve = easeOf(a.ease);
-      const n = Math.max(12, Math.min(120, Math.ceil(len * 20)));
-      const at = (k) => {
-        const d = Math.max(0, Math.min(1, k)) * total;
-        let i = dist.findIndex((x) => x >= d);
-        i = Math.max(1, i < 0 ? dist.length - 1 : i);
-        const f = (d - dist[i - 1]) / (dist[i] - dist[i - 1] || 1);
-        const [p, q] = [pts[i - 1], pts[i]];
-        return { x: p[0] + (q[0] - p[0]) * f, y: p[1] + (q[1] - p[1]) * f, angle: (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI };
+      if ((a.svg === undefined) === (a.media_id === undefined)) throw badRequest('Give svg or media_id');
+      const media = a.media_id !== undefined ? doc.media.find((m) => m.id === a.media_id) : null;
+      if (a.media_id !== undefined && !media) throw badRequest('There is no such media in the project');
+      if (media && !media.svg) throw badRequest('That media has no SVG source: give the drawing as svg');
+      const F = frameUnits(doc);
+      const name = a.name ? str(a.name, 'name', 200) : media ? media.name.replace(/\.\w+$/, '') : 'Drawing';
+      const split = oneOf(a.layers || 'one', ['one', 'parts'], 'layers') === 'parts';
+      const { parts, ignored, scale, at, list } = readSvg(() => {
+        const read = parseSvg(media ? media.svg : str(a.svg, 'svg', 300_000));
+        const box = drawingBox(read.parts);
+        const wish = (v, what, full, size) => (v === undefined ? Infinity : (num(v, what, { min: 0.001, max: 10 }) * full) / (size || 1e-9));
+        let scale = Math.min(wish(a.width, 'width', F.W, box.w), wish(a.height, 'height', F.H, box.h));
+        if (!Number.isFinite(scale)) scale = Math.min(F.W / (box.w || 1e-9), F.H / (box.h || 1e-9)) / 3;
+        const at = { x: num(a.x ?? 0, 'x', { min: -5, max: 5 }), y: num(a.y ?? 0, 'y', { min: -5, max: 5 }) };
+        if (oneOf(a.coordinates || 'box', ['box', 'frame'], 'coordinates') === 'frame') {
+          scale = F.px;
+          at.x = (box.x + box.w / 2) / F.width - 0.5;
+          at.y = (box.y + box.h / 2) / F.height - 0.5;
+        }
+        return { ...read, scale, at, list: svgLayers(read.parts, { scale, split, name }) };
+      });
+      const groupId = list.length > 1 ? uid('g_') : null;
+      const duration = a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 5;
+      // bottom first, each on top of the one before
+      const made = list.map((l) => {
+        const clip = makeClip('shape', { name: l.name, duration, groupId, shape: l.shape });
+        Object.assign(clip.transform, { x: at.x + l.x / F.W, y: at.y + l.y / F.H });
+        return { clip, placed: placeLayer(doc, clip, a) };
+      });
+      const box = drawingBox(parts);
+      return {
+        ...(made.length === 1 ? made[0].placed : { start: made[0].placed.start, end: made[0].placed.end }),
+        layers: made.map(({ clip }) => ({ clip_id: clip.id, name: clip.name, x: round(clip.transform.x), y: round(clip.transform.y) })),
+        width: round((box.w * scale) / F.W), height: round((box.h * scale) / F.H),
+        ...(ignored.length ? { left_out: ignored } : {}),
       };
-      const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
-      const keys = { x: [], y: [], rotation: [] };
-      let prev = null;
-      for (let i = 0; i <= n; i++) {
-        const p = at(ease(curve, i / n));
-        const t = from + (len * i) / n;
-        keys.x.push({ t, v: p.x / width - (box.x + box.w / 2), ease: 'linear' });
-        keys.y.push({ t, v: p.y / height - (box.y + box.h / 2), ease: 'linear' });
-        // the short way round, so it never spins back
-        if (prev !== null) while (p.angle - prev > 180) p.angle -= 360;
-        if (prev !== null) while (p.angle - prev < -180) p.angle += 360;
-        prev = p.angle;
-        keys.rotation.push({ t, v: p.angle + num(a.turn_offset ?? 0, 'turn_offset'), ease: 'linear' });
-      }
-      clip.keyframes.x = keys.x;
-      clip.keyframes.y = keys.y;
-      if (a.turn) clip.keyframes.rotation = keys.rotation;
-      return { clip_id: clip.id, start: round(clip.start), moves_from: round(clip.start + from), moves_to: round(Math.min(clipEnd(clip), clip.start + from + len)), length_px: Math.round(total), keyframes: n + 1 };
     },
   },
 ];

@@ -56,7 +56,7 @@ export function layTextPath(s, { units, widths, ys, lineH, px }) {
     u.cl.forEach((text, i) => {
       const { x: gx, w } = u.xs[i];
       const [x, y, a] = at(start + gx + w / 2, ys[li]);
-      letters.push({ text, w, x, y, a, line: li });
+      letters.push({ text, w, x, y, a, line: li, i });
       for (const [cx, cy] of [[-w / 2, -lineH / 2], [w / 2, -lineH / 2], [w / 2, lineH / 2], [-w / 2, lineH / 2]]) {
         const X = x + cx * cos(a) - cy * sin(a), Y = y + cx * sin(a) + cy * cos(a);
         x0 = Math.min(x0, X);

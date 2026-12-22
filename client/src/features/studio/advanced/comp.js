@@ -9,7 +9,7 @@
 import { applyShaderSource } from '@framity/shared/studio/customShader';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { clipEnd, frameSize, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
+import { clipEnd, frameSize, keyOnPath, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
 import { placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
 import { compAt, compDraft, compFrame } from '@framity/shared/studio/comps';
@@ -176,7 +176,9 @@ export function toggleKeyAt(cd, id, keys, lt) {
       if (!frames.length) delete c.keyframes[k];
     } else {
       c.keyframes ||= {};
+      if (keyOnPath(c, k, lt, 'linear')) continue; // on a curved path both axes get theirs at once
       const list = (c.keyframes[k] ||= []);
+      if (list.some((f) => Math.abs(f.t - lt) < 1 / 120)) continue;
       list.push({ t: Math.max(0, Math.min(c.duration, lt)), v: copyV(valueAt(c, k, lt)), ease: 'linear' });
       list.sort((a, b) => a.t - b.t);
     }

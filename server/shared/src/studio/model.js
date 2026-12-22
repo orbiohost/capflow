@@ -1,4 +1,7 @@
 import { DEFAULT_STYLE as DEFAULT_CAPTION_STYLE } from '../presets.js';
+import { springAt, springOf } from './easing.js';
+import { isOutlines, lerpOutlines, outlineOf, setOutline } from './morph.js';
+import { curveBetween, keyOnCurve, valueOnCurve } from './motionPath.js';
 /*
  * Studio project model. A project is one plain JSON document (no blobs), so it can be cloned
  * for undo, saved to IndexedDB and turned into a template. Media bytes live in IndexedDB
@@ -192,6 +195,8 @@ export function makeClip(kind, fields = {}) {
     motionBlur: false, // needs the project's motion blur switch too
     expr: null, // { [property]: { code, on } } expressions (engine/expressions.js)
     controls: null, // [{ id, type: 'slider' | 'angle' | 'checkbox' | 'point', name, value }] expression controls
+    corners: null, // { tl, tr, br, bl } rounded corners, px of a 1080-high frame (media, solids, rectangles), keys corner.<tl…>
+    glass: null, // { on, blur, saturation, brightness } frosted glass: blurs what is behind the layer, keys glass.<…>
     masks: null, // [{ id, name, mode, inverted, points, feather, opacity, expansion }] layer masks (Advanced mode)
     gfx: null, // [{ id, type, enabled, params }] GPU effect stack (engine/gfx), keys gfx.<id>.<param>
     threeD: false, // 3D layer switch (engine/three): z position, x / y rotation, cameras and lights
@@ -550,11 +555,31 @@ export const shapeOperatorOf = (key) => {
   return Object.hasOwn(SHAPE_OPS, k) ? SHAPE_OPERATORS.find((o) => new RegExp(`^${o.prefix}[A-Z]`).test(k)) || null : null;
 };
 
-// numeric 3D settings that can be keyframed, and where they live on the clip
+/** Frosted glass (background blur) settings: blur in px of a 1080-high frame, the others -100..100. */
+export const GLASS_DEFAULTS = { blur: 24, saturation: 0, brightness: 0 };
+export const CORNERS = ['tl', 'tr', 'br', 'bl'];
+/** Is the layer's glass on? */
+export const hasGlass = (clip) => !!clip.glass && clip.glass.on !== false;
+/** Can the layer have glass? */
+export const canGlass = (clip) => VISUAL_KINDS.includes(clip.kind) && !['null', 'camera', 'light', 'model'].includes(clip.kind);
+/** Can the layer have rounded corners? Pictures, solids and pre-comps, and rectangle shapes. */
+export const canRound = (clip) => (clip.kind === 'shape' ? ['rect', 'roundRect'].includes(clip.shape?.type) : ['video', 'image', 'gif', 'lottie', 'compound', 'placeholder', 'color', 'overlay'].includes(clip.kind));
+/** The radius a corner starts from when it is switched on (a rounded rectangle keeps how it looks). */
+export const startRadius = (clip) => (clip.shape?.type === 'roundRect' ? Math.round(Math.min(clip.shape.w || 300, clip.shape.h || 300) * 0.2) : 24);
+/** Switch rounded corners on (radius: a number, or [tl, tr, br, bl]) or off (null). */
+export function setCorners(clip, radius) {
+  for (const k of CORNERS) if (clip.keyframes) delete clip.keyframes[`corner.${k}`];
+  clip.corners = radius == null ? null : Object.fromEntries(CORNERS.map((k, i) => [k, Math.max(0, Array.isArray(radius) ? radius[i] ?? 0 : radius)]));
+}
+
+// numeric settings kept in an object of their own (3D, glass, corners) that can be keyframed, and
+// where they live on the clip
 const THREE_GROUPS = {
   cam: { field: 'cam', defaults: { poiZ: 0, aperture: 25, blur: 100 } },
   light: { field: 'light', defaults: { intensity: 100, cone: 90, feather: 50 } },
   ex: { field: 'extrude', defaults: { depth: 0 } },
+  glass: { field: 'glass', defaults: GLASS_DEFAULTS },
+  corner: { field: 'corners', defaults: { tl: 0, tr: 0, br: 0, bl: 0 } },
 };
 
 /** Base (un-keyframed) value of an animatable property, including effect intensities `fx.<id>`. */
@@ -562,6 +587,7 @@ export function baseValue(clip, key) {
   if (key.startsWith('fx.')) return clip.effects.find((e) => e.id === key.slice(3))?.intensity ?? 0;
   if (key.startsWith('text.')) return clip.text?.[key.slice(5)] ?? DEFAULT_TEXT[key.slice(5)] ?? TEXT_PATH[key.slice(5)] ?? 0;
   if (key === 'fill') return clip.fill ?? '#222222';
+  if (key === 'shape.path') return outlineOf(clip.shape, clip.corners);
   if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
   if (key.startsWith('ctrl.')) {
     const [, id, axis] = key.split('.');
@@ -576,7 +602,8 @@ export function baseValue(clip, key) {
     const v = clip.gfx?.find((x) => x.id === id)?.params?.[param];
     return typeof v === 'number' ? v : 0;
   }
-  // 3D: camera (cam.zoom, cam.poiX…), light (light.intensity…) and extrusion (ex.depth) settings
+  // camera (cam.zoom, cam.poiX…), light (light.intensity…), extrusion (ex.depth), glass (glass.blur…)
+  // and corner (corner.tl…) settings
   const group = THREE_GROUPS[key.split('.')[0]];
   if (group) {
     const v = clip[group.field]?.[key.slice(key.indexOf('.') + 1)];
@@ -602,6 +629,10 @@ export function setBaseValue(clip, key, value) {
   if (key.startsWith('fx.')) {
     const fx = clip.effects.find((e) => e.id === key.slice(3));
     if (fx) fx.intensity = value;
+    return;
+  }
+  if (key === 'shape.path') {
+    if (clip.shape && value?.length) setOutline(clip.shape, value);
     return;
   }
   if (key.startsWith('shape.')) {
@@ -706,8 +737,14 @@ export const EASE_FUNCS = {
   bounceInOut: (x) => (x < 0.5 ? (1 - bounceOut(1 - 2 * x)) / 2 : (1 + bounceOut(2 * x - 1)) / 2),
 };
 
-export function ease(name, k) {
+/** An easing no single bezier can draw: elastic, bounce, or a spring (easing.js). */
+export const isPhysicsEase = (e) => typeof e === 'string' && (!!EASE_FUNCS[e] || !!springOf(e));
+
+/** seconds: how long the move is (a spring runs in real time; without it, it takes the time it needs). */
+export function ease(name, k, seconds) {
   if (typeof name === 'string' && EASE_FUNCS[name]) return EASE_FUNCS[name](Math.max(0, Math.min(1, k)));
+  const spring = springOf(name);
+  if (spring) return springAt(spring, k, seconds);
   const curve = Array.isArray(name) ? name : EASINGS[name || 'linear'];
   if (curve === null) return 0; // hold
   if (!curve) return k;
@@ -772,12 +809,25 @@ export function rawValueAt(clip, key, t) {
     if (t <= b.t) {
       const a = frames[i - 1];
       const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
-      if (typeof a.v !== 'number') return isPaint(a.v) && isPaint(b.v) ? lerpPaint(a.v, b.v, ease(a.ease, k)) : lerpPath(a.v, b.v, ease(a.ease, k));
-      return a.v + (b.v - a.v) * ease(a.ease, k);
+      const u = ease(a.ease, k, b.t - a.t);
+      if (typeof a.v !== 'number') {
+        if (isPaint(a.v) && isPaint(b.v)) return lerpPaint(a.v, b.v, u);
+        return isOutlines(a.v) && isOutlines(b.v) ? lerpOutlines(a.v, b.v, u) : lerpPath(a.v, b.v, u);
+      }
+      // position keyframes with handles: along their curve
+      const curve = (key === 'x' || key === 'y') && curveBetween(clip, key, a, b);
+      return curve ? valueOnCurve(curve, key, u) : a.v + (b.v - a.v) * u;
     }
   }
   return last.v;
 }
+
+/**
+ * Before a position keyframe is added at t: when the motion runs along a curve there, x and y both
+ * get one on the line and its handles are cut to match. True when it did (the keyframes are there).
+ */
+export const keyOnPath = (clip, key, t, easing) =>
+  (key === 'x' || key === 'y') && keyOnCurve(clip, t, (a, b, at) => ease(a.ease, (at - a.t) / Math.max(1e-6, b.t - a.t), b.t - a.t), easing);
 
 // ---- paints (colours and gradients, see client engine/paint.js) as keyframe values ----------
 const isGrad = (p) => !!p && typeof p === 'object' && Array.isArray(p.stops);

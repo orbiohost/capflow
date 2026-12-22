@@ -91,6 +91,8 @@ export function ensureAssets(doc, onChange) {
       const style = `${c.text.italic ? 'italic ' : ''}${c.text.weight || 700} 40px`;
       const content = c.text.content || '';
       addFont(`${style} "${c.text.font}"`, content);
+      // words with a font or weight of their own (text.runs)
+      for (const r of c.text.runs?.list || []) addFont(`${r.italic ?? c.text.italic ? 'italic ' : ''}${r.weight || c.text.weight || 700} 40px "${r.font || c.text.font}"`, content);
       // Hindi falls back to Noto Sans Devanagari where the chosen font has no Devanagari letters
       if (hasDevanagari(content)) addFont(`${style} "Noto Sans Devanagari"`, content);
     }

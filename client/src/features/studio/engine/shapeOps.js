@@ -3,8 +3,8 @@
  * a stroke on / off), dashes, taper and Repeater (copies, each offset from the one before). They need the outline's length, so shapes are first
  * traced into a point list by a stand-in for the canvas path API.
  */
-import { canvasPaint, isEmptyPaint } from './paint';
-import { drawShape, shapeParts } from './draw';
+import { isEmptyPaint } from './paint';
+import { drawShape, shapePaint, shapeParts } from './draw';
 import { bendPaths, bendsPath, taperedStroke } from './shapePath';
 
 /** Records canvas path calls as polylines (curves flattened). */
@@ -157,7 +157,7 @@ function drawOnFrame(ctx, shape, w, h, pieces, k) {
   const own = shape.strokeWidth > 0;
   ctx.globalAlpha = own ? alpha : alpha * (1 - shown);
   tracePieces(ctx, pieces);
-  ctx.strokeStyle = canvasPaint(ctx, own ? shape.stroke || '#fff' : shape.fill, -w / 2, -h / 2, w, h);
+  ctx.strokeStyle = shapePaint(ctx, shape, own ? shape.stroke || '#fff' : shape.fill, w, h);
   ctx.lineWidth = own ? shape.strokeWidth : Math.max(w, h) * 0.014;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -195,17 +195,17 @@ function paintPieces(ctx, shape, w, h, pieces, unit, fills) {
   if (fills && shape.strokeBehind && shape.strokeWidth > 0 && !isEmptyPaint(shape.fill)) {
     paintPieces(ctx, shape, w, h, pieces, unit, false);
     tracePieces(ctx, pieces);
-    ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
+    ctx.fillStyle = shapePaint(ctx, shape, shape.fill, w, h);
     ctx.fill(shape.rule === 'evenodd' ? 'evenodd' : 'nonzero');
     return undefined;
   }
   tracePieces(ctx, pieces);
   if (fills && !isEmptyPaint(shape.fill)) {
-    ctx.fillStyle = canvasPaint(ctx, shape.fill, -w / 2, -h / 2, w, h);
+    ctx.fillStyle = shapePaint(ctx, shape, shape.fill, w, h);
     ctx.fill(shape.rule === 'evenodd' ? 'evenodd' : 'nonzero');
   }
   if (!(shape.strokeWidth > 0)) return undefined;
-  const paint = canvasPaint(ctx, shape.stroke || '#fff', -w / 2, -h / 2, w, h);
+  const paint = shapePaint(ctx, shape, shape.stroke || '#fff', w, h);
   if (shape.taper && (shape.taStart > 0 || shape.taEnd > 0)) {
     ctx.fillStyle = paint;
     for (const p of pieces) {

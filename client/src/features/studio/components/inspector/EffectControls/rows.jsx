@@ -87,7 +87,7 @@ export function PropRow({ clip, row, local, lane }) {
         <span className="ec-vals">
           {row.paint ? (
             <PaintButton value={value(row.keys[0])} onChange={(v) => edit.setProp(clip, row.keys[0], v)} label={name} allowNone={row.keys[0] !== 'text.color'} width={44} height={18} />
-          ) : row.keys.map((k, n) => (
+          ) : row.path ? null : row.keys.map((k, n) => (
             <span key={k} className="ec-val">
               {row.axes && <span className="ec-axis">{row.axes[n]}</span>}
               <ScrubbyNumber value={value(k) * u.scale} onChange={(v) => set(k, v)} min={u.min} max={u.max} step={u.step} precision={u.step < 1 ? 1 : 0} suffix={u.suffix} ariaLabel={row.axes ? `${name} ${row.axes[n]}` : name} />
