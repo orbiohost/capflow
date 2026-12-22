@@ -40,7 +40,7 @@ export const DOUBLES = [['glow', 'glow'], ['vignette', 'vignette'], ['invert', '
 
 // an Advanced effect group -> the library's category chip
 const GFX_CAT = {
-  'Blur & Sharpen': 'Blur', Distort: 'Distort', Stylize: 'Stylize', Perspective: 'Stylize', Simulation: 'Stylize', Generate: 'Stylize',
+  'Blur & Sharpen': 'Blur', Distort: 'Distort', Stylize: 'Stylize', Perspective: 'Stylize', Simulation: 'Stylize', Generate: 'Stylize', Light: 'Light',
   'Color Correction': 'Color', Channel: 'Color', 'Noise & Grain': 'Retro', Transition: 'Motion', Time: 'Motion', Keying: 'Matte', Matte: 'Matte', Audio: 'Audio',
 };
 

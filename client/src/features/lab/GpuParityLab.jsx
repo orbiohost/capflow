@@ -255,11 +255,13 @@ export function GpuParityLab() {
             const compute = (router.webgpu?.computeRuns || 0) > runs0;
             // particles: compared premultiplied (their soft edges are mostly transparent, where
             // unpremultiplied colour means little), the 2D canvas rounding its edges its own way
-            const { db, max } = def.draw ? psnr(premul(gl.data), premul(gpu.data)) : psnr(gl.data, gpu.data);
+            // thresholded effects (def.parity === 'block'): a last-bit difference flips a pixel a whole step,
+            // so they are compared by 8x8 averages, as the noisy grade effects
+            const { db, max } = def.draw ? psnr(premul(gl.data), premul(gpu.data)) : def.parity === 'block' ? blockPsnr(gl.data, gpu.data) : psnr(gl.data, gpu.data);
             // timings include reading the result back, so both engines finish their work
             const msGl = time(() => pixels(glRun()));
             const msGpu = time(() => pixels(router.run(src, items, { ...opts, force: 'webgpu' })));
-            row = { name: def.name, set: compute ? `${set} · compute blur` : set, bar: compute ? COMPUTE_DB : PASS_DB, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
+            row = { name: def.name, set: compute ? `${set} · compute blur` : def.parity === 'block' ? `${set} (8×8 average)` : set, bar: compute ? COMPUTE_DB : PASS_DB, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
           } catch (e) {
             row = { name: def.name, set, error: e.message };
           }

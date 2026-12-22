@@ -1,0 +1,406 @@
+/*
+ * More Advanced effects (WebGPU plan, phase 4), written like gfx/effects.js: each has GLSL passes
+ * for WebGL and a WGSL twin in gpu/effectsMoreWgsl.js that must pass Lab > GPU parity.
+ */
+import { H, ang, blurPass, chk, col, colorFx, num, pct, pt, sel, shader, warpFx } from './fxKit';
+
+// cell noise: (nearest feature distance, second nearest, the nearest cell's id, 0), cells of
+// size 1; `evo` swings each feature point round its cell
+export const VORO = `vec4 voro(vec2 x, float evo, float seed) {
+  vec2 i = floor(x), f = fract(x);
+  float d1 = 8.0, d2 = 8.0, id = 0.0;
+  for (int yy = -1; yy <= 1; yy++) for (int xx = -1; xx <= 1; xx++) {
+    vec2 g = vec2(float(xx), float(yy));
+    vec2 cell = i + g + seed;
+    vec2 ofs = 0.5 + 0.5 * sin(evo + 6.2831 * vec2(hash(cell), hash(cell + 19.19)));
+    vec2 r = g + ofs - f;
+    float d = dot(r, r);
+    if (d < d1) { d2 = d1; d1 = d; id = hash(cell + 7.7); } else if (d < d2) { d2 = d; }
+  }
+  return vec4(sqrt(d1), sqrt(d2), id, 0.0);
+}`;
+
+// a generator's value n over the layer, by blending mode (as Fractal Noise)
+const BLEND = `vec3 blendN(vec3 b, float n, float mode) {
+  if (mode > 3.5) return b + n;
+  if (mode > 2.5) return mix(2.0 * b * n, 1.0 - 2.0 * (1.0 - b) * (1.0 - n), step(0.5, b));
+  if (mode > 1.5) return 1.0 - (1.0 - b) * (1.0 - n);
+  if (mode > 0.5) return b * n;
+  return vec3(n);
+}`;
+const BLENDS = [[0, 'None (replace)'], [1, 'Multiply'], [2, 'Screen'], [3, 'Overlay'], [4, 'Add']];
+
+const glowAdd = { fs: shader(`uniform float u_intensity;
+void main() {
+  vec4 base = texture(u_in, v_uv), g = texture(u_tex, v_uv) * u_intensity;
+  o = vec4(base.rgb + g.rgb, max(base.a, min(1.0, g.a)));
+}`) };
+
+export const MORE_GFX = [
+  // ---- Distort ----
+  {
+    type: 'polarCoordinates', name: 'Polar Coordinates', group: 'Distort',
+    params: [pct('interp', 'Interpolation', 100), sel('kind', 'Type of Conversion', [[0, 'Rect to Polar'], [1, 'Polar to Rect']])],
+    ...warpFx('uniform float u_interp, u_kind;', `vec2 c = u_res * 0.5;
+  float R = min(u_res.x, u_res.y) * 0.5;
+  vec2 r;
+  if (u_kind < 0.5) { vec2 d = p - c; r = vec2(fract(atan(d.x, -d.y) / (2.0 * PI)) * u_res.x, length(d) / R * u_res.y); }
+  else { float a = p.x / u_res.x * 2.0 * PI; r = c + vec2(sin(a), -cos(a)) * p.y / u_res.y * R; }
+  q = mix(p, r, u_interp / 100.0);`),
+  },
+  {
+    type: 'spherize', name: 'Spherize', group: 'Distort',
+    params: [num('radius', 'Radius', 400, 0, 4000, 0.5), num('amount', 'Amount', 60, -100, 100, 0.5), pt('center', 'Center of Sphere')],
+    ...warpFx('uniform float u_radius, u_amount, u_centerX, u_centerY;', `vec2 c = vec2(u_centerX, u_centerY) * u_unit;
+  vec2 d = p - c;
+  float r = length(d) / max(1.0, u_radius * u_unit);
+  if (r < 1.0 && r > 1e-4) {
+    float k = u_amount / 100.0;
+    float s = k >= 0.0 ? mix(r, 1.0 - sqrt(1.0 - r * r), k) : mix(r, sqrt(r * (2.0 - r)), -k);
+    q = c + d / r * s;
+  }`),
+  },
+  {
+    type: 'kaleidoscope', name: 'Kaleidoscope', group: 'Distort',
+    params: [num('segments', 'Segments', 6, 2, 64, 1), ang('angle', 'Rotation', 0), pt('center', 'Center')],
+    ...warpFx('uniform float u_segments, u_angle, u_centerX, u_centerY;', `vec2 c = vec2(u_centerX, u_centerY) * u_unit;
+  vec2 d = p - c;
+  float seg = 2.0 * PI / max(2.0, floor(u_segments));
+  float a = mod(atan(d.y, d.x) - radians(u_angle), seg);
+  a = min(a, seg - a) + radians(u_angle);
+  q = c + vec2(cos(a), sin(a)) * length(d);`),
+  },
+
+  // ---- Light ----
+  {
+    type: 'chromaticAberration', name: 'Chromatic Aberration', group: 'Light',
+    params: [num('amount', 'Amount', 8, -200, 200, 0.1), sel('kind', 'Shape', [[0, 'Radial (lens)'], [1, 'Linear']]), ang('angle', 'Direction', 0)],
+    passes: [{ fs: shader(`uniform float u_amount, u_kind, u_angle;
+void main() {
+  vec2 p = pxOf();
+  float a = radians(u_angle);
+  vec2 off = u_kind < 0.5 ? (p - u_res * 0.5) / (0.5 * length(u_res)) * u_amount * u_unit : vec2(cos(a), sin(a)) * u_amount * u_unit;
+  vec4 r = at(u_tex, p + off), g = at(u_tex, p), b = at(u_tex, p - off);
+  o = vec4(r.r, g.g, b.b, max(g.a, max(r.a, b.a)));
+}`) }],
+  },
+  {
+    // light streaming from a point through the bright parts of the picture (god rays)
+    type: 'lightRays', name: 'Light Rays', group: 'Light',
+    params: [pt('center', 'Source Point', 960, 300), pct('length', 'Ray Length', 50), pct('threshold', 'Threshold', 65), num('intensity', 'Intensity', 0.8, 0, 20, 0.01), col('tint', 'Ray Color', '#ffffff')],
+    passes: [{ fs: shader(`uniform float u_centerX, u_centerY, u_length, u_threshold, u_intensity; uniform vec3 u_tint;
+void main() {
+  vec2 p = pxOf();
+  vec2 d = vec2(u_centerX, u_centerY) * u_unit - p;
+  int n = u_lite > 0.5 ? 32 : 64;
+  float th = u_threshold / 100.0;
+  vec3 sum = vec3(0.0); float wsum = 0.0;
+  for (int i = 0; i < n; i++) {
+    float k = float(i) / float(n);
+    vec4 s = unp(at(u_tex, p + d * k * u_length / 100.0));
+    float w = 1.0 - k;
+    sum += s.rgb * smoothstep(th - 0.1, th + 0.1, luma(s.rgb)) * s.a * w;
+    wsum += w;
+  }
+  vec3 rays = sum / wsum * u_intensity * u_tint;
+  vec4 base = texture(u_tex, v_uv);
+  o = vec4(base.rgb + rays, max(base.a, min(1.0, max(rays.r, max(rays.g, rays.b)))));
+}`) }],
+  },
+  {
+    // the horizontal flare an anamorphic lens draws from highlights
+    type: 'anamorphic', name: 'Anamorphic Streaks', group: 'Light', heavy: true,
+    params: [pct('threshold', 'Threshold', 75), num('length', 'Streak Length', 250, 0, 3000, 0.5), num('intensity', 'Intensity', 1.5, 0, 20, 0.01), col('tint', 'Streak Color', '#7fb2ff')],
+    passes: [
+      { fs: shader(`uniform float u_threshold; uniform vec3 u_tint;
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  float k = smoothstep(u_threshold / 100.0 - 0.05, u_threshold / 100.0 + 0.05, luma(c.rgb));
+  o = pre(vec4(c.rgb * u_tint, c.a * k));
+}`) },
+      blurPass({ decl: 'uniform float u_length;', expr: 'u_length * u_unit' }, H),
+      glowAdd,
+    ],
+  },
+
+  // ---- Stylize ----
+  {
+    type: 'halftone', name: 'Halftone', group: 'Stylize',
+    params: [num('size', 'Dot Size', 12, 2, 400, 0.5), ang('angle', 'Angle', 45), sel('kind', 'Color', [[0, 'Black & White'], [1, 'CMY Color']]), pct('blend', 'Blend With Original', 0)],
+    passes: [{ fs: shader(`uniform float u_size, u_angle, u_kind, u_blend;
+// ink cover (0..1) of one screen at angle a for channel ch (3: luma)
+float ink(vec2 p, float s, float a, int ch) {
+  vec2 r = vec2(cos(a) * p.x + sin(a) * p.y, -sin(a) * p.x + cos(a) * p.y);
+  vec2 cell = (floor(r / s) + 0.5) * s;
+  vec2 back = vec2(cos(a) * cell.x - sin(a) * cell.y, sin(a) * cell.x + cos(a) * cell.y);
+  vec3 c = unp(at(u_tex, back)).rgb;
+  float v = ch == 0 ? c.r : ch == 1 ? c.g : ch == 2 ? c.b : luma(c);
+  float rad = sqrt(clamp(1.0 - v, 0.0, 1.0)) * s * 0.7071;
+  return 1.0 - smoothstep(rad - 0.75, rad + 0.75, length(r - cell));
+}
+void main() {
+  vec2 p = pxOf();
+  float s = max(2.0, u_size * u_unit), a = radians(u_angle);
+  vec4 c = unp(texture(u_tex, v_uv));
+  vec3 h = u_kind < 0.5 ? vec3(1.0 - ink(p, s, a, 3)) : vec3(1.0 - ink(p, s, a + 0.2618, 0), 1.0 - ink(p, s, a + 1.309, 1), 1.0 - ink(p, s, a, 2));
+  o = pre(vec4(mix(h, c.rgb, u_blend / 100.0), c.a));
+}`) }],
+  },
+  {
+    type: 'glitch', name: 'Glitch', group: 'Stylize',
+    params: [pct('amount', 'Amount', 50), num('blocks', 'Slice Height', 40, 2, 1000, 0.5), num('split', 'RGB Split', 12, 0, 400, 0.5), num('speed', 'Speed', 8, 0, 60, 0.1), num('seed', 'Random Seed', 1, 0, 9999, 1)],
+    passes: [{ fs: shader(`uniform float u_amount, u_blocks, u_split, u_speed, u_seed;
+void main() {
+  vec2 p = pxOf();
+  float t = floor(u_time * u_speed) + u_seed * 13.0;
+  float row = floor(p.y / max(1.0, u_blocks * u_unit));
+  float k = u_amount / 100.0;
+  float on = step(1.0 - k * 0.6, hash(vec2(row, t)));
+  vec2 q = p + vec2((hash(vec2(row, t + 7.0)) - 0.5) * k * 0.3 * u_res.x * on, 0.0);
+  float sp = u_split * u_unit * (0.4 + 0.6 * on);
+  vec4 r = at(u_tex, q + vec2(sp, 0.0)), g = at(u_tex, q), b = at(u_tex, q - vec2(sp, 0.0));
+  o = vec4(r.r, g.g, b.b, max(g.a, max(r.a, b.a)));
+}`) }],
+  },
+  {
+    // Kuwahara: each pixel takes the mean of whichever of its four corner windows varies least
+    type: 'oilPaint', name: 'Oil Paint', group: 'Stylize',
+    params: [num('radius', 'Brush Size', 4, 1, 30, 0.25)],
+    passes: [{ fs: shader(`uniform float u_radius;
+void main() {
+  vec2 p = pxOf();
+  int n = u_lite > 0.5 ? 3 : 5;
+  float st = max(1.0, u_radius * u_unit) / float(n);
+  float N = float((n + 1) * (n + 1));
+  vec3 best = vec3(0.0); float bestV = 1e9;
+  for (int k = 0; k < 4; k++) {
+    vec2 sg = vec2(k == 1 || k == 3 ? 1.0 : -1.0, k >= 2 ? 1.0 : -1.0);
+    vec3 m = vec3(0.0), s2 = vec3(0.0);
+    for (int j = 0; j <= n; j++) for (int i = 0; i <= n; i++) {
+      vec3 c = unp(at(u_tex, p + vec2(float(i), float(j)) * st * sg)).rgb;
+      m += c; s2 += c * c;
+    }
+    m /= N;
+    vec3 v3 = s2 / N - m * m;
+    float v = v3.r + v3.g + v3.b;
+    if (v < bestV) { bestV = v; best = m; }
+  }
+  o = pre(vec4(best, texture(u_tex, v_uv).a));
+}`) }],
+  },
+  {
+    type: 'cartoon', name: 'Cartoon', group: 'Stylize',
+    params: [num('levels', 'Color Levels', 6, 2, 32, 1), pct('edges', 'Edge Strength', 70), num('width', 'Edge Width', 1.5, 0.5, 20, 0.05)],
+    passes: [{ fs: shader(`uniform float u_levels, u_edges, u_width;
+float L(vec2 p) { return luma(unp(at(u_tex, p)).rgb); }
+void main() {
+  vec2 p = pxOf();
+  float w = max(0.5, u_width * u_unit);
+  float gx = L(p + vec2(w, -w)) + 2.0 * L(p + vec2(w, 0.0)) + L(p + vec2(w, w)) - L(p + vec2(-w, -w)) - 2.0 * L(p + vec2(-w, 0.0)) - L(p + vec2(-w, w));
+  float gy = L(p + vec2(-w, w)) + 2.0 * L(p + vec2(0.0, w)) + L(p + vec2(w, w)) - L(p + vec2(-w, -w)) - 2.0 * L(p + vec2(0.0, -w)) - L(p + vec2(w, -w));
+  float e = smoothstep(0.2, 0.6, length(vec2(gx, gy)));
+  vec4 c = unp(at(u_tex, p));
+  float n = max(2.0, floor(u_levels));
+  float v = max(c.r, max(c.g, c.b));
+  vec3 rgb = c.rgb * (floor(v * n + 0.5) / n / max(v, 1e-4)) * (1.0 - e * u_edges / 100.0);
+  o = pre(vec4(clamp(rgb, 0.0, 1.0), c.a));
+}`) }],
+  },
+  {
+    // ordered (Bayer 4x4) dither to a few levels
+    type: 'dither', name: 'Dither', group: 'Stylize', cat: 'Retro', parity: 'block',
+    params: [num('levels', 'Levels', 2, 2, 16, 1), num('scale', 'Pixel Size', 2, 1, 40, 0.5), chk('mono', 'Monochrome')],
+    passes: [{ fs: shader(`uniform float u_levels, u_scale, u_mono;
+void main() {
+  float s = max(1.0, u_scale * u_unit);
+  vec2 cp = floor(pxOf() / s);
+  vec4 c = unp(at(u_tex, (cp + 0.5) * s));
+  float x0 = mod(cp.x, 2.0), y0 = mod(cp.y, 2.0), x1 = mod(floor(cp.x / 2.0), 2.0), y1 = mod(floor(cp.y / 2.0), 2.0);
+  float b = (4.0 * (2.0 * abs(x0 - y0) + y0) + 2.0 * abs(x1 - y1) + y1 + 0.5) / 16.0;
+  vec3 v = u_mono > 0.5 ? vec3(luma(c.rgb)) : c.rgb;
+  float n = max(1.0, floor(u_levels) - 1.0);
+  o = pre(vec4(clamp(floor(v * n + b) / n, 0.0, 1.0), c.a));
+}`) }],
+  },
+
+  // ---- Color ----
+  {
+    type: 'channelMixer', name: 'Channel Mixer', group: 'Channel',
+    params: [
+      num('rr', 'Red - Red', 100, -200, 200, 0.5), num('rg', 'Red - Green', 0, -200, 200, 0.5), num('rb', 'Red - Blue', 0, -200, 200, 0.5), num('rc', 'Red - Const', 0, -200, 200, 0.5),
+      num('gr', 'Green - Red', 0, -200, 200, 0.5), num('gg', 'Green - Green', 100, -200, 200, 0.5), num('gb', 'Green - Blue', 0, -200, 200, 0.5), num('gc', 'Green - Const', 0, -200, 200, 0.5),
+      num('br', 'Blue - Red', 0, -200, 200, 0.5), num('bg', 'Blue - Green', 0, -200, 200, 0.5), num('bb', 'Blue - Blue', 100, -200, 200, 0.5), num('bc', 'Blue - Const', 0, -200, 200, 0.5),
+      chk('mono', 'Monochrome'),
+    ],
+    ...colorFx('uniform float u_rr, u_rg, u_rb, u_rc, u_gr, u_gg, u_gb, u_gc, u_br, u_bg, u_bb, u_bc, u_mono;', `vec3 x = c.rgb;
+  c.rgb = vec3(dot(x, vec3(u_rr, u_rg, u_rb)) + u_rc, dot(x, vec3(u_gr, u_gg, u_gb)) + u_gc, dot(x, vec3(u_br, u_bg, u_bb)) + u_bc) / 100.0;
+  if (u_mono > 0.5) c.rgb = vec3(c.r);`),
+  },
+  {
+    type: 'colorBalance', name: 'Color Balance', group: 'Color Correction',
+    params: [
+      num('sR', 'Shadow Red Balance', 0, -100, 100, 0.5), num('sG', 'Shadow Green Balance', 0, -100, 100, 0.5), num('sB', 'Shadow Blue Balance', 0, -100, 100, 0.5),
+      num('mR', 'Midtone Red Balance', 0, -100, 100, 0.5), num('mG', 'Midtone Green Balance', 0, -100, 100, 0.5), num('mB', 'Midtone Blue Balance', 0, -100, 100, 0.5),
+      num('hR', 'Highlight Red Balance', 0, -100, 100, 0.5), num('hG', 'Highlight Green Balance', 0, -100, 100, 0.5), num('hB', 'Highlight Blue Balance', 0, -100, 100, 0.5),
+      chk('preserve', 'Preserve Luminosity', 1),
+    ],
+    ...colorFx('uniform float u_sR, u_sG, u_sB, u_mR, u_mG, u_mB, u_hR, u_hG, u_hB, u_preserve;', `float l = luma(c.rgb);
+  float sh = 1.0 - smoothstep(0.0, 0.5, l), hi = smoothstep(0.5, 1.0, l), mi = 1.0 - sh - hi;
+  vec3 x = c.rgb + (vec3(u_sR, u_sG, u_sB) * sh + vec3(u_mR, u_mG, u_mB) * mi + vec3(u_hR, u_hG, u_hB) * hi) / 200.0;
+  if (u_preserve > 0.5) x += l - luma(x);
+  c.rgb = x;`),
+  },
+  {
+    // one hue range of the picture, shifted, (de)saturated or lightened
+    type: 'changeColor', name: 'Change Color', group: 'Color Correction',
+    params: [col('pick', 'Color To Change', '#ff0000'), num('hue', 'Hue Transform', 0, -180, 180, 0.5), num('saturation', 'Saturation Transform', 0, -100, 100, 0.5), num('lightness', 'Lightness Transform', 0, -100, 100, 0.5), pct('tolerance', 'Matching Tolerance', 12), pct('softness', 'Matching Softness', 8), chk('matte', 'View Correction Matte')],
+    ...colorFx('uniform vec3 u_pick; uniform float u_hue, u_saturation, u_lightness, u_tolerance, u_softness, u_matte;', `vec3 h = rgb2hsv(c.rgb), t = rgb2hsv(u_pick);
+  float dh = abs(h.x - t.x);
+  dh = min(dh, 1.0 - dh);
+  float m = (1.0 - smoothstep(u_tolerance / 200.0, u_tolerance / 200.0 + max(1e-3, u_softness / 200.0), dh)) * smoothstep(0.04, 0.15, h.y);
+  if (u_matte > 0.5) c.rgb = vec3(m);
+  else {
+    h.x = fract(h.x + u_hue / 360.0 * m);
+    h.y = clamp(h.y * (1.0 + u_saturation / 100.0 * m), 0.0, 1.0);
+    vec3 rgb = hsv2rgb(h);
+    c.rgb = u_lightness > 0.0 ? mix(rgb, vec3(1.0), u_lightness / 100.0 * m) : rgb * (1.0 + u_lightness / 100.0 * m);
+  }`),
+  },
+
+  // ---- Keying ----
+  {
+    type: 'linearColorKey', name: 'Linear Color Key', group: 'Keying',
+    params: [col('key', 'Key Color', '#00ff00'), sel('space', 'Match Colors', [[0, 'Using RGB'], [1, 'Using Hue'], [2, 'Using Chroma']]), pct('tolerance', 'Matching Tolerance', 15), pct('softness', 'Matching Softness', 10), chk('matte', 'View Matte')],
+    passes: [{ fs: shader(`uniform vec3 u_key; uniform float u_space, u_tolerance, u_softness, u_matte;
+vec2 cbcr(vec3 c) { return vec2(-0.1687 * c.r - 0.3313 * c.g + 0.5 * c.b, 0.5 * c.r - 0.4187 * c.g - 0.0813 * c.b); }
+void main() {
+  vec4 c = unp(texture(u_tex, v_uv));
+  float d;
+  if (u_space < 0.5) d = distance(c.rgb, u_key) / 1.732;
+  else if (u_space < 1.5) {
+    vec3 h = rgb2hsv(c.rgb), k = rgb2hsv(u_key);
+    float dh = abs(h.x - k.x);
+    d = mix(1.0, min(dh, 1.0 - dh) * 2.0, smoothstep(0.05, 0.2, h.y));
+  } else d = distance(cbcr(c.rgb), cbcr(u_key)) * 1.5;
+  float tol = u_tolerance / 100.0;
+  c.a *= smoothstep(tol, tol + max(1e-3, u_softness / 100.0), d);
+  o = u_matte > 0.5 ? vec4(vec3(c.a), 1.0) : pre(c);
+}`) }],
+  },
+  {
+    type: 'spillSuppressor', name: 'Spill Suppressor', group: 'Keying',
+    params: [col('key', 'Color To Suppress', '#00ff00'), pct('amount', 'Suppression', 100)],
+    ...colorFx('uniform vec3 u_key; uniform float u_amount;', `float k = u_amount / 100.0;
+  if (u_key.g >= u_key.r && u_key.g >= u_key.b) c.g = mix(c.g, min(c.g, max(c.r, c.b)), k);
+  else if (u_key.b >= u_key.r) c.b = mix(c.b, min(c.b, max(c.r, c.g)), k);
+  else c.r = mix(c.r, min(c.r, max(c.g, c.b)), k);`),
+  },
+
+  // ---- Transition ----
+  {
+    type: 'iris', name: 'Iris Wipe', group: 'Transition',
+    params: [pct('completion', 'Transition Completion', 0), sel('shape', 'Shape', [[0, 'Circle'], [1, 'Diamond'], [2, 'Square']]), pt('center', 'Iris Center'), num('feather', 'Feather', 0, 0, 2000, 0.5), chk('invert', 'Reverse (open from the middle)')],
+    passes: [{ fs: shader(`uniform float u_completion, u_shape, u_centerX, u_centerY, u_feather, u_invert;
+float metric(vec2 d) { vec2 a = abs(d); return u_shape < 0.5 ? length(a) : u_shape < 1.5 ? a.x + a.y : max(a.x, a.y); }
+void main() {
+  vec2 c = vec2(u_centerX, u_centerY) * u_unit;
+  float R = max(max(metric(c), metric(c - vec2(u_res.x, 0.0))), max(metric(c - vec2(0.0, u_res.y)), metric(c - u_res)));
+  float r = metric(pxOf() - c);
+  float f = max(1e-3, u_feather * u_unit);
+  float t = u_completion / 100.0;
+  float vis = u_invert > 0.5 ? smoothstep(t * (R + f) - f, t * (R + f), r) : 1.0 - smoothstep((1.0 - t) * (R + f) - f, (1.0 - t) * (R + f), r);
+  o = texture(u_tex, v_uv) * vis;
+}`) }],
+  },
+  {
+    type: 'blockDissolve', name: 'Block Dissolve', group: 'Transition',
+    params: [pct('completion', 'Transition Completion', 0), num('width', 'Block Width', 40, 1, 4000, 0.5), num('height', 'Block Height', 40, 1, 4000, 0.5), num('seed', 'Random Seed', 1, 0, 9999, 1)],
+    passes: [{ fs: shader(`uniform float u_completion, u_width, u_height, u_seed;
+void main() {
+  vec2 cell = floor(pxOf() / max(vec2(1.0), vec2(u_width, u_height) * u_unit));
+  o = texture(u_tex, v_uv) * step(u_completion / 100.0, hash(cell + u_seed * 7.31));
+}`) }],
+  },
+  {
+    // the dark parts of a gradient (another layer, or this one) go first
+    type: 'gradientWipe', name: 'Gradient Wipe', group: 'Transition',
+    params: [pct('completion', 'Transition Completion', 0), pct('softness', 'Transition Softness', 10), { key: 'mapLayer', label: 'Gradient Layer', type: 'layer', def: null }, chk('invert', 'Invert Gradient')],
+    passes: [{ fs: shader(`uniform float u_completion, u_softness, u_mapLayer, u_invert;
+void main() {
+  vec4 m = unp(u_mapLayer > 0.5 ? texture(u_map, v_uv) : texture(u_tex, v_uv));
+  float g = luma(m.rgb);
+  if (u_invert > 0.5) g = 1.0 - g;
+  float s = max(1e-3, u_softness / 100.0);
+  float k = u_completion / 100.0 * (1.0 + s);
+  o = texture(u_tex, v_uv) * smoothstep(k - s, k, g);
+}`) }],
+  },
+
+  // ---- Generate ----
+  {
+    type: 'cellPattern', name: 'Cell Pattern', group: 'Generate',
+    params: [sel('kind', 'Cell Pattern', [[0, 'Bubbles'], [1, 'Crystals'], [2, 'Plates']]), num('size', 'Size', 80, 4, 4000, 0.5), num('evolution', 'Evolution', 0, -1e5, 1e5, 1), num('contrast', 'Contrast', 100, 0, 1000, 0.5), num('brightness', 'Brightness', 0, -200, 200, 0.5), chk('invert', 'Invert'), sel('blend', 'Blending Mode', BLENDS), num('seed', 'Random Seed', 0, 0, 9999, 1)],
+    passes: [{ fs: shader(`uniform float u_kind, u_size, u_evolution, u_contrast, u_brightness, u_invert, u_blend, u_seed;
+${VORO}
+${BLEND}
+void main() {
+  vec4 v = voro(pxOf() / u_unit / max(1.0, u_size), radians(u_evolution), u_seed);
+  float n = u_kind < 0.5 ? clamp(v.x, 0.0, 1.0) : u_kind < 1.5 ? clamp((v.y - v.x) * 2.0, 0.0, 1.0) : v.z;
+  n = clamp((n - 0.5) * u_contrast / 100.0 + 0.5 + u_brightness / 100.0, 0.0, 1.0);
+  if (u_invert > 0.5) n = 1.0 - n;
+  vec4 c = unp(texture(u_tex, v_uv));
+  o = pre(vec4(clamp(blendN(c.rgb, n, u_blend), 0.0, 1.0), c.a));
+}`) }],
+  },
+  {
+    type: 'grid', name: 'Grid', group: 'Generate',
+    params: [num('size', 'Size', 100, 2, 4000, 0.5), num('border', 'Border', 2, 0, 400, 0.05), ang('angle', 'Angle', 0), pt('anchor', 'Anchor'), col('color', 'Color', '#ffffff'), pct('opacity', 'Opacity', 100), chk('only', 'Grid Only')],
+    passes: [{ fs: shader(`uniform float u_size, u_border, u_angle, u_anchorX, u_anchorY, u_opacity, u_only; uniform vec3 u_color;
+void main() {
+  vec2 d = pxOf() - vec2(u_anchorX, u_anchorY) * u_unit;
+  float a = radians(u_angle);
+  d = vec2(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y);
+  float s = max(1.0, u_size * u_unit);
+  vec2 g = abs(mod(d + s * 0.5, s) - s * 0.5);
+  float hw = u_border * u_unit * 0.5;
+  float k = (1.0 - smoothstep(hw - 0.5, hw + 0.5, min(g.x, g.y))) * clamp(u_border * u_unit, 0.0, 1.0) * u_opacity / 100.0;
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - k) + vec4(u_color * k, k);
+}`) }],
+  },
+  {
+    // rings that keep growing out of a point and fade
+    type: 'radioWaves', name: 'Radio Waves', group: 'Generate',
+    params: [pt('center', 'Producer Point'), num('frequency', 'Frequency', 1, 0.05, 30, 0.05), num('speed', 'Expansion Speed', 300, 0, 10000, 1), num('width', 'Stroke Width', 6, 0.5, 400, 0.05), num('life', 'Lifespan (sec)', 2, 0.05, 30, 0.05), col('color', 'Stroke Color', '#ffffff'), pct('opacity', 'Opacity', 100), chk('only', 'Waves Only')],
+    passes: [{ fs: shader(`uniform float u_centerX, u_centerY, u_frequency, u_speed, u_width, u_life, u_opacity, u_only; uniform vec3 u_color;
+void main() {
+  float r = length(pxOf() / u_unit - vec2(u_centerX, u_centerY));
+  float period = 1.0 / max(0.05, u_frequency);
+  float a = 0.0;
+  for (int i = 0; i < 64; i++) {
+    float age = mod(u_time, period) + float(i) * period;
+    if (age > u_life || age > u_time + 1e-4) break;
+    float ring = 1.0 - smoothstep(u_width * 0.5 - 0.5, u_width * 0.5 + 0.5, abs(r - age * u_speed));
+    a = max(a, ring * (1.0 - age / u_life));
+  }
+  a *= u_opacity / 100.0;
+  vec4 base = u_only > 0.5 ? vec4(0.0) : texture(u_tex, v_uv);
+  o = base * (1.0 - a) + vec4(u_color * a, a);
+}`) }],
+  },
+  {
+    // the bright web of light under water
+    type: 'caustics', name: 'Caustics', group: 'Generate',
+    params: [num('scale', 'Scale', 220, 10, 4000, 0.5), num('speed', 'Speed', 1, 0, 20, 0.05), pct('intensity', 'Intensity', 60), col('color', 'Light Color', '#d8f4ff'), num('seed', 'Random Seed', 1, 0, 9999, 1)],
+    ...colorFx(`uniform float u_scale, u_speed, u_intensity, u_seed; uniform vec3 u_color;
+${VORO}`, `vec2 x = pxOf() / max(1.0, u_scale * u_unit);
+  float t = u_time * u_speed;
+  vec4 a = voro(x + vec2(t * 0.05, 0.0), t * 1.3, u_seed);
+  vec4 b = voro(x * 1.7 + vec2(3.1 - t * 0.04, 3.1 + t * 0.03), t * 1.7, u_seed + 41.0);
+  float k = pow(1.0 - smoothstep(0.0, 0.18, a.y - a.x), 3.0) + 0.6 * pow(1.0 - smoothstep(0.0, 0.15, b.y - b.x), 3.0);
+  c.rgb += u_color * k * u_intensity / 100.0;`),
+  },
+];
+
+/** Texture reads a pixel of the heavier ones (gpuGuard.js), merged into effects.js' COST. */
+export const MORE_COST = { lightRays: 64, anamorphic: 52, oilPaint: 144, cartoon: 10, halftone: 6, cellPattern: 20, caustics: 40, radioWaves: 12 };

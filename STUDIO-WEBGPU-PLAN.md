@@ -32,7 +32,21 @@
   - MCP tool `set_custom_shader` compiles in the user's editor and returns errors with line
     numbers. With no editor to ask, only the controls are checked.
   - Not done: user-written compute shaders (only fragment `fx`).
-- Next: Phase 4, then 5 and 8; Phase 7 at any time.
+- **Phase 4 (new effects): in progress, in batches.**
+  - Batch 1 done: 23 fragment effects, each with GLSL and WGSL, all at 45 dB or better in the Lab
+    (Dither, a hard threshold, is compared by 8×8 averages; Anamorphic Streaks' long blur is the
+    compute blur): Polar Coordinates, Spherize, Kaleidoscope; Chromatic Aberration, Light Rays,
+    Anamorphic Streaks (new group Light); Halftone (B&W and CMY), Glitch, Oil Paint (Kuwahara),
+    Cartoon, Dither; Channel Mixer, Color Balance, Change Color; Linear Color Key, Spill
+    Suppressor; Iris Wipe, Block Dissolve, Gradient Wipe; Cell Pattern, Grid, Radio Waves,
+    Caustics.
+  - Code: gfx/effectsMore.js and gpu/effectsMoreWgsl.js; the pass and parameter makers moved to
+    gfx/fxKit.js and gpu/wgslKit.js.
+  - Next batches: Lens Flare, Bloom, Edge Glow, ASCII, Pixel Sort (compute), Color Range,
+    Difference Matte, Matte Choker, Key Cleaner, Film emulation, Auto Color / Levels, Write-on,
+    Audio Spectrum / Waveform, then the warps with their own UI (Liquify, Bezier / Mesh Warp), the
+    time effects on the flow field, the compute simulations and Card Wipe / Shatter, and Depth.
+- Next after Phase 4: 5 and 8; Phase 7 at any time.
 
 ## Where we are today
 
