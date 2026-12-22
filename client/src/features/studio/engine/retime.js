@@ -734,7 +734,7 @@ export class FrameStream {
     await this.sleep();
   }
 
-  /** The frames around source time t: { a, b, k, ka, kb } or null. */
+  /** The frames around source time t: { a, b, k, ka, kb, at (a's source time) } or null. */
   pairAt(t) {
     let list = this.frames;
     if (this.reverse) {
@@ -750,13 +750,13 @@ export class FrameStream {
     }
     if (ai < 0) {
       // just before the first decoded frame (start of the media)
-      return list[0].ts - t < 0.1 ? { a: list[0].img, b: null, k: 0, ka: list[0].id } : null;
+      return list[0].ts - t < 0.1 ? { a: list[0].img, b: null, k: 0, ka: list[0].id, at: list[0].ts } : null;
     }
     const A = list[ai], B = list[ai + 1];
     // the stream is still catching up with a jump: no frame for here yet
     if (t > A.ts + A.dur + Math.max(0.3, this.rate * 0.3)) return null;
     const k = B ? Math.max(0, Math.min(1, (t - A.ts) / Math.max(1e-6, B.ts - A.ts))) : 0;
-    return { a: A.img, b: B?.img || null, k, ka: A.id, kb: B?.id };
+    return { a: A.img, b: B?.img || null, k, ka: A.id, kb: B?.id, at: A.ts };
   }
 
   close() {

@@ -64,9 +64,23 @@ export function onVideoLate(fn) {
 // seek a hair past the frame's start: an exact boundary can round down to the previous frame
 const EPS = 0.001;
 
+/** Source time of the very frame a <video> shows (currentTime runs on between frames), or null. */
+function frameTimeOf(el) {
+  if (typeof VideoFrame === 'undefined') return null;
+  try {
+    const f = new VideoFrame(el);
+    const at = f.timestamp / 1e6;
+    f.close();
+    // (browsers that stamp it with something else)
+    return Math.abs(at - el.currentTime) < 0.5 ? at : null;
+  } catch {
+    return null;
+  }
+}
+
 export class PreviewFrames {
   constructor(onFrame) {
-    this.els = new Map(); // key -> { el, mediaId, proxy, still, stillTime, dec, broken }
+    this.els = new Map(); // key -> { el, mediaId, proxy, still, stillTime, shownAt, dec, broken }
     this.onFrame = onFrame;
     this.keyOf = new WeakMap();
     this.playing = false;
@@ -135,7 +149,10 @@ export class PreviewFrames {
     const e = this.els.get(this.keyOf.get(clip) || clip.id);
     if (!e) return null;
     const live = !e.broken && e.el.readyState >= 2 && e.el.videoWidth && !e.el.seeking;
-    if (this.playing && e.live && live) return e.el;
+    if (this.playing && e.live && live) {
+      if (this.noting) e.drawnAt = frameTimeOf(e.el);
+      return e.el;
+    }
     // streamed / interpolated frames (a closed bitmap has no size: fall back to the held frame)
     if (e.pair && e.pair.a.width) {
       const out = composePair(getRetimer(), e.pair, e.mode, this.playing && e.streaming);
@@ -199,7 +216,7 @@ export class PreviewFrames {
     try {
       c.getContext('2d').drawImage(el, 0, 0, w, h);
       e.still = c;
-      e.stillTime = el.currentTime;
+      e.stillTime = e.shownAt = el.currentTime;
     } catch {}
   }
 
@@ -209,13 +226,14 @@ export class PreviewFrames {
     if (e && e.mediaId === mediaId && e.proxy === proxy) return e;
     // keep the old frame on screen until the new source has one
     const keep = e?.still;
+    const keepAt = e?.mediaId === mediaId ? e.shownAt : null;
     if (e) this.release(key);
     const el = document.createElement('video');
     el.muted = true;
     el.playsInline = true;
     el.preload = 'auto';
     el.crossOrigin = 'anonymous';
-    e = { el, mediaId, proxy, still: keep || null, stillTime: -1, dec: null, broken: false, stream: null, pair: null, mode: null };
+    e = { el, mediaId, proxy, still: keep || null, stillTime: -1, shownAt: keepAt ?? null, dec: null, broken: false, stream: null, pair: null, mode: null };
     this.els.set(key, e);
     const notify = () => {
       // without an exact decoder the element's own frame is the best we have
@@ -254,6 +272,14 @@ export class PreviewFrames {
   waiting() {
     for (const e of this.els.values()) {
       if (e.active && !e.still && !e.pair && e.dec && !e.dec.failed && !(e.el.readyState >= 2 && !e.el.seeking)) return true;
+    }
+    return false;
+  }
+
+  /** Paused: a clip on screen doesn't have its exact frame yet. */
+  settling() {
+    for (const e of this.els.values()) {
+      if (e.active && e.dec && !e.dec.failed && (e.dec.pending || e.reqTime != null || !(e.stillTime >= 0))) return true;
     }
     return false;
   }
@@ -342,6 +368,21 @@ export class PreviewFrames {
     this.els.delete(key);
   }
 
+  /**
+   * Keep a playing <video> on its newest frame by itself. It isn't on the page, so otherwise the
+   * browser only moves it on when asked for its picture: asking which frame it shows (noteDrawn)
+   * would then change the one drawn a moment later.
+   */
+  follow(e) {
+    if (e.following || !e.el.requestVideoFrameCallback) return;
+    e.following = true;
+    const next = () => {
+      e.following = false;
+      if (this.playing && e.live && !e.released && !e.el.paused) this.follow(e);
+    };
+    e.el.requestVideoFrameCallback(next);
+  }
+
   /** Start a video, and learn how long that takes here. */
   start(e) {
     const t0 = performance.now();
@@ -419,6 +460,9 @@ export class PreviewFrames {
       const srcEnd = (el.duration || media.duration) - 0.001;
       const active = t >= start - lead && t < end + lead;
       e.active = active;
+      e.clip = clip;
+      e.start = start;
+      e.fps = media.fps || 30;
       // a clip that isn't on screen yet waits on its first frame (or its last one after it ends),
       // instead of chasing the playhead and being caught mid-seek at the cut
       const local = active ? Math.max(-clip.in, Math.min(clip.duration + 1, t - start)) : t < start ? Math.max(-clip.in, -lead) : clip.duration;
@@ -442,6 +486,7 @@ export class PreviewFrames {
         const p = stream.pairAt(target);
         if (p) {
           e.pair = p;
+          e.shownAt = target;
           e.streaming = true;
         }
         continue;
@@ -486,6 +531,7 @@ export class PreviewFrames {
           e.seekAt = now;
           el.currentTime = Math.min(srcEnd, target + EPS + (start0 ? 0 : rate * Math.min(0.5, this.seekMs / 1000)));
         }
+        this.follow(e);
         this.watchDecoder(e, media, rate);
         // small drift: speed up / slow down a little instead of seeking, so the picture stays smooth
         // and in step with the playhead (and the sound)
@@ -522,9 +568,12 @@ export class PreviewFrames {
         e.reqTime = target;
         e.reqPair = wantPair;
         e.reqLoose = loose;
+        // the source time of the picture up now (nothing held: the element's own frame shows)
+        const shown = e.still || e.pair ? e.shownAt : !e.broken && el.readyState >= 2 && !el.seeking ? el.currentTime : null;
         dec.request(target, (canvas, time, pair, how) => {
           if (e.dec !== dec) return; // the proxy's answer after the original took over (or the other way round)
           e.still = canvas;
+          e.shownAt = how?.at ?? time;
           if (how?.part) {
             // a frame near it, until the right one is there
             e.stillTime = -1;
@@ -538,7 +587,7 @@ export class PreviewFrames {
           e.pair = wantPair && pair ? pair : null;
           if (e.reqTime === time) e.reqTime = null;
           this.onFrame?.();
-        }, wantPair, loose);
+        }, wantPair, loose, shown);
       }
       if (el.readyState < 1 || el.seeking) continue;
       // no exact decoder (old browser, odd codec): the element's frame is what we show
@@ -555,11 +604,59 @@ export class PreviewFrames {
     this.jumped();
     for (const e of this.els.values()) {
       e.watch = null;
+      e.pausedAt = e.streaming ? e.drawnAt ?? null : null;
       if (!e.el.paused) {
         e.el.pause();
+        // (the frame drawn last: the video may have moved on to the next one since)
+        const at = e.drawnAt ?? frameTimeOf(e.el) ?? Math.floor(e.el.currentTime * (e.fps || 30) + 1e-3) / (e.fps || 30);
+        const before = e.still;
+        e.still = null;
         this.grab(e);
+        // (nothing to copy while it seeks: the picture held before stays)
+        if (e.still) e.pausedAt = at;
+        else e.still = before;
       }
     }
+  }
+
+  /** Playing: the preview is about to be drawn. Remember which frame of each video goes in (see frame()). */
+  noteDrawn() {
+    this.noting = true;
+    // (blended / interpolated pictures lie between two frames: nothing to match)
+    for (const e of this.els.values()) e.drawnAt = e.streaming && e.pair && !e.mode ? e.pair.at : null;
+  }
+
+  /**
+   * Just paused at `time`: the timeline frame (its number) whose exact picture is the one on screen.
+   * A playing <video> runs up to a few frames beside the clock, so the playhead's own frame can be
+   * another one, and the picture would jump to it. With several videos: the frame right for most.
+   */
+  frameUp(time, fps) {
+    const here = Math.floor(time * fps + 1e-6);
+    const up = [];
+    for (const e of this.els.values()) if (e.active && e.clip && e.pausedAt != null) up.push(e);
+    if (!up.length) return here;
+    const fits = (i) => up.filter((e) => {
+      const local = i / fps - e.start;
+      if (local < 0 || local >= e.clip.duration) return false;
+      const src = sourceTimeAt(e.clip, local) + EPS;
+      return src >= e.pausedAt && src < e.pausedAt + 1 / e.fps;
+    }).length;
+    let best = here, most = fits(here);
+    for (let d = 1; d <= fps / 2 && most < up.length; d++) {
+      for (const i of [here - d, here + d]) {
+        const n = i >= 0 ? fits(i) : 0;
+        if (n > most) (best = i), (most = n);
+      }
+    }
+    if (most) return best;
+    // sped up, the video also shows frames that no timeline frame has: the nearest that one does
+    const off = (i) => Math.min(...up.map((e) => {
+      const local = i / fps - e.start;
+      return local < 0 || local >= e.clip.duration ? Infinity : Math.abs(sourceTimeAt(e.clip, local) - e.pausedAt);
+    }));
+    for (let d = 1; d <= fps / 2; d++) for (const i of [here - d, here + d]) if (i >= 0 && off(i) < off(best) - 1e-6) best = i;
+    return best;
   }
 
   /** A media file arrived on the device: drop the elements that gave up on it, so they load it now. */

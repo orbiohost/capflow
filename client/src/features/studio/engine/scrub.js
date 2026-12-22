@@ -20,6 +20,8 @@ import { decoderOptionsFor, perfProfile } from './perf';
 
 // seek a hair past the frame's start: an exact boundary can round down to the previous frame
 const EPS = 0.001;
+// at rest (paused, a step) with a picture this near already up (microseconds): it stays until the exact one is there
+const NEAR_ENOUGH = 1e6;
 const LOOK_AHEAD = 0.6; // seconds decoded past the playhead while it is dragged forward
 const MB = 1024 * 1024;
 // looking a frame up: from the file's index, without reading the frame itself
@@ -192,7 +194,7 @@ class FileFrames {
   standIn(client, want, entry) {
     if (client.closed || (client.shown != null && Math.abs(entry.us - want.us) >= Math.abs(client.shown - want.us))) return;
     client.shown = entry.us;
-    want.done(entry.canvas, want.time, null, { part: true });
+    want.done(entry.canvas, want.time, null, { part: true, at: entry.us / 1e6 });
   }
 
   give(client, want, entry, pair = null) {
@@ -200,7 +202,7 @@ class FileFrames {
     kept.delete(entry);
     kept.add(entry); // (used just now)
     client.shown = entry.us;
-    want.done(entry.canvas, want.time, pair, { soft: entry.side < Math.min(client.side, Math.max(this.width, this.height)) / 1.25 || Math.abs(entry.us - want.us) > 600 });
+    want.done(entry.canvas, want.time, pair, { at: entry.us / 1e6, soft: entry.side < Math.min(client.side, Math.max(this.width, this.height)) / 1.25 || Math.abs(entry.us - want.us) > 600 });
   }
 
   async packetAt(time) {
@@ -224,7 +226,10 @@ class FileFrames {
     // (the decoder may already stand just before it)
     const cost = this.canContinue(key, target) ? costFrom(this.at.packet.timestamp) : costFrom(key.timestamp);
     // (a click far into a group of frames takes as long as a drag: show something on the way there too)
-    want.rough = loose || cost > 150;
+    // (but never on pausing: the picture is already right to the eye, and going back to the key frame
+    // and forward again looks like the video playing by itself)
+    const settled = !loose && client.shown != null && Math.abs(client.shown - want.us) < NEAR_ENOUGH;
+    want.rough = loose || (cost > 150 && !settled);
     if (want.rough && slow) {
       const near = this.nearest(want.us);
       if (near && Math.abs(near.us - want.us) < 1.5e6) this.standIn(client, want, near);
@@ -446,7 +451,7 @@ class FileFrames {
       const ok = rb && rb.timestamp > r.timestamp + 1e-6;
       p = { a: r.canvas, b: ok ? rb.canvas : null, k: ok ? Math.max(0, Math.min(1, (time - r.timestamp) / (rb.timestamp - r.timestamp))) : 0, ka: name(r), kb: ok ? name(rb) : null };
     }
-    if (r && !client.closed) done(r.canvas, time, p, {});
+    if (r && !client.closed) done(r.canvas, time, p, { at: r.timestamp });
   }
 }
 
@@ -461,7 +466,7 @@ export class FrameDecoder {
     this.onFail = onFail;
     this.want = null;
     this.serving = false;
-    this.shown = null; // microseconds in the file of the frame given last
+    this.shown = null; // microseconds in the file of the picture on screen
     this.toward = 0; // which way the requests move
     this.file = FileFrames.open(key, blob);
     this.file.clients.add(this);
@@ -477,14 +482,17 @@ export class FrameDecoder {
   }
 
   /**
-   * done(canvas, time, pair, { part, soft }). pair = { a, b, k, ka, kb } when asked for (interpolation).
+   * done(canvas, time, pair, { part, soft, at }). at: the source time of the frame given. pair = { a, b, k, ka, kb } when asked for (interpolation).
    * part: a stand-in, the frame is still coming. soft: near enough while dragging, not the exact one.
+   * shown: source time of the picture on screen now, whoever drew it (the <video>, the light copy),
+   * or null. Stand-ins have to be nearer than that.
    */
-  request(time, done, pair = false, loose = false) {
+  request(time, done, pair = false, loose = false, shown = null) {
+    this.shown = shown == null ? null : Math.round((shown - this.offset) * 1e6);
     const at = Math.max(0, time - this.offset);
     if (this.last != null && at !== this.last) this.toward = at > this.last ? 1 : -1;
     this.last = at;
-    this.want = { time: at, done: (canvas, _, p, how) => done(canvas, time, p, how), pair, loose };
+    this.want = { time: at, done: (canvas, _, p, how) => done(canvas, time, p, { ...how, at: how.at + this.offset }), pair, loose };
     this.file.pump();
   }
 

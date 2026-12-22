@@ -434,7 +434,25 @@ export class Player {
     this.lastFrameIdx = -1;
     this.audio.stop();
     this.frames.pauseAll();
+    if (!this.ended) this.settle();
     this.invalidate();
+  }
+
+  /** Stopped: the playhead goes to the frame on screen, so the sharp picture that follows is the same one. */
+  settle() {
+    const { doc, time } = useOpenStudio.getState();
+    if (!doc) return;
+    const fps = doc.settings.fps || 30;
+    const here = Math.floor(time * fps + 1e-6);
+    // (a cached frame on screen is the playhead's own)
+    const i = this.fromCache ? here : this.frames.frameUp(time, fps);
+    if (i !== here || useStudio.getState().prefs.ctiSnap) {
+      const scrub = this.lastScrub;
+      useStudio.getState().setTime(i / fps);
+      this.lastScrub = scrub; // nobody moved it: the exact frame can come right away
+    }
+    const root = useStudio.getState();
+    this.held = { doc: root.doc, path: root.compPath, time: root.time, at: performance.now() };
   }
 
   loop(ts) {
@@ -460,7 +478,9 @@ export class Player {
         } else {
           this.lastSetTime = end;
           state.setTime(end);
+          this.ended = true; // (stays at the end)
           state.setPlaying(false);
+          this.ended = false;
           return;
         }
       }
@@ -538,10 +558,16 @@ export class Player {
     const mode = playing ? 'play' : moving ? 'drag' : 'still';
     const plan = noFx ? null : this.guard.plan(doc, t, mode, (size.width * size.height) / (size.own * size.own) / 1e6, size.own, 1000 / this.drawRate(doc));
     const { width, height } = plan ? this.renderSize(playing, plan.level.canvas) : size;
-    if (this.canvas.width !== width || this.canvas.height !== height) {
+    // just paused: the picture on the canvas stays exactly as it is until its sharp version is there
+    const root = useStudio.getState();
+    const held = this.held && !playing && !trial && this.held.doc === root.doc && this.held.path === root.compPath && this.held.time === root.time && performance.now() - this.held.at < 3000;
+    if (!held) this.held = null;
+    const fit = () => {
+      if (this.canvas.width === width && this.canvas.height === height) return;
       this.canvas.width = width;
       this.canvas.height = height;
-    }
+    };
+    if (!held) fit();
     // decode at the size shown (Full / paused: no tier cap, so full screen on a big monitor is sharp)
     const sharp = this.sharp(playing);
     this.frames.maxSide = Math.max(640, Math.min(sharp ? 3840 : perfProfile().previewMax, Math.max(size.width, size.height)));
@@ -560,6 +586,7 @@ export class Player {
     // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
     // playhead settles the frame is drawn live again (full quality, and the handles' layout)
     let cached = nested || trial ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
+    const ready = cached;
     if (cached && !playing) {
       if (!scrubbing || cached.width < width * 0.7) cached = null;
     }
@@ -567,14 +594,37 @@ export class Player {
     else if (cached && sharp && cached.width < width * 0.95) cached = null;
     const t0 = performance.now();
     if (!cached) this.frames.sync(doc, t, playing, prefs.proxies, this.audio.running(this.frames.startMs / 1000));
+    if (held) {
+      if (this.frames.settling()) return this.invalidate();
+      this.held = null;
+      fit();
+    }
     if (cached) {
       this.ctx.save();
       this.ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.ctx.drawImage(cached, 0, 0, width, height);
       this.ctx.restore();
       this.layoutSize = { w: width, h: height };
+      this.fromCache = true;
+      this.settleFrom = 0;
       return;
     }
+    // stopped after playing from the cache: the videos stood still meanwhile and hold an old picture.
+    // The cached frame (this very one) stays up until the exact frames are there (stopping also snaps
+    // the playhead to a frame, which looks like a scrub)
+    if (this.fromCache && ready && !playing && this.frames.settling()) {
+      this.settleFrom ||= t0;
+      if (t0 - this.settleFrom < 3000) {
+        this.ctx.save();
+        this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        this.ctx.drawImage(ready, 0, 0, width, height);
+        this.ctx.restore();
+        this.layoutSize = { w: width, h: height };
+        return this.invalidate();
+      }
+    }
+    this.fromCache = false;
+    this.settleFrom = 0;
     // dragged onto a clip that has no picture yet: leave the last frame up rather than flash black
     if (scrubbing && this.frames.waiting()) {
       this.waitFrom ||= t0;
@@ -583,6 +633,7 @@ export class Player {
     const g0 = plan ? this.guard.begin() : 0;
     const gfx = this.guard.on ? gfxEngine() : null;
     if (gfx) gfx.waiting = false;
+    if (playing) this.frames.noteDrawn();
     try {
       // full-quality scaling unless the device is already on reduced resolution, or is a phone
       // (moving frames on a small screen look the same; paused ones stay at full quality)
@@ -597,6 +648,7 @@ export class Player {
     } catch (e) {
       console.error('[studio] render failed', e);
     }
+    this.frames.noting = false;
     if (plan) this.guard.end(g0, plan, [this.compositor.fx, gfx], this.canvas);
     if (this.guard.on) {
       // an effect used for the first time shows as soon as its shaders are built
