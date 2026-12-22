@@ -26,6 +26,7 @@ import { COMP_ARG, COMP_TOOLS, describeComps, editLinked, makeIndependent, readD
 import { HOOK_TOOLS } from './hookTools.js';
 import { TEXT_TOOLS } from './textTools.js';
 import { workTools } from './workTools.js';
+import { SHADER_TOOLS } from './shaderTools.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
 /** A custom canvas size from tool arguments: both sides, whole pixels within the limits. */
@@ -635,6 +636,7 @@ export const TOOLS = [
   ...HOOK_TOOLS,
   ...TEXT_TOOLS,
   ...workTools(asPicture),
+  ...SHADER_TOOLS,
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

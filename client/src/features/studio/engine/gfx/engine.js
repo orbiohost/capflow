@@ -17,7 +17,7 @@
  */
 
 import { glPowerPreference, reportContextLost } from '../perf';
-import { gpuStatus, whenGpuReady } from '../gpu/device';
+import { gpuDevice, gpuStatus, whenGpuReady } from '../gpu/device';
 import { makeGpuFxEngine } from '../gpu/fxEngine';
 
 const VS = `#version 300 es
@@ -447,7 +447,8 @@ class EffectRouter {
       makeGpuFxEngine(); // asks for the device the first time
       return null;
     }
-    if (!gpuStatus().on || this.webgpu?.broken) {
+    // (also an engine on a device that was lost and replaced)
+    if (!gpuStatus().on || this.webgpu?.broken || (this.webgpu && this.webgpu.device !== gpuDevice()?.device)) {
       this.webgpu?.dispose();
       this.webgpu = null;
       return null;
@@ -535,16 +536,27 @@ class EffectRouter {
 /** Every effect definition a project uses (pre-comps included), for prepare(). */
 export function effectDefsOf(doc, byType) {
   const types = new Set();
+  const custom = new Map(); // a Custom Shader per source: its passes come from the source
   const seen = new Set();
   const walk = (o) => {
     if (!o || typeof o !== 'object' || seen.has(o)) return;
     seen.add(o);
     if (Array.isArray(o)) return o.forEach(walk);
-    if (Array.isArray(o.gfx)) for (const e of o.gfx) if (e?.type && e.enabled !== false) types.add(e.type);
+    if (Array.isArray(o.gfx)) {
+      for (const e of o.gfx) {
+        if (!e?.type || e.enabled === false) continue;
+        if (byType[e.type]?.wgslFor) custom.set(e.params?.source, e);
+        else types.add(e.type);
+      }
+    }
     for (const k in o) if (k !== 'keyframes') walk(o[k]);
   };
   walk(doc);
-  return [...types].map((t) => byType[t]).filter(Boolean);
+  const shaders = [...custom.values()].map((e) => {
+    const def = byType[e.type];
+    return { ...def, wgsl: def.wgslFor(e.params), wgslFor: undefined };
+  });
+  return [...[...types].map((t) => byType[t]).filter(Boolean), ...shaders];
 }
 
 let engine = null;

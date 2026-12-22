@@ -16,6 +16,7 @@ import { gpuScopes } from '@/features/studio/engine/gpu/scopes';
 import { cpuStats } from '@/features/studio/engine/scopeStats';
 import { Retimer } from '@/features/studio/engine/retime';
 import { makeGpuRetimer } from '@/features/studio/engine/gpu/retime';
+import { SHADER_TEMPLATES, compileShader } from '@/features/studio/engine/gpu/customShader';
 import { DEFAULT_COLOR } from '@/features/studio/model';
 
 const W = 640, H = 360;
@@ -366,6 +367,30 @@ export function GpuParityLab() {
         glR?.gl.getExtension('WEBGL_lose_context')?.loseContext();
         gpuR?.dispose();
       }
+      // Custom Shader: every starter template compiles and runs (no WebGL twin: WebGPU only)
+      if (!only || only.includes('customShader')) {
+        const cdef = GFX.find((d) => d.type === 'customShader');
+        for (const t of SHADER_TEMPLATES) {
+          let row;
+          try {
+            const r = await compileShader(t.source);
+            if (!r.ok) throw new Error(r.errors.map((e) => `line ${e.line}: ${e.message}`).join('; '));
+            const values = { ...makeEffect('customShader').params, source: t.source };
+            for (const p of r.params) if (p.type === 'point') [values[`${p.slot}X`], values[`${p.slot}Y`]] = p.def; else values[p.slot] = p.def;
+            const items = [{ def: cdef, values }];
+            await router.prepare([{ ...cdef, wgsl: cdef.wgslFor(values), wgslFor: undefined }], depth);
+            const opts = { time: 0.8, unit: H / 1080, depth, force: 'webgpu' };
+            const gpu = pixels(router.run(src, items, opts));
+            if (router.webgpu?.skipped) throw new Error('it did not run');
+            const msGpu = time(() => pixels(router.run(src, items, opts)));
+            const { db } = psnr(pixels(src).data, gpu.data);
+            row = { name: 'Custom Shader', set: t.name, ok: true, text: db === Infinity ? 'runs (no change?)' : 'compiles · runs', max: 0, msGl: NaN, msGpu, gl: src.toDataURL(), gpu: gpu.canvas.toDataURL() };
+          } catch (e) {
+            row = { name: 'Custom Shader', set: t.name, error: e.message };
+          }
+          setRows((rs) => [...rs, row]);
+        }
+      }
       // GPU scopes: the counts must equal the CPU's for the same pixels (a 512 px wide picture, so
       // both count the same columns)
       const scopes = gpuScopes();
@@ -434,7 +459,7 @@ export function GpuParityLab() {
     }
   };
 
-  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.audio && !d.time);
+  const missing = GFX.filter((d) => !d.wgsl && !d.wgslMesh && !d.wgslFor && !d.gpuParticles && !d.audio && !d.time);
   const pass = (r) => !r.error && (r.ok ?? r.db >= (r.bar ?? PASS_DB));
   const passed = rows.filter(pass).length;
 

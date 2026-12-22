@@ -7,7 +7,7 @@
  */
 import { baseValue, hasAudio, scaleSplit, valueAt } from '../../../model';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
-import { GFX_BY_TYPE, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
+import { GFX_BY_TYPE, effectParams, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
 
 const pct = (min, max, step = 0.5) => ({ scale: 100, suffix: '%', min, max, step });
 const raw = (min, max, step = 1, suffix = '') => ({ scale: 1, suffix, min, max, step });
@@ -74,11 +74,11 @@ const GFX_UNIT = (p) => {
 /** An Advanced effect (clip.gfx): every parameter. */
 function gfxSection(clip, e) {
   const def = GFX_BY_TYPE[e.type];
-  const fresh = makeEffect(e.type)?.params || {};
-  const rows = def.params.map((p) => {
+  // (a Custom Shader: the controls its source declares)
+  const rows = effectParams(def, e).map((p) => {
     if (isAnimatable(p)) {
       const keys = paramKeys(p);
-      return { id: `gfx.${e.id}.${p.key}`, label: p.label, keys: keys.map((k) => `gfx.${e.id}.${k}`), axes: keys.length > 1 ? ['X', 'Y'] : null, unit: GFX_UNIT(p), def: keys.map((k) => fresh[k] ?? 0) };
+      return { id: `gfx.${e.id}.${p.key}`, label: p.label, keys: keys.map((k) => `gfx.${e.id}.${k}`), axes: keys.length > 1 ? ['X', 'Y'] : null, unit: GFX_UNIT(p), def: keys.map((k, j) => Number(Array.isArray(p.def) ? p.def[j] : p.def) || 0) };
     }
     return { id: `gfx.${e.id}.${p.key}`, label: p.label, static: true, param: p };
   });
@@ -145,8 +145,10 @@ export function rowEdited(clip, row) {
     if (row.param) {
       const id = row.id.split('.')[1];
       const e = clip.gfx?.find((x) => x.id === id);
+      if (row.param.type === 'code') return false; // a shader's source is never "edited away from" a default
       const fresh = e && makeEffect(e.type)?.params;
-      return !!fresh && JSON.stringify(e.params[row.param.key]) !== JSON.stringify(fresh[row.param.key]);
+      const was = e?.type === 'customShader' ? row.param.def : fresh?.[row.param.key];
+      return !!e && JSON.stringify(e.params[row.param.key]) !== JSON.stringify(was);
     }
     return false;
   }

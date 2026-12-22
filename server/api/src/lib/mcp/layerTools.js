@@ -443,6 +443,7 @@ export const LAYER_TOOLS = [
       const d = FX.get(a.type);
       if (!d) throw badRequest(`Unknown layer effect "${String(a.type).slice(0, 40)}". list_catalog kind "layer_effects" has them`);
       if (d.puppet) throw badRequest('Puppet pins are placed by the user in the editor');
+      if (d.type === 'customShader') throw badRequest('Use set_custom_shader: it compiles the shader and sets its controls');
       if (d.audio ? !['audio', 'video'].includes(clip.kind) : ['audio', 'null', 'camera', 'light'].includes(clip.kind)) throw badRequest(`${d.name} can't go on a ${clip.kind} clip`);
       if ((clip.gfx?.length || 0) >= MAX_EFFECTS) throw badRequest(`That clip already has ${MAX_EFFECTS} effects`);
       const size = frameSize(doc.settings);
@@ -470,6 +471,7 @@ export const LAYER_TOOLS = [
       if (a.settings !== undefined) {
         const d = FX.get(e.type);
         if (!d || d.puppet) throw badRequest('This effect can only be changed in the editor');
+        if (d.type === 'customShader') throw badRequest('Use set_custom_shader with effect_id: it compiles the shader and sets its controls by name');
         Object.assign(e.params, effectSettings(doc, clip, d, a.settings));
       }
       if (a.enabled !== undefined) e.enabled = !!a.enabled;

@@ -14,6 +14,8 @@ import { pinIndexes, puppetMesh } from './puppet';
 import { isGradient, renderStops, rgba, sampleRamp } from '../paint';
 import { attachWgsl } from '../gpu/effectsWgsl';
 import { liveParticles } from '../gpu/particles';
+import { DEFAULT_SHADER, customPasses } from '../gpu/customShader';
+import { SHADER_SLOTS, applyShaderSource, parseShaderParams } from '@framity/shared/studio/customShader';
 
 const shader = (body) => `${COMMON}\n${body}`;
 
@@ -889,6 +891,34 @@ void main() {
   },
 ];
 
+// ---- Custom Shader: the user's own WGSL (WebGPU only; on WebGL the layer passes through) ----
+GFX.push({
+  type: 'customShader', name: 'Custom Shader', group: 'Custom', needsWebGPU: true,
+  params: [
+    { key: 'source', label: 'Shader', type: 'code', def: DEFAULT_SHADER },
+    // the slots the shader's declared controls are stored in (gpu/customShader.js)
+    ...SHADER_SLOTS.number.map((k, i) => num(k, `Value ${i + 1}`, 0, -1e6, 1e6, 0.01)),
+    ...SHADER_SLOTS.color.map((k, i) => col(k, `Colour ${i + 1}`, '#ffffff')),
+    ...SHADER_SLOTS.point.map((k, i) => pt(k, `Point ${i + 1}`)),
+  ],
+  passes: [], // WebGL: nothing to run, the layer is drawn as it is
+  wgslFor: (values) => customPasses(values?.source),
+});
+
+/**
+ * The controls an effect instance shows (Effect Controls, the timeline's property rows). Most
+ * effects show their definition's params; a Custom Shader shows its source button and the
+ * controls its source declares, named as declared, in the slots they are stored in.
+ */
+export function effectParams(def, e) {
+  if (def?.type !== 'customShader') return def?.params || [];
+  const declared = parseShaderParams(e?.params?.source ?? DEFAULT_SHADER).params;
+  return [
+    def.params[0],
+    ...declared.map((p) => ({ key: p.slot, label: p.name, type: p.type, def: p.def, min: p.min, max: p.max, step: p.type === 'number' ? Math.max(0.001, (p.max - p.min) / 1000) : undefined })),
+  ];
+}
+
 // WebGPU versions (gpu/effectsWgsl.js): an effect with them runs on WebGPU where it can
 attachWgsl(GFX);
 
@@ -923,7 +953,9 @@ export function makeEffect(type) {
       params[`${p.key}Y`] = p.def[1];
     } else params[p.key] = structuredClone(p.def);
   }
-  return { id: Math.random().toString(36).slice(2, 8), type, enabled: true, params };
+  // a Custom Shader's declared controls start at the defaults its source gives them
+  const ready = type === 'customShader' ? applyShaderSource(params, params.source, '') : params;
+  return { id: Math.random().toString(36).slice(2, 8), type, enabled: true, params: ready };
 }
 
 const hx = (s) => {

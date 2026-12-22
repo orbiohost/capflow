@@ -8,7 +8,7 @@
 import { useState } from 'react';
 import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } from '../engine/three/scene3d';
 import { EFFECTS } from '../engine/catalog';
-import { GFX_BY_TYPE, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
+import { GFX_BY_TYPE, effectParams, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
 import { SHAPE_OPERATORS, TEXT_PATH_KEYS, scaleSplit } from '../model';
 import { LIGHT_TYPES } from './comp';
@@ -163,7 +163,7 @@ export function propsFor(clip, media) {
   gfx.forEach((e, n) => {
     const def = GFX_BY_TYPE[e.type];
     list.push({ id: `gfx.${e.id}`, label: def.name, index: n + 1, keys: [], header: true, effect: e, def, group: 'Effects' });
-    for (const p of def.params) {
+    for (const p of effectParams(def, e)) {
       const keys = isAnimatable(p) ? paramKeys(p).map((k) => `gfx.${e.id}.${k}`) : [];
       list.push({ id: `gfx.${e.id}.${p.key}`, label: p.label, keys, param: p, effect: e, def, static: !keys.length, group: 'Effects', indent: true });
     }

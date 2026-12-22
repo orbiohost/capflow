@@ -951,6 +951,10 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/player').then((m) => (window.__studioPlayer = m.getPlayer));
   import('./engine/gfx/engine').then((m) => (window.__studioGfx = m));
   import('./engine/gpu/scopes').then((m) => (window.__studioScopes = m));
+  import('./engine/gfx/effects').then((m) => (window.__studioFx = m));
+  import('./engine/gpu/customShader').then((m) => (window.__studioShader = m));
+  import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
+  import('./engine/gpu/fxEngine').then((m) => (window.__studioFxGpu = m));
   Promise.all([import('./db'), import('./model')]).then(([d, m]) => (window.__studioDb = { db: d.db, newProject: m.newProject }));
   import('./engine/loudness').then((m) => (window.__studioLoudness = m));
   import('./media').then((m) => (window.__studioMedia = m));

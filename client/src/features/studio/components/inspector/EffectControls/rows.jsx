@@ -15,6 +15,7 @@ import { ScrubbyNumber, Stopwatch } from '../../../ui-kit/fields';
 import { PaintButton } from '../../../ui-kit/paint';
 import { compAt, layersOf, setEffect, toggleStopwatch } from '../../../advanced/comp';
 import { CurveEditor } from '../../../advanced/CurveEditor';
+import { ShaderButton } from '../../../advanced/ShaderPanel';
 import { upd } from '../common';
 import { ScaleLink } from '../controls';
 import { rowAnimated, rowEdited, rowTimes } from './sections';
@@ -154,6 +155,7 @@ function GfxParam({ clip, effect, p }) {
   const v = effect.params[p.key];
   const set = (value) => commitClip(clip, (d) => setEffect(d, clip.id, effect.id, { params: { [p.key]: value } }));
   if (p.type === 'curve') return <CurveEditor value={v} onChange={set} />;
+  if (p.type === 'code') return <ShaderButton effect={effect} onApply={(params) => commitClip(clip, (d) => setEffect(d, clip.id, effect.id, { params }))} />;
   if (p.type === 'gradient') return <PaintButton value={v} onChange={set} label={p.label} allowNone={false} width={110} height={16} />;
   if (p.type === 'color') return <PaintButton value={v || '#000000'} onChange={set} label={p.label} allowNone={false} width={44} height={18} />;
   if (p.type === 'checkbox') return <label className="ec-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked ? 1 : 0)} />{v ? 'On' : 'Off'}</label>;

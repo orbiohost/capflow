@@ -6,6 +6,7 @@
  * Edits get a small "comp doc" ({ tracks, clips, settings, markers }) so the timeline ops in ops.js
  * work unchanged inside nested compositions too.
  */
+import { applyShaderSource } from '@framity/shared/studio/customShader';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
 import { clipEnd, frameSize, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
@@ -273,7 +274,8 @@ export function resetEffect(cd, id, effectId) {
   const e = c?.gfx?.find((x) => x.id === effectId);
   const fresh = e && makeEffect(e.type);
   if (!fresh) return;
-  e.params = fresh.params;
+  // a Custom Shader keeps its source: its controls go back to the defaults the source declares
+  e.params = e.type === 'customShader' ? applyShaderSource({ ...fresh.params, source: e.params.source }, e.params.source, '') : fresh.params;
   dropKeys(c, effectId);
 }
 

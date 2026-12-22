@@ -100,6 +100,12 @@ const ANSWERS = {
     const { review } = await import('./review');
     return review(doc, e);
   },
+  // a Custom Shader's WGSL compiled on this editor's GPU: the errors, on the source's own lines
+  compileShader: async (id, e) => {
+    const { compileShader } = await import('../engine/gpu/customShader');
+    const r = await compileShader(String(e.source || ''));
+    return { ok: r.ok, gpu: r.gpu, note: r.note, errors: r.errors.slice(0, 30), params: r.params.map(({ name, type, slot, min, max, def }) => ({ name, type, slot, min, max, def })) };
+  },
   silences: async (id, e) => {
     const doc = await current(id, e);
     const { silentRanges, speechClips } = await import('../engine/silence');

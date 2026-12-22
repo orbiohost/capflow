@@ -9,7 +9,41 @@
  * where the GPU can filter it). The result is drawn to this engine's own WebGPU canvas, which the
  * 2D compositor reads with drawImage, as it reads the WebGL engine's canvas.
  */
-import { gpuDevice } from './device';
+import { gpuDevice, onDeviceLost, recoverGpu } from './device';
+
+/** An effect's WGSL passes: its own, or (Custom Shader) the ones its values give. */
+const passesOf = (def, values) => (def.wgslFor ? def.wgslFor(values) : def.wgsl);
+
+// Custom Shaders that took the GPU down: left out for the rest of the session
+const BAD_KEY = 'studio.webgpu.badShaders';
+const bad = new Set((() => {
+  try {
+    return JSON.parse(sessionStorage.getItem(BAD_KEY) || '[]');
+  } catch {
+    return [];
+  }
+})());
+const inFlight = new Map(); // device -> Set of custom shader keys whose work hasn't finished
+if (typeof window !== 'undefined') {
+  onDeviceLost((device) => {
+    const keys = inFlight.get(device);
+    if (!keys?.size) return;
+    for (const k of keys) bad.add(k);
+    try {
+      sessionStorage.setItem(BAD_KEY, JSON.stringify([...bad]));
+    } catch {}
+    console.warn('[webgpu] a Custom Shader took the GPU down; it is left out from now on');
+    // that was the shader, not the GPU: a new device, so everything else stays on WebGPU
+    setTimeout(() => recoverGpu(), 300);
+  });
+}
+
+/** Why a Custom Shader source doesn't run here (null when it does or hasn't been tried). */
+export function shaderProblem(key, device = gpuDevice()?.device) {
+  if (bad.has(key)) return 'It stopped the GPU (an endless or very long loop?), so it is switched off in this tab. Change the shader to try it again';
+  const s = device && shared.get(device);
+  return s?.failed.get(key) || null;
+}
 import { COPY_BODY, passModule, uniformLayout } from './wgsl';
 import { particlePipeline, particleUniforms } from './particles';
 import { boxMargin, boxPipeline, encodeBoxes, gaussBoxes, scratchFormat } from './compute';
@@ -213,7 +247,7 @@ export class GpuFxEngine {
   }
 
   /** 'ready' | 'building' | 'no' (no WGSL, or it failed on this GPU), for a target format. */
-  state(def, fmt = this.size.fmt || 'rgba8unorm') {
+  state(def, fmt = this.size.fmt || 'rgba8unorm', values) {
     if (this.s.failed.has(def.type)) return 'no';
     if (def.gpuParticles) {
       const e = particlePipeline(this.device, fmt);
@@ -227,25 +261,28 @@ export class GpuFxEngine {
       if (e.error) return 'no';
       return e.pipeline ? 'ready' : 'building';
     }
-    if (!def.wgsl) return 'no';
+    const list = passesOf(def, values);
+    if (!list?.length) return 'no';
+    const fkey = list.key || def.type;
+    if (this.s.failed.has(fkey) || bad.has(fkey)) return 'no';
     let building = false;
-    if (def.wgsl.some((p) => p.cblur)) {
+    if (list.some((p) => p.cblur)) {
       for (const f of [fmt, scratchFormat(fmt)]) {
         const e = boxPipeline(this.device, f);
         if (e.error) return 'no';
         if (!e.pipeline) building = true;
       }
     }
-    for (const pass of def.wgsl) {
+    for (const pass of list) {
       let e;
       try {
         e = build(this.device, this.s, layoutOf(this.s, def, pass).code, fmt, def.name);
       } catch (err) {
-        this.s.failed.set(def.type, err.message);
+        this.s.failed.set(fkey, err.message);
         return 'no';
       }
       if (e.error) {
-        this.s.failed.set(def.type, e.error.message || String(e.error));
+        this.s.failed.set(fkey, e.error.message || String(e.error));
         return 'no';
       }
       if (!e.pipeline) building = true;
@@ -264,13 +301,14 @@ export class GpuFxEngine {
       fmts.add(fmt);
       if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt).promise);
       if (def.gpuParticles) jobs.push(particlePipeline(this.device, fmt).promise);
-      if (!def.wgsl || def.mesh || def.draw) continue;
-      if (def.wgsl.some((p) => p.cblur)) jobs.push(boxPipeline(this.device, fmt).promise, boxPipeline(this.device, scratchFormat(fmt)).promise);
-      for (const pass of def.wgsl) {
+      const list = passesOf(def);
+      if (!list?.length || def.mesh || def.draw) continue;
+      if (list.some((p) => p.cblur)) jobs.push(boxPipeline(this.device, fmt).promise, boxPipeline(this.device, scratchFormat(fmt)).promise);
+      for (const pass of list) {
         try {
           jobs.push(build(this.device, this.s, layoutOf(this.s, def, pass).code, fmt, def.name).promise);
         } catch (err) {
-          this.s.failed.set(def.type, err.message);
+          this.s.failed.set(list.key || def.type, err.message);
         }
       }
     }
@@ -291,7 +329,7 @@ export class GpuFxEngine {
     const fmt = this.formatFor(items.some((i) => i.def.float) ? Math.max(depth, 16) : depth);
     if (!this.copyPipeline(this.gpu.format).pipeline || !this.copyPipeline(fmt).pipeline) return false;
     let ok = true;
-    for (const i of items) if (this.state(i.def, fmt) !== 'ready') ok = false;
+    for (const i of items) if (this.state(i.def, fmt, i.values) !== 'ready') ok = false;
     return ok;
   }
 
@@ -395,10 +433,11 @@ export class GpuFxEngine {
     this.skipped = 0; // effects left out because they can't run here (the router never lets that happen)
     for (const item of items) {
       const { def } = item;
-      if (this.state(def) !== 'ready') {
+      if (this.state(def, this.size.fmt, item.values) !== 'ready') {
         this.skipped++;
         continue;
       }
+      const passes = passesOf(def, item.values);
       const enc = device.createCommandEncoder();
       const keep = this.targets[2];
       this.draw(enc, copyT, this.bindGroup(copyBuf(), cur, cur, cur), keep.createView(), true);
@@ -441,7 +480,7 @@ export class GpuFxEngine {
         cur = target;
         continue;
       }
-      def.wgsl.forEach((pass, i) => {
+      passes.forEach((pass, i) => {
         const target = this.targets[flip];
         flip = 1 - flip;
         // a big blur: the compute version (same cost at any radius) instead of the fragment one
@@ -466,7 +505,15 @@ export class GpuFxEngine {
         this.draw(enc2, pipeline, this.bindGroup(buf, i === 0 ? keep : src, keep, map), target.createView(), true);
         src = target;
       });
-      device.queue.submit([enc2.finish()]);
+      // a Custom Shader's work is watched until it finishes: if the GPU goes down meanwhile,
+      // that shader is the one left out (see onDeviceLost above)
+      if (passes.key) {
+        let set = inFlight.get(device);
+        if (!set) inFlight.set(device, (set = new Set()));
+        set.add(passes.key);
+        device.queue.submit([enc2.finish()]);
+        device.queue.onSubmittedWorkDone().then(() => set.delete(passes.key), () => {});
+      } else device.queue.submit([enc2.finish()]);
       cur = src;
     }
     // to the canvas, 8 bit

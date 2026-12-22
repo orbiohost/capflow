@@ -18,7 +18,21 @@
     It is built from render passes and is not faster than WebGL. What it saves is a WebGL context.
   - Per-pixel motion vectors move to Phase 4 (Pixel Motion Blur, built on the flow field). The
     layer motion-blur switch keeps sub-frame sampling, which is exact for keyframed motion.
-- Next: Phase 6, then 4, 5 and 8; Phase 7 at any time.
+- **Phase 6 (Custom Shader): done, with these notes:**
+  - New effect Custom Shader (group Custom). The user's WGSL provides `fn fx(uv) -> vec4f`, with
+    the built-in helpers.
+  - Controls are declared in `// @param` lines. They are stored in fixed slots (s1..s8, c1..c4,
+    q1..q2), so keyframes, expressions, Essential Graphics, presets and reset all work as usual.
+  - The parser is shared by the editor and MCP: server/shared/src/studio/customShader.js.
+  - Editor (advanced/ShaderPanel.jsx): colouring, compile errors on their lines as you type, Live
+    apply, five templates, and "My shaders" (prefs.shaders).
+  - A shader that loses the GPU is switched off for the tab. A new device is requested and the
+    other effects stay on WebGPU.
+  - On WebGL the layer passes through, and the effect is marked "needs WebGPU".
+  - MCP tool `set_custom_shader` compiles in the user's editor and returns errors with line
+    numbers. With no editor to ask, only the controls are checked.
+  - Not done: user-written compute shaders (only fragment `fx`).
+- Next: Phase 4, then 5 and 8; Phase 7 at any time.
 
 ## Where we are today
 

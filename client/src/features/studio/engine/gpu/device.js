@@ -95,6 +95,11 @@ async function open() {
     off = true;
     state = null;
     reportContextLost(device);
+    for (const fn of lostHooks) {
+      try {
+        fn(device, e);
+      } catch {}
+    }
     changed();
   });
   device.addEventListener?.('uncapturederror', (e) => console.error('[webgpu]', e.error?.message || e.error));
@@ -108,6 +113,29 @@ async function open() {
   reason = 'WebGPU';
   changed();
   return state;
+}
+
+const lostHooks = new Set();
+/** Call `fn(device, info)` when a device is lost (before the engines hear of it). */
+export function onDeviceLost(fn) {
+  lostHooks.add(fn);
+  return () => lostHooks.delete(fn);
+}
+
+let recoveries = 0;
+/**
+ * After a device was lost because of something we can leave out from now on (a user's shader
+ * that hung the GPU): ask for a new device. At most a few times a session.
+ */
+export function recoverGpu() {
+  if (recoveries >= 3 || wanted()) return false;
+  recoveries++;
+  off = false;
+  pending = null;
+  reason = '';
+  gpuDevice();
+  changed();
+  return true;
 }
 
 /** After the setting changed: forget the decision (a running device is kept unless WebGL was picked). */

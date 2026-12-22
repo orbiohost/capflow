@@ -422,6 +422,10 @@ class RetimeRouter {
       gpuDevice(); // asks for the device the first time
       return null;
     }
+    if (this.webgpu && this.webgpu.device !== gpuDevice()?.device) {
+      this.webgpu.dispose();
+      this.webgpu = null;
+    }
     this.webgpu ||= makeGpuRetimer();
     return this.webgpu && !this.webgpu.failed ? this.webgpu : null;
   }

@@ -19,6 +19,7 @@ import {
   MATTE_MODES, commitComp, mutateComp, setMatte, toCompTime, toggleKeyAt, toggleStopwatch, setExpression, setMaskField, duplicateEffect, moveEffect, removeEffect, resetEffect, setEffect,
 } from './comp';
 import { CurveEditor } from './CurveEditor';
+import { ShaderButton } from './ShaderPanel';
 import { PaintButton } from '../ui-kit/paint';
 import { MASK_MODES } from '../model';
 import { Scrub, exprRef, propsFor, units } from './layerProps';
@@ -269,7 +270,8 @@ function StaticParam({ clip, prop, ctx }) {
       </div>
     );
   }
-  if (p.type === 'value') control = <Scrub value={Number(v) || 0} units={{ to: (x) => x, from: (d) => Math.max(p.min ?? -Infinity, Math.min(p.max ?? Infinity, d)), step: p.step || 0.5 }} onChange={(x) => set(x)} />;
+  if (p.type === 'code') control = <ShaderButton className="ae-pick" effect={e} onApply={(params) => commitComp(path, (cd) => setEffect(cd, clip.id, e.id, { params }), `gfx.${e.id}.source`)} />;
+  else if (p.type === 'value') control = <Scrub value={Number(v) || 0} units={{ to: (x) => x, from: (d) => Math.max(p.min ?? -Infinity, Math.min(p.max ?? Infinity, d)), step: p.step || 0.5 }} onChange={(x) => set(x)} />;
   else if (p.type === 'gradient') control = <PaintButton value={v} onChange={set} label={p.label} allowNone={false} width={110} height={14} />;
   else if (p.type === 'color') control = <input type="color" className="ae-color" value={v || '#000000'} onChange={(ev) => set(ev.target.value)} aria-label={p.label} />;
   else if (p.type === 'checkbox') control = <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked ? 1 : 0)} />{v ? 'On' : 'Off'}</label>;

@@ -1070,6 +1070,10 @@ class GradeRouter {
 
   gpuEngine() {
     const gpu = gpuDevice();
+    if (this.webgpu && this.webgpu.device !== gpu?.device) {
+      this.webgpu.dispose();
+      this.webgpu = null;
+    }
     if (!gpu || !gpuStatus().on || this.webgpu?.failed) {
       if (this.webgpu && !gpuStatus().on) {
         this.webgpu.dispose();
