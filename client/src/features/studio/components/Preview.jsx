@@ -1,7 +1,7 @@
 'use client';
 
 import { useBack } from '../mobile/back';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera, Eye, ChevronDown, ChevronFirst, ChevronLast, ChevronsLeft, ChevronsRight, Gauge, Grid2x2, Grid3x3, Maximize, Pause, Play, Repeat,
   Layers2, PenTool, StepBack, StepForward, ArrowLeftToLine, ArrowRightToLine, ArrowUpFromLine, FoldVertical, Loader2,
@@ -22,6 +22,7 @@ import { markEmpty, readLines, writeLines } from './textEditDom';
 import { TEXT_TOOLS_KEEP, TEXT_TOOLS_OPEN, TextTools } from './TextTools';
 import { isPhone } from '@/components/phoneSheet';
 import { isGradient, paintColor } from '../engine/paint';
+import { clearSolo, soloHides } from '../engine/visibility';
 import { addMask, addPin, addStroke, commitComp, compAt, layersOf, newLayer, removePin } from '../advanced/comp';
 import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
@@ -323,6 +324,7 @@ export function Preview({ bare = false } = {}) {
           );
         })()}
       </div>
+      <SoloNotice />
       {!bare && <Transport fitScale={box.fit} />}
     </div>
   );
@@ -399,6 +401,21 @@ function ViewerBadges() {
     <div className="st-viewer-badges" aria-hidden>
       {st.proxy && <span className="st-viewer-badge st-viewer-badge-proxy" title="A light copy is on screen. Paused at Full resolution shows the original.">Optimized</span>}
       {st.w > 0 && <span className="st-viewer-badge st-viewer-res">{st.w}×{st.h}</span>}
+    </div>
+  );
+}
+
+/** Solo keeps other layers off the canvas (and out of the export): say so, with a way out. */
+function SoloNotice() {
+  const doc = useStudio((s) => s.doc);
+  const path = useStudio((s) => s.compPath);
+  const comp = useMemo(() => (doc ? compAt(doc, path) : null), [doc, path]);
+  const n = useMemo(() => (comp ? soloHides(comp.tracks, comp.clips) : 0), [comp]);
+  if (!n) return null;
+  return (
+    <div className="st-solo-note" role="status">
+      <span>Solo is on: {n} {n === 1 ? 'layer is' : 'layers are'} not shown</span>
+      <button type="button" className="st-btn sm" onClick={() => commitComp(comp.path, clearSolo)}>Show all layers</button>
     </div>
   );
 }

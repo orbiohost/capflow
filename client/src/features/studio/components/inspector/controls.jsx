@@ -116,20 +116,43 @@ export function Switch({ checked, onChange, label }) {
   );
 }
 
-/** Collapsible card with an on/off switch in its header (Stroke, Shadow, Background...). */
-export function Card({ title, info, enabled, onToggle, children, defaultOpen, actions }) {
-  const [open, setOpen] = useState(defaultOpen ?? !!enabled);
+// cards with an id remember whether they are open, across clips and sessions
+const CARDS_KEY = 'capflow:studio:openCards';
+const readCards = () => {
+  try { return JSON.parse(localStorage.getItem(CARDS_KEY)) || {}; } catch { return {}; }
+};
+
+/**
+ * Collapsible card, with an on/off switch in its header when it has `onToggle` (Stroke, Shadow...).
+ * `id`: remember whether it is open; only the user opens it then (a style that turns Stroke, Shadow
+ * and Background on would push everything else down). `summary`: the current value, shown while closed.
+ */
+export function Card({ id, title, info, enabled, onToggle, children, defaultOpen, actions, summary }) {
+  const [open, setOpenState] = useState(() => (id ? readCards()[id] ?? !!defaultOpen : defaultOpen ?? !!enabled));
+  const setOpen = (v) => {
+    setOpenState(v);
+    if (id) try { localStorage.setItem(CARDS_KEY, JSON.stringify({ ...readCards(), [id]: v })); } catch {}
+  };
   // a preset (or undo) that switches the card on also opens it
   useEffect(() => {
-    if (enabled) setOpen(true);
-  }, [enabled]);
-  const showBody = open && (enabled ?? true);
+    if (enabled && !id) setOpenState(true);
+  }, [enabled, id]);
+  // switched off: there is nothing to unfold, the switch is the way in
+  const off = !!onToggle && !enabled;
+  const showBody = open && !off && (enabled ?? true);
   return (
     <div className="rounded-xl mb-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-      <div className="flex items-center gap-2 px-3 h-10 cursor-pointer select-none" onClick={() => setOpen(!open)}>
-        <ChevronDown className="w-3.5 h-3.5 transition-transform" style={{ color: 'var(--s-faint)', transform: showBody ? 'none' : 'rotate(-90deg)' }} />
-        <span className="flex-1 flex items-center gap-1 text-[12px] font-semibold">{title}{info && <InfoTip>{info}</InfoTip>}</span>
-        {actions}
+      <div className={`st-card-head flex items-center gap-2 px-3 h-10 select-none ${off ? '' : 'cursor-pointer'}`} onClick={off ? undefined : () => setOpen(!open)}>
+        <button type="button" className="flex items-center gap-2 min-w-0 text-[12px] font-semibold text-left" aria-expanded={showBody} disabled={off}>
+          <ChevronDown className="w-3.5 h-3.5 shrink-0 transition-transform" style={{ color: 'var(--s-faint)', opacity: off ? 0.35 : 1, transform: showBody ? 'none' : 'rotate(-90deg)' }} />
+          <span className="truncate">{title}</span>
+        </button>
+        {info && <InfoTip>{info}</InfoTip>}
+        <span className="flex-1 min-w-0 flex justify-end">
+          {!showBody && !off && summary && <span className="st-card-sum">{summary}</span>}
+        </span>
+        {/* menus opened from here are portals: their clicks bubble through React to this wrapper */}
+        {actions && <span className="flex items-center" onClick={(e) => e.stopPropagation()}>{typeof actions === 'function' ? actions(showBody) : actions}</span>}
         {onToggle && (
           <Switch
             label={title}

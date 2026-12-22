@@ -72,8 +72,6 @@
 .ae-sw { width: 16px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--s-dim); border-radius: 3px; }
 .ae-sw:hover:not(:disabled) { background: var(--s-hover); color: var(--s-text); }
 .ae-sw:disabled { cursor: default; }
-.ae-sw .ae-dot { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--s-faint); }
-.ae-sw.solo[aria-pressed='true'] .ae-dot { background: #ffd60a; border-color: #ffd60a; }
 .ae-label { width: 9px; height: 9px; border-radius: 2px; flex-shrink: 0; }
 .ae-twirl { width: 14px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--s-dim); flex-shrink: 0; }
 .ae-badge { font-size: 11px; padding: 0 4px; border-radius: 3px; background: var(--s-raised); color: var(--s-faint); text-transform: uppercase; letter-spacing: .04em; flex-shrink: 0; }
@@ -336,7 +334,8 @@
 .studio .ae-tbtn[aria-pressed='true'] { background: var(--s-accent-soft); color: var(--s-accent-text); }
 /* ---- layer outline: name, eye, lock and parent; the rest behind Switches / Modes --------------- */
 .ae-tl:not([data-switches]) .ae-col-sw2, .ae-tl:not([data-switches]) .ae-col-mode, .ae-tl:not([data-switches]) .ae-col-mat { display: none; }
-.ae-tl:not([data-switches]) .ae-sw.solo { visibility: hidden; }
+/* a solo that is on always shows: it keeps every other layer off the canvas */
+.ae-tl:not([data-switches]) .ae-sw.solo:not([aria-pressed='true']) { visibility: hidden; }
 /* Switches / Modes: a small icon at the end of the Layer name heading (it was a text button that
    got cut short) */
 .ae-swtoggle { margin-left: auto; flex-shrink: 0; width: 20px; height: 18px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--s-r-sm); color: var(--s-dim); cursor: pointer; }

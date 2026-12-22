@@ -25,7 +25,7 @@ const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
  * Tools menu (Tracker & AI, data, scripts, precompose, render queue, cache and the comp switches).
  * Paint, puppet and 3D tools add their own bars while they're in use.
  */
-export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
+export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, zoomTo, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
   const openRenderQueue = () => (S().dockActive ? S().showPanel('renderQueue') : setRqOpen(true));
   const layerMenu = (e) => openMenu(e, [
     ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
@@ -155,13 +155,9 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       )}
       {/* zoom */}
       <div className="ae-tgroup" role="group" aria-label="Zoom">
-        <button type="button" className="ae-ticon" aria-label="Zoom out" onClick={() => setView((v) => ({ ...v, zoom: Math.max(1, v.zoom / 1.5) }))} title="Zoom out (Alt + wheel)"><ZoomOut className="w-3.5 h-3.5" /></button>
-        <input type="range" className="st-range ae-zoom" min={0} max={1} step={0.001} value={Math.log(view.zoom) / Math.log(400)} onChange={(e) => {
-          const zoom = Math.pow(400, Number(e.target.value));
-          const centre = viewStart + span / 2;
-          setView({ zoom, start: Math.max(0, centre - comp.duration / zoom / 2) });
-        }} aria-label="Timeline zoom" />
-        <button type="button" className="ae-ticon" aria-label="Zoom in" onClick={() => setView((v) => ({ zoom: Math.min(400, v.zoom * 1.5), start: Math.max(0, compTime() - comp.duration / Math.min(400, v.zoom * 1.5) / 2) }))} title="Zoom in (Alt + wheel)"><ZoomIn className="w-3.5 h-3.5" /></button>
+        <button type="button" className="ae-ticon" aria-label="Zoom out" onClick={() => zoomTo(view.zoom / 1.5)} title="Zoom out (Alt + wheel)"><ZoomOut className="w-3.5 h-3.5" /></button>
+        <input type="range" className="st-range ae-zoom" min={0} max={1} step={0.001} value={Math.log(view.zoom) / Math.log(400)} onChange={(e) => zoomTo(Math.pow(400, Number(e.target.value)))} aria-label="Timeline zoom" />
+        <button type="button" className="ae-ticon" aria-label="Zoom in" onClick={() => zoomTo(view.zoom * 1.5)} title="Zoom in (Alt + wheel)"><ZoomIn className="w-3.5 h-3.5" /></button>
       </div>
     </div>
   );

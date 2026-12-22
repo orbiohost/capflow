@@ -1,10 +1,10 @@
 'use client';
 
 /*
- * Text clip inspector, laid out like a mobile-first editor (CapCut style):
- *   Text tab       text box, one-click style presets, font, size + B / I / AA / alignment,
- *                  colour swatches, then Stroke / Shadow / Background / Spacing / Bullets as switchable cards
- *   Animation tab  In / Out / Loop as tiles; picking one previews it on the canvas
+ * Text clip inspector: the words on top, everything else in folding cards that remember if they are open.
+ *   Text tab       Styles, Font & size, Colour, then Stroke / Shadow / Background / Spacing / Text box /
+ *                  Opacity & blend / Bullets / Path (a closed card shows its current value)
+ *   Animation tab  In / Out / Loop as tiles (picking one previews it on the canvas), Timing, Advanced
  */
 import { useRef, useState } from 'react';
 import * as ops from '../../ops';
@@ -23,7 +23,8 @@ import { ListCard, MoreSpacing } from './TextList';
 import { Card, IconToggle, KRow, Row, Segmented, Swatches } from './controls';
 import { keyframeNav, upd, updText, useSelectedTextCount } from './common';
 import { TextSample } from '../TextPreview';
-import { TextStyleGrid } from '../TextStyles';
+import { TextStyleCard } from '../TextStyles';
+import { paintToCss } from '../../ui-kit/swatches';
 import { bgPads, measureTextClip } from '../../engine/draw';
 import { devanagariMatch, hasDevanagari } from '../../engine/textLayout';
 import { TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNIT_ANIMS } from '../../engine/catalog';
@@ -67,7 +68,7 @@ const FITS = [
   ['none', 'Fixed', 'Keep the text size; anything that spills out of the box is cut off'],
 ];
 
-/** The "Text box" checkbox and, once ticked, the box settings it unlocks. */
+/** The "Text box" switch and, once on, the box settings it unlocks. */
 function TextBox({ clip, s, set }) {
   const on = !!s.box;
   const fit = s.boxFit || 'shrink';
@@ -80,38 +81,29 @@ function TextBox({ clip, s, set }) {
     });
   };
   return (
-    <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-      <label className="flex items-center gap-2 cursor-pointer select-none" title="Turn the text into a box: the words wrap inside a set width and height">
-        <input type="checkbox" className="w-4 h-4 cursor-pointer" style={{ accentColor: 'var(--s-accent)' }} checked={on} onChange={(e) => toggle(e.target.checked)} />
-        <span className="flex-1 flex items-center gap-1 text-[12px] font-semibold">
-          Text box
-          <InfoTip>
-            Words wrap inside a set width and height. <b>Auto fit</b> shrinks the text to fit the box (Size becomes the largest it may get), <b>Auto height</b> grows the box with the text, <b>Fixed</b> cuts off what spills out.
-            Drag the box&apos;s side handles on the preview to resize it.
-          </InfoTip>
-        </span>
-      </label>
-      {on && (
-        <>
-          <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
-            {FITS.map(([id, label, tip]) => (
-              <IconToggle key={id} title={tip} on={fit === id} onClick={() => set('boxFit', id)}>
-                <span className="text-[12px]">{label}</span>
-              </IconToggle>
-            ))}
-          </div>
-          <Row label="Width" value={s.boxW || 800} min={40} max={4000} onChange={(v) => set('boxW', v)} />
-          {fit !== 'height' && <Row label="Height" value={s.boxH || 300} min={20} max={4000} onChange={(v) => set('boxH', v)} />}
-          {fit !== 'height' && (
-            <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
-              <IconToggle title="Text at the top of the box" on={s.vAlign === 'top'} onClick={() => set('vAlign', 'top')}><AlignVerticalJustifyStart className="w-4 h-4" /></IconToggle>
-              <IconToggle title="Text in the middle of the box" on={!s.vAlign || s.vAlign === 'middle'} onClick={() => set('vAlign', 'middle')}><AlignVerticalJustifyCenter className="w-4 h-4" /></IconToggle>
-              <IconToggle title="Text at the bottom of the box" on={s.vAlign === 'bottom'} onClick={() => set('vAlign', 'bottom')}><AlignVerticalJustifyEnd className="w-4 h-4" /></IconToggle>
-            </div>
-          )}
-        </>
+    <Card id="text.box" title="Text box" enabled={on} onToggle={toggle} info={(
+      <>
+        Words wrap inside a set width and height. <b>Auto fit</b> shrinks the text to fit the box (Size becomes the largest it may get), <b>Auto height</b> grows the box with the text, <b>Fixed</b> cuts off what spills out.
+        Drag the box&apos;s side handles on the preview to resize it.
+      </>
+    )}>
+      <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
+        {FITS.map(([id, label, tip]) => (
+          <IconToggle key={id} title={tip} on={fit === id} onClick={() => set('boxFit', id)}>
+            <span className="text-[12px]">{label}</span>
+          </IconToggle>
+        ))}
+      </div>
+      <Row label="Width" value={s.boxW || 800} min={40} max={4000} onChange={(v) => set('boxW', v)} />
+      {fit !== 'height' && <Row label="Height" value={s.boxH || 300} min={20} max={4000} onChange={(v) => set('boxH', v)} />}
+      {fit !== 'height' && (
+        <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
+          <IconToggle title="Text at the top of the box" on={s.vAlign === 'top'} onClick={() => set('vAlign', 'top')}><AlignVerticalJustifyStart className="w-4 h-4" /></IconToggle>
+          <IconToggle title="Text in the middle of the box" on={!s.vAlign || s.vAlign === 'middle'} onClick={() => set('vAlign', 'middle')}><AlignVerticalJustifyCenter className="w-4 h-4" /></IconToggle>
+          <IconToggle title="Text at the bottom of the box" on={s.vAlign === 'bottom'} onClick={() => set('vAlign', 'bottom')}><AlignVerticalJustifyEnd className="w-4 h-4" /></IconToggle>
+        </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -126,12 +118,10 @@ function OpacityBlend({ clip }) {
   const setOpacity = (v) =>
     updText(clip, (c, d) => ops.setAnimated(d, c.id, 'opacity', Math.max(0, Math.min(100, v)) / 100, localTime(c)), 'opacity');
   const blend = clip.blend || 'normal';
+  const blendName = BLEND_MODES.find((m) => (Array.isArray(m) ? m[0] : m.value ?? m.id) === blend);
   return (
-    <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-      <div className="flex items-center gap-1 text-[11px] font-semibold" style={{ color: 'var(--s-dim)' }}>
-        Opacity &amp; blend
-        <InfoTip>Opacity fades the whole text layer (stroke, shadow and background too). Blend mode mixes it with the layers below: Screen and Lighten glow on dark video, Multiply darkens, Overlay and Soft light add contrast.</InfoTip>
-      </div>
+    <Card id="text.opacity" title="Opacity & blend" summary={`${opacity}%${blend !== 'normal' && blendName ? ` · ${Array.isArray(blendName) ? blendName[1] : blendName.label ?? blendName.name}` : ''}`}
+      info="Opacity fades the whole text layer (stroke, shadow and background too). Blend mode mixes it with the layers below: Screen and Lighten glow on dark video, Multiply darkens, Overlay and Soft light add contrast.">
       <div className="flex items-center gap-1">
         <div className="flex-1 min-w-0">
           <Row label="Opacity" value={opacity} min={0} max={100} suffix="%" onChange={setOpacity} />
@@ -142,7 +132,7 @@ function OpacityBlend({ clip }) {
         <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
         <Dropdown className="flex-1" value={blend} onChange={(v) => updText(clip, (c) => (c.blend = v))} options={BLEND_MODES} ariaLabel="Blend mode" searchable={false} />
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -171,6 +161,7 @@ function CaptionTextNote({ clip }) {
 }
 
 export function TextStyleTab({ clip }) {
+  const t = useT();
   const s = clip.text;
   const area = useRef(null);
   const kits = useBrand((st) => st.kits);
@@ -244,57 +235,41 @@ export function TextStyleTab({ clip }) {
         onChange={(e) => set('content', e.target.value, 'content')}
       />
 
-      {/* styles (one list with the Text panel): the words stay */}
       <div>
-        <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--s-dim)' }}>Styles</div>
-        <TextStyleGrid columns={3} />
-      </div>
+        {/* one list with the Text panel: the words stay */}
+        <TextStyleCard />
 
-      {/* font */}
-      <div>
-        <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--s-dim)' }}>Font</div>
-        <div className="flex gap-1.5">
-          <div className="flex-1 min-w-0"><FontPicker value={s.font} onPick={pickFont} /></div>
-          <Dropdown className="!h-9 !w-[100px]" value={s.weight} onChange={(v) => set('weight', Number(v))} title="Weight" options={WEIGHTS} />
-        </div>
-        <HindiFontNote s={s} />
-      </div>
+        <Card id="text.font" title={t('Font & size')} defaultOpen summary={<span style={{ fontFamily: s.font }}>{s.font} · {Math.round(s.size)}</span>}>
+          <div className="flex gap-1.5">
+            <div className="flex-1 min-w-0"><FontPicker value={s.font} onPick={pickFont} /></div>
+            <Dropdown className="!h-9 !w-[100px]" value={s.weight} onChange={(v) => set('weight', Number(v))} title="Weight" options={WEIGHTS} />
+          </div>
+          <HindiFontNote s={s} />
+          <Row label={s.box && (s.boxFit || 'shrink') === 'shrink' ? 'Max size' : 'Size'} value={s.size} min={8} max={400} onChange={(v) => set('size', v)} />
+          <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
+            <IconToggle title="Bold" on={s.weight >= 700} onClick={() => set('weight', s.weight >= 700 ? 400 : 800)}><Bold className="w-4 h-4" /></IconToggle>
+            <IconToggle title="Italic" on={s.italic} onClick={() => set('italic', !s.italic)}><Italic className="w-4 h-4" /></IconToggle>
+            <IconToggle title="Uppercase" on={s.uppercase} onClick={() => set('uppercase', !s.uppercase)}><CaseUpper className="w-4 h-4" /></IconToggle>
+            <span className="w-px my-1.5" style={{ background: 'var(--s-line)' }} />
+            <IconToggle title="Align left" on={s.align === 'left'} onClick={() => set('align', 'left')}><AlignLeft className="w-4 h-4" /></IconToggle>
+            <IconToggle title="Align centre" on={s.align === 'center'} onClick={() => set('align', 'center')}><AlignCenter className="w-4 h-4" /></IconToggle>
+            <IconToggle title="Align right" on={s.align === 'right'} onClick={() => set('align', 'right')}><AlignRight className="w-4 h-4" /></IconToggle>
+          </div>
+        </Card>
 
-      {/* size + format */}
-      <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-        <Row label={s.box && (s.boxFit || 'shrink') === 'shrink' ? 'Max size' : 'Size'} value={s.size} min={8} max={400} onChange={(v) => set('size', v)} />
-        <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
-          <IconToggle title="Bold" on={s.weight >= 700} onClick={() => set('weight', s.weight >= 700 ? 400 : 800)}><Bold className="w-4 h-4" /></IconToggle>
-          <IconToggle title="Italic" on={s.italic} onClick={() => set('italic', !s.italic)}><Italic className="w-4 h-4" /></IconToggle>
-          <IconToggle title="Uppercase" on={s.uppercase} onClick={() => set('uppercase', !s.uppercase)}><CaseUpper className="w-4 h-4" /></IconToggle>
-          <span className="w-px my-1.5" style={{ background: 'var(--s-line)' }} />
-          <IconToggle title="Align left" on={s.align === 'left'} onClick={() => set('align', 'left')}><AlignLeft className="w-4 h-4" /></IconToggle>
-          <IconToggle title="Align centre" on={s.align === 'center'} onClick={() => set('align', 'center')}><AlignCenter className="w-4 h-4" /></IconToggle>
-          <IconToggle title="Align right" on={s.align === 'right'} onClick={() => set('align', 'right')}><AlignRight className="w-4 h-4" /></IconToggle>
-        </div>
-      </div>
+        <Card id="text.colour" title={t('Colour')} defaultOpen summary={<span className="st-card-dot" style={{ background: paintToCss(s.color) }} />}>
+          <Swatches compact gradient value={s.color} onChange={(v) => set('color', v)} />
+        </Card>
 
-      <TextBox clip={clip} s={s} set={set} />
-
-      <OpacityBlend clip={clip} />
-
-      {/* colour */}
-      <div>
-        <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--s-dim)' }}>Colour</div>
-        <Swatches gradient value={s.color} onChange={(v) => set('color', v)} />
-      </div>
-
-      {/* effects */}
-      <div>
-        <Card title="Stroke" enabled={s.strokeWidth > 0} onToggle={(on) => setMany({ strokeWidth: on ? 4 : 0 })}>
+        <Card id="text.stroke" title={t('Stroke')} enabled={s.strokeWidth > 0} onToggle={(on) => setMany({ strokeWidth: on ? 4 : 0 })}>
           <Swatches compact gradient value={s.strokeColor} onChange={(v) => set('strokeColor', v)} />
           <Row label="Thickness" value={s.strokeWidth} min={0.5} max={20} step={0.5} onChange={(v) => set('strokeWidth', v)} />
         </Card>
-        <Card title="Shadow" enabled={s.shadow} onToggle={(on) => set('shadow', on)}>
+        <Card id="text.shadow" title={t('Shadow')} enabled={s.shadow} onToggle={(on) => set('shadow', on)}>
           <Swatches compact value={s.shadowColor} onChange={(v) => set('shadowColor', v)} />
           <Row label="Blur" value={s.shadowBlur} min={0} max={60} onChange={(v) => set('shadowBlur', v)} />
         </Card>
-        <Card title="Background" enabled={s.background} onToggle={(on) => (on ? setMany({ background: true, bgMode: 'fit' }) : set('background', false))}>
+        <Card id="text.bg" title={t('Background')} enabled={s.background} onToggle={(on) => (on ? setMany({ background: true, bgMode: 'fit' }) : set('background', false))}>
           <BgModes s={s} set={set} />
           <Swatches compact gradient value={s.bgColor} onChange={(v) => set('bgColor', v)} />
           <BgPadding s={s} set={set} />
@@ -305,11 +280,13 @@ export function TextStyleTab({ clip }) {
             <Dropdown className="flex-1" value={s.bgAnim || 'none'} onChange={(v) => set('bgAnim', v)} options={TEXT_BG_ANIMS} ariaLabel="How the background appears" searchable={false} />
           </div>
         </Card>
-        <Card title="Spacing" defaultOpen={false}>
+        <Card id="text.spacing" title={t('Spacing')}>
           <LetterSpacing s={s} set={set} />
           <MoreSpacing s={s} set={set} />
           <Row label="Lines" value={s.lineHeight} min={0.7} max={2.5} step={0.05} onChange={(v) => set('lineHeight', v)} />
         </Card>
+        <TextBox clip={clip} s={s} set={set} />
+        <OpacityBlend clip={clip} />
         <ListCard s={s} set={set} />
         <PathCard clip={clip} s={s} set={set} />
       </div>
@@ -324,7 +301,7 @@ const PATH_ROWS = {
 function PathCard({ clip, s, set }) {
   const on = !!TEXT_PATH_KEYS[s.path];
   return (
-    <Card title="Text on a path" enabled={on} onToggle={(v) => set('path', v ? 'arc' : 'none')}
+    <Card id="text.path" title="Text on a path" enabled={on} onToggle={(v) => set('path', v ? 'arc' : 'none')}
       info="Bends the line of text along an arc, a circle or a wave. Animate Offset to make words run along it. Letter-by-letter animations don’t play on a path; typewriter does.">
       <Segmented value={s.path} onChange={(v) => set('path', v)} options={TEXT_PATHS.filter(([v]) => v !== 'none')} />
       {(TEXT_PATH_KEYS[s.path] || []).map((k) => {
@@ -442,7 +419,9 @@ export function TextAnimTab({ clip }) {
   return (
     <div className="p-3 flex flex-col gap-3">
       <MultiTextNote />
-      <div className="flex items-center gap-1.5">
+      <div>
+        <Card id="text.anim" title={t('Presets')} defaultOpen summary={ANIMS[which].find(([id]) => id === anim[which])?.[1]}
+          info="Hover a tile to see the animation; picking one plays it on the preview. For a custom motion path, use Keyframes.">
       <div className="st-seg flex-1 !flex" role="tablist">
         {[['in', 'In'], ['out', 'Out'], ['loop', 'Loop']].map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-pressed={which === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setWhich(id)}>
@@ -451,9 +430,7 @@ export function TextAnimTab({ clip }) {
           </button>
         ))}
       </div>
-        <InfoTip>Hover a tile to see the animation; picking one plays it on the preview. For a custom motion path, use Keyframes.</InfoTip>
-      </div>
-      <div className="grid grid-cols-3 gap-x-1.5 gap-y-2">
+      <div className="st-tpv-grid sm">
         {ANIMS[which].map(([id, label, Icon]) => {
           const on = anim[which] === id;
           return (
@@ -463,7 +440,7 @@ export function TextAnimTab({ clip }) {
                   <Icon className="w-4 h-4" style={{ color: 'var(--s-faint)' }} />
                 ) : (
                   // the clip's own text style, so the preview looks like what you'll get
-                  <TextSample content="Aa" text={{ ...clip.text, background: false, size: 18 }} anim={{ [which]: id, [unitKey]: anim[unitKey], inDuration: anim.inDuration }} phase={which} fontSize={18} u={(px) => `${((px * 18) / Math.max(clip.text.size || 80, 40)).toFixed(2)}px`} />
+                  <TextSample content="Aa" text={{ ...clip.text, background: false, box: false, size: 18 }} anim={{ [which]: id, [unitKey]: anim[unitKey], inDuration: anim.inDuration }} phase={which} fontSize={18} u={(px) => `${((px * 18) / Math.max(clip.text.size || 80, 40)).toFixed(2)}px`} />
                 )}
               </span>
               <span className="st-tpv-name text-center !text-[11px]">{label}</span>
@@ -471,8 +448,9 @@ export function TextAnimTab({ clip }) {
           );
         })}
       </div>
+        </Card>
       {which !== 'loop' && anim[which] !== 'none' && (
-        <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+        <Card id="text.timing" title={t('Timing')} defaultOpen summary={`${Math.round((anim[durKey] ?? 0.5) * 100) / 100}s`}>
           {UNIT_ANIMS.includes(anim[which]) && (
             <div className="flex items-center gap-2.5">
               <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('By')}</span>
@@ -493,9 +471,10 @@ export function TextAnimTab({ clip }) {
             </div>
           </div>
           <Row label="Duration" value={anim[durKey]} min={0.1} max={Math.min(3, clip.duration)} step={0.05} suffix="s" onChange={(v) => updText(clip, (c) => (c.text.anim = { ...c.text.anim, [durKey]: v }), `anim.${durKey}`)} />
-        </div>
+        </Card>
       )}
-      <TextAnimators clip={clip} />
+        <TextAnimators clip={clip} />
+      </div>
     </div>
   );
 }

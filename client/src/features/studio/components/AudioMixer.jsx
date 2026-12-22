@@ -23,7 +23,7 @@ function useStrips() {
   const { tracks, clips, media } = doc;
   return useMemo(() => {
     // what would sound with every top-level track un-muted: those tracks get a strip
-    const open = { ...doc, tracks: tracks.map((t) => ({ ...t, muted: false, solo: false })) };
+    const open = { ...doc, tracks: tracks.map((t) => ({ ...t, muted: false, solo: false, audioSolo: false })) };
     const sounding = new Set(audibleClips(open).map((i) => i.bus));
     const audio = tracks.filter((t) => t.type === 'audio');
     const video = tracks.filter((t) => t.type !== 'audio');
@@ -102,7 +102,7 @@ function Strip({ code, name, db, pan, muted, solo, level, onDb, onPan, onMute, o
       {!master && (
         <div className="st-mx-ms">
           <button type="button" aria-pressed={!!muted} data-k="m" title="Mute" onClick={onMute}>M</button>
-          <button type="button" aria-pressed={!!solo} data-k="s" title="Solo" onClick={onSolo}>S</button>
+          <button type="button" aria-pressed={!!solo} data-k="s" title="Solo: hear only soloed tracks" onClick={onSolo}>S</button>
         </div>
       )}
       <div className="st-mx-label" title={name}>{name}</div>
@@ -150,12 +150,16 @@ export function AudioMixer() {
             db={track.volume ?? 0}
             pan={track.pan ?? 0}
             muted={track.muted}
-            solo={track.solo}
+            solo={track.solo || track.audioSolo}
             level={levels[track.id]}
             onDb={(v) => setTrack(track.id, { volume: Math.round(v * 10) / 10 }, `mx:${track.id}:vol`)}
             onPan={(v) => setTrack(track.id, { pan: v }, `mx:${track.id}:pan`)}
             onMute={() => setTrack(track.id, { muted: !track.muted })}
-            onSolo={() => setTrack(track.id, { solo: !track.solo })}
+            onSolo={() => {
+              // on a track with a picture, solo its sound only: the canvas keeps every layer
+              if (track.solo || track.audioSolo) setTrack(track.id, { solo: false, audioSolo: false });
+              else setTrack(track.id, track.type === 'audio' ? { solo: true } : { audioSolo: true });
+            }}
           />
         ))}
         <div className="st-mx-sep" />

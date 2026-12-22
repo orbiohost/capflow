@@ -14,6 +14,12 @@ const { prisma } = await import('../src/db.js');
 const { fontWeight } = await import('../src/lib/mcp/helpers.js');
 const { withoutValues } = await import('../src/lib/mcp/log.js');
 const { portable, schemaProblems } = await import('../src/lib/mcp/schema.js');
+const { makeClip } = await import('@framity/shared/studio/model');
+const { placeOnTop } = await import('@framity/shared/studio/layers');
+const { LAYER_EFFECTS } = await import('@framity/shared/studio/layerCatalog');
+const { TEXT_STYLES } = await import('@framity/shared/studio/textStyles');
+const { soloHides } = await import('@framity/shared/studio/visibility');
+const { layerCatalog } = await import('../src/lib/mcp/layerTools.js');
 const { TOOLS, TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
 
 const rows = new Map();
@@ -125,6 +131,120 @@ await check('batch_edit: edits run, nothing can be removed, and it is not marked
   for (const name of ['delete_clips', 'run_script', 'restore_checkpoint']) assert.ok(TOOLS_BY_NAME.get(name).annotations.destructiveHint, name);
   const said = TOOLS_BY_NAME.get('batch_edit').description;
   for (const t of TOOLS) if (t.apply && t.annotations?.destructiveHint) assert.ok(said.includes(t.name), `batch_edit does not say it leaves out ${t.name}`);
+});
+await check('every layer effect can be added and changed; those that need WebGPU say so', () => {
+  for (const d of LAYER_EFFECTS.filter((x) => !x.puppet && x.type !== 'customShader')) {
+    const doc = reel();
+    const clip = makeClip(d.audio ? 'audio' : 'color', { duration: 4 });
+    placeOnTop(doc, clip);
+    const out = run(doc, 'add_layer_effect', { clip_id: clip.id, type: d.type });
+    assert.equal(!!out.note, !!d.needsWebGPU, d.type);
+    const p = d.params.find((x) => ['number', 'percent', 'angle', 'value'].includes(x.type));
+    if (p) run(doc, 'update_layer_effect', { clip_id: clip.id, effect_id: out.effect_id, settings: { [p.key]: p.def } });
+  }
+  assert.ok(layerCatalog({ kind: 'layer_effects' }).layer_effects.find((d) => d.type === 'pixelSort').needs_webgpu);
+});
+await check('3D: environment light, lens blur, bevels and reflections', () => {
+  const doc = reel();
+  const pano = run(doc, 'add_layer', { kind: 'solid' });
+  run(doc, 'add_layer', { kind: 'light', light: { type: 'environment', source: pano.clip_id, env_rotation: 40, env_background: true, ao: 50 } });
+  run(doc, 'add_layer', { kind: 'camera', camera: { dof: true, dof_mode: 'lens', focus: 900 } });
+  const t = run(doc, 'add_text', { text: '3D' });
+  run(doc, 'set_layer', { clip_id: t.clip_id, three_d: true, extrude: { depth: 80, bevel: 6, bevel_segments: 4, bevel_color: '#ffffff', back_color: '#000000' }, material: { reflection: 80, sharpness: 60 } });
+  assert.equal(doc.clips.find((c) => c.id === t.clip_id).extrude.bevelSegments, 4);
+});
+await check('solo and hidden: tracks and layers, said where a layer does not show', () => {
+  const doc = reel();
+  const [a, b] = ['One', 'Two'].map((text) => run(doc, 'add_text', { text }));
+  run(doc, 'update_track', { track_id: a.track_id, solo: true, volume_db: -6, pan: 20 });
+  assert.equal(soloHides(doc.tracks, doc.clips), 1);
+  assert.match(run(doc, 'add_text', { text: 'Three', track_id: b.track_id, start: 10 }).note, /Solo is on/);
+  assert.match(run(doc, 'set_layer', { clip_id: b.clip_id, blend: 'screen' }).note, /Solo is on/);
+  assert.equal(run(doc, 'set_layer', { clip_id: b.clip_id, solo: true }).note, undefined);
+  run(doc, 'set_layer', { clip_id: a.clip_id, solo: false });
+  assert.equal(doc.tracks.find((t) => t.id === a.track_id).solo, false);
+  run(doc, 'update_track', { track_id: b.track_id, hidden: true });
+  run(doc, 'set_layer', { clip_id: b.clip_id, hidden: false });
+  assert.equal(doc.tracks.find((t) => t.id === b.track_id).hidden, false);
+  assert.ok(doc.clips.filter((c) => c.trackId === b.track_id && c.id !== b.clip_id).every((c) => c.hidden));
+  const audio = doc.tracks.find((t) => t.type === 'audio');
+  assert.throws(() => run(doc, 'update_track', { track_id: audio.id, hidden: true }), /muted/);
+});
+await check('keyframe_assistant: each action, position, in a composition and in a batch', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_layer', { kind: 'solid', duration: 2 });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  const keys = (property, ...v) => run(doc, 'set_keyframes', { clip_id, property, keyframes: v.map(([time, value]) => ({ time, value })) });
+  const go = (action, more) => run(doc, 'keyframe_assistant', { clip_id, action, ...more });
+  assert.throws(() => go('exponential_scale'), /two keyframes/);
+  keys('scale', [0, 1], [1, 4]);
+  assert.equal(go('exponential_scale').keyframes, 31);
+  assert.ok(Math.abs(clip.keyframes.scale.find((k) => Math.abs(k.t - 0.5) < 1e-3).v - 2) < 1e-3);
+  keys('x', [0, 0], [1, 0.3]);
+  keys('y', [0, 0.1], [1, 0]);
+  go('time_reverse', { property: 'position' });
+  assert.deepEqual(clip.keyframes.x.map((k) => k.v), [0.3, 0]);
+  assert.equal(go('wiggle', { property: 'rotation', amount: 10, frequency: 4 }).keyframes, 9);
+  assert.ok(clip.keyframes.rotation.every((k) => Math.abs(k.v) <= 10));
+  keys('opacity', [0, 0], [0.5, 0.5], [1, 1]);
+  assert.equal(go('smooth', { property: 'opacity', tolerance: 0.01 }).keyframes, 2);
+  run(doc, 'set_expression', { clip_id, property: 'rotation', code: 'time * 90' });
+  assert.equal(go('expression_to_keyframes', { property: 'rotation' }).keyframes, 61);
+  assert.equal(clip.keyframes.rotation.at(-1).v, 180);
+  assert.ok(!clip.expr);
+  run(doc, 'set_expression', { clip_id, property: 'scale', code: '[100 + time * 50, 100]' });
+  go('expression_to_keyframes', { property: 'scale' });
+  assert.deepEqual([clip.keyframes.scale.at(-1).v, clip.keyframes.scaleY.at(-1).v], [2, 1]);
+  assert.throws(() => go('smooth', { property: 'fill', tolerance: 1 }), /not a number/);
+  assert.throws(() => go('expression_to_keyframes', { property: 'opacity' }), /no expression/);
+  const comp = run(doc, 'make_composition', { clip_ids: [clip_id], name: 'In' });
+  batch(doc, ['keyframe_assistant', { comp_id: comp.comp_id, clip_id, action: 'time_reverse', property: 'opacity' }]);
+});
+await check('sequence_layers: in order, overlaps on their own tracks', () => {
+  const doc = reel();
+  const ids = ['a', 'b', 'c'].map((text) => run(doc, 'add_text', { text, duration: 2 }).clip_id);
+  assert.deepEqual(run(doc, 'sequence_layers', { clip_ids: ids }).clips.map((c) => c.start), [0, 2, 4]);
+  const { clips } = run(doc, 'sequence_layers', { clip_ids: ids, overlap: 0.5 });
+  assert.deepEqual(clips.map((c) => c.start), [0, 1.5, 3]);
+  for (const x of doc.clips) for (const y of doc.clips) assert.ok(x === y || x.trackId !== y.trackId || x.start >= y.start + y.duration - 1e-6 || y.start >= x.start + x.duration - 1e-6);
+});
+await check('audio keyframes: the sliders are listed, animate, and drive the expression the tool suggests', () => {
+  const doc = reel();
+  const ctl = { id: 'bass01', type: 'slider', name: 'Bass', value: 0 };
+  const n = makeClip('null', { name: 'Audio Amplitude', duration: 4, controls: [ctl] });
+  placeOnTop(doc, n);
+  run(doc, 'set_keyframes', { clip_id: n.id, property: 'ctrl.bass01', keyframes: [{ time: 0, value: 0, ease: 'linear' }, { time: 4, value: 100 }] });
+  const t = run(doc, 'add_text', { text: 'Beat', duration: 4 });
+  const code = /scale: "(100 \+ .+?)"\. Needs/.exec(TOOLS_BY_NAME.get('audio_to_keyframes').description)[1];
+  const { values } = run(doc, 'set_expression', { clip_id: t.clip_id, property: 'scale', code });
+  assert.ok(values[1].value > values[0].value, JSON.stringify(values));
+});
+await check('text styles, text box, glow and reverse', () => {
+  for (const s of TEXT_STYLES) {
+    const doc = reel();
+    const out = run(doc, 'add_text', { text: 'नमस्ते', style: { preset: s.id } });
+    const { text } = doc.clips.find((c) => c.id === out.clip_id);
+    assert.equal(text.font, s.style.font);
+    assert.equal(text.size, s.style.size);
+    assert.equal(text.content, 'नमस्ते');
+  }
+  const doc = reel();
+  const t = run(doc, 'add_text', { text: 'Hi', style: { preset: 'neon-blue', color: '#ff0000', shadowBlur: 30, box: true, boxW: 500, boxFit: 'height' } });
+  const { text } = doc.clips.find((c) => c.id === t.clip_id);
+  assert.deepEqual([text.color, text.shadowBlur, text.shadowColor, text.boxW], ['#ff0000', 30, '#00b4ff', 500]);
+  run(doc, 'update_clip', { clip_id: t.clip_id, text: { size: 50 } });
+  run(doc, 'update_clip', { clip_id: t.clip_id, text: { preset: 'plain' } });
+  assert.deepEqual([doc.clips[0].text.content, doc.clips[0].text.size], ['Hi', 50]);
+  assert.throws(() => run(doc, 'add_text', { text: 'x', style: { preset: 'nope' } }), /text style/);
+  const v = makeClip('video', { duration: 2 });
+  placeOnTop(doc, v);
+  run(doc, 'update_clip', { clip_id: v.id, reverse: true });
+  assert.equal(v.reverse, true);
+  assert.throws(() => run(doc, 'update_clip', { clip_id: t.clip_id, reverse: true }), /video and audio/);
+  run(doc, 'set_keyframes', { clip_id: v.id, property: 'remap', keyframes: [{ time: 0, value: 0 }, { time: 2, value: 2 }] });
+  assert.throws(() => run(doc, 'update_clip', { clip_id: v.id, reverse: true }), /time remapping/);
+  run(doc, 'keyframe_assistant', { clip_id: v.id, action: 'time_reverse', property: 'remap' });
+  assert.deepEqual(v.keyframes.remap.map((k) => k.v), [2, 0]);
 });
 await check('the log leaves out what the user wrote', () => {
   assert.equal(withoutValues('Unknown font "my "secret" title". Use Inter'), 'Unknown font "…". Use Inter');

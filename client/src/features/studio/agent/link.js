@@ -69,7 +69,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -122,6 +122,22 @@ const ANSWERS = {
     const { runAssistantScript } = await import('./script');
     const out = await runAssistantScript(e.code, { id, ready: () => handsOff(5000) });
     return { ...out, ...(await saveNow(id, !out.failed)) };
+  },
+  // Convert Audio to Keyframes: only a browser can decode the sound
+  audioKeys: async (id, e) => {
+    const doc = await current(id, e);
+    const path = e.comp_id ? [e.comp_id] : [];
+    const [{ commitComp, compAt }, { audioToKeyframes, levelsOf }, { audibleClips, renderMix }] = await Promise.all([import('../advanced/comp'), import('../advanced/assistants'), import('../engine/audio')]);
+    const comp = compAt(doc, path);
+    const view = comp.root ? doc : { ...doc, tracks: comp.tracks, clips: comp.clips };
+    if (!audibleClips(view).length) throw new Error('Nothing can be heard here: no sound, or it is muted');
+    const levels = levelsOf(await renderMix(view, 0, comp.duration), doc.settings.fps || 30);
+    if (!levels.both.some(([, v]) => v > 1e-5)) throw new Error('It is silent from start to end');
+    await handsOff(5000);
+    if (S().doc?.id !== id) throw new Error('The project was closed');
+    const made = commitComp(path, (cd) => audioToKeyframes(cd, levels, comp.duration));
+    const layer = compAt(S().doc, path).clips.find((c) => c.id === made);
+    return { id: made, name: layer.name, controls: layer.controls.map((c) => c.name), ...(await saveNow(id, true)) };
   },
   // text work that needs the fonts as the browser draws them: explode, shapes or masks from text
   text: async (id, e) => {

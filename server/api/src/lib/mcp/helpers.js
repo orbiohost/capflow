@@ -6,6 +6,8 @@ import { EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/stud
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
 import { readColor } from '@framity/shared/studio/svg';
+import { TEXT_STYLES, applyTextStyle, hiFontFor } from '@framity/shared/studio/textStyles';
+import { soloTest } from '@framity/shared/studio/visibility';
 import { FONT_FAMILIES, TEXT_ANIMS, TEXT_BG_ANIMS, TEXT_BG_MODES, TEXT_UNITS } from '@framity/shared/studio/catalog';
 import { anyOf } from './schema.js';
 
@@ -39,7 +41,7 @@ export const projectId = (args) => {
 
 // clip fields an assistant may set, by group (merged into the clip)
 export const TRANSFORM_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation', 'opacity', 'flipH', 'flipV'];
-export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength'];
+export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'shadowColor', 'shadowBlur', 'box', 'boxW', 'boxH', 'boxFit', 'vAlign', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength'];
 export const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
 const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 } };
 export const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
@@ -69,7 +71,10 @@ export function fontNote(doc, clip) {
   return { note: `The font "${font}" is not one of Framity's, so it may look different on another device. The text was saved with it. A close one that always works: "${near}" (list_catalog kind "fonts" has them all).` };
 }
 
-export function applyClipChanges(doc, clip, a) {
+const BOX_FITS = ['shrink', 'height', 'none'], BOX_ALIGNS = ['top', 'middle', 'bottom'];
+
+/** fresh: new text, which takes the size of its style too. */
+export function applyClipChanges(doc, clip, a, { fresh = false } = {}) {
   if (a.name !== undefined) clip.name = str(a.name, 'name', 200);
   if (a.transform) {
     const t = pick(a.transform, TRANSFORM_KEYS);
@@ -84,11 +89,17 @@ export function applyClipChanges(doc, clip, a) {
   }
   if (a.text) {
     if (clip.kind !== 'text') throw badRequest('text changes only apply to text clips');
+    const style = a.text.preset === undefined ? null : TEXT_STYLES.find((s) => s.id === oneOf(a.text.preset, TEXT_STYLES.map((x) => x.id), 'text style (list_catalog kind "text_styles")'));
     const t = pick(a.text, TEXT_KEYS);
     if (t.content !== undefined) t.content = str(t.content, 'text.content', 5000);
     if (t.font !== undefined) t.font = fontName(doc, t.font);
     if (t.weight !== undefined) t.weight = fontWeight(t.weight);
     if (t.size !== undefined) t.size = num(t.size, 'text.size', { min: 4, max: 1000 });
+    if (t.shadowBlur !== undefined) t.shadowBlur = num(t.shadowBlur, 'text.shadowBlur', { min: 0, max: 200 });
+    if (t.boxW !== undefined) t.boxW = num(t.boxW, 'text.boxW', { min: 40, max: 4000 });
+    if (t.boxH !== undefined) t.boxH = num(t.boxH, 'text.boxH', { min: 20, max: 4000 });
+    if (t.boxFit !== undefined) t.boxFit = oneOf(t.boxFit, BOX_FITS, 'text.boxFit');
+    if (t.vAlign !== undefined) t.vAlign = oneOf(t.vAlign, BOX_ALIGNS, 'text.vAlign');
     if (t.bgMode !== undefined) t.bgMode = oneOf(t.bgMode, TEXT_BG_MODES.map(([v]) => v), 'text.bgMode');
     if (t.bgAnim !== undefined) t.bgAnim = oneOf(t.bgAnim, TEXT_BG_ANIMS.map(([v]) => v), 'text.bgAnim');
     if (t.bgGap !== undefined) t.bgGap = num(t.bgGap, 'text.bgGap', { min: 0, max: 200 });
@@ -96,7 +107,13 @@ export function applyClipChanges(doc, clip, a) {
     if (t.bgRadius !== undefined) t.bgRadius = num(t.bgRadius, 'text.bgRadius', { min: 0, max: 999 });
     if (t.path !== undefined) t.path = oneOf(t.path, TEXT_PATHS.map(([v]) => v), 'text.path');
     for (const k of Object.keys(TEXT_PATH)) if (t[k] !== undefined) t[k] = num(t[k], `text.${k}`, TEXT_PATH_LIMITS[k]);
+    // the style first, so what is given next to it wins; the words decide its Hindi font
+    if (style) {
+      if (t.content !== undefined) clip.text.content = t.content;
+      applyTextStyle(clip.text, style, { fresh });
+    }
     clip.text = { ...clip.text, ...t };
+    if (style && t.font !== undefined) clip.text.hiFont = hiFontFor({ ...clip.text, hiFont: null });
     if (a.text.animation) {
       const an = a.text.animation;
       clip.text.anim = {
@@ -122,6 +139,11 @@ export function applyClipChanges(doc, clip, a) {
   }
   if (a.fade) clip.fade = { in: opt(a.fade.in, (v) => num(v, 'fade.in', { min: 0 })) ?? clip.fade?.in ?? 0, out: opt(a.fade.out, (v) => num(v, 'fade.out', { min: 0 })) ?? clip.fade?.out ?? 0 };
   if (a.speed !== undefined) ops.setSpeed(doc, clip.id, num(a.speed, 'speed', { min: 0.1, max: 100 }), mediaOfDoc(doc));
+  if (a.reverse !== undefined) {
+    if (!['video', 'audio'].includes(clip.kind)) throw badRequest('reverse is for video and audio clips');
+    if (clip.keyframes?.remap?.length) throw badRequest('This clip has time remapping: play it backwards with keyframe_assistant time_reverse on the property "remap"');
+    clip.reverse = !!a.reverse;
+  }
   if (a.source_in !== undefined) clip.in = num(a.source_in, 'source_in', { min: 0 });
 }
 
@@ -131,6 +153,7 @@ const texts = (list) => ({ type: 'string', enum: list.map(([v]) => v) });
 const range = (min, max, description) => ({ type: 'number', minimum: min, maximum: max, ...(description ? { description } : {}) });
 /** How text looks: the same for add_text (style) and update_clip (text). */
 export const TEXT_STYLE = {
+  preset: { type: 'string', description: 'A ready-made style from list_catalog kind "text_styles" (the ones in the editor\'s Text panel). What you give next to it wins' },
   font: { type: 'string', description: 'A font from list_catalog kind "fonts"' },
   weight: { type: 'integer', minimum: 100, maximum: 900, description: '400 = regular, 700 = bold' },
   italic: { type: 'boolean' },
@@ -139,6 +162,13 @@ export const TEXT_STYLE = {
   strokeColor: { type: 'string' },
   strokeWidth: { type: 'number' },
   shadow: { type: 'boolean' },
+  shadowColor: { type: 'string', description: 'With shadowBlur 25..45 and a bright colour: a neon glow' },
+  shadowBlur: range(0, 200),
+  box: { type: 'boolean', description: 'Text box: the words wrap inside boxW x boxH' },
+  boxW: range(40, 4000, 'px at 1080p'),
+  boxH: range(20, 4000, 'px at 1080p'),
+  boxFit: { type: 'string', enum: BOX_FITS, description: 'shrink: smaller text so it fits; height: the box grows; none: what spills out is cut' },
+  vAlign: { type: 'string', enum: BOX_ALIGNS },
   background: { type: 'boolean', description: 'A shape behind the text: bgColor, bgMode…' },
   bgColor: { type: 'string' },
   bgMode: texts(TEXT_BG_MODES),
@@ -169,6 +199,7 @@ export const CLIP_CHANGES = {
   color: { type: 'object', description: 'Colour correction, each -100..100', properties: Object.fromEntries(COLOR_KEYS.map((k) => [k, { type: 'number' }])) },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },
   speed: { type: 'number', description: '1 = normal, 2 = twice as fast' },
+  reverse: { type: 'boolean', description: 'Video and audio: play it backwards' },
   source_in: { type: 'number', description: 'Where in the source media the clip starts (seconds)' },
 };
 export const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -230,7 +261,13 @@ export function placeLayer(doc, clip, a, start = 0) {
     if (!doc.tracks.some((t) => t.id === a.track_id && t.type === 'video')) throw notFound(`No video track ${a.track_id}`);
     ops.placeClip(doc, clip, { trackId: a.track_id, start: clip.start });
   } else placeOnTop(doc, clip);
-  return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
+  return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration), ...soloNote(doc, clip) };
+}
+
+/** A layer that solo keeps off the canvas: said where it is made, or it looks lost. */
+export function soloNote(doc, clip) {
+  const shows = clip.kind !== 'audio' && soloTest(doc.tracks, doc.clips);
+  return shows && !shows(clip) ? { note: 'Solo is on for other layers, so this one is not shown. Turn solo off with update_track / set_layer (get_project shows where it is on) if the user did not want it.' } : {};
 }
 
 const bare = (v) => {

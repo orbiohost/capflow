@@ -14,6 +14,8 @@ import {
 import * as ops from '@framity/shared/studio/ops';
 import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
+import { TEXT_STYLES } from '@framity/shared/studio/textStyles';
+import { soloHides } from '@framity/shared/studio/visibility';
 import { DEFAULT_STYLE } from '@framity/shared';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
@@ -63,9 +65,17 @@ const pickGuide = (doc, id) => {
 const boxInfo = (b) => ({ left: round(b.l), top: round(b.t), right: round(b.r), bottom: round(b.b) });
 const GUIDE_ARG = { type: 'string', enum: GUIDE_IDS, description: "Default: the project's own guide, or \"all\" (safe on Reels, Shorts and TikTok alike)" };
 
+const MAX_KEYS_SHOWN = 60;
+/** Keyframes to read; a per-frame animation (audio, tracking) only in short. */
+const keyframesOut = (list) => {
+  const out = (f) => ({ time: round(f.t), value: f.v, ease: f.ease });
+  return list.length > MAX_KEYS_SHOWN ? { count: list.length, first: out(list[0]), last: out(list[list.length - 1]) } : list.map(out);
+};
+
 /** A short, readable description of a project for the assistant (ids to act on, no bulk data). */
 function describe(doc, version) {
   const media = mediaOfDoc(doc);
+  const soloed = soloHides(doc.tracks, doc.clips);
   const trackName = (t, i) => t.name || `${t.type === 'audio' ? 'A' : 'V'}${i + 1}`;
   return {
     id: doc.id,
@@ -74,6 +84,7 @@ function describe(doc, version) {
     settings: doc.settings,
     social_guide: activeGuide(doc)?.id || null,
     duration: round(projectDuration(doc)),
+    ...(soloed ? { solo_note: `Solo is on: ${soloed} layer${soloed === 1 ? ' is' : 's are'} not shown and will not be exported` } : {}),
     tracks: doc.tracks.map((t, i) => ({
       id: t.id,
       type: t.type,
@@ -82,12 +93,17 @@ function describe(doc, version) {
       locked: !!t.locked,
       hidden: !!t.hidden,
       muted: !!t.muted,
+      ...(t.solo ? { solo: true } : {}),
+      ...(t.audioSolo ? { sound_solo: true } : {}),
+      ...(t.volume ? { volume_db: t.volume } : {}),
+      ...(t.pan ? { pan: t.pan } : {}),
       clips: clipsOnTrack(doc, t.id).map((c) => {
         const out = { id: c.id, kind: c.kind, name: c.name || media(c.mediaId)?.name || c.kind, start: round(c.start), duration: round(c.duration), end: round(clipEnd(c)) };
         if (c.mediaId) out.media_id = c.mediaId;
         if (c.kind === 'text') out.text = c.text?.content;
         if (c.in) out.source_in = round(c.in);
         if (c.speed !== 1) out.speed = c.speed;
+        if (c.reverse) out.reverse = true;
         const tr = c.transform || {};
         if (tr.x || tr.y || tr.scale !== 1 || (tr.scaleY ?? 1) !== 1 || tr.rotation || tr.opacity !== 1) out.transform = { x: tr.x, y: tr.y, scale: tr.scale, ...(tr.scaleY != null ? { scaleY: tr.scaleY } : {}), rotation: tr.rotation, opacity: tr.opacity };
         if (c.transitionIn) out.transition_in = c.transitionIn;
@@ -95,7 +111,7 @@ function describe(doc, version) {
         if (c.effects?.length) out.effects = c.effects.map((e) => ({ id: e.id, type: e.type, intensity: e.intensity }));
         if (c.color?.filter) out.filter = { id: c.color.filter, intensity: c.color.filterIntensity };
         const keys = Object.keys(c.keyframes || {}).filter((k) => c.keyframes[k]?.length);
-        if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, c.keyframes[k].map((f) => ({ time: round(f.t), value: f.v, ease: f.ease }))]));
+        if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, keyframesOut(c.keyframes[k])]));
         if (c.audio && (c.audio.volume !== 1 || c.audio.fadeIn || c.audio.fadeOut)) out.audio = { volume: c.audio.volume, fade_in: c.audio.fadeIn, fade_out: c.audio.fadeOut };
         Object.assign(out, describeLayer(c));
         return out;
@@ -182,9 +198,9 @@ export const TOOLS = [
   {
     name: 'list_catalog',
     title: 'List effects, transitions, filters…',
-    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
+    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, text_styles (ready-made looks for text, Hindi ones too), fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_styles', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
@@ -192,6 +208,7 @@ export const TOOLS = [
         case 'effects': return { effects: EFFECTS.map((e) => ({ type: e.type, name: e.name, group: e.group })) };
         case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name })) };
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v) };
+        case 'text_styles': return { text_styles: TEXT_STYLES.map((s) => ({ id: s.id, name: s.name, category: s.category, font: s.style.font })), use: 'add_text style.preset, or update_clip text.preset (the words stay)' };
         case 'fonts': return { fonts: FONT_FAMILIES };
         case 'social_guides': return { for_aspect: '9:16', social_guides: SOCIAL_GUIDES.map(guideInfo) };
         default: return layerCatalog(a);
@@ -258,14 +275,14 @@ export const TOOLS = [
     inputSchema: obj({ ...P, ...BASE, text: { type: 'string' }, start: { type: 'number' }, duration: { type: 'number' }, ...pick(CLIP_CHANGES, ['transform']), style: { type: 'object', description: 'How it looks; what you leave out keeps its default', properties: TEXT_STYLE }, animation: TEXT_ANIMATION, track_id: { type: 'string' } }, ['project_id', 'text']),
     apply: (doc, a) => {
       const clip = makeClip('text', { duration: a.duration !== undefined ? num(a.duration, 'duration', { min: 0.1, max: 3600 }) : 3, name: str(a.text, 'text', 60) });
-      applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } });
+      applyClipChanges(doc, clip, { transform: a.transform, text: { ...(a.style || {}), content: a.text, animation: a.animation } }, { fresh: true });
       return { ...placeLayer(doc, clip, a), ...(a.style?.font ? fontNote(doc, clip) : {}) };
     },
   },
   {
     name: 'update_clip',
     title: 'Change a clip',
-    description: 'Change a clip\'s position / scale / rotation / opacity, text and its style, volume and fades, colour correction, opacity fades, speed or source in-point. Only the fields given change.',
+    description: 'Change a clip\'s position / scale / rotation / opacity, text and its style, volume and fades, colour correction, opacity fades, speed, reverse or source in-point. Only the fields given change.',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, ...CLIP_CHANGES }, ['project_id', 'clip_id']),
     apply: (doc, a) => {
@@ -436,6 +453,30 @@ export const TOOLS = [
       if (type === 'audio') doc.tracks.push(track);
       else doc.tracks.unshift(track);
       return { track_id: track.id };
+    },
+  },
+  {
+    name: 'update_track',
+    title: 'Change a track',
+    description: 'Rename a track or set its switches: hidden, muted, locked, solo (only soloed tracks and layers are shown and heard, in the export too), sound_solo (hear only this track, the picture stays), and its mixer channel: volume_db and pan. Turn solo off again when you are done checking something.',
+    scope: 'write',
+    inputSchema: obj({
+      ...P, ...BASE, track_id: { type: 'string' }, name: { type: 'string' }, hidden: { type: 'boolean', description: 'Video tracks' }, muted: { type: 'boolean' }, locked: { type: 'boolean' }, solo: { type: 'boolean' },
+      sound_solo: { type: 'boolean', description: 'Video tracks; on an audio track use solo' }, volume_db: { type: 'number', description: '-60..12, 0 = unchanged' }, pan: { type: 'number', description: '-100 left .. 100 right' },
+    }, ['project_id', 'track_id']),
+    apply: (doc, a) => {
+      const track = doc.tracks.find((t) => t.id === a.track_id);
+      if (!track) throw notFound(`No track ${String(a.track_id).slice(0, 40)}. get_project lists them`);
+      const audio = track.type === 'audio';
+      if (audio && a.hidden !== undefined) throw badRequest('An audio track has no picture to hide: use muted');
+      if (audio && a.sound_solo !== undefined) throw badRequest('Use solo on an audio track');
+      if (a.name !== undefined) track.name = str(a.name, 'name', 60);
+      for (const k of ['hidden', 'muted', 'locked', 'solo']) if (a[k] !== undefined) track[k] = !!a[k];
+      if (a.sound_solo !== undefined) track.audioSolo = !!a.sound_solo;
+      if (a.volume_db !== undefined) track.volume = num(a.volume_db, 'volume_db', { min: -60, max: 12 });
+      if (a.pan !== undefined) track.pan = num(a.pan, 'pan', { min: -100, max: 100 });
+      const kept = soloHides(doc.tracks, doc.clips);
+      return { track_id: track.id, name: track.name, hidden: !!track.hidden, muted: !!track.muted, locked: !!track.locked, solo: !!track.solo, ...(track.audioSolo ? { sound_solo: true } : {}), volume_db: track.volume || 0, pan: track.pan || 0, ...(kept ? { layers_kept_off_by_solo: kept } : {}) };
     },
   },
   {

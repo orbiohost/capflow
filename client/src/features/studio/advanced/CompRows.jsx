@@ -1,5 +1,6 @@
 'use client';
 
+import { switchOn } from '../engine/visibility';
 import { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Film, Ghost, Image as ImageIcon, Layers2, Link2, Link2Off, Lock, LockOpen, Music, Shapes, Sparkles, SquareStack, Timer, Type, Frame, Crosshair, Equal, Wind, CircleAlert, Box, Camera, Lightbulb,
@@ -92,19 +93,21 @@ export function LayerRow({ row, ctx }) {
     ]);
   };
 
+  const hidden = switchOn(clip, layer.track, 'hidden');
+  const soloOn = switchOn(clip, layer.track, 'solo');
   const left = xOf(clip.start);
   const width = Math.max(2, clip.duration * pps);
   return (
-    <div data-dragging={ctx.drop?.ids?.includes(clip.id) || undefined} className={`ae-row layer ${selected ? 'sel' : ''} ${clip.hidden ? 'off' : ''}`} data-layer={clip.id} data-layer-row={clip.id} onContextMenu={(e) => ctx.layerMenu(e, layer)}>
+    <div data-dragging={ctx.drop?.ids?.includes(clip.id) || undefined} className={`ae-row layer ${selected ? 'sel' : ''} ${hidden || (ctx.soloed && !audio && !soloOn) ? 'off' : ''}`} data-layer={clip.id} data-layer-row={clip.id} onContextMenu={(e) => ctx.layerMenu(e, layer)}>
       <div className="ae-cell" style={{ width: outlineW }}>
         <span className="ae-col-sw">
           {!audio ? (
-            <button type="button" className="ae-sw" aria-pressed={!clip.hidden} onClick={() => ctx.toggleSwitch(clip, 'hidden')} title={clip.hidden ? 'Show the layer' : 'Hide the layer (video switch)'} aria-label={clip.hidden ? 'Show the layer' : 'Hide the layer'}>
-              {clip.hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+            <button type="button" className="ae-sw" aria-pressed={!hidden} onClick={() => ctx.toggleSwitch(clip, 'hidden')} title={hidden ? 'Show the layer' : ctx.soloed && !soloOn ? 'Not shown: another layer is soloed' : 'Hide the layer (video switch)'} aria-label={hidden ? 'Show the layer' : 'Hide the layer'}>
+              {hidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
             </button>
           ) : <span className="ae-sw" />}
-          <button type="button" className="ae-sw solo" aria-pressed={!!clip.solo} onClick={() => ctx.toggleSwitch(clip, 'solo')} title="Solo: show only soloed layers">
-            <span className="ae-dot" />
+          <button type="button" className="ae-sw solo" aria-pressed={soloOn} onClick={() => ctx.toggleSwitch(clip, 'solo')} title="Solo: show only soloed layers">
+            <span className="st-solo-box" />
           </button>
           <button type="button" className="ae-sw" aria-pressed={!!clip.locked} onClick={() => ctx.toggleSwitch(clip, 'locked')} title={clip.locked ? 'Unlock' : 'Lock'} aria-label={clip.locked ? 'Unlock the layer' : 'Lock the layer'}>
             {clip.locked ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3 opacity-30" />}

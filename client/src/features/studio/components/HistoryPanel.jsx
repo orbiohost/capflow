@@ -56,7 +56,7 @@ function describe(a, b) {
     else {
       const i = b.tracks.findIndex((t, k) => !same(t, a.tracks[k]));
       const t = b.tracks[i], p = a.tracks[i];
-      out = p.volume !== t.volume || p.pan !== t.pan ? `Mixer: ${t.name || 'track'}` : p.muted !== t.muted ? (t.muted ? 'Muted track' : 'Unmuted track') : p.solo !== t.solo ? 'Solo' : 'Track settings';
+      out = p.volume !== t.volume || p.pan !== t.pan ? `Mixer: ${t.name || 'track'}` : p.muted !== t.muted ? (t.muted ? 'Muted track' : 'Unmuted track') : p.solo !== t.solo || !!p.audioSolo !== !!t.audioSolo ? 'Solo' : 'Track settings';
     }
   } else if (!same(a.markers, b.markers)) {
     out = (b.markers?.length || 0) > (a.markers?.length || 0) ? 'Added marker' : (b.markers?.length || 0) < (a.markers?.length || 0) ? 'Deleted marker' : 'Edited marker';

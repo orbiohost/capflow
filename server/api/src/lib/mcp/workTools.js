@@ -8,6 +8,7 @@ import { backTo } from '@framity/shared/studio/checkpoint';
 import { clipEnd, clipsOnTrack, projectDuration } from '@framity/shared/studio/model';
 import { activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { FILLER_WORDS, cutOut, findWords, hasAnyCaptions, timelineSegments } from '@framity/shared/studio/transcript';
+import { soloHides, soloTest } from '@framity/shared/studio/visibility';
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { MAX_SECONDS, about, findPreview, startPreview } from './previews.js';
@@ -45,7 +46,8 @@ const UNSEEN = new Set(['audio', 'null', 'camera', 'light', 'adjustment', 'overl
 /** Stretches of [from, to] no picture covers. */
 function emptyParts(doc, from, to) {
   const hidden = new Set(doc.tracks.filter((t) => t.hidden).map((t) => t.id));
-  const seen = doc.clips.filter((c) => !UNSEEN.has(c.kind) && !c.hidden && !hidden.has(c.trackId)).sort((a, b) => a.start - b.start);
+  const soloed = soloTest(doc.tracks, doc.clips);
+  const seen = doc.clips.filter((c) => !UNSEEN.has(c.kind) && !c.hidden && !hidden.has(c.trackId) && (!soloed || soloed(c))).sort((a, b) => a.start - b.start);
   const out = [];
   let at = from;
   for (const c of seen) {
@@ -58,6 +60,8 @@ function emptyParts(doc, from, to) {
 
 function problemsOf(doc, from, to) {
   const list = [];
+  const kept = soloHides(doc.tracks, doc.clips);
+  if (kept) list.push({ problem: 'solo_is_on', detail: `${kept} layer${kept === 1 ? ' is' : 's are'} not shown, in the export too, because others are soloed. Turn solo off with update_track / set_layer, unless the user wants it` });
   for (const g of emptyParts(doc, from, to)) list.push({ problem: 'empty_picture', ...span(g), detail: 'Nothing is on screen here: the viewer sees only the background' });
   for (const c of doc.clips) {
     const end = clipEnd(c);
@@ -81,7 +85,8 @@ function problemsOf(doc, from, to) {
 }
 
 /** What the pictures and the sound add to the list. */
-function problemsSeen({ frames, sound, missing, notShown }, list) {
+function problemsSeen({ frames, sound, missing, notShown, notDrawn }, list) {
+  if (notDrawn.length) list.unshift({ problem: 'effects_not_drawn', names: notDrawn.slice(0, 20), detail: 'These effects need WebGPU, which the browser that made the pictures does not have, so the layers are shown without them. An export from a browser with WebGPU has them' });
   if (notShown.length) list.unshift({ problem: 'not_shown', names: notShown.slice(0, 20), detail: 'These videos could not be drawn here (often HEVC from an iPhone), so the pictures are incomplete and empty pictures may be wrong. The video itself is fine: for a full review the project has to be open in the user\'s editor' });
   for (const f of frames) {
     const known = list.some((p) => p.problem === 'empty_picture' && f.time >= p.start && f.time < p.end);
@@ -231,7 +236,7 @@ export const workTools = (asPicture) => [
         version: project.version,
         duration: round(projectDuration(doc)),
         ...(a.from !== undefined || a.to !== undefined ? { reviewed: { from: round(from), to: round(to) } } : {}),
-        problems: problemsSeen({ frames, sound, missing: info.missing_files || [], notShown: info.not_shown || [] }, list).slice(0, 80),
+        problems: problemsSeen({ frames, sound, missing: info.missing_files || [], notShown: info.not_shown || [], notDrawn: info.effects_not_drawn || [] }, list).slice(0, 80),
         ...(overlapping.length ? { texts_on_top_of_each_other: overlapping } : {}),
         sound,
         captions: !hasAnyCaptions(doc.captions) ? 'none' : doc.captions.enabled === false ? 'made, but hidden' : 'on',

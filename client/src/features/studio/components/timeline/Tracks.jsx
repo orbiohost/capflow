@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, Plus, AudioLines, Captions, Eye, Film, Layers, EyeOff, Headphones, Lock, LockOpen, MoreHorizontal, Volume2, VolumeX,
+  ChevronDown, ChevronRight, Plus, AudioLines, Captions, Eye, Film, Layers, EyeOff, Lock, LockOpen, MoreHorizontal, Volume2, VolumeX,
 } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import * as ops from '../../ops';
@@ -253,7 +253,7 @@ function TrackHeader({ track, height, size, kind }) {
           />
         ) : (
           <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-medium" title={`${track.name} — double-click to rename`}>
-            <TrackIcon type={track.type} main={track.main} />
+            <TrackIcon type={track.type} main={track.main} onMenu={menu} />
             <span className="truncate">{track.name}</span>
           </div>
         )}
@@ -266,27 +266,28 @@ function TrackHeader({ track, height, size, kind }) {
           {track.hidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5 opacity-60" />}
         </Btn>
       )}
+      {/* no picture or no sound: an empty slot, so each control stays in its own column */}
+      {(track.type === 'audio' || !audioish) && <span className="st-track-gap" />}
       {audioish && (
         <Btn icon size="sm" variant="ghost" title={track.muted ? 'Unmute track' : 'Mute track'} onClick={() => update({ muted: !track.muted })}>
           {track.muted ? <VolumeX className="w-3.5 h-3.5" style={{ color: 'var(--s-danger)' }} /> : <Volume2 className="w-3.5 h-3.5 opacity-60" />}
         </Btn>
       )}
-      <Btn icon size="sm" variant="ghost" className="st-secondary" pressed={track.solo} title="Solo track" onClick={() => update({ solo: !track.solo })}>
-        <Headphones className="w-3.5 h-3.5" />
-      </Btn>
-      <Btn icon size="sm" variant="ghost" className="st-secondary" title="Track options" onClick={menu}>
-        <MoreHorizontal className="w-3.5 h-3.5" />
-      </Btn>
+      <button type="button" role="checkbox" aria-checked={!!track.solo} aria-label="Solo track" className="st-solo-check" title={track.solo ? 'Solo is on: click to turn it off' : track.type === 'audio' ? 'Solo: hear only this track' : 'Solo: show and hear only this track'} onClick={() => update({ solo: !track.solo })}>
+        <span className="st-solo-box" />
+      </button>
       <div className="st-track-resize" title="Drag to resize the track · double-click to reset" onPointerDown={startResize} onDoubleClick={() => setView({ height: null, collapsed: false })} />
     </div>
   );
 }
 
-function TrackIcon({ type, main }) {
+/** What the track holds; pointing at it turns it into "…", the track's options (also on right-click). */
+function TrackIcon({ type, main, onMenu }) {
   const Icon = type === 'audio' ? AudioLines : main ? Film : Layers;
   return (
-    <span className="shrink-0 w-5 h-5 rounded-md flex items-center justify-center" style={{ background: main ? 'var(--s-accent-soft)' : 'var(--s-raised)', color: main ? 'var(--s-accent-text)' : 'var(--s-dim)' }}>
-      <Icon className="w-3 h-3" />
-    </span>
+    <button type="button" className="st-track-kind" data-main={main || undefined} title="Track options" aria-label="Track options" aria-haspopup="menu" onClick={onMenu} onDoubleClick={(e) => e.stopPropagation()}>
+      <Icon className="w-3 h-3 kind" />
+      <MoreHorizontal className="w-3.5 h-3.5 more" />
+    </button>
   );
 }

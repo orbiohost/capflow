@@ -1,6 +1,6 @@
 
 // track header width: narrower on phones (the editor re-mounts the timeline when the layout changes)
-export let HEADER_W = 190;
+export let HEADER_W = 208;
 export function setTrackHeaderWidth(w) {
   HEADER_W = w;
 }

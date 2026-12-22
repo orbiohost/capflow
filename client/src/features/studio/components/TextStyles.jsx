@@ -1,7 +1,7 @@
 'use client';
 
 /*
- * The text style grid (one list, textStyles.js), used by the Text panel and the text inspector.
+ * The text styles (one list, textStyles.js) as tiles, used by the Text panel and the text inspector.
  * Click: restyle the selected text (its words stay), or add new text when none is selected.
  */
 import { useState } from 'react';
@@ -12,6 +12,7 @@ import { useT } from '../i18n';
 import { hasDevanagari } from '../engine/textLayout';
 import { STYLE_CATEGORIES, TEXT_STYLES, applyTextStyle, sampleOf, styleTextFields } from '../textStyles';
 import { TextSample } from './TextPreview';
+import { Card } from './inspector/controls';
 import { CategorySelect } from './panels/LibraryHeader';
 
 const S = useStudio.getState;
@@ -37,33 +38,56 @@ export function pickTextStyle(style) {
 }
 
 // tiles show each style at a readable size, strokes and shadows scaled to match
-const tileU = (size) => (px) => `${((px * 20) / Math.max(size || 80, 60)).toFixed(2)}px`;
+const TILE_FONT = 17;
+const tileU = (size) => (px) => `${((px * TILE_FONT) / Math.max(size || 80, 60)).toFixed(2)}px`;
 
-export function TextStyleGrid({ columns = 2 }) {
+/** Style tiles. `columns`: a fixed number; without it, as many as fit. */
+export function TextStyleGrid({ list = TEXT_STYLES, columns }) {
   const t = useT();
-  const [cat, setCat] = useState('all');
   // Hindi samples when the selected text is Hindi
   const hindi = useStudio((s) => selectedTexts(s).some((c) => hasDevanagari(c.text.content)));
   const hasText = useStudio((s) => selectedTexts(s).length > 0);
-  const list = cat === 'all' ? TEXT_STYLES : TEXT_STYLES.filter((s) => s.category === cat);
   return (
-    <div className="flex flex-col gap-2">
-      <CategorySelect label={t('Style categories')} items={[['all', t('All')], ...STYLE_CATEGORIES.map((c) => [c, t(c)])]} value={cat} onPick={setCat} />
-
-      <div className="grid gap-x-2 gap-y-2.5" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
-        {list.map((st) => {
-          const sample = sampleOf(st, hindi);
-          return (
-            <button key={st.id} type="button" className="st-tpv" title={hasText ? `${st.name}: restyle the selected text` : `Add “${st.name}” text at the playhead`} onClick={() => pickTextStyle(st)}>
-              <span className="st-tpv-frame px-2">
-                {!hasText && <span className="st-tpv-add"><Plus className="w-2.5 h-2.5" />{t('Add')}</span>}
-                <TextSample content={sample} text={{ ...st.style, content: sample, box: false }} anim={st.style.anim || {}} u={tileU(st.style.size)} fontSize={20} />
-              </span>
-              <span className="st-tpv-name">{st.name}</span>
-            </button>
-          );
-        })}
-      </div>
+    <div className="st-tpv-grid" style={columns ? { gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` } : undefined}>
+      {list.map((st) => {
+        const sample = sampleOf(st, hindi);
+        return (
+          <button key={st.id} type="button" className="st-tpv" title={hasText ? `${st.name}: restyle the selected text` : `Add “${st.name}” text at the playhead`} onClick={() => pickTextStyle(st)}>
+            <span className="st-tpv-frame px-1.5">
+              {!hasText && <span className="st-tpv-add"><Plus className="w-2.5 h-2.5" />{t('Add')}</span>}
+              <TextSample content={sample} text={{ ...st.style, content: sample, box: false }} anim={st.style.anim || {}} u={tileU(st.style.size)} fontSize={TILE_FONT} />
+            </span>
+            <span className="st-tpv-name">{st.name}</span>
+          </button>
+        );
+      })}
     </div>
+  );
+}
+
+const FIRST = 6; // tiles shown before "Show all": two rows, so the settings below stay in reach
+
+/** The inspector's Styles card: a category picker in the header, two rows of tiles, then the rest on demand. */
+export function TextStyleCard() {
+  const t = useT();
+  const [cat, setCat] = useState('all');
+  const [all, setAll] = useState(false);
+  const list = cat === 'all' ? TEXT_STYLES : TEXT_STYLES.filter((s) => s.category === cat);
+  const short = cat === 'all' && !all;
+  return (
+    <Card
+      id="text.styles"
+      title={t('Styles')}
+      defaultOpen
+      summary={`${TEXT_STYLES.length}`}
+      actions={(open) => open && <CategorySelect label={t('Style categories')} items={[['all', t('All')], ...STYLE_CATEGORIES.map((c) => [c, t(c)])]} value={cat} onPick={setCat} />}
+    >
+      <TextStyleGrid list={short ? list.slice(0, FIRST) : list} columns={3} />
+      {cat === 'all' && (
+        <button type="button" className="st-btn sm w-full st-tpv-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? t('Show fewer') : `${t('Show all')} (${list.length})`}
+        </button>
+      )}
+    </Card>
   );
 }

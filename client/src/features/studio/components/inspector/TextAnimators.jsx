@@ -275,54 +275,41 @@ export function TextAnimators({ clip }) {
   };
 
   return (
-    <div className="rounded-xl p-2.5 flex flex-col gap-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-      <label className="flex items-center gap-2 cursor-pointer select-none" title="After Effects style text animators: animate characters, words or lines with selectors">
-        <input type="checkbox" className="w-4 h-4 cursor-pointer" style={{ accentColor: 'var(--s-accent)' }} checked={on} onChange={(e) => toggle(e.target.checked)} />
-        <span className="flex-1 flex items-center gap-1 text-[12px] font-semibold">
-          Advanced (text animators)
-          <InfoTip>
-            After Effects style animators. Per character, word or line: position, scale, rotation, opacity, colour, tracking, blur and skew, picked by range, wiggly or expression selectors.
-            They run on top of the In / Out / Loop animation. Example: Opacity 0% with a selector sweeping from -100% to 100% reveals the text one unit at a time.
-          </InfoTip>
-        </span>
-        {on && (
-          <button type="button" className="st-linkbtn" title="Play the clip from its start" onClick={() => playFromStart(clip)}>
-            <Play className="w-3 h-3" />Preview
-          </button>
-        )}
-      </label>
-      {on && (
-        <>
-          <Heading action={<SmallBtn onClick={() => setShowPresets(!showPresets)}>{showPresets ? 'Hide' : 'Show'}</SmallBtn>}>Presets</Heading>
-          {showPresets && (
-            <div className="grid grid-cols-2 gap-1">
-              {ANIMATOR_PRESETS.map((p) => (
-                <button key={p.id} type="button" className="st-btn !h-7 !text-[11px] !justify-start !px-2" onClick={(e) => applyPreset(e, p)}>{p.name}</button>
-              ))}
-            </div>
-          )}
-
-          <Heading action={<SmallBtn title="Add an empty animator" onClick={() => setList((list) => list.push(makeAnimator(`Animator ${list.length + 1}`)))}><Plus className="w-3 h-3" />Animator</SmallBtn>}>Animators</Heading>
-          {!animators.length && <p className="st-label">Pick a preset or add an animator.</p>}
-          <div>
-            {animators.map((a, i) => (
-              <AnimatorCard
-                key={a.id}
-                anim={a}
-                index={i}
-                count={animators.length}
-                edit={edit(a.id)}
-                remove={() => setList((list, text) => (text.animators = list.filter((x) => x.id !== a.id)))}
-                duplicate={() => setList((list) => list.splice(i + 1, 0, { ...relabel(structuredClone(a)), name: `${a.name} copy` }))}
-                move={(d) => setList((list) => {
-                  const j = i + d;
-                  [list[i], list[j]] = [list[j], list[i]];
-                })}
-              />
-            ))}
-          </div>
-        </>
+    <Card id="text.animators" title="Advanced (text animators)" defaultOpen enabled={on} onToggle={toggle}
+      info="After Effects style animators. Per character, word or line: position, scale, rotation, opacity, colour, tracking, blur and skew, picked by range, wiggly or expression selectors. They run on top of the In / Out / Loop animation. Example: Opacity 0% with a selector sweeping from -100% to 100% reveals the text one unit at a time."
+      actions={on && (
+        <button type="button" className="st-linkbtn" title="Play the clip from its start" onClick={() => playFromStart(clip)}>
+          <Play className="w-3 h-3" />Preview
+        </button>
+      )}>
+      <Heading action={<SmallBtn onClick={() => setShowPresets(!showPresets)}>{showPresets ? 'Hide' : 'Show'}</SmallBtn>}>Presets</Heading>
+      {showPresets && (
+        <div className="grid grid-cols-2 gap-1">
+          {ANIMATOR_PRESETS.map((p) => (
+            <button key={p.id} type="button" className="st-btn !h-7 !text-[11px] !justify-start !px-2" onClick={(e) => applyPreset(e, p)}>{p.name}</button>
+          ))}
+        </div>
       )}
-    </div>
+
+      <Heading action={<SmallBtn title="Add an empty animator" onClick={() => setList((list) => list.push(makeAnimator(`Animator ${list.length + 1}`)))}><Plus className="w-3 h-3" />Animator</SmallBtn>}>Animators</Heading>
+      {!animators.length && <p className="st-label">Pick a preset or add an animator.</p>}
+      <div>
+        {animators.map((a, i) => (
+          <AnimatorCard
+            key={a.id}
+            anim={a}
+            index={i}
+            count={animators.length}
+            edit={edit(a.id)}
+            remove={() => setList((list, text) => (text.animators = list.filter((x) => x.id !== a.id)))}
+            duplicate={() => setList((list) => list.splice(i + 1, 0, { ...relabel(structuredClone(a)), name: `${a.name} copy` }))}
+            move={(d) => setList((list) => {
+              const j = i + d;
+              [list[i], list[j]] = [list[j], list[i]];
+            })}
+          />
+        ))}
+      </div>
+    </Card>
   );
 }

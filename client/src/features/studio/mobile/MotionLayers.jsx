@@ -8,6 +8,7 @@
  *   KeyframeStrip  under the preview: one row per animated property of the selected layer. Drag a
  *                  diamond to retime it; tap one for its easing (linear, easy ease, hold…).
  */
+import { setSwitch, soloTest, switchOn } from '../engine/visibility';
 import { useMemo, useRef } from 'react';
 import { ChevronLeft, Eye, EyeOff, Layers, Link2, Lock, MoreHorizontal, Plus, Unlock } from 'lucide-react';
 import { useShownTime, useStudio } from '../store';
@@ -44,10 +45,12 @@ export function MotionLayers({ openInspector }) {
     if (selection.includes(clip.id)) openInspector();
     else S().select([clip.id]);
   };
-  const toggle = (clip, field) => commitComp(path, (cd) => {
-    const c = cd.clips.find((x) => x.id === clip.id);
-    if (c) c[field] = !c[field];
-  });
+  const trackOf = (clip) => comp.tracks.find((t) => t.id === clip.trackId);
+  const toggle = (clip, field) => {
+    const value = !switchOn(clip, trackOf(clip), field);
+    commitComp(path, (cd) => setSwitch(cd, [clip.id], field, value));
+  };
+  const soloed = soloTest(comp.tracks, comp.clips);
   const move = (clip, dir) => {
     if (commitComp(path, (cd) => stepInOrder(cd, [clip.id], dir))) S().notify('Magnetic main track is off now, so footage can be stacked freely. Undo brings it back.');
   };
@@ -94,16 +97,17 @@ export function MotionLayers({ openInspector }) {
         <button type="button" className="m-chip accent" onClick={addMenu}><Plus className="w-4 h-4" />Layer</button>
       </div>
       <ul className="m-layer-list" role="listbox" aria-label="Layers">
-        {layers.map(({ clip, index }) => {
+        {layers.map(({ clip, track, index }) => {
+          const hidden = switchOn(clip, track, 'hidden');
           const Icon = KIND_ICONS[clip.kind] || Layers;
           const parent = clip.parentId && layers.find((l) => l.clip.id === clip.parentId);
           const sel = selection.includes(clip.id);
           const animated = Object.values(clip.keyframes || {}).some((f) => f?.length);
           return (
-            <li key={clip.id} role="option" aria-selected={sel} className="m-layer" data-hidden={clip.hidden || undefined}
+            <li key={clip.id} role="option" aria-selected={sel} className="m-layer" data-hidden={hidden || (soloed && clip.kind !== 'audio' && !soloed(clip)) || undefined}
               onClick={() => tap(clip)} onContextMenu={(e) => (e.preventDefault(), layerMenu(e, clip))}>
-              <button type="button" className="m-icon-btn" aria-label={clip.hidden ? 'Show layer' : 'Hide layer'} title={clip.hidden ? 'Show layer' : 'Hide layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'hidden'))}>
-                {clip.hidden ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
+              <button type="button" className="m-icon-btn" aria-label={hidden ? 'Show layer' : 'Hide layer'} title={hidden ? 'Show layer' : 'Hide layer'} onClick={(e) => (e.stopPropagation(), toggle(clip, 'hidden'))}>
+                {hidden ? <EyeOff className="w-[18px] h-[18px]" /> : <Eye className="w-[18px] h-[18px]" />}
               </button>
               <span className="m-layer-num">{index}</span>
               <span className="m-layer-kind"><Icon className="w-4 h-4" /></span>

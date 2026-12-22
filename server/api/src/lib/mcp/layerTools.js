@@ -9,9 +9,11 @@ import { BLEND_MODES, SHAPES } from '@framity/shared/studio/catalog';
 import { LAYER_EFFECTS } from '@framity/shared/studio/layerCatalog';
 import { MATTE_MODES, addMask, maskShape, removeMask, setExpression, setMatte, setParent, setShapeOp, threeDefaults } from '@framity/shared/studio/layers';
 import { EXPRESSION_PRESETS, checkExpression, exprError, exprProp, restoreExprScope, setExprScope } from '@framity/shared/studio/expressions';
+import { setSwitch, switchOn } from '@framity/shared/studio/visibility';
 import { makesCycle } from '@framity/shared/studio/layerMath';
 import { intoBox, parsePath } from '@framity/shared/studio/svg';
-import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipOf, color, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, clipOf, color, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, soloNote, str } from './helpers.js';
+import { keyTools } from './keyTools.js';
 import { anyOf } from './schema.js';
 import { MOTION_TOOLS, mapCatalog, motionCatalog, motionInfo } from './motionTools.js';
 import { SHAPE_TOOLS, readSvg } from './shapeTools.js';
@@ -20,6 +22,7 @@ import { SHAPE_TOOLS, readSvg } from './shapeTools.js';
 
 const FX = new Map(LAYER_EFFECTS.map((d) => [d.type, d]));
 const MAX_EFFECTS = 40;
+const NEEDS_GPU = 'Drawn only where the browser has WebGPU (desktop Chrome, Edge, Safari). Elsewhere, and in pictures and previews made while the editor is closed, the layer may show without it';
 const animatable = (p) => ['number', 'angle', 'percent', 'point'].includes(p.type);
 
 /** Where a point setting starts: its place on a 1920 x 1080 frame, moved to this project's. */
@@ -30,7 +33,7 @@ function effectInfo(type) {
   if (!d) throw badRequest(`Unknown layer effect "${String(type).slice(0, 40)}". list_catalog kind "layer_effects" has them`);
   const types = { point: '[x, y] in project pixels', checkbox: 'true / false', select: 'one of options', layer: 'a clip id', angle: 'degrees', percent: '0..100' };
   return {
-    type: d.type, name: d.name, group: d.group,
+    type: d.type, name: d.name, group: d.group, ...(d.needsWebGPU ? { needs_webgpu: NEEDS_GPU } : {}),
     settings: Object.fromEntries(d.params.map((p) => [p.key, {
       about: p.label, type: types[p.type] || p.type,
       ...(p.min !== undefined ? { min: p.min, max: p.max } : {}), ...(p.options ? { options: p.options.map(([, name]) => name) } : {}), default: p.def,
@@ -118,6 +121,8 @@ const ANIMATION_HELP = {
   cameras: CAMERA_KEYS,
   lights: LIGHT_KEYS,
   layers_3d: ['z', 'rx', 'ry', 'ex.depth'],
+  time: ['remap (time remapping of video, audio, GIF and composition clips: value = the second of the source shown at that moment)'],
+  controls: ['ctrl.<control_id> (sliders on a layer, see `controls` in get_project)'],
 };
 
 /** What kind of value a property takes on this clip: 'number', 'paint' or 'path'. Refuses what it does not have. */
@@ -149,6 +154,13 @@ function propertyType(clip, key) {
     const keys = FX.get(e.type)?.params.filter(animatable).flatMap((p) => (p.type === 'point' ? [`${p.key}X`, `${p.key}Y`] : [p.key])) || [];
     if (!keys.includes(field)) throw no(`${e.type} can animate: ${keys.join(', ') || 'nothing'}`);
     return 'number';
+  } else if (key === 'remap') {
+    if (!['video', 'audio', 'gif', 'compound'].includes(clip.kind)) throw no('remap is for video, audio, GIF and composition clips');
+    return 'number';
+  } else if (group === 'ctrl') {
+    const ctl = clip.controls?.find((c) => c.id === id);
+    if (!ctl) throw no(`This clip has no control "${id}"`);
+    if (ctl.type === 'point' ? ['x', 'y'].includes(field) : field === undefined) return 'number';
   } else if (group === 'mask') {
     if (!clip.masks?.some((m) => m.id === id)) throw no(`This clip has no mask "${id}"`);
     if (MASK_KEYS.includes(field)) return field === 'path' ? 'path' : 'number';
@@ -190,27 +202,48 @@ function expressionProperty(clip, v) {
 }
 
 /**
- * Run `fn` for at most 200 ms. Expressions have no loops, but one written to blow up (doubling a
+ * Run `fn` for at most 200 ms (or `timeout`). Expressions have no loops, but one written to blow up (doubling a
  * list again and again) must not hold up the server.
  */
-function quickly(fn) {
+function quickly(fn, timeout = 200) {
   try {
-    return vm.runInNewContext('fn()', { fn }, { timeout: 200 });
+    return vm.runInNewContext('fn()', { fn }, { timeout });
   } catch (err) {
     if (err?.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') throw badRequest('That expression takes too long to work out');
     throw err;
   }
 }
 
-/** The property's value along the clip with its new expression, or the mistake in it. */
-function tryExpression(doc, clip, prop, a = {}) {
+/** The controls (hooks) expressions can read inside the composition an edit works in, at their defaults. */
+function exprScope(doc, a) {
   const { width: W, height: H } = frameSize(doc.settings);
   // inside a composition, hook("Name") reads a use's value: try it with the composition's own
   // controls at their defaults (a use may set others, or a composition around this one has them)
   const holder = a.comp_id ? doc.comps?.find((e) => e.id === a.comp_id)?.nested : null;
   const controls = new Map((holder?.essentials || []).filter((e) => e.type === 'control').map((e) => [e.label.toLowerCase(), e.control?.default]));
   const hook = holder ? (name) => controls.get(String(name).toLowerCase()) : null;
-  const was = setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources, hook, hookKey: holder ? `try:${a.comp_id}` : null });
+  return { holder, controls, enter: () => setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: doc.settings.fps, data: doc.dataSources, hook, hookKey: holder ? `try:${a.comp_id}` : null }) };
+}
+
+/** Run `fn` with the expressions of this timeline working, and refuse when the one on `prop` has a mistake. */
+function withExpressions(doc, clip, a, prop, fn) {
+  const was = exprScope(doc, a).enter();
+  try {
+    quickly(() => {
+      valueAt(clip, { position: 'x', anchor: 'ax', 'shape.size': 'shape.w' }[prop] || prop, clip.duration / 2);
+      const bad = exprError(clip.id, prop);
+      if (bad) throw badRequest(`The expression has a mistake on line ${bad.line}: ${bad.message}`);
+      fn();
+    }, 3000);
+  } finally {
+    restoreExprScope(was);
+  }
+}
+
+/** The property's value along the clip with its new expression, or the mistake in it. */
+function tryExpression(doc, clip, prop, a = {}) {
+  const { holder, controls, enter } = exprScope(doc, a);
+  const was = enter();
   let unknownHook = null;
   try {
     const keys = { position: ['x', 'y'], anchor: ['ax', 'ay'], 'shape.size': ['shape.w', 'shape.h'] }[prop] || [prop];
@@ -306,7 +339,9 @@ function applyLayer(doc, clip, a) {
     clip.fill = paint(a.fill, 'fill');
   }
   if (a.blend !== undefined) clip.blend = oneOf(a.blend, BLEND_MODES.map(([id]) => id), 'blend mode');
-  if (a.hidden !== undefined) clip.hidden = !!a.hidden;
+  // a switch that comes from the track is turned off there, and handed to the others on it
+  if (a.hidden !== undefined) setSwitch(doc, [clip.id], 'hidden', !!a.hidden);
+  if (a.solo !== undefined) setSwitch(doc, [clip.id], 'solo', !!a.solo);
   if (a.preserve_transparency !== undefined) clip.preserve = !!a.preserve_transparency;
   if (a.motion_blur !== undefined) {
     clip.motionBlur = !!a.motion_blur;
@@ -346,6 +381,7 @@ const LAYER_ARGS = {
   light: { type: 'object', description: `Lights: ${Object.keys(LIGHT).join(', ')}, look_at (spot, parallel). type: ${LIGHT_KINDS.join(' | ')}. environment: lights the scene from a panorama layer (source = its clip id; hide that layer), env_rotation (degrees), env_background. ao: ambient occlusion amount 0-100 on ambient / environment lights (WebGPU only)` },
   fill: paintArg(`Solids. ${PAINT}`),
   hidden: { type: 'boolean' },
+  solo: { type: 'boolean', description: 'Show only soloed layers (in the export too): to look at one alone, then turn it off again' },
   preserve_transparency: { type: 'boolean', description: 'Draw only where the layers below already have a picture' },
   motion_blur: { type: 'boolean', description: 'Blur fast moves (keyframed or expression-driven)' },
 };
@@ -388,13 +424,14 @@ export const LAYER_TOOLS = [
   {
     name: 'set_layer',
     title: 'Change layer settings',
-    description: 'Advanced settings of any clip with a picture: parent, track matte, blend mode, 3D (position, rotation, thickness, material), anchor point, motion blur, hidden; and the settings of cameras, lights and solids. Only what you give changes. Animate them with set_keyframes (z, rx, ry, cam.zoom, light.intensity…).',
+    description: 'Advanced settings of any clip with a picture: parent, track matte, blend mode, 3D (position, rotation, thickness, material), anchor point, motion blur, hidden, solo; and the settings of cameras, lights and solids. Only what you give changes. Animate them with set_keyframes (z, rx, ry, cam.zoom, light.intensity…).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, ...LAYER_ARGS }, ['project_id', 'clip_id']),
     apply: (doc, a) => {
       const clip = editableClip(doc, a.clip_id);
       applyLayer(doc, clip, a);
-      return { clip_id: clip.id, start: round(clip.start), ...describeLayer(clip) };
+      const track = doc.tracks.find((t) => t.id === clip.trackId);
+      return { clip_id: clip.id, start: round(clip.start), ...describeLayer(clip), ...(!clip.hidden && switchOn(clip, track, 'hidden') ? { note: 'Its track is hidden, so it is not shown' } : soloNote(doc, clip)) };
     },
   },
   {
@@ -465,7 +502,7 @@ export const LAYER_TOOLS = [
       if (a.settings !== undefined) Object.assign(params, effectSettings(doc, clip, d, a.settings));
       const e = { id: Math.random().toString(36).slice(2, 8).padEnd(6, '0'), type: d.type, enabled: true, params };
       (clip.gfx ||= []).push(e);
-      return { clip_id: clip.id, effect_id: e.id, start: round(clip.start), settings: params };
+      return { clip_id: clip.id, effect_id: e.id, start: round(clip.start), settings: params, ...(d.needsWebGPU ? { note: NEEDS_GPU } : {}) };
     },
   },
   {
@@ -546,6 +583,7 @@ export const LAYER_TOOLS = [
       return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: frames.length, ...(uneven ? { note: 'These paths have different numbers of points, so the mask jumps between them instead of morphing.' } : {}) };
     },
   },
+  ...keyTools({ propertyType, withExpressions }),
 ];
 
 // ---- reading -----------------------------------------------------------------------------------
@@ -569,6 +607,8 @@ export function describeLayer(c) {
   if (c.parentId) out.parent = c.parentId;
   if (c.matte?.id) out.matte = { clip_id: c.matte.id, mode: c.matte.mode };
   if (c.hidden) out.hidden = true;
+  if (c.solo) out.solo = true;
+  if (c.controls?.length) out.controls = c.controls.map((x) => ({ id: x.id, name: x.name, type: x.type }));
   if (c.threeD) out.three_d = true;
   if (c.masks?.length) out.masks = c.masks.map((m) => ({ id: m.id, name: m.name, mode: m.mode }));
   if (c.gfx?.length) out.layer_effects = c.gfx.map((e) => ({ id: e.id, type: e.type, ...(e.enabled === false ? { enabled: false } : {}) }));
@@ -583,7 +623,7 @@ export function layerCatalog(a) {
   switch (a.kind) {
     case 'motion': return a.id ? motionInfo(a.id) : { motion: motionCatalog() };
     case 'maps': return mapCatalog();
-    case 'layer_effects': return a.id ? effectInfo(a.id) : { layer_effects: LAYER_EFFECTS.filter((d) => !d.puppet).map((d) => ({ type: d.type, name: d.name, group: d.group })) };
+    case 'layer_effects': return a.id ? effectInfo(a.id) : { layer_effects: LAYER_EFFECTS.filter((d) => !d.puppet).map((d) => ({ type: d.type, name: d.name, group: d.group, ...(d.needsWebGPU ? { needs_webgpu: true } : {}) })) };
     case 'shapes': return { shapes: SHAPES.map(([id, name]) => ({ id, name })), custom: 'add_shape also takes your own path (SVG path data) or a whole svg', operators: SHAPE_OPERATORS.map((o) => o.label || o.name || o.id), operators_about: 'See `operators` of add_shape' };
     case 'blend_modes': return { blend_modes: BLEND_MODES.map(([id, name]) => ({ id, name })) };
     case 'animation': return { properties: ANIMATION_HELP, eases: EASE_HELP };

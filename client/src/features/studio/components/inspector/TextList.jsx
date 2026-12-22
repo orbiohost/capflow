@@ -59,7 +59,7 @@ export function ListCard({ s, set }) {
   };
 
   return (
-    <Card title={t('Bullets & numbers')} enabled={on} onToggle={toggle}
+    <Card id="text.list" title={t('Bullets & numbers')} enabled={on} onToggle={toggle}
       info={t('A marker before every line: each Enter starts a new item. Empty lines get none.')}>
       <div className="flex flex-col gap-2.5">
         <div className="st-seg !flex" role="group" aria-label={t('Marker type')}>

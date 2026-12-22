@@ -4,6 +4,7 @@
 import { DEFAULT_STYLE, fontLineHeight, regroupSegments, groupingOptions, splitWordsIntoLines } from '@framity/shared';
 import { clipEnd, frameSize, valueAt } from '@framity/shared/studio/model';
 import { OVERLAY_KINDS, boxesMeet, isBackdrop, nudgeCaptionStyle, nudgeClip, outsideSides, planInside } from '@framity/shared/studio/guides';
+import { soloTest } from '@framity/shared/studio/visibility';
 
 export const CAPTIONS = 'captions';
 
@@ -130,9 +131,10 @@ function captionBounds(doc, W, H) {
 export function overlays(doc) {
   const { width: W, height: H } = frameSize(doc.settings);
   const items = [], unchecked = [];
+  const soloed = soloTest(doc.tracks, doc.clips);
   for (const c of doc.clips) {
     const track = doc.tracks.find((t) => t.id === c.trackId);
-    if (!track || c.hidden || track.hidden) continue;
+    if (!track || c.hidden || track.hidden || (soloed && !soloed(c))) continue;
     const info = { id: c.id, kind: c.kind, name: (c.kind === 'text' ? c.text?.content : c.name || doc.media.find((m) => m.id === c.mediaId)?.name) || c.kind, start: c.start, end: clipEnd(c) };
     if (c.kind === 'motion') unchecked.push(info);
     if (!OVERLAY_KINDS.includes(c.kind)) continue;

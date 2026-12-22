@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
+import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, makeClip, projectDuration } from '../../model';
 import * as ops from '../../ops';
@@ -9,6 +9,7 @@ import { addAudioBuffer, addClip, addClips, addMedia, edit, importFiles, runTask
 import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
+import { STYLE_CATEGORIES, TEXT_STYLES } from '../../textStyles';
 import { EffectsLibrary } from '../effects/EffectsLibrary';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
 import { synthMusic, synthSfx } from '../../engine/audio';
@@ -381,15 +382,46 @@ function newTextFields(text = {}) {
   return { text: { ...base, ...text, anim: { ...base.anim, ...(text.anim || {}) } } };
 }
 
+/** A folding library section with a count (Text styles, transitions). `pinned`: open while searching. */
+function AccSection({ title, icon, count, open, pinned, onToggle, children }) {
+  return (
+    <div className="st-acc" data-open={open || undefined}>
+      <button type="button" className="st-acc-head" aria-expanded={open} onClick={() => !pinned && onToggle()}>
+        <ChevronRight className="st-acc-chev w-3.5 h-3.5" />
+        {icon}
+        <span className="flex-1 text-left">{title}</span>
+        <span className="st-acc-count">{count}</span>
+      </button>
+      {open && <div className="st-acc-body">{children}</div>}
+    </div>
+  );
+}
+
+const TEXT_OPEN_KEY = 'capflow:studio:textOpen';
+
+/**
+ * Text: search and a plain "Add text" on top, then folding sections: one per style category,
+ * the title templates and the animations. A click adds text, or restyles the selected text.
+ */
 export function TextPanel() {
   const t = useT();
   const [phase, setPhase] = useState('in');
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(TEXT_OPEN_KEY)) || { Basic: true }; } catch { return { Basic: true }; }
+  });
+  const toggle = (id) => {
+    const next = { ...open, [id]: !open[id] };
+    setOpen(next);
+    try { localStorage.setItem(TEXT_OPEN_KEY, JSON.stringify(next)); } catch {}
+  };
   // the selected text clip's animation for the current tab (a primitive, so the selector is stable)
   const current = useStudio((s) => {
     const c = s.doc?.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
     return c?.kind === 'text' ? c.text.anim?.[phase] || 'none' : null;
   });
   const hasText = current !== null;
+  const selected = useStudio((s) => s.selection.filter((id) => s.doc?.clips.find((c) => c.id === id)?.kind === 'text').length);
 
   const applyAnim = (id) => {
     if (!hasText) return addClip('text', newTextFields({ anim: { [phase]: id } }));
@@ -406,45 +438,67 @@ export function TextPanel() {
     S().notify(`${id === 'none' ? 'Removed' : 'Applied'} ${phase} animation${n > 1 ? ` on ${n} texts` : ''}`);
   };
 
+  const q = query.trim().toLowerCase();
+  const hit = (...words) => !q || words.some((w) => w && String(w).toLowerCase().includes(q));
+  const styles = STYLE_CATEGORIES.map((c) => [c, TEXT_STYLES.filter((s) => s.category === c && hit(s.name, c, t(c), s.text, s.sampleEn, s.sampleHi))]).filter(([, list]) => list.length);
+  const titles = TITLE_TEMPLATES.filter((tpl) => hit(tpl.name, 'Title templates', t('Title templates')));
+  const anims = ANIM_GROUPS.find((g) => g[0] === phase)[2].filter(([id, label]) => (q ? id !== 'none' : true) && hit(label, 'Animations', t('Animations')));
+  // while searching, a phase with no match still has to offer the others
+  const animHits = ANIM_GROUPS.some((g) => g[2].some(([id, label]) => id !== 'none' && hit(label, 'Animations', t('Animations'))));
+  const section = (id, title, count, body, icon) => (
+    <AccSection key={id} title={title} icon={icon} count={count} open={!!q || !!open[id]} pinned={!!q} onToggle={() => toggle(id)}>{body}</AccSection>
+  );
+
   return (
     <div className="st-scroll h-full">
-      <Section title={t('Add text')} info="Click a style to add text in it (Plain is plain text). With a text selected, a click restyles it and your words stay.">
-        <TextStyleGrid />
-      </Section>
+      <div className="st-txt-bar">
+        <LibrarySearch value={query} onChange={setQuery} placeholder={t('Search text styles')}
+          right={<Btn variant="primary" className="shrink-0 !h-[30px]" onClick={() => addClip('text', newTextFields())} title={t('Add plain text at the playhead')}><Plus className="w-3.5 h-3.5" />{t('Add text')}</Btn>} />
+        {selected > 0 && (
+          <div className="lib-selected">
+            <Layers className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{selected > 1 ? `${selected} ${t('texts selected: a style or animation changes them')}` : t('Text selected: a style or animation changes it')}</span>
+          </div>
+        )}
+      </div>
 
-      <Section title={t('Animations')}>
-        <div className="st-seg w-full !flex mb-2" role="tablist">
-          {ANIM_GROUPS.map(([id, label]) => (
-            <button key={id} type="button" role="tab" aria-pressed={phase === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setPhase(id)}>{label}</button>
-          ))}
-        </div>
-        <div className="st-text-hint mb-2">
-          <Layers className="w-3.5 h-3.5 shrink-0" />
-          {hasText ? 'Click to apply to the selected text.' : 'Select a text clip to apply, or click to add new text with it.'}
-        </div>
-        <div className="grid grid-cols-3 gap-x-1.5 gap-y-2">
-          {ANIM_GROUPS.find((g) => g[0] === phase)[2].map(([id, label]) => (
-            <button key={id} type="button" className="st-tpv" aria-pressed={hasText && current === id} onClick={() => applyAnim(id)} title={label}>
-              <span className="st-tpv-frame">
-                {id === 'none' ? (
-                  <span className="text-[11px]" style={{ color: 'var(--s-faint)' }}>None</span>
-                ) : (
-                  <TextSample content="Text" text={{ font: 'Montserrat', weight: 800, color: '#fff', shadow: true, shadowBlur: 6 }} anim={{ [phase]: id }} phase={phase} fontSize={17} />
-                )}
-              </span>
-              <span className="st-tpv-name text-center">{label}</span>
-            </button>
-          ))}
-        </div>
-      </Section>
+      {styles.map(([cat, list]) => section(cat, t(cat), list.length, <TextStyleGrid list={list} />))}
 
-      <Section title={t('Title templates')} info="Templates are grouped: they move together. Ungroup (Ctrl+Shift+G) to edit parts separately.">
-        <div className="grid grid-cols-2 gap-x-2 gap-y-2.5">
-          {TITLE_TEMPLATES.map((tpl) => (
-            <TemplateTile key={tpl.id} tpl={tpl} />
-          ))}
-        </div>
-      </Section>
+      {titles.length > 0 && section('templates', t('Title templates'), titles.length, (
+        <>
+          <div className="st-tpv-grid lg">
+            {titles.map((tpl) => <TemplateTile key={tpl.id} tpl={tpl} />)}
+          </div>
+          <p className="st-acc-note">{t('Each one adds a group that moves together. Ungroup with Ctrl+Shift+G to edit the parts.')}</p>
+        </>
+      ), <LayoutTemplate className="w-3.5 h-3.5" />)}
+
+      {animHits && section('animations', t('Animations'), ANIM_GROUPS.reduce((n, g) => n + g[2].filter(([id, label]) => id !== 'none' && hit(label, 'Animations', t('Animations'))).length, 0), (
+        <>
+          <div className="st-seg w-full !flex mb-2" role="tablist">
+            {ANIM_GROUPS.map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-pressed={phase === id} className="flex-1 !h-7 !text-[12px]" onClick={() => setPhase(id)}>{label}</button>
+            ))}
+          </div>
+          <div className="st-tpv-grid sm">
+            {anims.map(([id, label]) => (
+              <button key={id} type="button" className="st-tpv" aria-pressed={hasText && current === id} onClick={() => applyAnim(id)} title={hasText ? label : `${label}: add new text with it`}>
+                <span className="st-tpv-frame">
+                  {id === 'none' ? (
+                    <Ban className="w-4 h-4" style={{ color: 'var(--s-faint)' }} />
+                  ) : (
+                    <TextSample content="Text" text={{ font: 'Montserrat', weight: 800, color: '#fff', shadow: true, shadowBlur: 6 }} anim={{ [phase]: id }} phase={phase} fontSize={15} />
+                  )}
+                </span>
+                <span className="st-tpv-name text-center">{label}</span>
+              </button>
+            ))}
+          </div>
+          {!anims.length && <p className="st-acc-note">{t('No match here. Try the other tabs.')}</p>}
+        </>
+      ), <Sparkles className="w-3.5 h-3.5" />)}
+
+      {!styles.length && !titles.length && !animHits && <p className="st-txt-none">{t('Nothing found for')} “{query.trim()}”</p>}
     </div>
   );
 }
@@ -699,58 +753,48 @@ export function TransitionsPanel({ embedded = false }) {
       {groups.map(([id, name, list]) => {
         const isOpen = q ? true : !!open[id];
         return (
-          <div key={id} className="st-acc" data-open={isOpen || undefined}>
-            <button type="button" className="st-acc-head" aria-expanded={isOpen} onClick={() => !q && toggle(id)}>
-              <ChevronRight className="st-acc-chev w-3.5 h-3.5" />
-              {id === 'trend26' && <Flame className="w-3.5 h-3.5" style={{ color: '#ff9f0a' }} />}
-              <span className="flex-1 text-left">{name}</span>
-              <span className="st-acc-count">{list.length}</span>
-            </button>
-            {isOpen && (
-              <div className="st-acc-body">
-                <div className="st-fx-grid st-tr-grid">
-                  {list.map((tr) => (
-                    <button
-                      key={tr.id}
-                      type="button"
-                      className="st-fx"
-                      aria-pressed={onClip.includes(tr.id)}
-                      title={`${tr.name}: click to add, drag onto a clip`}
-                      draggable
-                      onDragStart={(e) => e.dataTransfer.setData(TRANSITION_MIME, tr.id)}
-                      onClick={() => apply(tr.id)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
+          <AccSection key={id} title={name} icon={id === 'trend26' && <Flame className="w-3.5 h-3.5" style={{ color: '#ff9f0a' }} />} count={list.length} open={isOpen} pinned={!!q} onToggle={() => toggle(id)}>
+            <div className="st-fx-grid st-tr-grid">
+              {list.map((tr) => (
+                <button
+                  key={tr.id}
+                  type="button"
+                  className="st-fx"
+                  aria-pressed={onClip.includes(tr.id)}
+                  title={`${tr.name}: click to add, drag onto a clip`}
+                  draggable
+                  onDragStart={(e) => e.dataTransfer.setData(TRANSITION_MIME, tr.id)}
+                  onClick={() => apply(tr.id)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    makeDefault(tr);
+                  }}
+                  onMouseEnter={() => setHovered(tr.id)}
+                  onMouseLeave={() => setHovered((h) => (h === tr.id ? null : h))}
+                >
+                  <span className="st-fx-frame">
+                    <TransitionThumb id={tr.id} playing={hovered === tr.id} />
+                    {tr.hot && id !== 'trend26' && (
+                      <span className="st-tr-hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>
+                    )}
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className={`st-tr-star ${def.type === tr.id ? 'on' : ''}`}
+                      title={def.type === tr.id ? 'Default transition (T)' : 'Make default (T)'}
+                      onClick={(e) => {
+                        e.stopPropagation();
                         makeDefault(tr);
                       }}
-                      onMouseEnter={() => setHovered(tr.id)}
-                      onMouseLeave={() => setHovered((h) => (h === tr.id ? null : h))}
                     >
-                      <span className="st-fx-frame">
-                        <TransitionThumb id={tr.id} playing={hovered === tr.id} />
-                        {tr.hot && id !== 'trend26' && (
-                          <span className="st-tr-hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>
-                        )}
-                        <span
-                          role="button"
-                          tabIndex={-1}
-                          className={`st-tr-star ${def.type === tr.id ? 'on' : ''}`}
-                          title={def.type === tr.id ? 'Default transition (T)' : 'Make default (T)'}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            makeDefault(tr);
-                          }}
-                        >
-                          <Star className="w-3 h-3" fill={def.type === tr.id ? 'currentColor' : 'none'} />
-                        </span>
-                      </span>
-                      <span className="st-fx-name"><span className="truncate">{tr.name}</span></span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+                      <Star className="w-3 h-3" fill={def.type === tr.id ? 'currentColor' : 'none'} />
+                    </span>
+                  </span>
+                  <span className="st-fx-name"><span className="truncate">{tr.name}</span></span>
+                </button>
+              ))}
+            </div>
+          </AccSection>
         );
       })}
       {!groups.length && <p className="st-label px-4 py-8 text-center">No transitions match “{query.trim()}”.</p>}

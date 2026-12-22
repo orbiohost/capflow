@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, Ghost, Headphones, Lock, Sparkles, Wind, Box, Columns3 } from 'lucide-react';
 import { useRamPreview } from '../engine/ramPreview';
+import { setSwitch, soloTest, switchOn } from '../engine/visibility';
 import { renderTimeline } from '../engine/renderTimeline';
 import { RenderBar } from '../components/CacheSettings';
 import { getPlayer } from '../engine/player';
@@ -19,7 +20,7 @@ import { ScriptPanel } from './ScriptPanel';
 import { trackMask } from './tracking';
 import { exponentialScale, expressionToKeyframes, sequenceLayers, smoother, timeReverse, wiggler } from './assistants';
 import { exposable } from './essentials';
-import { useStudio, mediaResolver } from '../store';
+import { useStudio, useTimeEffect, mediaResolver } from '../store';
 import * as ops from '../ops';
 import { SHAPE_OPERATORS, clipEnd, formatTime, frameSize, setBaseValue, splitScale, valueAt } from '../model';
 import { askText, openMenu } from '../components/ui';
@@ -125,10 +126,13 @@ export function CompTimeline({ mobile = false } = {}) {
   }, [path, rawPath]);
 
   useEffect(() => {
-    const el = laneRef.current;
-    if (!el) return undefined;
-    const ro = new ResizeObserver(([e]) => setLaneW(Math.max(100, e.contentRect.width)));
+    const el = laneRef.current, body = bodyRef.current;
+    if (!el || !body) return undefined;
+    // the rows' scrollbar covers the end of the lanes (the ruler has none): stop before it, with room
+    // for the playhead's line, or the end of the composition and the playhead there are out of sight
+    const ro = new ResizeObserver(() => setLaneW(Math.max(100, el.clientWidth - (body.offsetWidth - body.clientWidth) - 2)));
     ro.observe(el);
+    ro.observe(body);
     return () => ro.disconnect();
   }, []);
 
@@ -138,6 +142,35 @@ export function CompTimeline({ mobile = false } = {}) {
   const xOf = (t) => (t - viewStart) * pps;
   const tOf = (px) => viewStart + px / pps;
   const snapT = (t) => Math.round(t * fps) / fps;
+
+  // Zoomed in: the view follows the playhead when the time moves (playback, clicks, keys, jumps), as
+  // in Basic mode. Only when it moves: zooming or scrolling may leave it out of view on purpose.
+  const lastTime = useRef(null);
+  const shownRef = useRef(null); // the view on screen now, for a drag that scrolls it
+  shownRef.current = { viewStart, pps };
+  useTimeEffect((time) => {
+    const moved = lastTime.current !== null && lastTime.current !== time;
+    lastTime.current = time;
+    if (!moved || view.zoom <= 1) return;
+    const t = toCompTime(comp, time);
+    if (t < 0 || t > comp.duration + 1e-6) return; // outside this composition
+    const end = viewStart + span, pad = span * 0.04;
+    if (t >= viewStart && t <= end) return;
+    let start;
+    if (S().playing) start = t - pad; // page along with playback
+    else if (t > end && t - end < span / 2) start = t - span + pad; // just past the edge: nudge
+    else if (t < viewStart && viewStart - t < span / 2) start = t - pad;
+    else start = t - span / 2; // far away: centre it
+    setView((v) => ({ ...v, start: Math.max(0, Math.min(comp.duration - span, start)) }));
+  });
+  /** Zoom with the playhead staying where it is on screen (in the middle when it was out of view). */
+  const zoomTo = (zoom) => {
+    const z = Math.max(1, Math.min(400, zoom)), next = comp.duration / z;
+    const t = Math.max(0, Math.min(comp.duration, toCompTime(comp, S().time)));
+    let at = (t - viewStart) / span;
+    if (at < 0 || at > 1) at = 0.5;
+    setView({ zoom: z, start: Math.max(0, Math.min(comp.duration - next, t - at * next)) });
+  };
 
   // ---- rows ---------------------------------------------------------------------------------
   const q = query.trim().toLowerCase();
@@ -545,7 +578,8 @@ export function CompTimeline({ mobile = false } = {}) {
     // Shift: the playhead snaps to in / out points, keyframes on screen, markers and the work area
     let pts = null;
     const at = (ev) => {
-      const t = tOf(laneX(ev));
+      // the view as it is now: dragging past an edge scrolls it
+      const t = shownRef.current.viewStart + laneX(ev) / shownRef.current.pps;
       if (!ev.shiftKey) return snapT(t);
       pts ||= snapPoints({ cti: false });
       return snapTo(t, pts) ?? snapT(t);
@@ -949,11 +983,8 @@ export function CompTimeline({ mobile = false } = {}) {
 
   const toggleSwitch = (clip, key) => {
     const ids = S().selection.includes(clip.id) ? selLayers() : [clip.id];
-    const value = !clip[key];
-    commitComp(path, (cd) => ids.forEach((id) => {
-      const c = cd.clips.find((x) => x.id === id);
-      if (c) c[key] = value;
-    }));
+    const value = !switchOn(clip, comp.tracks.find((t) => t.id === clip.trackId), key);
+    commitComp(path, (cd) => setSwitch(cd, ids, key, value));
   };
 
   // ---- keyboard (After Effects shortcuts; Space, arrows, undo... stay with Basic mode's handler) ---
@@ -1058,6 +1089,7 @@ export function CompTimeline({ mobile = false } = {}) {
     setKeySel, seekComp, linkParent, propMenu, graphSel, setGraphSel,
     revealProp: (id, propId) => reveal([id], [propId], true),
     fold, toggleFold, effectBrowser, drop,
+    soloed: !!soloTest(comp.tracks, comp.clips),
   };
   // nothing picked yet: the first animated property of the selected layer
   let pick = graphSel && comp.clips.find((c) => c.id === graphSel.id) ? graphSel : null;
@@ -1079,7 +1111,7 @@ export function CompTimeline({ mobile = false } = {}) {
 
   return (
     <div className="ae-tl" ref={rootRef} onWheel={onWheel} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDropMedia} data-compact={compact || undefined} data-touch={mobile || undefined} data-switches={switches || undefined}>
-      <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, setView, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, span, viewStart, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
+      <CompToolbar {...{ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, zoomTo, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }} />
 
       <div className="ae-head">
         <div className="ae-cols" style={{ width: outlineW }}>

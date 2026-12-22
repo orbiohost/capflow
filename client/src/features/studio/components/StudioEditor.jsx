@@ -667,7 +667,7 @@ function Workspace() {
   const landPanel = side !== 'timeline' || !prefs.showTimeline; // timeline hidden in settings: a panel fills the column
   const landSplitOn = !!prefs.landSplitOn && prefs.showTimeline;
   const landTimeline = prefs.showTimeline && (!landPanel || landSplitOn);
-  setTrackHeaderWidth(mode === 'mobile' ? halfW : mode === 'tablet' ? 150 : 190);
+  setTrackHeaderWidth(mode === 'mobile' ? halfW : mode === 'tablet' ? 190 : 208);
   setTimelineDensity(landscape, mode === 'mobile');
   const selection = useStudio((s) => s.selection);
   const clipSelected = selection.some((x) => x !== CAPTIONS_ID);

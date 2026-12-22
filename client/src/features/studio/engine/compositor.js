@@ -4,6 +4,7 @@
  *   frames.frame(clip, sourceTime) -> drawable | null      (video clips)
  *   segment(clip, drawable, t)     -> { width, height, data } | null   (AI cutout)
  */
+import { soloTest } from './visibility';
 import { SHAPE_OPERATORS, SHAPE_OPS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
@@ -158,19 +159,18 @@ export class Compositor {
   }
 
   drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc) {
-    const solo = tracks.some((tr) => tr.solo && tr.type !== 'audio');
-    // layer solo (Advanced mode): only soloed layers draw
-    const layerSolo = clips.some((c) => c.solo && c.kind !== 'audio');
-    const skip = (c) => c.hidden || (c.guide && !opts.preview) || (layerSolo && !c.solo);
+    // solo, of tracks (Basic mode) and of layers (Advanced mode): only soloed layers draw
+    const soloed = soloTest(tracks, clips);
+    const skip = (c) => c.hidden || (c.guide && !opts.preview) || (soloed && !soloed(c));
     // a comp with 3D layers or a camera goes through the 3D path (Three.js, loaded on first use)
     if (needs3D(clips)) {
-      if (threeReady()) return this.drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, solo, skip);
+      if (threeReady()) return this.drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip);
       load3D();
     }
     // bottom of the list draws first
     for (let i = tracks.length - 1; i >= 0; i--) {
       const track = tracks[i];
-      if (track.type === 'audio' || track.hidden || (solo && !track.solo)) continue;
+      if (track.type === 'audio' || track.hidden) continue;
       const onTrack = clips.filter((c) => c.trackId === track.id).sort((a, b) => a.start - b.start);
       // a transition into clip B overlaps the end of the clip A before it
       let drawn = false;
@@ -182,6 +182,8 @@ export class Compositor {
         if (!A || A.kind === 'adjustment' || B.kind === 'adjustment' || Math.abs(clipEnd(A) - B.start) > 0.05) continue;
         const win = transitionWindow(B.start, tr);
         if (t >= win.from && t < win.to) {
+          // neither side shows: no transition either (one through black would still paint the frame)
+          if (skip(A) && skip(B)) break;
           const p = (t - win.from) / tr.duration;
           const la = this.layer(slot(depth, 1), W, H);
           const lb = this.layer(slot(depth, 2), W, H);
@@ -225,11 +227,11 @@ export class Compositor {
    * composited as one picture, the way After Effects groups 3D layers between 2D ones. The camera
    * and lights affect every 3D run.
    */
-  drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, solo, skip) {
+  drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip) {
     const order = [];
     for (let i = tracks.length - 1; i >= 0; i--) {
       const track = tracks[i];
-      if (track.type === 'audio' || track.hidden || (solo && !track.solo)) continue;
+      if (track.type === 'audio' || track.hidden) continue;
       for (const c of clips.filter((x) => x.trackId === track.id).sort((a, b) => a.start - b.start)) {
         if (t >= c.start && t < clipEnd(c) && !skip(c)) order.push(c);
       }

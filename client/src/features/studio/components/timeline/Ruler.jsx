@@ -305,7 +305,8 @@ export function Playhead({ scrollRef, mobile }) {
   };
   const placeRef = useRef(place);
   placeRef.current = place;
-  useLayoutEffect(() => {
+  // not a layout effect: those run before the parent's ref is set, so there would be nothing to listen to
+  useEffect(() => {
     const el = scrollRef.current;
     if (!el) return undefined;
     const on = () => {

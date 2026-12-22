@@ -12,7 +12,7 @@ const EPS = 1e-4;
 const byId = (cd, id) => cd.clips.find((c) => c.id === id);
 const isAudio = (c) => c.kind === 'audio';
 // what a track does to the layers on it: layers only join or leave tracks that treat them the same
-const FLAGS = ['hidden', 'locked', 'muted', 'solo'];
+const FLAGS = ['hidden', 'locked', 'muted', 'solo', 'audioSolo'];
 const alike = (a, b) => FLAGS.every((k) => !!a?.[k] === !!b?.[k]);
 
 /** Every layer of a composition, top first, numbered like After Effects (1 = top). */

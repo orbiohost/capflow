@@ -24,6 +24,9 @@ const HI = {
   'Exposure': 'एक्सपोज़र', 'Highlights': 'हाइलाइट्स', 'Shadows': 'छाया', 'Temperature': 'तापमान', 'Tint': 'टिंट', 'Vibrance': 'वाइब्रेंस', 'Sharpness': 'शार्पनेस', 'Vignette': 'विनेट',
   'Auto color': 'ऑटो कलर', 'Auto enhance': 'ऑटो एन्हांस', 'Copy color': 'रंग कॉपी करें', 'Paste color': 'रंग पेस्ट करें', 'Reset': 'रीसेट', 'Nothing selected': 'कुछ चयनित नहीं',
   'Select a clip on the timeline to edit it.': 'संपादित करने के लिए टाइमलाइन पर क्लिप चुनें।', 'Project settings': 'प्रोजेक्ट सेटिंग्स', 'Keyframes': 'कीफ़्रेम', 'Copy keyframes': 'कीफ़्रेम कॉपी करें', 'Paste keyframes': 'कीफ़्रेम पेस्ट करें',
+  // text panels
+  'Styles': 'स्टाइल', 'Font & size': 'फ़ॉन्ट और आकार', 'Colour': 'रंग', 'Stroke': 'आउटलाइन', 'Shadow': 'छाया', 'Spacing': 'दूरी', 'Presets': 'प्रीसेट', 'Timing': 'समय', 'Animations': 'एनिमेशन',
+  'Show all': 'सभी दिखाएँ', 'Show fewer': 'कम दिखाएँ', 'Search text styles': 'टेक्स्ट स्टाइल खोजें', 'Nothing found for': 'कुछ नहीं मिला:',
   // timeline
   'Split': 'विभाजित करें', 'Copy': 'कॉपी', 'Cut': 'कट', 'Paste': 'पेस्ट', 'Ripple delete': 'रिपल डिलीट', 'Group': 'ग्रुप', 'Ungroup': 'अनग्रुप', 'Compound clip': 'कंपाउंड क्लिप',
   'Break apart': 'अलग करें', 'Detach audio': 'ऑडियो अलग करें', 'Add marker': 'मार्कर जोड़ें', 'Add track': 'ट्रैक जोड़ें', 'Lock': 'लॉक', 'Hide': 'छिपाएँ', 'Mute': 'म्यूट', 'Solo': 'सोलो',

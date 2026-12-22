@@ -9,6 +9,7 @@
  *        'overlay' a clip on an overlay track                           key 'overlay:<id>'
  *        'preset'  an Advanced effect preset (several gfx effects)      key 'preset:<name>'
  */
+import { soloTest } from '../../engine/visibility';
 import { useOpenStudio as useStudio } from '../../store';
 import { makeClip, uid } from '../../model';
 import * as ops from '../../ops';
@@ -103,9 +104,10 @@ const fitsClip = (item, c) => {
 
 /** The top visible clip under the playhead that `item` fits, or null. */
 export function topClipAt(doc, time, item) {
+  const soloed = soloTest(doc.tracks, doc.clips);
   for (const track of doc.tracks) {
     if (track.hidden || track.type === 'audio') continue;
-    const c = doc.clips.find((x) => x.trackId === track.id && !x.hidden && time >= x.start && time < x.start + x.duration && fitsClip(item, x));
+    const c = doc.clips.find((x) => x.trackId === track.id && !x.hidden && (!soloed || soloed(x)) && time >= x.start && time < x.start + x.duration && fitsClip(item, x));
     if (c) return c;
   }
   // audio effects: the clip under the playhead on any track

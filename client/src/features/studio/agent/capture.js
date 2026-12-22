@@ -4,6 +4,9 @@
  * Every frame also comes as words: what is on screen, where, and what covers what, because some
  * assistants never get to see a picture from a connector.
  */
+import { soloHides, soloTest } from '../engine/visibility';
+import { gpuStatus } from '../engine/gpu/device';
+import { webgpuOnlyEffects } from '../engine/gpu/needs';
 import { CAPTIONS_ID } from '../captions';
 import { clipEnd, frameSize, projectDuration, valueAt } from '../model';
 import { segmentFrame } from '../engine/ai';
@@ -88,10 +91,14 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
     frames.destroy();
   }
   const notShown = await unplayableVideos(doc);
+  const notDrawn = gpuStatus().on ? [] : webgpuOnlyEffects(doc);
+  const kept = soloHides(doc.tracks, doc.clips);
   return {
     ...(await encode(sheet)),
     info: {
       ...(notShown.length ? { not_shown: notShown, not_shown_why: 'These videos are in a format the browser that drew this can not play (often HEVC from an iPhone), so they are missing from the picture. The video itself is fine. When the editor is closed, ask the user to open the project to see them.' } : {}),
+      ...(notDrawn.length ? { effects_not_drawn: notDrawn, effects_not_drawn_why: 'These effects need WebGPU, which the browser that drew this does not have, so the layers are shown without them.' } : {}),
+      ...(kept ? { solo_is_on: `${kept} layer${kept === 1 ? ' is' : 's are'} not shown because others are soloed (get_project shows which)` } : {}),
       canvas: { width: full.width, height: full.height, aspect: doc.settings.aspect },
       video_duration: round(projectDuration(doc)),
       note: 'left, top, right, bottom are % of the frame (0, 0 = top left). on_screen is listed from front to back.',
@@ -128,8 +135,10 @@ function onScreen(doc, layout, t, { width, height }) {
     items.push(item);
   }
   // on the timeline here but without a box of their own (overlays, adjustment layers…)
+  const soloed = soloTest(doc.tracks, doc.clips);
+  const off = new Set(doc.tracks.filter((x) => x.hidden).map((x) => x.id));
   for (const c of doc.clips) {
-    if (done.has(c.id) || c.kind === 'audio' || c.hidden || t < c.start || t >= clipEnd(c)) continue;
+    if (done.has(c.id) || c.kind === 'audio' || c.hidden || off.has(c.trackId) || (soloed && !soloed(c)) || t < c.start || t >= clipEnd(c)) continue;
     items.push({ id: c.id, kind: c.kind, ...(c.name ? { name: c.name } : {}), position: 'unknown' });
   }
   return items;

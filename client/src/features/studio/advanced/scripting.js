@@ -17,6 +17,7 @@ import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { timelineWords } from '@framity/shared/studio/transcript';
 import { addEffect, compAt, duplicateLayers, layersOf, mutateComp, newLayer, run, setExpression, setParent, toCompTime, toProjectTime } from './comp';
 import { placeOnTop } from '@framity/shared/studio/layers';
+import { setSwitch } from '@framity/shared/studio/visibility';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 
 const S = useStudio.getState;
@@ -141,7 +142,11 @@ export function makeApi(path, host = openProject(path)) {
     },
     update(id, props) {
       need(id);
-      mutate((cd) => patch(cd.clips.find((x) => x.id === id), props));
+      mutate((cd) => {
+        patch(cd.clips.find((x) => x.id === id), props);
+        // off means off, also when it comes from the layer's track
+        for (const k of ['hidden', 'solo']) if (props && k in props) setSwitch(cd, [id], k, !!props[k]);
+      });
       return true;
     },
     duplicate(id) {

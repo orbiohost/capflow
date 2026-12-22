@@ -830,7 +830,7 @@ export function Timeline({ mobile = false, bare = false } = {}) {
               <AddTrackButton />
             </div>}
             <div data-new-track className={`st-newtrack flex-1 ${newTrackOver || dropHint?.newTrack ? 'over' : ''}`}>
-              <span className={mobile ? 'sticky left-[48px]' : 'sticky left-[calc(190px+12px)]'}>{mobile ? 'Hold a clip and drop it here for a new layer' : 'Drop a clip or media here to put it on a new track'}</span>
+              <span className="sticky" style={{ left: mobile ? 48 : HEADER_W + 12 }}>{mobile ? 'Hold a clip and drop it here for a new layer' : 'Drop a clip or media here to put it on a new track'}</span>
             </div>
           </div>
           {snapLine !== null && <div className="absolute top-0 bottom-0 w-px pointer-events-none z-30" style={{ left: HEADER_W + snapLine * zoom, background: '#ffd60a' }} />}

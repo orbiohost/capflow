@@ -36,7 +36,7 @@ const motion = MOTION.map((g) => tidy({
   params: g.params.map(([key, type, label, o = {}]) => tidy({ key, type, label, min: o.min, max: o.max, step: o.step, options: o.options?.map(([v]) => v), hint: o.hint })),
 }));
 const gfx = GFX.map((d) => tidy({
-  type: d.type, name: d.name, group: d.group, audio: d.audio || undefined, puppet: d.puppet || undefined,
+  type: d.type, name: d.name, group: d.group, audio: d.audio || undefined, puppet: d.puppet || undefined, needsWebGPU: d.needsWebGPU || undefined,
   params: d.params.map((p) => tidy({ key: p.key, label: p.label, type: p.type, def: p.def, min: p.min, max: p.max, options: p.options })),
 }));
 const countries = topo.objects.countries.geometries.map((g) => g.properties?.name).filter(Boolean).sort((a, b) => a.localeCompare(b, 'en'));

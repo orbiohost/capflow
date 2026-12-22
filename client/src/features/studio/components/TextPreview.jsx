@@ -152,6 +152,10 @@ function EngineSample({ content, text, anim, phase, u, fontSize, style }) {
     return drawText(ctx, model, inD + 1, inD + 10, 1);
   }, [model, inD, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // room around the text box: Hindi marks above the line, strokes and glows reach outside it
+  const bleed = Math.round((model.size || 80) * 0.4);
+  const full = { w: box.w + bleed * 2, h: box.h + bleed * 2 };
+
   useEffect(() => {
     if (typeof document === 'undefined' || !document.fonts) return undefined;
     const bump = () => setEpoch(fontEpoch());
@@ -172,7 +176,7 @@ function EngineSample({ content, text, anim, phase, u, fontSize, style }) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, c.width, c.height);
       ctx.translate(c.width / 2, c.height / 2);
-      drawText(ctx, model, t, inD + 10, c.width / box.w);
+      drawText(ctx, model, t, inD + 10, c.width / full.w);
     };
     paint(inD + 1);
     const tile = c.closest('.st-tpv');
@@ -196,10 +200,10 @@ function EngineSample({ content, text, anim, phase, u, fontSize, style }) {
       tile.removeEventListener('mouseleave', stop);
       tile.removeEventListener('blur', stop);
     };
-  }, [model, box, inD]);
+  }, [model, box, inD, full.w]);
 
   // fontSize: CSS pixels for the text's own size; else u() turns model pixels into a CSS length
   const k = fontSize ? fontSize / Math.max(1, model.size || 80) : null;
-  const size = k ? { width: `${box.w * k}px` } : { width: u(box.w) };
-  return <canvas ref={ref} className="st-tx-engine" style={{ ...size, maxWidth: '100%', aspectRatio: `${box.w} / ${box.h}`, height: 'auto', ...style }} aria-label={content} />;
+  const size = k ? { width: `${full.w * k}px` } : { width: u(full.w) };
+  return <canvas ref={ref} className="st-tx-engine" style={{ ...size, flexShrink: 0, maxWidth: `${((full.w / box.w) * 100).toFixed(1)}%`, aspectRatio: `${full.w} / ${full.h}`, height: 'auto', ...style }} aria-label={content} />;
 }

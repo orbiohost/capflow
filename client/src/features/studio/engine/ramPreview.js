@@ -142,7 +142,7 @@ export function useRamPreview() {
 // clip fields that never change the picture
 const NON_VISUAL = new Set(['audio', 'label', 'name', 'locked', 'shy']);
 // track fields that never change the picture
-const TRACK_NON_VISUAL = new Set(['name', 'locked', 'muted', 'height', 'collapsed', 'volume']);
+const TRACK_NON_VISUAL = new Set(['name', 'locked', 'muted', 'height', 'collapsed', 'volume', 'pan', 'audioSolo']);
 
 function visuallyDifferent(a, b, skip = NON_VISUAL) {
   if (a === b) return false;
