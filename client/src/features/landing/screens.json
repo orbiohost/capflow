@@ -1,12 +1,19 @@
 {
   "captions": [2400, 1500],
+  "colour": [2400, 1500],
+  "converter": [2400, 1500],
+  "converter-phone": [780, 1280],
   "cuts": [1046, 588],
   "editing": [1200, 750],
+  "effects": [2400, 1500],
   "motion": [2400, 1500],
   "motion-video": [2092, 1176],
   "panel-captions": [960, 1275],
+  "panel-effects": [960, 1575],
+  "panel-motion": [960, 1575],
   "panel-sound": [960, 1755],
   "phone": [780, 1600],
   "reel": [2400, 1500],
+  "sound": [2400, 1500],
   "studio": [2400, 1500]
 }

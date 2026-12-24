@@ -1,6 +1,6 @@
-# The app screens of the home page
+# The app screens of the home page and the feature pages
 
-Every screen on the home page is the real editor with a demo project of our own: drawn landscapes, no real people,
+Every screen on these pages is the real editor with a demo project of our own: drawn landscapes, no real people,
 brands or user data. Take them again after a design change.
 
 | File | What it does |

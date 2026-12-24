@@ -1,20 +1,23 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ArrowRight, LayoutDashboard, Menu, X } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import { Brand } from './Brand';
-import { CreditsPill } from './account/Credits';
-import { UserMenu } from './account/UserMenu';
-import { isAppRoute } from './AppShell';
+import { isAppRoute } from './appRoutes';
 import { OfferBar } from '@/features/landing/offer';
 import { AnnouncementBar } from './AnnouncementBar';
 
+// only for people who are signed in, so visitors don't load them
+const CreditsPill = dynamic(() => import('./account/Credits').then((m) => m.CreditsPill), { ssr: false });
+const UserMenu = dynamic(() => import('./account/UserMenu').then((m) => m.UserMenu), { ssr: false, loading: () => <span className="w-8 h-8 rounded-full bg-white/[0.08]" /> });
+
 const LINKS = [
   { href: '/', label: 'Home' },
-  { href: '/#features', label: 'Features' },
+  { href: '/features', label: 'Features' },
   { href: '/caption-generator', label: 'Captions' },
   { href: '/templates', label: 'Templates' },
   { href: '/pricing', label: 'Pricing' },

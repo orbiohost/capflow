@@ -2,6 +2,7 @@
   "name": "@framity/shared",
   "version": "1.0.0",
   "type": "module",
+  "sideEffects": ["./src/studio/expressions.js"],
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",

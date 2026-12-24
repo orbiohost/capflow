@@ -14,10 +14,6 @@ import { UserMenu } from './account/UserMenu';
 import { Tip, TooltipProvider } from './ui/tooltip';
 import { AnnouncementBar } from './AnnouncementBar';
 
-// Pages that live inside the signed-in app shell. Keep in sync with app/(app)/.
-const APP_PREFIXES = ['/dashboard', '/projects', '/storage', '/brand', '/tools', '/connectors', '/usage', '/billing', '/account'];
-export const isAppRoute = (pathname = '') => APP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-
 const SECTIONS = [
   {
     title: 'Workspace',

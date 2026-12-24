@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getActiveWordIndex, groupingOptions, regroupSegments, splitWordsIntoLines } from '@framity/shared';
 import { DesignPreview } from '@/features/motion/DesignPreview';
 import { getDesign } from '@/features/motion/registry';
+import { useNear } from '@/features/motion/useNear';
 import { CaptionText } from './CaptionText';
 
 // useLayoutEffect warns during server pre-rendering; the measurement only matters in the browser
@@ -103,6 +104,7 @@ function PlainPreview({
   );
 
   const frameRef = useRef(null);
+  const near = useNear(frameRef);
   const [height, setHeight] = useState(0);
   const [inView, setInView] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -174,7 +176,7 @@ function PlainPreview({
       style={{ aspectRatio: aspect, background: transparent ? 'transparent' : `linear-gradient(160deg, ${from}, ${to})` }}
     >
       <div className="caption-frame-vignette" />
-      {height > 0 && (
+      {near && height > 0 && (
         <div
           ref={fitRef}
           className="caption-frame-layer"

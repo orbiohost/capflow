@@ -49,7 +49,8 @@ export function FeatureBar() {
   );
 }
 
-function Facts({ items }) {
+/** items: [[title, text]] */
+export function Facts({ items }) {
   return (
     <ul className="mt-8 grid sm:grid-cols-3 gap-x-8 gap-y-5">
       {items.map(([title, text]) => (
@@ -114,6 +115,7 @@ export function EditorFeature() {
         ['Move anything', 'Keyframes with smooth curves, masks, motion tracking and 3D layers.'],
         ['Simple first', 'Basic shows what you need every day. Advanced has the rest when you want it.'],
       ]}
+      link={['/features/video-editor', 'More about the video editor']}
     >
       <Frame>
         <Loop name="editing" alt="The Framity timeline playing a travel video with titles, transitions, voice and music" />
@@ -134,6 +136,7 @@ export function VoiceFeature({ n, voices }) {
         ['Speed and pitch', 'Make a voice slower, faster, higher or deeper, and choose the mood it speaks in.'],
         ['Sounds that fit', 'Whooshes, pops, clicks and hits in groups, with search and favourites.'],
       ]}
+      link={['/features/ai-voice', 'Listen to every AI voice']}
     >
       <div className="grid lg:grid-cols-[0.8fr_1.2fr] gap-6 lg:gap-10 items-center">
         <Frame className="w-full max-w-[380px] mx-auto">
@@ -160,6 +163,7 @@ export function MotionFeature({ n }) {
         ['Maps and routes', 'Type two places and watch the plane fly, on a flat map or a globe.'],
         ['Or build your own', 'Shapes, text animation, cloners and expressions, for people who know them from After Effects.'],
       ]}
+      link={['/features/motion-graphics', 'More about motion graphics']}
     >
       <Frame>
         <Screen name="motion" phone="motion-video" alt="A globe with a flight route, a number counter and a bar chart made in Framity's motion graphics panel" />
@@ -180,6 +184,7 @@ export function EffectsFeature({ n }) {
         ['Easy to find', 'Ordered in packs, with search, favourites and the ones you used last.'],
         ['With a matching sound', 'Each transition can bring the sound that suits it.'],
       ]}
+      link={['/features/transitions-effects', 'More about transitions and effects']}
     >
       <Frame>
         <Loop name="cuts" alt="Four of Framity's video transitions, one after the other, between drawn landscapes" />
@@ -195,6 +200,24 @@ const CHAT = [
   ['ai', 'I changed the three transitions and moved the camp to the end. It is in your editor now.'],
 ];
 
+export function ExampleChat() {
+  return (
+    <div className="glass-tile rounded-[24px] p-4 sm:p-5">
+      <div className="text-[12.5px] font-medium text-white/45">Example chat</div>
+      <ul className="mt-3 space-y-2.5">
+        {CHAT.map(([who, text]) => (
+          <li key={text} className={cn('flex', who === 'you' && 'justify-end')}>
+            <p className={cn('max-w-[88%] rounded-2xl px-4 py-2.5 text-[14.5px] leading-relaxed', who === 'you' ? 'bg-white text-black' : 'bg-white/[0.08] text-white/85')}>
+              <span className="sr-only">{who === 'you' ? 'You: ' : 'Assistant: '}</span>
+              {text}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function AssistantsFeature() {
   return (
     <Feature
@@ -207,21 +230,10 @@ export function AssistantsFeature() {
         ['You stay in charge', 'Pause it at any time, and undo what it did with Ctrl+Z.'],
         ['Connect in a minute', 'Copy one address from your account into the assistant, sign in and allow it.'],
       ]}
+      link={['/features/ai-assistants', 'More about AI assistants']}
     >
       <div className="grid lg:grid-cols-[0.8fr_1.2fr] gap-6 lg:gap-8 items-center">
-        <div className="glass-tile rounded-[24px] p-4 sm:p-5">
-          <div className="text-[12.5px] font-medium text-white/45">Example chat</div>
-          <ul className="mt-3 space-y-2.5">
-            {CHAT.map(([who, text]) => (
-              <li key={text} className={cn('flex', who === 'you' && 'justify-end')}>
-                <p className={cn('max-w-[88%] rounded-2xl px-4 py-2.5 text-[14.5px] leading-relaxed', who === 'you' ? 'bg-white text-black' : 'bg-white/[0.08] text-white/85')}>
-                  <span className="sr-only">{who === 'you' ? 'You: ' : 'Assistant: '}</span>
-                  {text}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ExampleChat />
         <Frame>
           <Screen name="reel" phone="phone" alt="The finished reel open in the Framity editor, with captions, music and transitions on the timeline" />
         </Frame>
@@ -231,7 +243,7 @@ export function AssistantsFeature() {
 }
 
 const TOOLS = [
-  [FileVideo, 'Media converter', 'MOV to MP4, video to MP3, smaller files for WhatsApp. It runs on your device, so nothing is uploaded.'],
+  [FileVideo, 'Media converter', 'MOV to MP4, video to MP3, smaller files for WhatsApp. It runs on your device, so nothing is uploaded.', '/features/media-converter'],
   [UserRound, 'Background removal', 'Cut a person out of a video without a green screen.'],
   [Palette, 'Brand kit', 'Your logo, colours and fonts, one click away in every project.'],
   [LayoutTemplate, 'Reel templates', 'Start from a finished reel and put your own clips in.'],
@@ -244,10 +256,12 @@ export function MoreTools() {
     <section className={cn(WRAP, 'w-full py-16 sm:py-24')}>
       <SectionHeading eyebrow="More tools" title="Everything around the edit" />
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
-        {TOOLS.map(([Icon, title, text]) => (
+        {TOOLS.map(([Icon, title, text, href]) => (
           <GlassSpotlight key={title} intensity={0.08} className="rounded-[24px] p-6 sm:p-7">
             <Icon className="w-6 h-6 text-brand-soft" />
-            <h3 className="mt-5 text-[18px] font-semibold tracking-[-0.02em] text-white">{title}</h3>
+            <h3 className="mt-5 text-[18px] font-semibold tracking-[-0.02em] text-white">
+              {href ? <Link href={href} className="inline-flex items-center gap-1.5 hover:text-brand-soft transition-colors">{title} <ArrowRight className="w-4 h-4" aria-hidden /></Link> : title}
+            </h3>
             <p className="mt-1.5 text-[14.5px] leading-relaxed text-white/55">{text}</p>
           </GlassSpotlight>
         ))}

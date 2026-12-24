@@ -24,7 +24,7 @@ export function PageHero({ eyebrow, title, text, children }) {
       <div className="absolute inset-x-0 bottom-0 h-32 -z-10 bg-gradient-to-b from-transparent to-ink" />
       <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-20 sm:pt-28 pb-14 text-center">
         {eyebrow && <div className="text-[13px] font-semibold text-brand-soft">{eyebrow}</div>}
-        <h1 className="mt-3 text-[40px] sm:text-[60px] leading-[1.02] font-bold tracking-[-0.045em] text-white">{title}</h1>
+        <h1 className="mt-3 text-[40px] sm:text-[60px] leading-[1.02] font-bold tracking-[-0.045em] text-white text-balance">{title}</h1>
         {text && <p className="mt-5 text-[17px] sm:text-[19px] leading-relaxed text-white/60">{text}</p>}
         {children}
       </div>
@@ -105,11 +105,13 @@ export function Footer() {
     {
       title: 'Product',
       links: [
-        ['Video editor', '/#editor'],
-        ['AI voice and sound', '/#voice'],
-        ['Motion graphics', '/#motion'],
-        ['Transitions and effects', '/#effects'],
-        ['AI assistants', '/#assistants'],
+        ['Video editor', '/features/video-editor'],
+        ['AI voice and sound', '/features/ai-voice'],
+        ['Motion graphics', '/features/motion-graphics'],
+        ['Transitions and effects', '/features/transitions-effects'],
+        ['AI assistants', '/features/ai-assistants'],
+        ['Media converter', '/features/media-converter'],
+        ['All features', '/features'],
         ['Caption templates', '/templates'],
         ['Pricing', '/pricing'],
       ],

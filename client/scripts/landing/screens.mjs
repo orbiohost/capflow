@@ -74,6 +74,14 @@ const SHOTS = {
   // one panel, large: from the layout for small windows, where a panel has the full height
   'panel-sound': { of: 'wide', at: 6.6, tab: 'Sound', text: 'By noon the lake was ours.', only: '.st-drawer.left', how: { width: 1000, height: 960, scale: 3 } },
   'panel-captions': { of: 'reel', at: 4.35, tab: 'Captions', only: '.st-drawer.left', how: { width: 1000, height: 800, scale: 3 } },
+  // for the feature pages
+  effects: { of: 'cuts', at: 1.62, layout: 'Essentials', panel: 'transitions', select: 'Boat on' },
+  colour: { of: 'wide', at: 6.6, layout: 'Colour', select: 'Boat on' },
+  sound: { of: 'wide', at: 6.6, layout: 'Essentials', panel: 'sound', text: 'By noon the lake was ours.', select: 'By noon' },
+  'panel-motion': { of: 'motion', at: 4.7, tab: 'Motion', only: '.st-drawer.left', how: { width: 1000, height: 900, scale: 3 } },
+  'panel-effects': { of: 'cuts', at: 1.62, tab: 'Transitions', only: '.st-drawer.left', how: { width: 1000, height: 900, scale: 3 } },
+  converter: { files: ['sunrise', 'lake'], how: { width: 1200, height: 750 } },
+  'converter-phone': { files: ['sunrise', 'lake'], how: { width: 390, height: 640, phone: true } },
   // only the video
   'motion-video': { of: 'motion', at: 4.7, layout: 'Focus', only: 'video', how: { width: 1280, height: 1000 } },
 };
@@ -95,12 +103,30 @@ const drawn = (page) => page.waitForFunction(() => {
   return lit > 300;
 }, { timeout: 25_000, polling: 400 }).catch(() => console.warn('the picture stayed dark'));
 
+/** The media converter, with two of the clips turned into MP4s for WhatsApp. */
+async function converter(s) {
+  const page = await open('/tools/converter', s.how);
+  await page.waitForFunction(() => document.body.innerText.includes('Drop files here'), { polling: 200 });
+  await wait(1500);
+  const [picker] = await Promise.all([
+    page.waitForFileChooser(),
+    page.evaluate(() => [...document.querySelectorAll('button')].find((x) => x.textContent.includes('Drop files here')).click()),
+  ]);
+  await picker.accept(s.files.map((n) => `${CLIPS}/${n}.mp4`));
+  await wait(2500);
+  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('WhatsApp'))?.click());
+  await wait(2500);
+  return { page, part: page };
+}
+
 async function setUp(ids, s, at) {
+  if (s.files) return converter(s);
   const page = await studio(ids[s.of], s.how);
   if (s.layout) {
+    // (a menu item has its name and a line about it; a tab only the name)
     await press(page, 'Editing');
     await wait(500);
-    await page.evaluate((name) => [...document.querySelectorAll('button,[role^=menuitem],[role=option]')].find((b) => b.offsetParent && b.textContent.trim().startsWith(name))?.click(), s.layout);
+    await page.evaluate((name) => [...document.querySelectorAll('button,[role^=menuitem],[role=option]')].find((b) => b.offsetParent && b.textContent.trim().startsWith(name) && b.textContent.trim().length > name.length)?.click(), s.layout);
     await wait(1200);
   }
   await seek(page, at);

@@ -1,6 +1,7 @@
 # Plan: a landing page for the whole app, not only captions
 
-Status: 2026-12-24. Phases 1 to 3 are built. Phases 4 (feature pages) and 5 (speed) are open. Launch is 2027-01-01.
+Status: 2026-12-24. All 5 phases are built; 1 to 3 are live. Launch is 2027-01-01.
+Speed: public pages load one font for the site (`client/src/app/fonts`); the list of video fonts is only on the editing pages (`client/src/components/VideoFonts.jsx`).
 How to take the app screens again: `client/scripts/landing/README.md`.
 
 ## 1. What the page is today (checked on framity.com)

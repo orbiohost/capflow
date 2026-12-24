@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import {
@@ -23,11 +23,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useAuth } from './AuthProvider';
+import { PaletteContext } from './paletteContext';
 import { useStudio } from './StudioDialogs';
 import { dashboardApi } from '@/features/dashboard/api';
 
-const PaletteContext = createContext({ open: () => {}, available: false });
-export const useCommandPalette = () => useContext(PaletteContext);
+export { useCommandPalette } from './paletteContext';
 
 const PAGES = [
   { href: '/dashboard', label: 'Home', icon: Home, keywords: 'dashboard start studio' },

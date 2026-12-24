@@ -6,6 +6,7 @@ import { prisma } from './db.js';
 import { loadUser, requireAdmin, requireUser } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { sameOrigin } from './middleware/same-origin.js';
+import { compressedFont } from './lib/fontFiles.js';
 import { rateLimit } from './lib/rate-limit.js';
 
 import accountRoutes from './routes/account.js';
@@ -65,6 +66,7 @@ export function createApp() {
   // Caption fonts for the editor preview (same files the renderer burns in)
   app.use(
     '/api/fonts',
+    compressedFont,
     express.static(config.fontsDir, { dotfiles: 'deny', index: false, maxAge: '1d', fallthrough: false }),
   );
 

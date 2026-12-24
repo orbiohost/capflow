@@ -1,5 +1,6 @@
 import { TEMPLATE_CATEGORIES } from '@framity/shared';
 import { GUIDES } from '@/features/guides/guides';
+import { FEATURE_PAGES } from '@/features/landing/featurePages';
 import { USE_CASES } from '@/features/seo/useCases';
 import { abs } from '@/lib/seo';
 
@@ -11,6 +12,8 @@ export default function sitemap() {
     page('/', 1, 'daily'),
     page('/caption-generator', 0.9),
     ...USE_CASES.map((u) => page(`/caption-generator/${u.slug}`, 0.9)),
+    page('/features', 0.9),
+    ...FEATURE_PAGES.map((f) => page(`/features/${f.slug}`, 0.9)),
     page('/templates', 0.8),
     ...TEMPLATE_CATEGORIES.map((c) => page(`/templates/${c.id}`, 0.7)),
     page('/pricing', 0.8),

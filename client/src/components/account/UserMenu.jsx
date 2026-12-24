@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { BarChart3, CreditCard, FolderOpen, Home, LogOut, Receipt, Search, Settings } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
-import { useCommandPalette } from '@/components/CommandPalette';
+import { useCommandPalette } from '@/components/paletteContext';
 import {
   DropdownMenu,
   DropdownMenuContent,

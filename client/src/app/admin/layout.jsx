@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { Brand } from '@/components/Brand';
+import { VideoFonts } from '@/components/VideoFonts';
 import { cn } from '@/lib/cn';
 
 // Grouped the way an owner thinks about the business, not by database table
@@ -70,7 +71,7 @@ const SECTIONS = [
   },
 ];
 
-export default function AdminLayout({ children }) {
+function AdminShell({ children }) {
   const pathname = usePathname() || '';
   const router = useRouter();
   const { user, status, logout } = useAuth();
@@ -193,5 +194,14 @@ export default function AdminLayout({ children }) {
         <div className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 print:p-0 print:max-w-none">{children}</div>
       </div>
     </div>
+  );
+}
+
+export default function AdminLayout({ children }) {
+  return (
+    <>
+      <VideoFonts />
+      <AdminShell>{children}</AdminShell>
+    </>
   );
 }

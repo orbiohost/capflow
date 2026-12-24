@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import { designStyle } from '@framity/shared';
 import { drawDesignCaption, loadDesignFonts } from './engine/renderDesign';
 import { sampleCaption } from './sample';
+import { useNear } from './useNear';
 
 /** The moment a paused card shows: the last one before the caption starts to leave. */
 const stillTime = (design, c) => {
@@ -27,11 +28,12 @@ export function DesignPreview({
 }) {
   const canvas = useRef(null);
   const wrap = useRef(null);
+  const near = useNear(wrap);
 
   useEffect(() => {
     const cv = canvas.current;
     const el = wrap.current;
-    if (!cv || !design) return undefined;
+    if (!cv || !design || !near) return undefined;
     const style = { ...designStyle(design), ...(styleOverride || {}), ...(centered ? { positionX: 50, positionY: 50 } : {}) };
     const captions = sampleCaption(sample || design.sample, style, 0.35);
     if (!captions.length) return undefined;
@@ -119,7 +121,7 @@ export function DesignPreview({
       el.removeEventListener('pointerenter', enter);
       el.removeEventListener('pointerleave', leave);
     };
-  }, [design, styleOverride, sample, play, zoom, centered, fit]);
+  }, [near, design, styleOverride, sample, play, zoom, centered, fit]);
 
   const [from, to] = mood || ['#111111', '#2a2a2a'];
   return (

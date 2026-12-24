@@ -192,7 +192,8 @@ export function Hero() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 pb-14 sm:pb-20">
         <div className="text-center max-w-4xl mx-auto">
-          <h1 className="text-[40px] leading-[1.04] sm:text-[60px] lg:text-[72px] font-bold tracking-[-0.045em] text-white text-balance">
+          {/* 36px: as many lines before and after the font arrives, so the page doesn't jump on phones */}
+          <h1 className="text-[36px] leading-[1.04] sm:text-[60px] lg:text-[72px] font-bold tracking-[-0.045em] text-white text-balance">
             The AI video editor for Reels, Shorts <span className="text-brand-gradient">and everything after</span>
           </h1>
           <p className="mt-6 text-[17px] sm:text-[19px] leading-relaxed text-white/65 max-w-2xl mx-auto text-pretty">

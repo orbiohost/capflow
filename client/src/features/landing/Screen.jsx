@@ -7,8 +7,8 @@ import SIZES from './screens.json';
 // Real screens of the app, made by client/scripts/landing (see its README) into public/landing.
 const src = (name, ext) => `/landing/${name}.${ext}`;
 
-/** A picture of the app. `phone`: the name of another picture for small screens, where a whole screen would be too small to read. */
-export function Screen({ name, phone, alt, eager = false, className }) {
+/** A picture of the app. `phone`: the name of another picture for small screens, where a whole screen would be too small to read. half: it fills half of a wide page. */
+export function Screen({ name, phone, alt, eager = false, half = false, className }) {
   const [w, h] = SIZES[name];
   const small = phone && SIZES[phone];
   return (
@@ -16,7 +16,7 @@ export function Screen({ name, phone, alt, eager = false, className }) {
       {small && ['avif', 'webp'].map((ext) => (
         <source key={ext} media="(max-width: 639px)" type={`image/${ext}`} srcSet={src(phone, ext)} width={small[0]} height={small[1]} />
       ))}
-      <source type="image/avif" srcSet={`${src(`${name}-s`, 'avif')} ${Math.round(w / 2)}w, ${src(name, 'avif')} ${w}w`} sizes="(max-width: 1100px) 94vw, 1040px" />
+      <source type="image/avif" srcSet={`${src(`${name}-s`, 'avif')} ${Math.round(w / 2)}w, ${src(name, 'avif')} ${w}w`} sizes={half ? '(max-width: 767px) 94vw, 540px' : '(max-width: 1100px) 94vw, 1040px'} />
       <img
         src={src(name, 'webp')}
         width={w}
