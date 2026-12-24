@@ -130,18 +130,26 @@ struct M { res: vec2f, pad: vec2f };
 @group(0) @binding(0) var<uniform> m: M;
 @group(0) @binding(1) var samp: sampler;
 @group(0) @binding(2) var t_tex: texture_2d<f32>;
-struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
-@vertex fn vs(@location(0) p: vec3f, @location(1) uv: vec2f) -> VOut {
+struct VOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f, @location(1) light: f32 };
+@vertex fn vs(@location(0) p: vec3f, @location(1) uv: vec2f, @location(2) more: vec2f) -> VOut {
   var o: VOut;
-  o.pos = vec4f(p.x / m.res.x * 2.0 - 1.0, 1.0 - p.y / m.res.y * 2.0, p.z * 0.5 + 0.5, 1.0);
+  o.light = more.y;
+  o.pos = vec4f(p.x / m.res.x * 2.0 - 1.0, 1.0 - p.y / m.res.y * 2.0, p.z * 0.5 + 0.5, 1.0) * more.x;
   o.uv = vec2f(uv.x, 1.0 - uv.y);
   return o;
 }
-@fragment fn fs(v: VOut) -> @location(0) vec4f { return textureSampleLevel(t_tex, samp, v.uv, 0.0); }
+@fragment fn fs(v: VOut) -> @location(0) vec4f {
+  let c = textureSampleLevel(t_tex, samp, v.uv, 0.0);
+  if (v.light == 1.0) { return c; }
+  return vec4f(min(c.rgb * v.light, vec3f(c.a)), c.a);
+}
 `;
 
-function buildMesh(device, s, format) {
-  const key = `mesh\n${format}`;
+// 4 samples a pixel for pieces with edges inside the frame (32 bit can't be)
+const samplesOf = (def, format) => (def.smooth && format !== 'rgba32float' ? 4 : 1);
+
+function buildMesh(device, s, format, count = 1) {
+  const key = `mesh\n${format}\n${count}`;
   let e = s.pipelines.get(key);
   if (e) return e;
   e = {};
@@ -156,10 +164,12 @@ function buildMesh(device, s, format) {
       buffers: [
         { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
         { arrayStride: 8, attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x2' }] },
+        { arrayStride: 8, attributes: [{ shaderLocation: 2, offset: 0, format: 'float32x2' }] },
       ],
     },
     fragment: { module, entryPoint: 'fs', targets: [{ format }] },
     primitive: { topology: 'triangle-list' },
+    multisample: { count },
     depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'less' },
   }).then((p) => (e.pipeline = p), (err) => {
     e.error = err;
@@ -263,7 +273,7 @@ export class GpuFxEngine {
     if (def.draw) return 'no';
     if (def.mesh) {
       if (!def.wgslMesh) return 'no';
-      const e = buildMesh(this.device, this.s, fmt);
+      const e = buildMesh(this.device, this.s, fmt, samplesOf(def, fmt));
       if (e.error) return 'no';
       return e.pipeline ? 'ready' : 'building';
     }
@@ -305,7 +315,7 @@ export class GpuFxEngine {
       // effects that keep values outside 0..1 always run on float targets (as in run())
       const fmt = this.formatFor(def.float ? Math.max(depth, 16) : depth);
       fmts.add(fmt);
-      if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt).promise);
+      if (def.mesh && def.wgslMesh) jobs.push(buildMesh(this.device, this.s, fmt, samplesOf(def, fmt)).promise);
       if (def.gpuParticles) jobs.push(particlePipeline(this.device, fmt).promise);
       if (def.gpuSort) jobs.push(sortPipeline(this.device, fmt).promise);
       const list = passesOf(def);
@@ -488,10 +498,10 @@ export class GpuFxEngine {
       if (def.mesh) {
         const target = this.targets[flip];
         flip = 1 - flip;
-        const mesh = def.mesh(item.values, { w, h, unit, entry: item.entry, k: item.k ?? 1 });
+        const mesh = def.mesh(item.values, { w, h, unit, time, map: item.map, entry: item.entry, k: item.k ?? 1 });
         const buf = this.uniformBuffer(n++, 16);
         device.queue.writeBuffer(buf, 0, new Float32Array([w, h, 0, 0]));
-        this.drawMesh(enc2, mesh, this.bindGroup(buf, keep, keep, keep), target);
+        this.drawMesh(enc2, mesh, this.bindGroup(buf, keep, keep, keep), target, samplesOf(def, this.size.fmt));
         device.queue.submit([enc2.finish()]);
         cur = target;
         continue;
@@ -545,8 +555,12 @@ export class GpuFxEngine {
     return this.canvas;
   }
 
+  clearTarget(enc, target) {
+    enc.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] }).end();
+  }
+
   /** Draw a bent mesh (Puppet) into `target`, its input bound as t_tex. */
-  drawMesh(enc, { pos, uv, idx }, bind, target) {
+  drawMesh(enc, { pos, uv, more, idx }, bind, target, count = 1) {
     const device = this.device;
     const grow = (name, data, usage) => {
       let b = this[name];
@@ -560,22 +574,30 @@ export class GpuFxEngine {
     const pb = grow('meshPos', pos instanceof Float32Array ? pos : new Float32Array(pos), GPUBufferUsage.VERTEX);
     const ub = grow('meshUv', uv instanceof Float32Array ? uv : new Float32Array(uv), GPUBufferUsage.VERTEX);
     const ib = grow('meshIdx', idx instanceof Uint32Array ? idx : new Uint32Array(idx), GPUBufferUsage.INDEX);
+    const mb = grow('meshMore', more || new Float32Array((pos.length / 3) * 2).fill(1), GPUBufferUsage.VERTEX);
+    if (!idx.length) return this.clearTarget(enc, target);
+    if (count > 1 && this.soft?.from !== this.targets) {
+      for (const t of [this.soft?.color, this.soft?.depth]) t?.destroy();
+      const at = { size: [this.size.w, this.size.h], sampleCount: count, usage: GPUTextureUsage.RENDER_ATTACHMENT };
+      this.soft = { from: this.targets, color: device.createTexture({ ...at, format: this.size.fmt }), depth: device.createTexture({ ...at, format: 'depth16unorm' }) };
+    }
     this.depthTex ||= device.createTexture({ size: [this.size.w, this.size.h], format: 'depth16unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT });
     const pass = enc.beginRenderPass({
-      colorAttachments: [{ view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }],
-      depthStencilAttachment: { view: this.depthTex.createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
+      colorAttachments: [count > 1 ? { view: this.soft.color.createView(), resolveTarget: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'discard' } : { view: target.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }],
+      depthStencilAttachment: { view: (count > 1 ? this.soft.depth : this.depthTex).createView(), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' },
     });
-    pass.setPipeline(buildMesh(device, this.s, this.size.fmt).pipeline);
+    pass.setPipeline(buildMesh(device, this.s, this.size.fmt, count).pipeline);
     pass.setBindGroup(0, bind);
     pass.setVertexBuffer(0, pb);
     pass.setVertexBuffer(1, ub);
+    pass.setVertexBuffer(2, mb);
     pass.setIndexBuffer(ib, 'uint32');
     pass.drawIndexed(idx.length);
     pass.end();
   }
 
   dispose() {
-    for (const b of [this.meshPos, this.meshUv, this.meshIdx]) b?.destroy();
+    for (const b of [this.meshPos, this.meshUv, this.meshMore, this.meshIdx, this.soft?.color, this.soft?.depth]) b?.destroy();
     this.depthTex?.destroy();
     for (const t of [...this.targets, ...(this.scratch?.tex || []), this.input, this.map, this.lut]) t?.destroy();
     for (const b of this.buffers) b.destroy();

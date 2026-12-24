@@ -8,7 +8,7 @@ import { morphShape, morphTarget } from '@framity/shared/studio/layers';
 import { framesFromContour, pairKeys, pathKeys, setHandles, smoothPath, straightPath } from '@framity/shared/studio/motionPath';
 import { fillOf, outlineOf } from '@framity/shared/studio/morph';
 import { flatten, parsePath } from '@framity/shared/studio/svg';
-import { runsFor, styleRange } from '@framity/shared/studio/textRuns';
+import { SUB, SUPER, runsFor, styleRange } from '@framity/shared/studio/textRuns';
 import { SHAPES } from '@framity/shared/studio/catalog';
 import { geometry, readSvg } from './shapeTools.js';
 import { BASE, EASE_HELP, P, PAINT, clipOf, easeArg, easeOf, editableClip, fontName, fontNote, fontWeight, num, obj, oneOf, paint, paintArg, round, str } from './helpers.js';
@@ -143,11 +143,12 @@ const setMotionPath = {
     },
     curve: { type: 'string', enum: ['smooth', 'straight'], description: 'Default smooth, or straight when you give handles of your own (points without one are corners)' },
     auto_orient: { type: 'boolean', description: 'Face the direction of travel; its own rotation is added (90 if the artwork points up)' },
+    even_speed: { type: 'boolean', description: 'true: the points between the first and the last find their own time, so the whole move runs at one even speed with the first point\'s ease (roving keyframes). false: they keep the times they have now' },
   }, ['project_id', 'clip_id']),
   apply: (doc, a) => {
     const clip = movable(doc, a.clip_id);
     const { width: W, height: H } = frameSize(doc.settings);
-    if (a.points === undefined && a.curve === undefined && a.auto_orient === undefined) throw badRequest('Give points, curve or auto_orient');
+    if (a.points === undefined && a.curve === undefined && a.auto_orient === undefined && a.even_speed === undefined) throw badRequest('Give points, curve, even_speed or auto_orient');
     const given = a.points;
     if (given !== undefined) {
       if (!Array.isArray(given) || given.length < 2 || given.length > 200) throw badRequest('points must be a list of 2 to 200 positions');
@@ -169,12 +170,20 @@ const setMotionPath = {
         smoothPath(clip, W / H);
       } else straightPath(clip);
     }
+    if (a.even_speed !== undefined) {
+      const keys = pairKeys(clip, (key, t) => valueAt(clip, key, t));
+      if (keys.length < 3) throw badRequest('even_speed needs at least three points');
+      for (const k of keys.slice(1, -1)) for (const f of [k.x, k.y]) {
+        if (a.even_speed) f.rove = true;
+        else delete f.rove;
+      }
+    }
     if (a.auto_orient !== undefined) clip.orient = !!a.auto_orient;
     const keys = pathKeys(clip);
     const notes = [];
     if (keys.length === 2 && !keys.some((k) => k.x.so || k.y.so || k.x.si || k.y.si) && a.curve !== 'straight') notes.push('Two points make a straight line: add one in between, or give handles (in / out), for a curve.');
-    if (clip.orient && keys.length < 2) notes.push('It does not move yet, so auto_orient has nothing to follow.');
-    return { clip_id: clip.id, start: round(clip.start), points: keys.length, auto_orient: !!clip.orient, ...(notes.length ? { note: notes.join(' ') } : {}) };
+    if (clip.orient === true && keys.length < 2) notes.push('It does not move yet, so auto_orient has nothing to follow.');
+    return { clip_id: clip.id, start: round(clip.start), points: keys.length, auto_orient: clip.orient || false, ...(notes.length ? { note: notes.join(' ') } : {}) };
   },
 };
 
@@ -260,6 +269,9 @@ const styleWords = {
           occurrence: { type: 'integer', minimum: 1, description: 'Only the 1st, 2nd… time it is there. Default every time' },
           color: paintArg(PAINT), font: { type: 'string' }, weight: { type: 'integer', description: '100 to 900' }, italic: { type: 'boolean' },
           size: { type: 'number', description: 'Times the size of the text: 1.5 = half as big again' },
+          shift: { type: 'number', description: 'Above the baseline (below 0: under it), as a fraction of the text\'s size' },
+          track: { type: 'number', description: 'Extra room after each letter, in thousandths of its size (kerning by hand)' },
+          script: { type: 'string', enum: ['super', 'sub'], description: 'super: small and raised (x²), sub: small and lowered (H₂O)' },
           clear: { type: 'boolean', description: 'Take these words back to the style of the text first' },
         },
       },
@@ -279,6 +291,9 @@ const styleWords = {
       if (!words.trim()) throw badRequest('words is empty');
       const at = find(content, words, s.occurrence === undefined || s.occurrence === null ? undefined : Math.round(num(s.occurrence, 'occurrence', { min: 1, max: MAX_STYLED })));
       const patch = {};
+      if (s.script != null) Object.assign(patch, oneOf(s.script, ['super', 'sub'], 'script') === 'super' ? SUPER : SUB);
+      if (s.shift != null) patch.shift = num(s.shift, 'shift', { min: -3, max: 3 });
+      if (s.track != null) patch.track = num(s.track, 'track', { min: -500, max: 2000 });
       if (s.color != null) patch.color = paint(s.color, 'color');
       if (s.font != null) patch.font = fontName(doc, s.font);
       if (s.weight != null) patch.weight = fontWeight(s.weight, 'weight');
@@ -287,7 +302,7 @@ const styleWords = {
         if (Number(s.size) > 10) throw badRequest('size is a multiple of the text\'s size (1.5 = half as big again), not pixels');
         patch.size = num(s.size, 'size', { min: 0.1, max: 10 });
       }
-      if (!Object.keys(patch).length && !s.clear) throw badRequest(`"${words.slice(0, 60)}": give a color, font, weight, italic, size or clear`);
+      if (!Object.keys(patch).length && !s.clear) throw badRequest(`"${words.slice(0, 60)}": give a color, font, weight, italic, size, script, shift, track or clear`);
       return { words, at, patch, clear: !!s.clear };
     });
     if (a.clear_all) clip.text.runs = null;

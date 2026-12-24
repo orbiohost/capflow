@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { prisma } from '../db.js';
+import { mayRead } from '../lib/sharing.js';
 import { contentTypeFor, getObject, isValidKey, ownerFromKey, signedUrl } from '../lib/s3.js';
 
 const router = Router();
@@ -56,7 +57,8 @@ router.get('/*path', async (req, res) => {
   const key = [].concat(req.params.path).join('/');
   const ownerId = isValidKey(key) ? await findOwner(key) : null;
 
-  if (!ownerId || (ownerId !== req.user.id && req.user.role !== 'admin')) {
+  // (or it belongs to a project someone shared with them)
+  if (!ownerId || (ownerId !== req.user.id && req.user.role !== 'admin' && (req.renderer || !(await mayRead(req.user.id, ownerId, key))))) {
     return res.status(404).json({ error: 'File not found' });
   }
 

@@ -11,9 +11,11 @@ import { RenderButton } from './CacheSettings';
 import { create } from 'zustand';
 import { useOpenStudio as useStudio, useShownTime, useStudio as useRootStudio } from '../store';
 import { compFrame } from '@framity/shared/studio/comps';
-import { DEFAULT_MASK, clipEnd, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt } from '../model';
+import { alignSide, setBaseValue, DEFAULT_MASK, clipEnd, formatUnit, frameAt, frameSize, projectDuration, timelineEnd, valueAt, wordsAt, fpsLabel, partsToTime } from '../model';
 import { invert, parentMatrix } from '../engine/layerMath';
+import { outwards } from '@framity/shared/studio/maskShape';
 import { limbOf } from '@framity/shared/studio/rig';
+import { findItem, itemSpace, itemsAt, movedItems } from '@framity/shared/studio/shapeItems';
 import { anchorToSpot, entryBounds, hasAnchor, snapSpot, writeAnchor } from '../advanced/anchor';
 import { capShift, fontString } from '../engine/draw';
 import { hasDevanagari } from '../engine/textLayout';
@@ -38,7 +40,13 @@ import { AlignViewerButton } from './AlignTools';
 import { CanvasToolBar } from './CanvasToolBar';
 import { addPencilLine, addRigJoint, currentDrawing, usePencil } from '../drawing';
 import { MotionPath } from './MotionPath';
+import { LIQUIFY_BRUSH, WarpHandles, onLayer } from './WarpHandles';
+import { linesAt, snapToLines } from '@framity/shared/studio/guideLines';
+import { GuideLines, RULER, Rulers, guideMenuItems, guidesShown } from './Rulers';
+import { SnapshotButton, ViewerToolsLayer, exposureStyle, shownArea, viewerToolItems, viewerToolsOn } from './ViewerTools';
+import { useViewerTools } from '../viewerTools';
 import { SocialGuide } from './SocialGuide';
+import { SideViews } from './SideViews';
 import { PENCIL_CURSOR, penCursor } from './penCursor';
 import { usePenOptions, useShapeStyle } from '../shell/aeTools';
 import { activeGuide, socialGuideItems } from '../socialGuide';
@@ -76,6 +84,7 @@ export function Preview({ bare = false } = {}) {
   // just its area, at its own size, as After Effects shows a composition. Its layers still live in
   // canvas coordinates, so everything drawn over the picture (handles, paths, guides) is unchanged.
   const win = useRootStudio((s) => (s.compPath.length && s.doc ? compFrame(compAt(s.doc, s.compPath).holder) : null), shallowFrame);
+  const roi = useViewerTools((s) => s.roi), exposure = useViewerTools((s) => s.exposure);
   // Info: the pixel under the pointer, in project pixels (Advanced mode, off unless turned on in
   // the Guides menu: each reading copies a pixel back from the canvas, which costs playback time)
   const [info, setInfo] = useState(null);
@@ -124,7 +133,7 @@ export function Preview({ bare = false } = {}) {
     if (!el) return;
     const measure = () => {
       const r = el.getBoundingClientRect();
-      const pad = 24;
+      const pad = prefs.rulers ? 24 + 2 * RULER : 24;
       // fit the pre-comp's own area, not the whole canvas
       const fit = Math.min((r.width - pad) / (FW * (win?.w || 1)), (r.height - pad) / (FH * (win?.h || 1)));
       const k = zoom === 'fit' ? fit : zoom;
@@ -152,7 +161,7 @@ export function Preview({ bare = false } = {}) {
       ro.disconnect();
       mq?.removeEventListener?.('change', onDpr);
     };
-  }, [FW, FH, zoom, win?.w, win?.h]);
+  }, [FW, FH, zoom, win?.w, win?.h, prefs.rulers]);
 
   // ---- zoom with the wheel, around the pointer; pan by dragging around the frame ----------------
   // the point under the pointer to keep there after the zoom: { fx, fy, cx, cy } (frame fractions, viewer px)
@@ -274,6 +283,7 @@ export function Preview({ bare = false } = {}) {
     <div ref={wrapRef} className="flex flex-col h-full min-h-0" style={{ background: 'var(--s-panel)' }} data-tour="preview">
       <ViewerTabs />
       <CanvasToolBar />
+      <div className="st-viewer-wrap relative flex-1 min-h-0 min-w-0 flex">
       <div ref={boxRef} className={`st-viewer flex-1 min-h-0 flex relative bg-${prefs.viewerBg || 'dark'} ${zoom === 'fit' ? 'overflow-hidden' : 'overflow-auto st-scroll'}`}
         data-zoomed={zoom !== 'fit' || undefined}
         data-view-tool={viewTool || undefined}
@@ -285,13 +295,13 @@ export function Preview({ bare = false } = {}) {
           const pct = (v) => `${v * 100}%`;
           // the guides measure the pre-comp's area; the picture shows only that area
           const area = win ? { position: 'absolute', left: pct(win.x), top: pct(win.y), width: pct(win.w), height: pct(win.h) } : null;
-          const clip = win ? `inset(${pct(win.y)} ${pct(Math.max(0, 1 - win.x - win.w))} ${pct(Math.max(0, 1 - win.y - win.h))} ${pct(win.x)})` : undefined;
+          const clip = shownArea(win, roi);
           const frame = (
             <div className={`${win ? 'absolute' : 'relative m-auto'} shrink-0 st-frame`}
               style={win ? { width: box.w, height: box.h, left: -win.x * box.w, top: -win.y * box.h } : { width: box.w, height: box.h }}
               onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
               <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`}
-                style={{ ...(prefs.transparencyGrid ? null : { background: '#000' }), clipPath: clip }} />
+                style={{ ...(prefs.transparencyGrid ? null : { background: '#000' }), clipPath: clip, ...exposureStyle(exposure) }} />
               {(() => {
                 const guides = (
                   <>
@@ -307,6 +317,8 @@ export function Preview({ bare = false } = {}) {
               })()}
               <CompWindowGuide />
               <Interaction cssW={box.w} cssH={box.h} />
+              <GuideLines />
+              <ViewerToolsLayer area={clip} />
               {showInfo && info && (
                 <div className="st-info" aria-live="off">
                   <span className="st-info-swatch" style={{ background: `rgba(${info.c[0]},${info.c[1]},${info.c[2]},${info.c[3] / 255})` }} />
@@ -323,6 +335,10 @@ export function Preview({ bare = false } = {}) {
             </div>
           );
         })()}
+      </div>
+      {prefs.rulers && <Rulers viewer={boxRef} box={box} win={win} />}
+      {!bare && <SideViews />}
+      {!bare && <LayerViewBar />}
       </div>
       <SoloNotice />
       {!bare && <Transport fitScale={box.fit} />}
@@ -438,6 +454,7 @@ function ViewerTabs() {
     return chain[chain.length - 1].compId || null;
   };
   useEffect(() => {
+    if (!S().doc) return; // the project is being closed
     // one tab per composition, whichever clip it was opened from
     const id = idAt(path);
     useOpenComps.setState((st) => {
@@ -621,6 +638,21 @@ function pathSpace(kind, e, clip) {
   };
 }
 
+/** While one layer is shown on its own: which one, its effects on or off, and the way back. */
+function LayerViewBar() {
+  const view = useStudio((s) => s.layerView);
+  const name = useStudio((s) => view && (s.doc.clips.find((c) => c.id === view.clipId)?.name || s.doc.clips.find((c) => c.id === view.clipId)?.kind));
+  if (!view || !name) return null;
+  const S = useRootStudio.getState;
+  return (
+    <div className="st-layerview" role="status">
+      <span>Layer: <b>{name}</b></span>
+      <label title="Draw the layer's effects too"><input type="checkbox" checked={!!view.effects} onChange={(e) => S().setLayerView({ ...view, effects: e.target.checked })} />Effects</label>
+      <button type="button" className="st-btn sm" onClick={() => S().setLayerView(null)}>Back to the composition</button>
+    </div>
+  );
+}
+
 function Interaction({ cssW, cssH }) {
   const [layout, setLayout] = useState({ entries: [], w: 1, h: 1 });
   const selection = useStudio((s) => s.selection);
@@ -628,12 +660,15 @@ function Interaction({ cssW, cssH }) {
   const cropMode = useStudio((s) => s.cropMode);
   const doc = useStudio((s) => s.doc);
   const activeMask = useStudio((s) => s.activeMask);
+  const alone = useStudio((s) => s.layerView);
+  const activeItem = useStudio((s) => s.activeItem);
   const trackPick = useStudio((s) => s.trackPick);
   const anchorTool = useStudio((s) => s.anchorTool);
   const motionPaths = useStudio((s) => s.prefs.motionPaths !== false);
   const [, setDrawn] = useState(0);
   const ref = useRef(null);
   const [draft, setDraft] = useState(null);
+  const [rotoLine, setRotoLine] = useState(null); // the Roto Brush's stroke being painted
   // the selection box being dragged on the empty frame (canvas px)
   const [marq, setMarq] = useState(null);
   // Alt held: a drag copies the layer (the cursor says so)
@@ -736,6 +771,7 @@ function Interaction({ cssW, cssH }) {
     if (e.button !== 0) return;
     const [px, py] = toCanvas(e);
     if (tool) return startTool(e, px, py);
+    if (alone) return; // only its points and strokes: the layer itself stays put
     // 3D Camera Tracker points of the selected clip: click picks one, Shift adds
     const tp = trackPointsShown();
     if (tp) {
@@ -840,7 +876,7 @@ function Interaction({ cssW, cssH }) {
     // the selection's box (canvas px), for snapping a group by its centre
     const boxes = layout.entries.filter((x) => ids.includes(x.id)).map(corners);
     const pts = boxes.flat();
-    const box = pts.length ? { cx: (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, cy: (Math.min(...pts.map((p) => p[1])) + Math.max(...pts.map((p) => p[1]))) / 2 } : null;
+    const box = pts.length ? { xs: [Math.min(...pts.map((p) => p[0])), Math.max(...pts.map((p) => p[0]))], ys: [Math.min(...pts.map((p) => p[1])), Math.max(...pts.map((p) => p[1]))], cx: (Math.min(...pts.map((p) => p[0])) + Math.max(...pts.map((p) => p[0]))) / 2, cy: (Math.min(...pts.map((p) => p[1])) + Math.max(...pts.map((p) => p[1]))) / 2 } : null;
     const [sx, sy] = toCanvas(e);
     // the centre lines to snap to: the frame's, or inside a pre-comp smaller than the canvas (layer
     // bounds) its own area's, which is all that composition shows
@@ -866,10 +902,19 @@ function Interaction({ cssW, cssH }) {
           ops.liftAbove(d, ids);
         });
       }
+      // guides: the edges and the middle land on them
+      let onX = null, onY = null;
+      if (snapOn && box && guidesShown(S().prefs) && S().doc.guideLines?.length) {
+        const reach = layout.w * 0.008;
+        onX = ev.shiftKey && !dx ? null : snapToLines([...box.xs, box.cx].map((v) => v + dx), linesAt(S().doc, 'x').map((v) => v * layout.w), reach);
+        onY = ev.shiftKey && !dy ? null : snapToLines([...box.ys, box.cy].map((v) => v + dy), linesAt(S().doc, 'y').map((v) => v * layout.h), reach);
+        dx += onX || 0;
+        dy += onY || 0;
+      }
       if (ids.length > 1 && snapOn && box) {
         // snap the group's centre to the frame's centre lines
-        if (Math.abs(box.cx + dx - lineX) < layout.w * 0.01) dx = lineX - box.cx;
-        if (Math.abs(box.cy + dy - lineY) < layout.h * 0.01) dy = lineY - box.cy;
+        if (onX === null && Math.abs(box.cx + dx - lineX) < layout.w * 0.01) dx = lineX - box.cx;
+        if (onY === null && Math.abs(box.cy + dy - lineY) < layout.h * 0.01) dy = lineY - box.cy;
       }
       S().mutate((d) => {
         for (const cid of ids) {
@@ -882,8 +927,8 @@ function Interaction({ cssW, cssH }) {
           if (ids.length === 1 && snapOn) {
             // (a layer with a parent moves in its parent's space: its centre is its parent's)
             const [cx, cy] = o.inv ? [0, 0] : [midX, midY];
-            if (Math.abs(nx - cx) < 0.01) nx = cx;
-            if (Math.abs(ny - cy) < 0.01) ny = cy;
+            if (onX === null && Math.abs(nx - cx) < 0.01) nx = cx;
+            if (onY === null && Math.abs(ny - cy) < 0.01) ny = cy;
           }
           ops.setAnimated(d, cid, 'x', nx, o.lt);
           ops.setAnimated(d, cid, 'y', ny, o.lt);
@@ -1043,6 +1088,46 @@ function Interaction({ cssW, cssH }) {
     });
   };
 
+  // ---- Liquify: the layer is pushed about with a brush; every stroke is kept with the effect ----
+  const liquifyDown = (e, px, py) => {
+    const target = layout.entries.find((x) => x.id === tool.clipId);
+    if (!target || e.button !== 0) return target ? undefined : S().notify('Move the playhead over the layer to work on it', 'error');
+    const b = { ...LIQUIFY_BRUSH, ...tool.brush };
+    const r = (v) => Math.round(v * 100000) / 100000;
+    const { p, width } = onLayer(layout, target, px, py);
+    const stroke = { tool: b.tool, size: r(b.size / (PW / layout.w) / Math.max(1, width)), pressure: b.pressure, pts: [p.map(r)] };
+    const put = () => S().mutate((d) => {
+      const fx = findClip(d, tool.clipId)?.gfx?.find((g) => g.id === tool.effectId);
+      if (!fx) return;
+      const list = (fx.params.strokes || []).filter((s) => s.id !== stroke.id);
+      fx.params.strokes = [...list, { ...stroke, pts: stroke.pts.map((q) => [...q]) }];
+    }, { clips: [tool.clipId], frame: `liquify:${tool.clipId}` });
+    stroke.id = Math.random().toString(36).slice(2, 8);
+    S().checkpoint();
+    put();
+    let last = stroke.pts[0];
+    // these go on working while the brush is held still
+    const holds = ['twirl', 'twirlLeft', 'pucker', 'bloat', 'ripple', 'restore'].includes(b.tool);
+    const timer = holds ? setInterval(() => { if (stroke.pts.length < 2000) { stroke.pts.push([...last]); put(); } }, 40) : null;
+    const end = () => {
+      clearInterval(timer);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    drag(e, (ev) => {
+      const q = onLayer(layout, target, ...toCanvas(ev)).p.map(r);
+      // short steps, so a fast stroke bends as smoothly as a slow one
+      const gap = Math.max(0.004, stroke.size * 0.12), dist = Math.hypot(q[0] - last[0], q[1] - last[1]), n = Math.min(40, Math.floor(dist / gap));
+      if (!n || stroke.pts.length > 2000) return;
+      const from = last;
+      for (let i = 1; i <= n; i++) stroke.pts.push([r(from[0] + ((q[0] - from[0]) * i) / n), r(from[1] + ((q[1] - from[1]) * i) / n)]);
+      last = q;
+      put();
+    }, end);
+  };
+
   // ---- Paint: brush / eraser / clone stamp strokes, in the layer's own space ----
   const paintDown = (e, px, py) => {
     const target = layout.entries.find((x) => x.id === tool.clipId);
@@ -1056,7 +1141,9 @@ function Interaction({ cssW, cssH }) {
     }
     if (b.tool === 'clone' && !tool.cloneFrom) return S().notify('Alt+click to pick where to clone from first');
     const first = sp.fromCanvas(px, py);
-    const pts = [first];
+    const pen = b.press && e.pointerType === 'pen';
+    const force = (ev) => (pen ? [Math.max(0.02, ev.pressure || 0)] : []);
+    const pts = [[...first, ...force(e)]];
     const lt = Math.max(0, Math.min(c.duration, localTime(c)));
     // the brush size is in project pixels; strokes keep it as a share of the layer's width
     const wProj = toProj(target.x1 - target.x0) * Math.abs(target.sx);
@@ -1066,7 +1153,7 @@ function Interaction({ cssW, cssH }) {
       const p = sp.fromCanvas(qx, qy);
       const last = pts[pts.length - 1];
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 0.002) return;
-      pts.push(p);
+      pts.push([...p, ...force(ev)]);
       setStroke((cur) => cur && { ...cur, pts: [...cur.pts, [qx, qy]] });
     }, () => {
       setStroke(null);
@@ -1074,7 +1161,9 @@ function Interaction({ cssW, cssH }) {
       S().commit((d) => addStroke(d, c.id, {
         tool: b.tool || 'brush', color: b.color || '#ffffff', size: (b.size || 20) / Math.max(1, wProj), opacity: b.opacity ?? 1,
         t0: b.single ? lt : b.fromStart ? 0 : lt, dur: b.single ? 1 / (S().doc.settings.fps || 30) : null, writeOn: b.writeOn || 0,
-        points: pts.map(([x, y]) => [r(x), r(y)]),
+        ...Object.fromEntries(['hardness', 'roundness', 'flow'].filter((k) => b[k] < 1).map((k) => [k, b[k]])),
+        ...(b.roundness < 1 && b.angle ? { angle: b.angle } : {}), ...(b.blend && b.blend !== 'source-over' ? { blend: b.blend } : {}), ...(pen ? { press: b.press } : {}),
+        points: pts.map((p) => p.map(r)),
         ...(b.tool === 'clone' ? { offset: [r(tool.cloneFrom[0] - first[0]), r(tool.cloneFrom[1] - first[1])] } : {}),
       }));
     });
@@ -1305,6 +1394,7 @@ function Interaction({ cssW, cssH }) {
     if (tool.type === 'rig') return addRigJoint(px, py, { ...layout });
     if (tool.type === 'puppet') return puppetDown(e, px, py);
     if (tool.type === 'paint') return paintDown(e, px, py);
+    if (tool.type === 'liquify') return liquifyDown(e, px, py);
     if (tool.type === 'sketch') return sketchDown(e, px, py);
     if (tool.type === 'camera3d') return startCameraTool(e, tool.mode);
     const target = layout.entries.find((x) => x.id === tool.clipId);
@@ -1327,6 +1417,33 @@ function Interaction({ cssW, cssH }) {
         S().setCanvasTool(null);
         if (boxUv.w > 0.01 && boxUv.h > 0.01) tool.onDone?.(boxUv);
       });
+      return;
+    }
+    if (tool.type === 'roto') {
+      if (e.button !== 0) return;
+      const sub = tool.sub !== e.altKey, pts = [canvasToUv(target, tclip, px, py)];
+      // the brush is measured against the picture's own width
+      const edge = uvToCanvas(target, tclip, tool.size, 0), zero = uvToCanvas(target, tclip, 0, 0);
+      const wide = Math.hypot(edge[0] - zero[0], edge[1] - zero[1]);
+      const line = [[px, py]];
+      setRotoLine({ line: [...line], wide, sub });
+      const move = (ev) => {
+        const q = toCanvas(ev);
+        line.push(q);
+        pts.push(canvasToUv(target, tclip, q[0], q[1]));
+        setRotoLine({ line: [...line], wide, sub });
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+        window.removeEventListener('pointercancel', up);
+        setRotoLine(null);
+        const { clipId, size } = tool;
+        import('../advanced/roto').then((m) => m.addRotoStroke(clipId, { pts, size, sub }));
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+      window.addEventListener('pointercancel', up);
       return;
     }
     if (tool.type === 'brush') {
@@ -1548,7 +1665,7 @@ function Interaction({ cssW, cssH }) {
 
   // Esc leaves the puppet / paint tools
   useEffect(() => {
-    if (!['puppet', 'paint', 'shapeDraw', 'pencil', 'rig'].includes(tool?.type)) return undefined;
+    if (!['puppet', 'paint', 'liquify', 'shapeDraw', 'pencil', 'rig', 'roto'].includes(tool?.type)) return undefined;
     const onKey = (e) => e.key === 'Escape' && S().setCanvasTool(null);
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1603,18 +1720,31 @@ function Interaction({ cssW, cssH }) {
       const list = valueAt(clip, 'shape.path', localTime(clip));
       return list?.length === 1 ? { kind: 'shape', points: list[0].points, closed: list[0].closed !== false, animated: true } : null;
     }
+    if (clip.kind === 'shape' && clip.shape?.items) {
+      // the path picked in the contents list
+      const item = activeItem?.clipId === clip.id && findItem(clip.shape, activeItem.itemId)?.item;
+      if (item?.type !== 'path') return null;
+      const lt = localTime(clip), key = `item.${item.id}.path`;
+      const list = valueAt(clip, key, lt);
+      const at = list?.length === 1 && itemSpace({ ...clip.shape, w: valueAt(clip, 'shape.w', lt), h: valueAt(clip, 'shape.h', lt), items: itemsAt(clip.shape.items, movedItems(clip).filter((k) => !k.endsWith('.path')), (k) => valueAt(clip, k, lt)) }, item.id);
+      return at ? { kind: 'shape', points: list[0].points, closed: list[0].closed !== false, key, itemSpace: at, animated: !!clip.keyframes?.[key]?.length } : null;
+    }
     if (clip.kind === 'shape' && clip.shape?.type === 'path' && clip.shape.points?.length) return { kind: 'shape', points: clip.shape.points, closed: clip.shape.closed !== false };
     if (clip.mask?.type === 'path' && clip.mask.points?.length) return { kind: 'mask', points: clip.mask.points, closed: true };
     return null;
   })();
-  const space = editing && pathSpace(editing.kind === 'layerMask' ? 'layer' : editing.kind, primary, clip);
+  const space = (() => {
+    const box = editing && pathSpace(editing.kind === 'layerMask' ? 'layer' : editing.kind, primary, clip);
+    const it = editing?.itemSpace;
+    return it ? { ...box, toCanvas: (x, y) => box.toCanvas(...it.to(x, y)), fromCanvas: (x, y) => it.from(...box.fromCanvas(x, y)) } : box;
+  })();
   const writePoints = (d, fn) => {
     const c = findClip(d, clip.id);
     if (editing.kind === 'layerMask' || editing.animated) {
       // an animated path: edit (or add) the keyframe at the playhead, as After Effects does
       const m = editing.animated ? null : c.masks?.find((x) => x.id === editing.maskId);
       if (!m && !editing.animated) return;
-      const key = m ? `mask.${m.id}.path` : 'shape.path';
+      const key = m ? `mask.${m.id}.path` : editing.key || 'shape.path';
       const frames = c.keyframes?.[key];
       if (!frames?.length) return m && fn(m.points);
       const lt = Math.max(0, Math.min(c.duration, localTime(c)));
@@ -1625,6 +1755,12 @@ function Interaction({ cssW, cssH }) {
         frames.sort((a, b) => a.t - b.t);
       }
       return fn(m ? f.v : f.v[0].points);
+    }
+    if (editing.key) {
+      // a rectangle or ellipse becomes a path of its own the first time a point is moved
+      const item = findItem(c.shape, editing.key.split('.')[1])?.item;
+      if (item && item.shape.type !== 'contours') setBaseValue(c, editing.key, valueAt(c, editing.key, 0));
+      return item && fn(item.shape.contours[0].points);
     }
     const list = editing.kind === 'mask' ? c.mask.points : c.shape.points;
     fn(list);
@@ -1656,6 +1792,34 @@ function Interaction({ cssW, cssH }) {
       }));
     });
   };
+  // the soft edge of a mask, point by point: a dot on the end of each point's feather
+  const softEdge = editing?.kind === 'layerMask' && activeMask?.soft && primary ? (() => {
+    const w = primary.x1 - primary.x0 || 1, h = primary.y1 - primary.y0 || 1, unit = layout.h / 1080, rest = 18 / k;
+    return editing.points.map((p, i) => {
+      const [nx, ny] = outwards(editing.points, i, w, h);
+      const far = (p.f || 0) * unit * Math.abs(primary.sx) || 0;
+      // without a feather the dot waits a little way out
+      const d = (Math.abs(far) < 2 ? rest : far) / Math.abs(primary.sx || 1);
+      return { i, nx, ny, w, h, unit, at: space.toCanvas(p.x + (nx * d) / w, p.y + (ny * d) / h), from: space.toCanvas(p.x, p.y), set: !!p.f, start: d };
+    });
+  })() : null;
+  const dragSoft = (e, dot) => {
+    if (e.button === 2) return;
+    const [sx, sy] = space.fromCanvas(...toCanvas(e));
+    const was = editing.points[dot.i].f || 0;
+    drag(e, (ev) => {
+      const [x, y] = space.fromCanvas(...toCanvas(ev));
+      const out = ((x - sx) * dot.w * dot.nx + (y - sy) * dot.h * dot.ny) / dot.unit;
+      const f = Math.round(Math.max(-1000, Math.min(1000, was + out)));
+      S().mutate((d) => writePoints(d, (list) => {
+        // Shift: every point the same
+        for (const p of ev.shiftKey ? list : [list[dot.i]]) {
+          if (Math.abs(f) > 1) p.f = f;
+          else delete p.f;
+        }
+      }));
+    });
+  };
   // double-click a point: sharp corner <-> smooth curve
   const toggleSmooth = (i) => S().commit((d) => writePoints(d, (list) => {
     const p = list[i];
@@ -1683,7 +1847,7 @@ function Interaction({ cssW, cssH }) {
     return pts?.every((x) => x && !x.quad) ? pts.map((x) => [x.cx, x.cy]) : null;
   })();
   // drawing with the pencil: no box around the layer, only the lines
-  const sel = tool?.type === 'pencil' ? [] : selected.filter((e) => !e.whole).map((e) => ({ e, pts: corners(e).map(css) }));
+  const sel = tool?.type === 'pencil' || alone ? [] : selected.filter((e) => !e.whole).map((e) => ({ e, pts: corners(e).map(css) }));
   // what a pen click does where the pointer is, for its cursor
   const penCursorKind = (() => {
     if (tool?.type !== 'pen' || !pen) return 'pen';
@@ -1733,6 +1897,7 @@ function Interaction({ cssW, cssH }) {
           return <rect x={x0 - 4} y={y0 - 4} width={Math.max(...xs) - x0 + 8} height={Math.max(...ys) - y0 + 8} fill="none" stroke="var(--accent)" strokeWidth="1" strokeDasharray="5 4" opacity="0.8" />;
         })()}
         {marq && <rect x={marq.x0 * k} y={marq.y0 * k} width={(marq.x1 - marq.x0) * k} height={(marq.y1 - marq.y0) * k} fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="1" />}
+        {rotoLine && <polyline points={(rotoLine.line.length > 1 ? rotoLine.line : [rotoLine.line[0], rotoLine.line[0]]).map((p) => `${p[0] * k},${p[1] * k}`).join(' ')} fill="none" stroke={rotoLine.sub ? '#ff453a' : '#30d158'} strokeOpacity="0.6" strokeWidth={rotoLine.wide * k} strokeLinecap="round" strokeLinejoin="round" />}
         {draft && <rect x={Math.min(draft.a[0], draft.b[0]) * k} y={Math.min(draft.a[1], draft.b[1]) * k} width={Math.abs(draft.b[0] - draft.a[0]) * k} height={Math.abs(draft.b[1] - draft.a[1]) * k} fill="var(--accent-soft)" stroke="var(--accent)" strokeDasharray="4 3" />}
         {clip && clip.mask?.type && !['none', 'brush', 'path'].includes(clip.mask.type) && primary && <MaskOutline e={primary} clip={clip} k={k} />}
         {editing && (() => {
@@ -1805,7 +1970,8 @@ function Interaction({ cssW, cssH }) {
           );
         })()}
       </svg>
-      {clip && !tool && !cropMode && motionPaths && <MotionPath clip={clip} layout={layout} k={k} toCanvas={toCanvas} drag={drag} />}
+      {clip && !tool && !cropMode && <WarpHandles clip={clip} layout={layout} k={k} toCanvas={toCanvas} drag={drag} />}
+      {clip && !tool && !cropMode && !alone && motionPaths && <MotionPath clip={clip} layout={layout} k={k} toCanvas={toCanvas} drag={drag} />}
       {editing && (() => editing.points.map((p, i) => {
         const pt = css(space.toCanvas(p.x, p.y));
         const handles = [];
@@ -1827,7 +1993,20 @@ function Interaction({ cssW, cssH }) {
           </div>
         );
       }))()}
-      {primary && clip && !tool && primary.three && (() => {
+      {softEdge && (
+        <svg className="absolute inset-0 w-full h-full overflow-visible pointer-events-none">
+          {softEdge.map((d) => {
+            const [a, b] = [css(d.from), css(d.at)];
+            return <line key={d.i} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#64d2ff" strokeWidth="1" strokeDasharray="3 3" />;
+          })}
+        </svg>
+      )}
+      {softEdge?.map((d) => {
+        const p = css(d.at);
+        return <div key={d.i} className="st-soft-pt" data-set={d.set || undefined} style={{ left: p[0] - 5, top: p[1] - 5 }} title="Drag away from the outline to soften the edge here, inwards to soften it inside · Shift: every point · double-click: hard edge"
+          onPointerDown={(e) => dragSoft(e, d)} onDoubleClick={() => S().commit((doc2) => writePoints(doc2, (list) => { delete list[d.i].f; }))} />;
+      })}
+      {primary && clip && !tool && !alone && primary.three && (() => {
         const o = css(primary.three.origin);
         const AX = [['x', '#ff453a'], ['y', '#30d158'], ['z', '#0a84ff']];
         return (
@@ -1849,7 +2028,7 @@ function Interaction({ cssW, cssH }) {
           </svg>
         );
       })()}
-      {primary && clip && !tool && !primary.three && !primary.whole && (() => {
+      {primary && clip && !tool && !alone && !primary.three && !primary.whole && (() => {
         const pts = corners(primary).map(css);
         const top = [(pts[0][0] + pts[1][0]) / 2, (pts[0][1] + pts[1][1]) / 2];
         // outward from the middle of the box, not from the anchor (which may sit on this very edge)
@@ -2071,7 +2250,9 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
     }, 0);
   };
   const S = useStudio.getState;
-  const s = clip.text;
+  // animated Source Text: typing changes the keyframe at the playhead (or adds one there)
+  const lt = localTime(clip);
+  const s = { ...clip.text, content: wordsAt(clip, lt) };
   const scale = Math.abs(entry.sx ?? 1) || 1;
   const f = unit * scale * k; // design units -> px in this box
   const px = Math.max(6, s.size * f);
@@ -2091,7 +2272,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setContent = (v) => S().commit((d) => {
     const c = findClip(d, clip.id);
-    if (c?.text) c.text.content = v;
+    if (c?.text) ops.setWords(c, v, lt);
   }, `${clip.id}:content`);
   const onInput = () => {
     const el = ref.current;
@@ -2112,7 +2293,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
       suppressContentEditableWarning
       spellCheck={false}
       data-list={listOn(s) || undefined}
-      data-hang={(listOn(s) && s.list.hanging !== false && (s.align || 'center') === 'left') || undefined}
+      data-hang={(listOn(s) && s.list.hanging !== false && alignSide(s.align) === 'left') || undefined}
       onInput={onInput}
       onPaste={(e) => {
         // plain text only (no fonts, colours or pictures from the clipboard)
@@ -2134,7 +2315,7 @@ function TextEditBox({ entry, clip, k, unit, onDone }) {
         left: entry.cx * k, top: entry.cy * k, width: w + px * 0.6, minHeight: h + px * 0.3,
         transform: `translate(-50%, -50%) rotate(${entry.rot || 0}rad) translateY(${capDy}px)`,
         font: fontString(s, px), lineHeight: s.lineHeight || 1.15, letterSpacing: `${hasDevanagari(s.content) ? 0 : (s.letterSpacing || 0) * f}px`, wordSpacing: `${(s.wordSpacing || 0) * f}px`,
-        textAlign: s.align || 'center', textTransform: s.uppercase ? 'uppercase' : 'none', color: paintColor(s.color, '#ffffff'),
+        textAlign: alignSide(s.align), textTransform: s.uppercase ? 'uppercase' : 'none', color: paintColor(s.color, '#ffffff'),
         ...editLayoutVars(s, f, px),
       }}
     />
@@ -2226,8 +2407,8 @@ function parseTime(text, fps, unit) {
   const parts = v.split(/[:;.]/).map(Number);
   if (parts.some((n) => !Number.isFinite(n))) return null;
   if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 60 + parts[1] + parts[2] / fps;
-  if (parts.length === 4) return parts[0] * 3600 + parts[1] * 60 + parts[2] + parts[3] / fps;
+  if (parts.length === 3) return partsToTime({ m: parts[0], s: parts[1], f: parts[2] }, fps);
+  if (parts.length === 4) return partsToTime({ h: parts[0], m: parts[1], s: parts[2], f: parts[3] }, fps);
   return null;
 }
 
@@ -2245,7 +2426,7 @@ function Timecode() {
     setEditing(null);
   };
   return (
-    <div className="st-tc" title={`Click to go to a time. Frame ${frameAt(time, fps)} of ${frameAt(total, fps)} · ${fps} fps`}>
+    <div className="st-tc" title={`Click to go to a time. Frame ${frameAt(time, fps)} of ${frameAt(total, fps)} · ${fpsLabel(fps)} fps`}>
       {editing != null ? (
         <input
           autoFocus
@@ -2337,21 +2518,25 @@ function Transport({ fitScale }) {
   ];
   const qualityMenu = (e) => openMenu(e, qualityItems);
   const social = useStudio((s) => activeGuide(s.doc));
-  const guidesOn = cropMode || !!social || prefs.safeArea || prefs.grid || prefs.transparencyGrid || (prefs.channel && prefs.channel !== 'rgb');
+  const toolsOn = useViewerTools(viewerToolsOn);
+  const guidesOn = cropMode || toolsOn || !!social || prefs.safeArea || prefs.grid || prefs.transparencyGrid || (prefs.channel && prefs.channel !== 'rgb');
   const guideItems = [
     { label: `${cropMode ? '✓  ' : '    '}${t('Crop')} on canvas`, onClick: () => S().setCropMode(!cropMode) },
     { label: `${prefs.safeArea ? '✓  ' : '    '}${t('Safe area')}`, onClick: () => S().setPref('safeArea', !prefs.safeArea) },
     { label: `${social ? '✓  ' : '    '}Social media guide${social ? `: ${social.name}` : ''}`, items: socialGuideItems() },
     { label: `${prefs.grid ? '✓  ' : '    '}${t('Grid')}`, onClick: () => S().setPref('grid', !prefs.grid) },
+    ...guideMenuItems(),
     prefs.editorMode === 'advanced' && { label: `${prefs.pixelInfo ? '✓  ' : '    '}Pixel info (position and colour under the pointer)`, onClick: () => S().setPref('pixelInfo', !prefs.pixelInfo) },
     '-',
     { label: `${prefs.transparencyGrid ? '✓  ' : '    '}Transparency grid`, onClick: () => S().setPref('transparencyGrid', !prefs.transparencyGrid) },
     { label: `Channel: ${{ rgb: 'RGB', r: 'Red', g: 'Green', b: 'Blue', alpha: 'Alpha' }[prefs.channel || 'rgb']}`, items: [['rgb', 'RGB'], ['r', 'Red'], ['g', 'Green'], ['b', 'Blue'], ['alpha', 'Alpha']].map(([v, l]) => ({ label: `${(prefs.channel || 'rgb') === v ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('channel', v) })) },
   ];
-  const guidesMenu = (e) => openMenu(e, guideItems);
+  // (made when the menu opens: the snapshots in it change without this bar drawing again)
+  const allGuides = () => [...guideItems, ...viewerToolItems()];
+  const guidesMenu = (e) => openMenu(e, allGuides());
   // narrow viewer: zoom, quality and proxy share one menu (and the guides, when their button has no room)
   const viewMenu = (e) => openMenu(e, [
-    { label: 'Guides', items: guideItems },
+    { label: 'Guides', items: allGuides() },
     { label: t('Quality'), items: qualityItems },
     '-',
     { label: 'Zoom', disabled: true },
@@ -2417,6 +2602,7 @@ function Transport({ fitScale }) {
               <button type="button" className="st-htool" aria-pressed={!!prefs.transparencyGrid} title="Transparency grid: show transparent areas as a checkerboard" aria-label="Transparency grid"
                 onClick={() => S().setPref('transparencyGrid', !prefs.transparencyGrid)}><Grid2x2 className="w-4 h-4" /></button>
             )}
+            {!basicMode && <SnapshotButton />}
           </div>
           <div className="st-htools st-hide-sm st-tx-viewgroup" role="group" aria-label="Viewer">
             <button type="button" className="st-htool st-menu-btn" title="Viewer zoom and backdrop" onClick={zoomMenu}>{zoomLabel}<ChevronDown className="w-3 h-3 opacity-60" /></button>

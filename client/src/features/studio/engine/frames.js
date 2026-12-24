@@ -12,6 +12,7 @@ import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
 import { getBlob, getMediaUrl } from '../media';
 import { pieceAt } from '../proxyPieces';
 import { openVideoTrack } from '../videoTrack';
+import { NearFrames } from './nearFrames';
 import { clipEnd, rateAt, sourceTimeAt } from '../model';
 import { withEssentials } from '../advanced/essentials';
 import { perfProfile } from './perf';
@@ -94,6 +95,7 @@ export class PreviewFrames {
       for (const e of this.els.values()) out.push(e.still, e.pair?.a, e.pair?.b);
       return out;
     });
+    this.around = new NearFrames(this.maxSide);
     this.lastResize = 0;
     this.seekMs = 150; // how long a seek takes on this device (running average)
     this.startMs = 40; // and a parked video's play() until it moves
@@ -670,7 +672,13 @@ export class PreviewFrames {
     return any;
   }
 
+  /** The clip's frame at another moment (source seconds): { frame, wait? }, see nearFrames.js. */
+  near(clip, t) {
+    return this.around.get(clip.mediaId, t);
+  }
+
   destroy() {
+    this.around.close();
     clearTimeout(this.sizeTimer);
     this.offHeld();
     for (const key of [...this.els.keys()]) this.release(key);
@@ -686,6 +694,7 @@ export class ExportFrames {
   constructor({ lenient = false } = {}) {
     this.lenient = lenient;
     this.streams = new Map(); // key -> { clip, iter, indices, times, pos, canvas, mode, pair }
+    this.around = new NearFrames();
     this.inputs = [];
     this.current = new Map(); // clip -> canvas (or frame pair) for this frame
     this.retimer = null;
@@ -693,6 +702,7 @@ export class ExportFrames {
 
   /** frameTimes: output frame times (seconds). maxSize: longest side we ever need. */
   async init(doc, frameTimes, maxSize) {
+    this.around.maxSide = maxSize;
     const items = flattenVideoClips(doc.clips);
     for (const { clip, offset, key, from, to } of items) {
       const start = clip.start + offset;
@@ -769,7 +779,12 @@ export class ExportFrames {
     return f || null;
   }
 
+  near(clip, t) {
+    return this.around.get(clip.mediaId, t);
+  }
+
   destroy() {
+    this.around.close();
     for (const s of this.streams.values()) s.iter.return?.();
     for (const input of this.inputs) input.dispose?.();
     this.streams.clear();

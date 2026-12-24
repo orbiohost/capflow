@@ -10,13 +10,14 @@
  *        'preset'  an Advanced effect preset (several gfx effects)      key 'preset:<name>'
  */
 import { soloTest } from '../../engine/visibility';
+import { shownName } from '../../spelling';
 import { useOpenStudio as useStudio } from '../../store';
 import { makeClip, uid } from '../../model';
 import * as ops from '../../ops';
 import { EFFECTS, EFFECT_CATEGORIES, FILTERS, OVERLAYS, effectDefaults } from '../../engine/catalog';
 import { GFX, GFX_BY_TYPE, isPictureFx } from '../../engine/gfx/effects';
 import { addEffect, commitComp, compAt, effectFits } from '../../advanced/comp';
-import { BUILT_IN_PRESETS, applyPreset } from '../../advanced/presets';
+import { BEHAVIOURS, BUILT_IN_PRESETS, applyPreset } from '../../advanced/presets';
 
 const S = () => useStudio.getState();
 
@@ -51,35 +52,36 @@ export function libraryItems(advanced, { withOverlays = true, presets = [] } = {
   const hiddenBasic = new Set(advanced ? DOUBLES.map(([b]) => b) : []);
   const out = EFFECTS.filter((e) => !hiddenBasic.has(e.type)).map((e) => ({ key: `effect:${e.type}`, kind: 'effect', id: e.type, name: e.name, cat: e.group, hot: !!e.hot }));
   const gfx = advanced ? GFX : BASIC_GFX.map((t) => GFX_BY_TYPE[t]).filter(Boolean);
-  for (const d of gfx) out.push({ key: `gfx:${d.type}`, kind: 'gfx', id: d.type, name: (!advanced && BASIC_NAMES[d.type]) || d.name, cat: d.cat || GFX_CAT[d.group] || 'Stylize', hot: !!d.hot, audio: !!d.audio, pro: !advanced });
+  for (const d of gfx) out.push({ key: `gfx:${d.type}`, kind: 'gfx', id: d.type, name: (!advanced && BASIC_NAMES[d.type]) || shownName(d.name), cat: d.cat || GFX_CAT[d.group] || 'Stylize', hot: !!d.hot, audio: !!d.audio, pro: !advanced });
   for (const f of FILTERS) out.push({ key: `filter:${f.id}`, kind: 'filter', id: f.id, name: f.name, cat: 'Filters' });
   if (withOverlays) for (const o of OVERLAYS) out.push({ key: `overlay:${o.id}`, kind: 'overlay', id: o.id, name: o.name, cat: 'Overlays', blend: o.blend });
-  if (advanced) for (const p of [...presets.map((x) => ({ ...x, mine: true })), ...BUILT_IN_PRESETS]) out.push({ key: `preset:${p.name}`, kind: 'preset', id: p.name, name: p.name, cat: 'Presets', preset: p, mine: !!p.mine });
+  if (advanced) for (const p of [...presets.map((x) => ({ ...x, mine: true })), ...BUILT_IN_PRESETS, ...BEHAVIOURS]) out.push({ key: `preset:${p.name}`, kind: 'preset', id: p.name, name: p.name, cat: p.group === 'Behaviours' ? 'Behaviours' : 'Presets', preset: p, mine: !!p.mine });
   return out;
 }
 
 /** The category list: [id, label]. All, Favourites, Recent, Trending, then the categories. */
-export function libraryChips(advanced, { withOverlays = true, withTransitions = true } = {}) {
+export function libraryChips(advanced, { withOverlays = true } = {}) {
   return [
     ['all', 'All'], ['fav', 'Favourites'], ['recent', 'Recent'], ['Trending', 'Trending'],
     ...EFFECT_CATEGORIES.map(([id, label]) => [id, label.split(' ')[0]]),
-    ...(advanced ? [['Matte', 'Keying'], ['Audio', 'Audio'], ['Presets', 'Presets']] : []),
+    ...(advanced ? [['Matte', 'Keying'], ['Audio', 'Audio'], ['Presets', 'Presets'], ['Behaviours', 'Behaviours']] : []),
     ['Filters', 'Filters'],
     ...(withOverlays ? [['Overlays', 'Overlays']] : []),
-    ...(withTransitions ? [['Transitions', 'Transitions']] : []),
   ];
 }
 
-/** The items a category shows; a search looks inside the category (Transitions: in everything). */
+/** The items a category shows; a search looks inside the category. */
 export function itemsFor(items, chip, query, { favs = [], recent = [] } = {}) {
   const q = query.trim().toLowerCase();
   const pool =
-    chip === 'all' || chip === 'Transitions' ? items
+    chip === 'all' ? items
       : chip === 'fav' ? favs.map((k) => items.find((i) => i.key === k)).filter(Boolean)
         : chip === 'recent' ? recent.map((k) => items.find((i) => i.key === k)).filter(Boolean)
           : chip === 'Trending' ? items.filter((i) => i.hot)
             : items.filter((i) => i.cat === chip);
-  return q ? pool.filter((i) => i.name.toLowerCase().includes(q) || i.cat.toLowerCase().includes(q)) : pool;
+  // "color" finds "Colour" too
+  const one = (s) => s.toLowerCase().replace(/colour/g, 'color');
+  return q ? pool.filter((i) => one(i.name).includes(one(q)) || one(i.cat).includes(one(q))) : pool;
 }
 
 export const MAX_RECENT = 12;

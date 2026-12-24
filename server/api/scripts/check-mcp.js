@@ -2,8 +2,13 @@
 // read, the calls that were once reported as failing work, and bad requests get a clear answer.
 //
 //   npm run check:mcp
+import { frameSize } from '@framity/shared/studio/model';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
 
 // never the real database: an address nothing answers on, and the tables it needs kept in memory below
 process.env.DATABASE_URL = 'mongodb://127.0.0.1:1/mcp-check?serverSelectionTimeoutMS=300&connectTimeoutMS=300';
@@ -14,24 +19,82 @@ const { prisma } = await import('../src/db.js');
 const { fontWeight } = await import('../src/lib/mcp/helpers.js');
 const { withoutValues } = await import('../src/lib/mcp/log.js');
 const { portable, schemaProblems } = await import('../src/lib/mcp/schema.js');
-const { makeClip, valueAt } = await import('@framity/shared/studio/model');
+const { makeClip, setBaseValue, valueAt } = await import('@framity/shared/studio/model');
 const { placeOnTop } = await import('@framity/shared/studio/layers');
 const { LAYER_EFFECTS } = await import('@framity/shared/studio/layerCatalog');
 const { TEXT_STYLES } = await import('@framity/shared/studio/textStyles');
 const { soloHides } = await import('@framity/shared/studio/visibility');
 const { describeLayer, layerCatalog } = await import('../src/lib/mcp/layerTools.js');
+const ops = await import('@framity/shared/studio/ops');
+const { exprError, setExprScope, textAt } = await import('@framity/shared/studio/expressions');
+const { EXPRESSION_HELP, highlight, suggest } = await import('@framity/shared/studio/exprHelp');
 const { slimSvg } = await import('@framity/shared/studio/svg');
 const { cloneList } = await import('@framity/shared/studio/cloner');
 const { evaluateAnimators, liveAnimators } = await import('@framity/shared/studio/textAnimator');
 const { figmaLink, planFigma } = await import('@framity/shared/studio/figma');
 const { TOOLS, TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
+const { storeMany } = await import('../src/lib/mcp/mediaTools.js');
+const { startWork } = await import('../src/lib/mcp/serverWork.js');
+const { receiveSound } = await import('../src/lib/mcp/sounds.js');
+const { answerRequest } = await import('../src/lib/mcp/editorLink.js');
+const { onProjectEvent } = await import('../src/lib/studioProjects.js');
+const { KIT_EXAMPLE, KIT_SOURCE } = await import('@framity/shared/studio/soundKit');
+const { level, lufsOf } = await import('@framity/shared/studio/loudnessMeter');
+const { HttpError } = await import('../src/lib/errors.js');
+const { ABOUT } = await import('../src/lib/mcp/about.js');
+const { ideasFor } = await import('../src/lib/mcp/workTools.js');
+const { searchTools } = await import('../src/lib/mcp/finder.js');
+const { GUIDE_TOPICS, JOBS, STYLES, guide } = await import('../src/lib/mcp/guides.js');
+const { LAYER_CATALOG_KINDS } = await import('../src/lib/mcp/layerTools.js');
+const { FONT_FAMILIES, TRANSITIONS } = await import('@framity/shared/studio/catalog');
+const { presetAnimators } = await import('@framity/shared/studio/textAnimator');
+const { REQUESTS } = await import('./mcp-requests.js');
+
+const tokenScopes = ['read', 'write']; // what the test's connection may do
+/** Where a value does not fit a schema: wrong names, types and choices. */
+function misfits(schema, v, at) {
+  if (schema.anyOf) return schema.anyOf.some((o) => !misfits(o, v, at).length) ? [] : [`${at}: fits none of the choices`];
+  const type = Array.isArray(v) ? 'array' : v === null ? 'null' : typeof v;
+  if (schema.type && schema.type !== type && !(schema.type === 'integer' && Number.isInteger(v))) return [`${at}: ${type}, not ${schema.type}`];
+  if (schema.enum && !schema.enum.includes(v)) return [`${at}: "${v}" is not a choice`];
+  if (type === 'array') return v.flatMap((x, i) => misfits(schema.items || {}, x, `${at}[${i}]`));
+  if (type !== 'object' || !schema.properties) return [];
+  return [...(schema.required || []).filter((k) => k !== 'project_id' && !(k in v)).map((k) => `${at}: lacks ${k}`), ...Object.entries(v).flatMap(([k, x]) => (schema.properties[k] ? misfits(schema.properties[k], x, `${at}.${k}`) : [`${at}: has no ${k}`]))];
+}
+const { checkCueito, currentModel } = await import('../src/lib/cueito.js');
+const { s3 } = await import('../src/lib/s3.js');
+const { charge, cleanLine, readWav, setPauseUnit, speak, splitText, writeWav } = await import('../src/lib/speech.js');
+const { VOICES, VOICE_IDS, voiceMinutes } = await import('@framity/shared/studio/voices');
 
 const rows = new Map();
+const account = { id: 'u', status: 'active', plan: 'free', monthlyUsageMinutes: 0, topupMinutes: 0, createdAt: new Date() };
+const charges = []; // UsageEvent rows
+const mediaRows = new Map();
+let brokenRow = 0; // the n-th media row can't be saved
 const later = (v) => new Promise((r) => setTimeout(r, 3, v)); // a database takes a moment, so calls can overlap
 const keyOf = (w) => w.userId_clientId.clientId;
 const TABLES = {
-  mcpToken: { findUnique: async () => ({ id: 't', userId: 'u', kind: 'pat', name: 'MCP check', scopes: ['read', 'write'], lastUsedAt: new Date() }) },
-  user: { findUnique: async () => ({ id: 'u', status: 'active' }) },
+  mcpToken: { findUnique: async () => ({ id: 't', userId: 'u', kind: 'pat', name: 'MCP check', scopes: tokenScopes.slice(), lastUsedAt: new Date() }) },
+  user: {
+    findUnique: async () => ({ ...account }),
+    update: async ({ data }) => {
+      for (const [k, v] of Object.entries(data)) account[k] = v?.increment !== undefined ? account[k] + v.increment : v?.decrement !== undefined ? account[k] - v.decrement : v;
+      return { ...account };
+    },
+  },
+  usageEvent: { create: async ({ data }) => charges.push(data) },
+  plan: { count: async () => 1, findMany: async () => [{ code: 'free', name: 'Free', storageMb: 3, minutesPerMonth: 2 }] },
+  project: { findMany: async () => [] }, storageFile: { findMany: async () => [] }, brandAsset: { aggregate: async () => ({ _sum: { size: 0 } }) },
+  studioMedia: {
+    findMany: async () => [...mediaRows.values()],
+    create: async ({ data }) => {
+      if (brokenRow && mediaRows.size + 1 === brokenRow) throw new Error('database gone');
+      const row = { id: `r_${data.mediaId}`, ...data };
+      mediaRows.set(row.id, row);
+      return row;
+    },
+    delete: async ({ where }) => mediaRows.delete(where.id),
+  },
   studioProject: {
     findUnique: ({ where }) => later(rows.get(keyOf(where)) || null),
     create: ({ data }) => { rows.set(data.clientId, data); return later(data); },
@@ -52,11 +115,59 @@ const check = async (name, fn) => {
     console.error(`FAIL  ${name}\n      ${String(err.message).split('\n').join('\n      ')}`);
   }
 };
+/** A quiet tone as a 16-bit stereo WAV file. */
+const wav = (seconds, rate = 48000) => {
+  const data = Buffer.alloc(Math.round(rate * seconds) * 4);
+  for (let i = 0; i < data.length; i += 2) data.writeInt16LE(Math.round(3000 * Math.sin(i / 40)), i);
+  const head = Buffer.alloc(44);
+  head.write('RIFF', 0); head.writeUInt32LE(36 + data.length, 4); head.write('WAVEfmt ', 8); head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); head.writeUInt16LE(2, 22); head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 4, 28);
+  head.writeUInt16LE(4, 32); head.writeUInt16LE(16, 34); head.write('data', 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+};
 const reel = () => {
   const doc = newProject('MCP check');
   Object.assign(doc.settings, { aspect: '9:16', resolution: '1080p', fps: 30 });
   return doc;
 };
+/** Storage kept in memory while fn runs, and a project with clips in the (in-memory) database. */
+async function withStorage(name, fn, clips = []) {
+  const send = s3.send;
+  s3.send = async (c) => { c.input.Body?.destroy?.(); return {}; };
+  const doc = newProject(name);
+  for (const clip of clips) ops.placeClip(doc, clip, { start: clip.start || 0 });
+  rows.set(doc.id, { id: doc.id, userId: 'u', clientId: doc.id, name, doc: JSON.stringify(doc), version: 1 });
+  const now = () => JSON.parse(rows.get(doc.id).doc);
+  try {
+    await fn(doc.id, now, () => rows.get(doc.id).version);
+  } finally {
+    s3.send = send;
+    mediaRows.clear();
+  }
+}
+/** Stands in for the user's open editor: makes a tone for every sound it is asked for. */
+function fakeEditor(projectId, sound = async (made) => wav(made.seconds || 1, made.seconds ? 300 : 48000)) {
+  const asked = [];
+  const stop = onProjectEvent('u', projectId, async (e) => {
+    if (e.type !== 'request') return;
+    let answer = { ok: true };
+    if (e.kind === 'sound') {
+      try {
+        const sounds = [];
+        for (const one of e.sounds) {
+          asked.push(one);
+          await receiveSound('u', projectId, one.id, Readable.from([await sound(one.made)]));
+          sounds.push({ id: one.id, peak_at: 0.4 });
+        }
+        answer = { sounds };
+      } catch (err) {
+        answer = { error: err.message };
+      }
+    }
+    answerRequest('u', projectId, e.id, answer);
+  });
+  return { asked, stop };
+}
 const run = (doc, tool, args) => TOOLS_BY_NAME.get(tool).apply(doc, args);
 const batch = (doc, ...edits) => run(doc, 'batch_edit', { edits: edits.map(([tool, args]) => ({ tool, args })) });
 
@@ -151,6 +262,34 @@ await check('import_svg: style sheets, one layer or a layer per part, in place',
   const many = `<svg>${'<rect width="5" height="5"/>'.repeat(101)}</svg>`;
   assert.throws(() => run(doc, 'import_svg', { svg: many, layers: 'parts' }), /at most 100/);
 });
+await check('edit_shape_contents: a shape with a hole and two outlines, kept in one layer, animated', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', fill: '#ff0000', stroke: '#00ff00', stroke_width: 8, operators: { zigzag: { size: 10 } } });
+  const listed = run(doc, 'edit_shape_contents', { clip_id }).contents;
+  assert.deepEqual(listed.map((i) => i.type), ['path', 'stroke', 'fill', 'zigzag']);
+  assert.equal(listed[1].width, 8);
+  assert.equal(listed[3].zzSize, 10);
+  const r = run(doc, 'edit_shape_contents', { clip_id, changes: [
+    { action: 'clear' },
+    { action: 'add', item: { type: 'rect' } },
+    { action: 'add', item: { type: 'circle', set: { w: 0.5, h: 0.5 } } },
+    { action: 'add', item: { type: 'merge', set: { mode: 'subtract' } } },
+    { action: 'add', item: { type: 'stroke', set: { width: 4, color: '#ffffff' } } },
+    { action: 'add', item: { type: 'stroke', set: { width: 12, color: '#0000ff' } } },
+    { action: 'add', item: { type: 'fill', set: { color: '#ff0000' } } },
+    { action: 'add', item: { type: 'group', items: [{ type: 'path', d: 'M0 0L1 0L1 1Z' }, { type: 'fill' }] } },
+  ] });
+  assert.equal(r.made.length, 7);
+  const [, circle] = r.made;
+  run(doc, 'set_keyframes', { clip_id, property: `item.${circle}.w`, keyframes: [{ time: 0, value: 0.1 }, { time: 1, value: 0.5 }] });
+  assert.equal(doc.clips[0].keyframes[`item.${circle}.w`].length, 2);
+  assert.throws(() => run(doc, 'set_keyframes', { clip_id, property: `item.${circle}.zzSize`, keyframes: [{ time: 0, value: 1 }] }), /edit_shape_contents/);
+  assert.throws(() => run(doc, 'edit_shape_contents', { clip_id, changes: [{ action: 'update', item_id: circle, set: { nope: 1 } }] }), /has no "nope"/);
+  run(doc, 'update_shape', { clip_id, fill: '#00ff00' });
+  assert.equal(doc.clips[0].shape.items.find((i) => i.type === 'fill').color, '#00ff00');
+  run(doc, 'edit_shape_contents', { clip_id, changes: [{ action: 'remove', item_id: circle }] });
+  assert.equal(doc.clips[0].keyframes[`item.${circle}.w`], undefined);
+});
 await check('import_svg: a heavy file is slimmed, a 3D layer can have glass', () => {
   const noise = `<!--${'x'.repeat(90_000)}--><metadata>${'y'.repeat(90_000)}</metadata>`;
   const slim = slimSvg(`<svg viewBox="0 0 10 10">${noise}<rect width="10" height="10" fill="#ff0000"/></svg>`);
@@ -160,6 +299,35 @@ await check('import_svg: a heavy file is slimmed, a 3D layer can have glass', ()
   const { clip_id } = run(doc, 'add_shape', { type: 'roundRect' });
   run(doc, 'set_layer', { clip_id, three_d: true, glass: { blur: 20 } });
   assert.equal(doc.clips[0].glass.blur, 20);
+});
+await check('3D shapes, layers that face the camera, orbit null, 3D glasses', () => {
+  const doc = reel(); // 1080 x 1920
+  const shape = run(doc, 'add_layer', { kind: 'shape_3d', mesh: { shape: 'torus', color: '#ff0000', width: 300, tube: 20 } });
+  const mesh = doc.clips.find((c) => c.id === shape.clip_id);
+  assert.equal(mesh.kind, 'model');
+  assert.deepEqual([mesh.model.primitive, mesh.model.color, mesh.model.w, mesh.model.tube], ['torus', '#ff0000', 300, 20]);
+  run(doc, 'set_keyframes', { clip_id: mesh.id, property: 'mesh.w', keyframes: [{ time: 0, value: 100 }, { time: 1, value: 500 }] });
+  assert.ok(valueAt(mesh, 'mesh.w', 0.5) > 100 && valueAt(mesh, 'mesh.w', 0.5) < 500);
+  assert.throws(() => run(doc, 'set_layer', { clip_id: mesh.id, mesh: { shape: 'teapot' } }), /3D shape/);
+  const flat = run(doc, 'add_text', { text: 'Hi', duration: 4 });
+  const text = doc.clips.find((c) => c.id === flat.clip_id);
+  assert.throws(() => run(doc, 'set_layer', { clip_id: text.id, mesh: { width: 3 } }), /3D shapes/);
+  assert.throws(() => run(doc, 'set_layer', { clip_id: text.id, auto_orient: 'camera' }), /3D/);
+  run(doc, 'set_layer', { clip_id: text.id, three_d: true, auto_orient: 'camera' });
+  assert.equal(describeLayer(text).auto_orient, 'camera');
+  assert.throws(() => run(doc, 'add_layer', { kind: 'orbit_null' }), /no camera/);
+  const camId = run(doc, 'add_layer', { kind: 'camera', camera: { look_at: [540, 480, 200], stereo: 'anaglyph', stereo_depth: 4 } }).clip_id;
+  const cam = doc.clips.find((c) => c.id === camId);
+  assert.deepEqual([cam.cam.stereo, cam.cam.stereoDepth], ['anaglyph', 4]);
+  const before = ['x', 'y', 'z'].map((k) => cam.transform[k]);
+  const orbitId = run(doc, 'add_layer', { kind: 'orbit_null' }).clip_id;
+  const orbit = doc.clips.find((c) => c.id === orbitId);
+  assert.equal(cam.parentId, orbit.id);
+  assert.ok(orbit.threeD);
+  assert.deepEqual([orbit.transform.x, orbit.transform.y, orbit.transform.z], [0, -0.25, 200]);
+  // the two together put the camera where it was
+  ['x', 'y', 'z'].forEach((k, i) => assert.ok(Math.abs(cam.transform[k] + orbit.transform[k] - before[i]) < 1e-9, k));
+  assert.throws(() => run(doc, 'add_layer', { kind: 'orbit_null' }), /already follows/);
 });
 await check('animate_along_path: a few curved keyframes on the line, facing along it', () => {
   const doc = reel(); // 1080 x 1920
@@ -326,6 +494,63 @@ await check('set_control: made, animated, read, deleted', () => {
   const nul = doc.clips.find((x) => x.id === clip_id);
   assert.deepEqual([nul.controls.length, Object.keys(nul.keyframes)], [0, []]);
 });
+await check('Source Text keyframes: the words hold, split, and one expression reads them', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_text', { text: 'One', start: 0, duration: 3 });
+  run(doc, 'set_keyframes', { clip_id, property: 'text.content', keyframes: [{ time: 0, value: 'One' }, { time: 1, value: 'Two', ease: 'linear' }, { time: 2, value: '#fff' }] });
+  const c = doc.clips.find((x) => x.id === clip_id);
+  assert.deepEqual([0, 0.99, 1, 1.5, 2.5].map((t) => textAt(c, t)), ['One', 'One', 'Two', 'Two', '#fff']);
+  assert.ok(c.keyframes['text.content'].every((f) => f.ease === 'hold'));
+  assert.throws(() => run(doc, 'update_clip', { clip_id, text: { content: 'x' } }), /animated/);
+  const [right] = ops.splitAt(doc, 1.5, [clip_id]);
+  const r = doc.clips.find((x) => x.id === right);
+  assert.deepEqual([textAt(c, 1.4), textAt(r, 0), textAt(r, 1)], ['Two', 'Two', '#fff']);
+  ops.setWords(r, 'New', 1);
+  assert.deepEqual([textAt(r, 0), textAt(r, 1)], ['Two', 'New']);
+  run(doc, 'set_keyframes', { clip_id, property: 'text.content', keyframes: [] });
+  assert.equal(textAt(c, 0), 'Two');
+});
+await check('color, dropdown and layer controls drive expressions', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_layer', { kind: 'null', name: 'Controls' });
+  const s = run(doc, 'add_shape', { type: 'rect' }), target = run(doc, 'add_shape', { type: 'rect' });
+  const nul = doc.clips.find((x) => x.id === clip_id), shape = doc.clips.find((x) => x.id === s.clip_id);
+  setExprScope({ clips: doc.clips, tracks: doc.tracks, W: 1080, H: 1920, fps: 30 });
+  const col = run(doc, 'set_control', { clip_id, type: 'color', name: 'Brand', value: '#ff0000' });
+  run(doc, 'set_expression', { clip_id: s.clip_id, property: 'shape.fill', code: col.read_with });
+  assert.equal(valueAt(shape, 'shape.fill', 0), 'rgba(255,0,0,1)');
+  run(doc, 'set_keyframes', { clip_id, property: col.animate_as, keyframes: [{ time: 0, value: '#000000', ease: 'linear' }, { time: 1, value: '#ffffff' }] });
+  assert.equal(valueAt({ ...shape }, 'shape.fill', 0.5), 'rgba(128,128,128,1)');
+  assert.throws(() => run(doc, 'set_expression', { clip_id: s.clip_id, property: 'shape.fill', code: '5' }), /colour/i);
+  const menu = run(doc, 'set_control', { clip_id, type: 'dropdown', name: 'Mode', items: ['Slow', 'Fast'], value: 'Fast' });
+  assert.equal(menu.value, 2);
+  run(doc, 'set_expression', { clip_id: s.clip_id, property: 'rotation', code: `${menu.read_with} * 10` });
+  assert.equal(valueAt(shape, 'rotation', 0), 20);
+  assert.throws(() => run(doc, 'set_control', { clip_id, control_id: menu.control_id, value: 3 }), /items are/);
+  run(doc, 'set_keyframes', { clip_id, property: menu.animate_as, keyframes: [{ time: 0, value: 1 }, { time: 1, value: 2 }] });
+  assert.deepEqual([valueAt(nul, menu.animate_as, 0.9), valueAt(nul, menu.animate_as, 1)], [1, 2]);
+  const lay = run(doc, 'set_control', { clip_id, type: 'layer', name: 'Target', value: target.clip_id });
+  setBaseValue(doc.clips.find((x) => x.id === target.clip_id), 'rotation', 33);
+  run(doc, 'set_expression', { clip_id: s.clip_id, property: 'rotation', code: `${lay.read_with}.rotation` });
+  assert.equal(valueAt({ ...shape }, 'rotation', 0), 33);
+});
+await check('layer markers: move with the layer, read, split, deleted', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', start: 1, duration: 4 });
+  const c = doc.clips.find((x) => x.id === clip_id);
+  const m = run(doc, 'add_marker', { clip_id, time: 1, label: 'Hit' });
+  assert.equal(m.time, 2);
+  setExprScope({ clips: doc.clips, tracks: doc.tracks, W: 1080, H: 1920, fps: 30, markers: [] });
+  run(doc, 'set_expression', { clip_id, property: 'rotation', code: 'marker.key("Hit").time * 10' });
+  assert.equal(valueAt(c, 'rotation', 0), 20);
+  c.start = 2;
+  assert.equal(valueAt({ ...c }, 'rotation', 0), 30);
+  run(doc, 'add_marker', { clip_id, time: 3 });
+  const [right] = ops.splitAt(doc, 4, [clip_id]);
+  assert.deepEqual([c.markers.map((x) => x.t), doc.clips.find((x) => x.id === right).markers.map((x) => x.t)], [[1], [1]]);
+  run(doc, 'delete_markers', { clip_id, all: true });
+  assert.equal(c.markers, undefined);
+});
 await check('set_cloner: modes, keyframes, off, wrong settings', () => {
   const doc = reel();
   const { clip_id } = run(doc, 'add_shape', { type: 'rect', width: 0.1, height: 0.1 });
@@ -375,6 +600,144 @@ await check('expressions: sourceRectAtTime, posterizeTime, markers, another titl
   run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'time > thisComp.marker.key("drop").time ? 100 : 0' });
   assert.throws(() => run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'thisComp.marker.key(3).time' }), /no such marker/);
   assert.throws(() => run(doc, 'set_expression', { clip_id: box, property: 'opacity', code: 'thisComp.layer(1).text.sourceText.length' }), /not a text layer|mistake/);
+});
+/** The clip a tool just made (looked up after it is there). */
+const added = (doc, tool, args) => {
+  const { clip_id } = run(doc, tool, args);
+  return doc.clips.find((c) => c.id === clip_id);
+};
+/** What `code` gives on a property at layer time t; throws with the message of a mistake. */
+function expr(code, { t = 1, prop = 'position', doc = reel(), clip = null, W = 1080, H = 1920, comps = [] } = {}) {
+  clip ||= added(doc, 'add_shape', { type: 'rect', duration: 6 });
+  clip.expr = { ...clip.expr, [prop]: { code, on: true } };
+  setExprScope({ clips: doc.clips, tracks: doc.tracks, W, H, fps: 30, markers: [], comps, measure: () => ({ w: 200, h: 100 }) });
+  const keys = { position: ['x', 'y'], scale: ['scale', 'scaleY'] }[prop] || [prop];
+  const v = keys.map((k) => valueAt({ ...clip }, k, t));
+  const bad = exprError(clip.id, prop);
+  if (bad) throw new Error(bad.message);
+  return prop === 'position' ? [(v[0] + 0.5) * W, (v[1] + 0.5) * H] : prop === 'scale' ? v.map((x) => x * 100) : v[0];
+}
+const near = (a, b, by = 1e-6) => [a].flat().forEach((x, i) => assert.ok(Math.abs(x - [b].flat()[i]) < by, `${a} is not ${b}`));
+await check('expressions: the language (loops, functions, text, lists)', () => {
+  const rot = (code, o) => expr(code, { prop: 'rotation', ...o });
+  assert.equal(rot('s = 0; for (var i = 0; i < 5; i++) { if (i == 3) continue; s += i } s'), 7);
+  assert.equal(rot('let n = 3, s = 1; while (n > 1) { s *= n; n-- }\ns'), 6);
+  assert.equal(rot('function fib(n) { return n < 2 ? n : fib(n - 1) + fib(n - 2) }\nfib(10)'), 55);
+  assert.equal(rot('[3, 1, 2].map((x) => x * 2).filter(x => x > 2).sort((a, b) => a - b).join("").length'), 2);
+  assert.equal(rot('o = { a: 2, b: [1, 2] }; o.a += 3; t = 0; for (const x of o.b) t += x; o.a + t'), 8);
+  assert.equal(rot('try { nothingHere } catch (e) { 12 }'), 12);
+  assert.equal(rot('v = 5\nif (v > 3)\n  v * 2\nelse\n  1'), 10);
+  assert.equal(rot('a = 6\n  * 2'), 12);
+  assert.equal(rot('2 ** 3 ** 2 % 100'), 12);
+  const doc = reel();
+  const title = added(doc, 'add_text', { text: 'x', duration: 6 });
+  const words = (code, t = 1) => {
+    title.expr = { text: { code, on: true } };
+    const v = textAt({ ...title }, t);
+    if (exprError(title.id, 'text')) throw new Error(exprError(title.id, 'text').message);
+    return v;
+  };
+  // the counters people paste
+  assert.equal(words('Math.round(linear(time, 0, 2, 0, 2500000)).toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, ",")'), '1,250,000');
+  assert.equal(words('"$" + linear(time, 0, 2, 0, 3000.5).toFixed(2)'), '$1500.25');
+  assert.equal(words('`${"abc".toUpperCase()}-${[1, 2].join("/")}`'), 'ABC-1/2');
+  assert.equal(words('"Hello world".substr(0, Math.floor(time * 5))'), 'Hello');
+  assert.equal(words('timeToTimecode(61.5)'), '00:01:01:15');
+});
+await check('expressions: nothing gets out, and nothing runs for ever', () => {
+  const rot = (code) => expr(code, { prop: 'rotation' });
+  for (const code of ['window', 'globalThis', 'process.exit()', '[].constructor', '"".constructor.constructor("return 1")()', '({}).__proto__', '(x => x).constructor', 'Math.constructor', '"a"["__proto__"]', 'thisLayer.__proto__', 'eval("1")', '`${window}`', '[].map.call']) assert.throws(() => rot(code), undefined, code);
+  for (const code of ['while (true) {}', 'for (;;) {}', 'function f() { return f() } f()', 'a = [1]; while (true) a = a.concat(a)', 's = "x"; while (true) s += s', 'a = [1]; for (i = 0; i < 90; i++) a = [a, a]; String(a).length', 'while (true) { try { nope } catch (e) {} }', '"a".repeat(1e9).length', '"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!".replace(/(a+)+$/, "").length']) {
+    const from = performance.now();
+    assert.throws(() => rot(code), undefined, code);
+    assert.ok(performance.now() - from < 1500, `${code} took ${performance.now() - from} ms`);
+  }
+  assert.throws(() => rot('Math.PI = 3'), /own variables/);
+  assert.throws(() => rot('() => 1'), /function/);
+});
+await check('expressions: the ones people paste from After Effects', () => {
+  const doc = reel();
+  const add = (o = {}) => added(doc, 'add_shape', { type: 'rect', duration: 6, ...o });
+  const lead = add();
+  lead.name = 'Lead';
+  lead.keyframes = { x: [{ t: 0, v: 0, ease: 'linear' }, { t: 1, v: 0.5, ease: 'linear' }], y: [{ t: 0, v: 0, ease: 'linear' }, { t: 1, v: 0, ease: 'linear' }] };
+  const me = add();
+  const on = (code, o) => expr(code, { doc, clip: me, ...o });
+  // follow with a delay, also through a variable
+  near(on('thisComp.layer("Lead").transform.position.valueAtTime(time - 0.5)', { t: 1 }), [540 + 270, 960]);
+  near(on('p = thisComp.layer("Lead").position; p.valueAtTime(time - 0.5)', { t: 1 }), [540 + 270, 960]);
+  near(on('thisComp.layer("Lead").position.velocityAtTime(0.5)[0] + [0, 0]', { t: 1 }), [540, 540], 0.1);
+  // inertia after the last keyframe
+  const inertia = 'n = 0;\nif (numKeys > 0){\n  n = nearestKey(time).index;\n  if (key(n).time > time){ n--; }\n}\nif (n == 0){ t = 0; }\nelse { t = time - key(n).time; }\nif (n > 0 && t < 1){\n  v = velocityAtTime(key(n).time - thisComp.frameDuration/10);\n  amp = .05; freq = 4.0; decay = 2.0;\n  value + v*amp*Math.sin(freq*t*2*Math.PI)/Math.exp(decay*t);\n}else{ value; }';
+  const at = (t) => expr(inertia, { doc, clip: lead, t });
+  near(at(0.5), [810, 960]);
+  near(at(1.0625), [1080 + (540 * 0.05) / Math.exp(0.125), 960], 0.1);
+  lead.expr = null;
+  // loops of a stretch, key values, the layer above
+  lead.keyframes.rotation = [{ t: 0, v: 0, ease: 'linear' }, { t: 2, v: 100, ease: 'linear' }];
+  near(expr('loopOutDuration("cycle", 1)', { doc, clip: lead, prop: 'rotation', t: 2.25 }), 62.5, 0.01);
+  near(on('thisComp.layer("Lead").rotation.key(2).value', { prop: 'rotation' }), 100);
+  assert.equal(on('thisComp.layer(thisLayer, 1).name == "Lead" || thisComp.layer(thisLayer, -1).name == "Lead" ? 1 : 0', { prop: 'rotation' }), 1);
+  lead.keyframes = {};
+  lead.expr = null;
+  // where a point is, there and back, through a turned parent
+  lead.transform = { ...lead.transform, x: 0.1, y: 0, rotation: 90, scale: 2 };
+  me.parentId = lead.id;
+  me.expr = null;
+  me.transform = { ...me.transform, x: 0.1, y: 0 };
+  const probe = add();
+  near(expr('thisComp.layer("Lead").toComp([100, 0])', { doc, clip: probe }), [540 + 108, 960 + 200]);
+  near(expr('l = thisComp.layer(thisLayer, 0); q = thisComp.layer("Lead"); q.fromComp(q.toComp([30, -40]))', { doc, clip: probe }), [30, -40]);
+  // a layer that asks where it is itself does not go round in circles
+  near(on('toComp([0, 0])'), [540 + 108, 960 + 216], 1e-3);
+  // another composition
+  const inner = reel();
+  const it = added(inner, 'add_shape', { type: 'rect', duration: 6 });
+  Object.assign(it, { name: 'Inside' });
+  it.transform.rotation = 17;
+  assert.equal(on('comp("Card").layer("Inside").rotation', { prop: 'rotation', comps: [{ id: 'cp_1', name: 'Card', nested: { clips: inner.clips, tracks: inner.tracks } }] }), 17);
+  near(on('c = rgbToHsl(hexToRgb("#ff8000")); hslToRgb(c)[1] * 255', { prop: 'rotation' }), 128, 0.01);
+});
+await check('expressions: real effect settings, masks and paths', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', duration: 6 });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  run(doc, 'add_layer_effect', { clip_id, type: 'gaussianBlur', settings: { blurriness: 24 } });
+  run(doc, 'add_layer_effect', { clip_id, type: 'gaussianBlur', settings: { blurriness: 7 } });
+  const on = (code, o) => expr(code, { doc, clip, prop: 'rotation', ...o });
+  assert.equal(on('effect("Gaussian Blur")("Blurriness") + effect("Gaussian Blur 2")(1) * 100'), 724);
+  clip.keyframes[`gfx.${clip.gfx[0].id}.blurriness`] = [{ t: 0, v: 0, ease: 'linear' }, { t: 2, v: 40, ease: 'linear' }];
+  near(on('effect("Gaussian Blur")("Blurriness").valueAtTime(0.5)'), 10);
+  assert.throws(() => on('effect("Gaussian Blur")("Nope")'), /It has: Blurriness/);
+  clip.masks = [{ id: 'mm', name: 'Mask 1', mode: 'add', points: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(([x, y]) => ({ x, y, ix: 0, iy: 0, ox: 0, oy: 0 })), feather: 0, opacity: 0.5, expansion: 0 }];
+  // the outline of a 200 x 100 box: a sixth of the way round is the middle of the top edge
+  near(on('mask("Mask 1").maskPath.pointOnPath(1 / 6)', { prop: 'position' }), [0, -50], 0.5);
+  near(on('mask(1).maskPath.tangentOnPath(0.1)', { prop: 'position' }), [1, 0], 1e-3);
+  assert.equal(on('mask(1).maskOpacity'), 0.5);
+  clip.expr = null;
+  const out = run(doc, 'set_expression', { clip_id, property: 'mask.mm.path', code: 'createPath([[0, -50], [100, 50], [-100, 50]], [], [], true)' });
+  assert.equal(out.values[0].value, 'a path');
+  setExprScope({ clips: doc.clips, tracks: doc.tracks, W: 1080, H: 1920, measure: () => ({ w: 200, h: 100 }) });
+  const made = valueAt({ ...clip }, 'mask.mm.path', 1);
+  assert.deepEqual([made.length, made[1].x, made[1].y], [3, 0.5, 0.5]);
+  assert.throws(() => run(doc, 'set_expression', { clip_id, property: 'shape.path', code: '5' }), /createPath/);
+});
+await check('expressions: what the editor suggests exists', () => {
+  const doc = reel();
+  const { clip_id } = run(doc, 'add_shape', { type: 'rect', duration: 6 });
+  const clip = doc.clips.find((c) => c.id === clip_id);
+  for (const { name } of EXPRESSION_HELP) {
+    if (['parent', 'mask', 'hook', 'comp', 'data', 'dataValue', 'effect'].includes(name)) continue;
+    assert.equal(expr(`x = ${name}; 1`, { doc, clip, prop: 'rotation' }), 1, name);
+  }
+  const names = { layers: ['Title', 'Box'], effects: (l) => (l === 'Title' ? ['Slider'] : ['Glow']) };
+  assert.equal(suggest('wig', 3).items[0].insert, 'wiggle(');
+  assert.equal(suggest('thisComp.la', 11).items[0].insert, 'layer(');
+  assert.equal(suggest('thisComp.layer("T', 17, names).items[0].insert, 'Title")');
+  assert.deepEqual(suggest('thisComp.layer("Title").effect("', 32, names).items.map((x) => x.label), ['Slider']);
+  assert.ok(suggest('thisComp.layer("Title").position.', 33).items.some((x) => x.label === 'valueAtTime'));
+  assert.equal(suggest('"wig', 4).items.length, 0);
+  assert.equal(highlight('a = wiggle(2, "x") // hi').map((x) => x.text).join(''), 'a = wiggle(2, "x") // hi');
 });
 const figmaFrame = () => {
   const at = (x, y, w, h) => ({ absoluteBoundingBox: { x: x + 1000, y: y + 500, width: w, height: h }, size: { x: w, y: h } });
@@ -467,6 +830,23 @@ await check('grade_color, crop, sound, backgrounds, work area, captions, deletin
   assert.throws(() => run(doc, 'update_clip', { clip_id, crop: { left: 0.6, right: 0.6 } }), /leaves nothing/);
   run(doc, 'update_project', { work_area: { start: 1, end: 4 }, motion_blur: true, shutter_angle: 200 });
   assert.deepEqual([doc.workArea, doc.settings.shutterAngle], [{ start: 1, end: 4 }, 200]);
+  const { width: gw } = frameSize(doc.settings);
+  run(doc, 'update_project', { guide_lines: { x: [gw / 4], y: [0] } });
+  assert.deepEqual(doc.guideLines.map((g) => [g.axis, g.at]), [['x', 0.25], ['y', 0]]);
+  assert.throws(() => run(doc, 'update_project', { guide_lines: { x: [gw + 1] } }), /guide_lines/);
+  doc.media.push({ id: 'sq', type: 'gif', name: 'Seq', width: 100, height: 100, duration: 2, seq: { count: 48, fps: 24, first: 1, missing: [] } });
+  assert.deepEqual(run(doc, 'interpret_footage', { media_id: 'sq', fps: 23.976, loop: 2, alpha: 'matte' }), { media_id: 'sq', fps: 24000 / 1001, loop: 2, duration: (48 * 1001 / 24000) * 2, alpha: 'matte #000000' });
+  assert.throws(() => run(doc, 'interpret_footage', { media_id: 'v1', fps: 24 }), /sequences/);
+  assert.equal(run(doc, 'interpret_footage', { media_id: 'v1', profile: 'slog3' }).profile, 'slog3');
+  run(doc, 'interpret_footage', { media_id: 'v1', profile: 'none' });
+  assert.equal(doc.media.find((m) => m.id === 'v1').profile, undefined);
+  run(doc, 'update_project', { bit_depth: 16, linear_blend: true, film_look: 'aces' });
+  assert.deepEqual([doc.settings.bitDepth, doc.settings.floatLayers, doc.settings.linearBlend, doc.settings.view], [16, true, true, 'aces']);
+  run(doc, 'update_project', { bit_depth: 8, linear_blend: false, film_look: 'none' });
+  assert.deepEqual([doc.settings.floatLayers, doc.settings.view], [false, undefined]);
+  run(doc, 'set_layer', { clip_id, blend: 'linear-light' });
+  assert.equal(clip.blend, 'linear-light');
+  assert.throws(() => run(doc, 'set_layer', { clip_id, collapse: true }), /composition/);
   const t = (await TOOLS_BY_NAME.get('list_catalog').run(null, { kind: 'caption_templates' })).caption_templates[0];
   run(doc, 'update_captions', { template: t.id, style: { textColor: '#ff0000', maxWordsPerLine: 3 }, add: [{ start: 0, end: 1, text: 'Hello there' }] });
   assert.deepEqual([doc.captions.presetId, doc.captions.style.textColor, doc.captions.segments[0].words.length], [t.id, '#ff0000', 2]);
@@ -487,7 +867,9 @@ await check('work in the editor: wrong questions are caught before it is asked',
   const call = (tool, args) => TOOLS_BY_NAME.get(tool).run({ id: 'u' }, { project_id: doc.id, clip_id, ...args });
   for (const [tool, args, says] of [
     ['track_video', { what: 'corner_pin', points: [[0, 0]] }, /needs 4 points/], ['track_video', { what: 'point', points: [[0.5, 0.5]], time: 30 }, /outside the clip/], ['track_video', { what: 'mask', mask_id: 'x' }, /mask of this clip/],
-    ['track_video', { what: 'stabilize' }, /open in the editor/], ['remove_object', { mask_id: 'x' }, /own editor/], ['make_captions', {}, /own editor/], ['detect_beats', { comp_id: 'c', cut: true }, /leave comp_id out/],
+    ['track_video', { what: 'stabilize', method: 'mesh' }, /open in the editor/], ['track_video', { what: 'stabilize', method: 'warp' }, /method/], ['track_video', { what: 'rolling_shutter', rolling_rate: 400 }, /rolling_rate/],
+    ['track_video', { what: 'cut_out' }, /needs 1 point/], ['track_video', { what: 'cut_out', without: [[0.5, 0.5]] }, /points on the subject first/], ['track_video', { what: 'cut_out', points: [[0.5, 0.5], [0.4, 0.4]] }, /open in the editor/],
+    ['ai_video', { what: 'depth', effect: 'blur' }, /effect/], ['ai_video', { what: 'upscale', times: 3 }, /2 or 4/], ['ai_video', { what: 'depth' }, /own editor/], ['remove_object', { mask_id: 'x' }, /own editor/], ['make_captions', {}, /own editor/], ['detect_beats', { comp_id: 'c', cut: true }, /leave comp_id out/],
   ]) await assert.rejects(async () => call(tool, args), says);
 });
 await check('style_words: find, style, keep on edit, clear', () => {
@@ -651,6 +1033,292 @@ await check('text styles, text box, glow and reverse', () => {
   run(doc, 'keyframe_assistant', { clip_id: v.id, action: 'time_reverse', property: 'remap' });
   assert.deepEqual(v.keyframes.remap.map((k) => k.v), [2, 0]);
 });
+await check('composition timing, soft mask points, even speed, text down the frame, ready-made text looks, pieces of 3D text', () => {
+  const doc = reel();
+  const t = run(doc, 'add_text', { text: 'One two three', style: { path: 'vertical', pathSide: true, align: 'justify' } });
+  const clip = doc.clips.find((c) => c.id === t.clip_id);
+  assert.deepEqual([clip.text.path, clip.text.pathSide, clip.text.align], ['vertical', true, 'justify']);
+  run(doc, 'set_text_animator', { clip_id: clip.id, preset: 'blurRise.in.words.forward' });
+  assert.ok(liveAnimators(clip, () => 0).length);
+  assert.throws(() => run(doc, 'set_text_animator', { clip_id: clip.id, preset: 'blurRise.up.words.forward' }), /No text animation/);
+  run(doc, 'set_layer', { clip_id: clip.id, three_d: true, extrude: { depth: 40, letters: true } });
+  assert.ok(clip.extrude.letters);
+
+  const s = run(doc, 'add_layer', { kind: 'solid' });
+  const solid = doc.clips.find((c) => c.id === s.clip_id);
+  const points = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]];
+  const { mask_id } = run(doc, 'set_mask', { clip_id: s.clip_id, points, feather_points: [0, 40, 0, 40], smart: true });
+  const mask = solid.masks.find((m) => m.id === mask_id);
+  assert.equal(mask.smart, true);
+  assert.ok(JSON.stringify(mask).includes('40'));
+  run(doc, 'set_motion_path', { clip_id: s.clip_id, points: [{ time: 0, x: -0.4, y: 0 }, { time: 0.2, x: 0, y: 0 }, { time: 3, x: 0.4, y: 0 }], even_speed: true });
+  assert.ok(Object.values(solid.keyframes).some((l) => l.some((k) => k.rove)));
+
+  const c = run(doc, 'make_composition', { clip_ids: [s.clip_id], name: 'Box' });
+  const out = run(doc, 'set_composition_timing', { composition_id: c.comp_id, duration: 8, fps: 12, protect: [{ start: 0, end: 1 }] });
+  assert.deepEqual([out.duration, out.fixed, out.fps, out.protect.length], [8, true, 12, 1]);
+  assert.throws(() => run(doc, 'set_composition_timing', { fps: 12 }), /composition_id/);
+  assert.throws(() => run(doc, 'set_composition_timing', { composition_id: c.comp_id, protect: [{ start: 3, end: 2 }] }), /end after its start/);
+});
+await check('several files are saved as one edit, or not at all', async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'check-mcp-'));
+  const bucket = new Set();
+  const send = s3.send;
+  let refuse = '';
+  s3.send = async (c) => {
+    if (c.constructor.name === 'PutObjectCommand') {
+      c.input.Body.destroy();
+      if (refuse && bucket.size + 1 >= 2) throw new HttpError(502, refuse);
+      bucket.add(c.input.Key);
+    } else if (c.constructor.name === 'DeleteObjectsCommand') c.input.Delete.Objects.forEach((o) => bucket.delete(o.Key));
+    return {};
+  };
+  try {
+    const files = [];
+    for (const n of [1, 2, 3, 4, 5]) {
+      const file = path.join(folder, `${n}.wav`);
+      await writeFile(file, wav(0.2 * n));
+      files.push({ mediaId: `m_s${n}`, file, name: `Sound ${n}`, extra: { made: { tool: 'check' } } });
+    }
+    const doc = newProject('sounds');
+    rows.set(doc.id, { id: doc.id, userId: 'u', clientId: doc.id, name: 'sounds', doc: JSON.stringify(doc), version: 1 });
+    const now = () => JSON.parse(rows.get(doc.id).doc);
+    const place = (d, media) => ({ ids: [0, 0, 1, 2, 3, 4].map((m, i) => { const c = ops.clipFromMedia(media[m]); ops.placeClip(d, c, { start: i }); return c.id; }) });
+    const save = () => storeMany({ id: 'u' }, { id: doc.id, files, place });
+
+    const { out, media } = await save();
+    assert.equal(out.version, 2); // one version is one undo
+    assert.deepEqual([out.ids.length, now().clips.length, now().media.length, bucket.size, mediaRows.size], [6, 6, 5, 5, 5]);
+    assert.deepEqual([media[4].type, Math.round(media[4].duration * 10), media[4].made.tool], ['audio', 10, 'check']);
+
+    mediaRows.clear(); bucket.clear();
+    const nothingLeft = () => assert.deepEqual([bucket.size, mediaRows.size, rows.get(doc.id).version], [0, 0, 2]);
+    refuse = 'The storage is away';
+    await assert.rejects(save(), /storage is away/);
+    nothingLeft();
+    refuse = '';
+    brokenRow = 3;
+    await assert.rejects(save(), /database gone/);
+    nothingLeft();
+    brokenRow = 0;
+    await assert.rejects(storeMany({ id: 'u' }, { id: doc.id, files, place: () => { throw new HttpError(400, 'No track'); } }), /No track/);
+    nothingLeft();
+    await writeFile(files[0].file, wav(30)); // 5.8 MB on a plan with 3 MB
+    await assert.rejects(save(), /storage/);
+    nothingLeft();
+  } finally {
+    s3.send = send;
+    brokenRow = 0;
+    mediaRows.clear();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+await check('add_sfx, add_music, generate_sound: one undo each, right places, wrong input refused', async () => {
+  const text = makeClip('text', { duration: 51, start: 0 });
+  await withStorage('sound tools', async (project_id, now, version) => {
+    const user = { id: 'u' };
+    const tool = (name, args) => TOOLS_BY_NAME.get(name).run(user, { project_id, ...args });
+    const { asked, stop } = fakeEditor(project_id);
+    try {
+      const sfx = await tool('add_sfx', { sounds: [{ sound: 'whoosh', time: 2 }, { sound: 'boom', time: 5, align: 'peak' }, { sound: 'whoosh', time: 2.5 }, { sound: 'riser', time: 0.1, align: 'peak' }, { sound: 'pop', time: 9, volume: 0.5 }] });
+      assert.equal(version(), 2);
+      assert.deepEqual(sfx.sounds.map((s) => s.start), [2, 4.6, 2.5, 0, 9]);
+      assert.deepEqual(sfx.sounds.map((s) => s.peak_at), [2.4, 5, 2.9, 0.1, 9.4]);
+      assert.equal(now().media.length, 4); // the whoosh is stored once
+      const clips = now().clips.filter((c) => c.kind === 'audio');
+      assert.ok(clips.every((c) => c.audio.role === 'sfx'));
+      assert.equal(clips.at(-1).audio.volume, 0.5);
+      for (const a of clips) for (const b of clips) if (a !== b && a.trackId === b.trackId) assert.ok(a.start + a.duration <= b.start + 1e-6 || b.start + b.duration <= a.start + 1e-6, 'sounds on one track overlap');
+
+      const music = await tool('add_music', { style: 'upbeat' });
+      assert.deepEqual([version(), asked.at(-1).made.seconds, music.bpm, music.bars_at[1]], [3, 51, 120, 2]);
+      const bed = now().clips.find((c) => c.id === music.clip_id);
+      assert.deepEqual([bed.audio.role, bed.audio.duck, bed.audio.fadeIn, now().media.at(-1).made.style], ['music', true, 0.5, 'upbeat']);
+
+      const made = await tool('generate_sound', { code: KIT_EXAMPLE, duration: 1.6, name: 'Sting', start: 3 });
+      assert.deepEqual([version(), made.start, now().media.at(-1).name, now().media.at(-1).made.code], [4, 3, 'Sting', KIT_EXAMPLE]);
+      assert.ok((await tool('generate_sound', { code: 'x', duration: 1 })).media_id);
+
+      const before = version();
+      for (const [name, args, why] of [
+        ['add_sfx', { sounds: [] }, /at least one/], ['add_sfx', { sounds: [{ sound: 'explosion', time: 1 }] }, /whoosh/], ['add_sfx', { sounds: [{ sound: 'pop' }] }, /time/],
+        ['add_sfx', { sounds: Array(41).fill({ sound: 'pop', time: 1 }) }, /40/], ['add_music', { style: 'jazz' }, /lofi/], ['add_music', { style: 'lofi', duration: 500 }, /180/],
+        ['add_music', { style: 'lofi', start: 60 }, /duration/], ['add_music', { style: 'lofi', bpm: 10 }, /bpm/], ['generate_sound', { code: ' ', duration: 1 }, /JavaScript/],
+        ['generate_sound', { code: 'x'.repeat(60001), duration: 1 }, /60000/], ['generate_sound', { code: 'x', duration: 0 }, /duration/], ['generate_sound', { code: 'x', duration: 1, role: 'voice' }, /sfx/],
+      ]) await assert.rejects(tool(name, args), why, `${name} ${JSON.stringify(args).slice(0, 80)}`);
+      assert.equal(version(), before);
+      // a sound id works once, for its own user, and not after the call
+      const { id } = asked.at(-1);
+      await assert.rejects(receiveSound('u', project_id, id, Readable.from(['x'])), /No such sound/);
+    } finally {
+      stop();
+    }
+    const bad = fakeEditor(project_id, async () => Buffer.from('<html>not a sound</html>'));
+    try {
+      const v = version();
+      await assert.rejects(tool('add_sfx', { sounds: [{ sound: 'pop', time: 1 }] }), /not a WAV/);
+      assert.equal(version(), v);
+    } finally {
+      bad.stop();
+    }
+  }, [text]);
+});
+await check('the sound kit: same seed, same sound; wrong numbers are named; loudness is set', () => {
+  // our own example only: code from anybody else never runs in Node
+  const make = (seed, code = KIT_EXAMPLE) => new Function('seed', `${KIT_SOURCE}\nconst kit = makeKit(48000, 1.6, seed);\n${code}\nreturn kit;`)(seed);
+  const a = make(1), b = make(1);
+  assert.deepEqual(a.left, b.left);
+  assert.ok(a.left.every(Number.isFinite));
+  assert.throws(() => make(1, 'kit.tone({ f: 0 })'), /f \(hertz\)/);
+  const channels = [a.left, a.right];
+  const { peakAt } = level(channels, 48000, 'sfx');
+  assert.ok(Math.max(...channels.map((c) => c.reduce((m, v) => Math.max(m, Math.abs(v)), 0))) <= 0.945);
+  assert.ok(lufsOf(channels, 48000) <= -19.9);
+  assert.ok(peakAt > 0.5 && peakAt < 0.8, `peak at ${peakAt}`);
+  assert.throws(() => level([new Float32Array(48000)], 48000, 'sfx'), /silent/);
+});
+await check('long work on the server: quick, still running, failed, not somebody else\'s', async () => {
+  const doc = newProject('long work');
+  const ask = (work_id, user = 'u', project_id = doc.id) => TOOLS_BY_NAME.get('check_work').run({ id: user }, { project_id, work_id });
+  assert.deepEqual(await startWork('u', doc.id, async () => ({ made: 1 })), { made: 1 });
+  let finish;
+  const going = await startWork('u', doc.id, (report) => { report(0.4, 'Line 2 of 5'); return new Promise((r) => (finish = r)); }, { wait: 20 });
+  assert.deepEqual([going.running, going.progress, going.step], [true, 40, 'Line 2 of 5']);
+  await assert.rejects(ask(going.work_id, 'other'), /not known/);
+  await assert.rejects(ask(going.work_id, 'u', 'p_other'), /not known/);
+  setTimeout(() => finish({ made: 2 }), 20);
+  assert.equal((await ask(going.work_id)).made, 2);
+  await assert.rejects(startWork('u', doc.id, async () => { throw new HttpError(402, 'No minutes left'); }), /No minutes left/);
+  const ends = [];
+  for (let i = 0; i < 4; i++) await startWork('u', doc.id, () => new Promise((r) => ends.push(r)), { wait: 1 });
+  await assert.rejects(startWork('u', doc.id, async () => ({})), /still being made/);
+  ends.forEach((end) => end());
+});
+await check('Cueito: the old model name means the new one, and refusals are explained', async () => {
+  assert.deepEqual(['wapi-v1', 'wapi-core', ''].map(currentModel), ['wapi-core', 'wapi-core', '']);
+  const fake = http.createServer((req, res) => {
+    const good = req.url === '/v1/models/wapi-core' && req.headers.authorization === 'Bearer check';
+    res.writeHead(good ? 200 : 404, { 'Content-Type': 'application/json' }).end(JSON.stringify(good ? { id: 'wapi-core' } : { error: { message: 'The model does not exist' } }));
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => fake.once('listening', r));
+  const { CUEITO_API_KEY: key, CUEITO_BASE_URL: base } = process.env;
+  Object.assign(process.env, { CUEITO_API_KEY: 'check', CUEITO_BASE_URL: `http://127.0.0.1:${fake.address().port}/v1/` });
+  try {
+    assert.equal((await checkCueito('wapi-core')).ok, true);
+    assert.match((await checkCueito('wapi-x')).error, /does not exist/);
+    process.env.CUEITO_API_KEY = '';
+    assert.match((await checkCueito('wapi-core')).error, /not set/);
+  } finally {
+    for (const [k, v] of [['CUEITO_API_KEY', key], ['CUEITO_BASE_URL', base]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fake.close();
+  }
+});
+/** Cueito, but here: `say(body)` answers a voice request with { status, wav, headers }. */
+async function withCueito(say, fn) {
+  const calls = [];
+  const fake = http.createServer(async (req, res) => {
+    const parts = [];
+    for await (const p of req) parts.push(p);
+    const body = Buffer.concat(parts);
+    if (req.url === '/v1/audio/transcriptions') {
+      calls.push('listen');
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ words: [{ word: ' Hello', start: 0.05, end: 0.4 }] }));
+    }
+    const ask = JSON.parse(body);
+    calls.push(ask);
+    const { status = 200, wav: sound = wav(0.1 * ask.input.split(/\s+/).length, 8000), headers = {} } = say(ask, calls.length) || {};
+    res.writeHead(status, headers).end(status === 200 ? sound : JSON.stringify({ error: { message: 'secret reason' } }));
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => fake.once('listening', r));
+  const { CUEITO_API_KEY: key, CUEITO_BASE_URL: base } = process.env;
+  Object.assign(process.env, { CUEITO_API_KEY: 'check', CUEITO_BASE_URL: `http://127.0.0.1:${fake.address().port}/v1` });
+  const { error } = console;
+  console.error = () => {};
+  setPauseUnit(1);
+  try {
+    await fn(calls);
+  } finally {
+    console.error = error;
+    for (const [k, v] of [['CUEITO_API_KEY', key], ['CUEITO_BASE_URL', base]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fake.close();
+    Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+    charges.length = 0;
+  }
+}
+await check('text to voice: cutting long text, joining sound, wrong input', () => {
+  const long = Array.from({ length: 200 }, (_, i) => `यह वाक्य नंबर ${i} है।`).join(' ');
+  const parts = splitText(long);
+  assert.ok(parts.length > 1 && parts.every((p) => p.length <= 2000 && p.endsWith('।')));
+  assert.equal(parts.join(' '), long);
+  assert.equal(splitText('😀'.repeat(1500)).join(''), '😀'.repeat(1500));
+  assert.deepEqual(splitText(' Hi '), ['Hi']);
+  const { rate, samples } = readWav(wav(0.5, 24000));
+  assert.deepEqual([rate, samples.length, readWav(writeWav({ rate, samples })).samples.length], [24000, 12000, 12000]);
+  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [18, 18, 0.5, 0.01]);
+  assert.deepEqual(cleanLine({ text: ' नमस्ते ', voice: 'Kabir' }), { text: 'नमस्ते', voice: 'kabir', instructions: '' });
+  for (const [line, why] of [[{ text: '...' }, /words/], [{ text: 5 }, /words/], [{ text: 'x', voice: 'zoe' }, /asha, kabir/], [{ text: 'x'.repeat(5001) }, /5000/], [{ text: 'x', instructions: 'x'.repeat(301) }, /300/]]) assert.throws(() => cleanLine(line), why);
+});
+await check('text to voice: minutes are taken once, plan first, then packs; never on failure', async () => {
+  const user = { id: 'u' };
+  const line = (text) => cleanLine({ text });
+  await withCueito((ask, n) => (ask.input.startsWith('bad') ? { status: 402 } : ask.input.startsWith('busy') && n < 3 ? { status: 429, headers: { 'retry-after': '1' } } : ask.input.startsWith('html') ? { wav: Buffer.from('<html>') } : null), async (calls) => {
+    // 429 twice, then good
+    const one = await speak(user, [line('busy but good')], { title: 'My reel' });
+    assert.deepEqual([calls.length, one.minutes, one.sounds[0].seconds > 0.2, charges[0].kind, charges[0].projectTitle], [3, 0.02, true, 'voice', 'My reel']);
+    // the same again: free, and Cueito is not asked
+    assert.equal((await speak(user, [line('busy but good')])).minutes, 0);
+    assert.deepEqual([calls.length, charges.length], [3, 1]);
+    // the same line at the same time, twice: made and paid once
+    const two = await Promise.all([speak(user, [line('twin')]), speak(user, [line('twin')])]);
+    assert.deepEqual([calls.length, charges.length, two[0].minutes + two[1].minutes], [4, 2, 0.01]);
+    // one of the lines fails: nothing taken, no reason from Cueito in the words for the user
+    const used = account.monthlyUsageMinutes;
+    await assert.rejects(speak(user, [line('fine line'), line('bad line')]), (e) => e.status === 503 && !/secret/.test(e.message));
+    await assert.rejects(speak(user, [line('html line')]), /not available/);
+    assert.equal(account.monthlyUsageMinutes, used);
+    // too few minutes: refused before anything is made
+    const before = calls.length;
+    await assert.rejects(speak(user, [line('word '.repeat(600))]), (e) => e.status === 402 && /3\.00 AI minutes/.test(e.message));
+    assert.equal(calls.length, before);
+    // plan first, then the pack
+    Object.assign(account, { monthlyUsageMinutes: 1.9, topupMinutes: 5 });
+    await charge('u', 1);
+    assert.deepEqual([account.monthlyUsageMinutes.toFixed(2), account.topupMinutes.toFixed(2)], ['2.00', '4.10']);
+  });
+});
+await check('add_voiceover and update_voiceover: one undo, right times, clear refusals', async () => {
+  await withStorage('voice tools', (project_id, now, version) => withCueito(() => null, async () => {
+    const tool = (name, args) => TOOLS_BY_NAME.get(name).run({ id: 'u' }, { project_id, ...args });
+    const r = await tool('add_voiceover', { voice: 'vikram', word_times: true, lines: [{ text: 'नमस्ते दोस्तों आज हम' }, { text: 'Yeh ek naya feature hai' }, { text: 'Over the line before', start: 0.6, voice: 'emma' }] });
+    assert.equal(version(), 2);
+    assert.equal(r.lines[0].start, 0);
+    assert.ok(Math.abs(r.lines[1].start - (r.lines[0].end + 0.3)) < 0.002);
+    assert.equal(r.lines[2].start, 0.6);
+    assert.match(r.warnings[0], /speak at the same time/);
+    assert.deepEqual(r.lines[1].words, [{ text: 'Hello', start: Math.round((r.lines[1].start + 0.05) * 1000) / 1000, end: Math.round((r.lines[1].start + 0.4) * 1000) / 1000 }]);
+    const media = now().media;
+    assert.deepEqual(media.map((m) => m.made.voice), ['vikram', 'vikram', 'emma']);
+    assert.ok(now().clips.every((c) => c.audio.role === 'voice'));
+    assert.ok(r.ai_minutes_used >= 0.06);
+    assert.deepEqual([...new Set(charges.map((c) => c.kind))].sort(), ['transcription', 'voice']);
+
+    const id = r.lines[0].clip_id;
+    const same = await tool('update_voiceover', { clip_id: id, text: 'a much longer line than it was before with many more words' });
+    assert.deepEqual([same.clip_id, same.start, version()], [id, 0, 3]);
+    assert.ok(same.duration > same.was);
+    assert.match(same.note, /another track/); // it would run into line 2
+    const clip = now().clips.find((c) => c.id === id);
+    assert.equal(now().media.find((m) => m.id === clip.mediaId).made.voice, 'vikram');
+
+    const v = version(), taken = charges.length;
+    for (const [name, args, why] of [
+      ['add_voiceover', { lines: [] }, /at least one/], ['add_voiceover', { lines: [{ text: 'x', voice: 'zoe' }] }, /asha, kabir/], ['add_voiceover', { lines: [{ text: '' }] }, /lines\[0\]/],
+      ['add_voiceover', { lines: Array(31).fill({ text: 'x' }) }, /30/], ['add_voiceover', { lines: Array(5).fill({ text: 'x'.repeat(4500) }) }, /20000/], ['add_voiceover', { lines: [{ text: 'word '.repeat(500) }] }, /minutes/],
+      ['update_voiceover', { clip_id: id }, /Give the new/], ['update_voiceover', { clip_id: 'nope', text: 'x' }, /No clip/],
+    ]) await assert.rejects(tool(name, args), why, name);
+    assert.deepEqual([version(), charges.length], [v, taken]);
+  }));
+});
 await check('the log leaves out what the user wrote', () => {
   assert.equal(withoutValues('Unknown font "my "secret" title". Use Inter'), 'Unknown font "…". Use Inter');
 });
@@ -698,9 +1366,76 @@ const call = async (name, args) => {
   const r = await rpc('tools/call', { name, arguments: args });
   return { error: r.isError ? r.content[0].text : null, ...r.structuredContent };
 };
+await check('every tool says what it is for, when to use another, and shows a call that fits', () => {
+  const bad = [];
+  for (const t of TOOLS) {
+    const a = ABOUT[t.name];
+    if (!a?.for || !a.also) { bad.push(`${t.name}: no entry in about.js`); continue; }
+    if (!t.description.startsWith(a.for.slice(0, 20))) bad.push(`${t.name}: the description does not begin with its search words`);
+    if (t.description.length > 2000) bad.push(`${t.name}: ${t.description.length} characters`);
+    if (!/example/i.test(t.description)) bad.push(`${t.name}: no example`);
+    const eg = a.eg;
+    if (!eg) { if (!/Example/.test(t.plain)) bad.push(`${t.name}: no example call`); continue; }
+    for (const k of t.inputSchema.required || []) if (k !== 'project_id' && !(k in eg)) bad.push(`${t.name}: the example lacks ${k}`);
+    bad.push(...misfits(portable(t.inputSchema), eg, t.name));
+    for (const name of (a.not || '').match(/\b[a-z]+(?:_[a-z]+)+\b/g) || []) if (!TOOLS_BY_NAME.has(name)) bad.push(`${t.name}: "${name}" is not a tool`);
+  }
+  for (const name of Object.keys(ABOUT)) if (!TOOLS_BY_NAME.has(name)) bad.push(`about.js: "${name}" is not a tool`);
+  assert.deepEqual(bad, []);
+});
+await check('every entry of list_catalog says how it looks or what it suits', async () => {
+  const get = (kind) => TOOLS_BY_NAME.get('list_catalog').run(null, { kind });
+  const missing = [];
+  const all = (what, list, about = (x) => x.about) => list.forEach((x) => { if (!(about(x)?.length > 5)) missing.push(`${what}: ${x.id ?? x.type ?? x}`); });
+  for (const [kind, key] of [['transitions'], ['effects'], ['filters'], ['text_styles'], ['caption_templates'], ['text_animators'], ['motion'], ['layer_effects'], ['shapes'], ['blend_modes'], ['sound_effects'], ['music_styles'], ['voices']]) {
+    const out = await get(kind), list = out[key || kind];
+    assert.ok(list?.length, kind);
+    all(kind, list, (x) => x.about ?? x.suits);
+  }
+  all('text looks', (await get('text_animators')).library.looks);
+  const fonts = await get('fonts'), anims = await get('text_animations');
+  all('fonts', fonts.fonts, (f) => fonts.about[f]);
+  all('text_animations', [...anims.in, ...anims.out], (x) => anims.about[x]);
+  all('loops', anims.loop, (x) => anims.about_loops[x]);
+  assert.deepEqual(missing, []);
+});
+await check('review ideas: said for a plain video, not for a lively one, and never as problems', () => {
+  const doc = newProject({ name: 'Ideas' });
+  const trackId = doc.tracks[0].id;
+  for (let i = 0; i < 5; i++) doc.clips.push(makeClip('text', { trackId, start: i * 5, duration: 5, text: { content: `Line ${i}` } }));
+  assert.deepEqual(ideasFor(doc, 0, 25).map((i) => i.idea), ['no_sound', 'standing_still', 'same_entrance', 'same_place']);
+  doc.clips.forEach((c, i) => {
+    c.keyframes.scale = [{ t: 0, v: 1 }, { t: 5, v: 1.1 }];
+    c.transform.x = i / 10;
+    c.text.anim = { ...c.text.anim, in: ['pop', 'fade'][i % 2] };
+  });
+  doc.clips.push(makeClip('audio', { trackId, start: 0, duration: 25 }), makeClip('audio', { trackId, start: 5, duration: 1 }));
+  assert.deepEqual(ideasFor(doc, 0, 25), []);
+});
+await check('the guides name only tools and styles there are', () => {
+  const bad = [];
+  const all = JSON.stringify([JOBS, STYLES, GUIDE_TOPICS.map((t) => guide(t))]);
+  const args = new Set(TOOLS.flatMap((t) => Object.keys(t.inputSchema.properties || {})));
+  const others = new Set([...LAYER_CATALOG_KINDS, 'music_styles', 'sound_effects', 'text_styles', 'caption_templates', 'text_animators', 'bars_at', 'work_id', 'safe_transform', 'bold_social', 'clean_saas', 'indian_festive', 'start_with', 'in_order', 'voice_video', 'product_video', 'many_edits', 'text_video', 'two_points', 'corner_pin']);
+  for (const [name] of all.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)) if (!TOOLS_BY_NAME.has(name) && !args.has(name) && !others.has(name)) bad.push(name);
+  const ids = new Set(TRANSITIONS.map((t) => t.id));
+  for (const s of STYLES) for (const [id] of s.transitions.replace(/hard cuts.*?dissolve|once/g, '').matchAll(/[A-Za-z]{4,}/g)) if (!ids.has(id)) bad.push(`${s.id}: transition ${id}`);
+  for (const s of STYLES) for (const f of s.fonts.match(/(?:[A-Z][\w]*(?: [A-Z][\w]*)*)/g)) if (!['English', 'Hindi'].includes(f) && !FONT_FAMILIES.includes(f)) bad.push(`${s.id}: font ${f}`);
+  for (const [, id] of all.matchAll(/set_text_animator \\"([\w.]+)\\"/g)) assert.ok(presetAnimators(id)?.length, id);
+  assert.deepEqual([...new Set(bad)], []);
+});
+await check(`${REQUESTS.length} everyday requests find the right tool in the first three`, () => {
+  const list = TOOLS.filter((t) => !['use_tool', 'find_tools'].includes(t.name));
+  const missed = REQUESTS.map(([goal, ...want]) => ({ goal, want, got: searchTools(list, goal, 3).map((f) => f.tool.name) })).filter(({ want, got }) => !want.some((w) => got.includes(w)));
+  assert.deepEqual(missed.map((m) => `${m.goal}: ${m.got.join(', ')} (not ${m.want.join(' / ')})`), []);
+});
 await check('initialize and tools/list', async () => {
-  assert.match((await rpc('initialize', {})).instructions, /once per conversation/);
-  assert.equal((await rpc('tools/list')).tools.length, TOOLS.length);
+  const { instructions } = await rpc('initialize', {});
+  assert.ok(instructions.length < 2000, `the instructions are ${instructions.length} characters: apps cut them after 2,048`);
+  for (const [name] of instructions.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)) assert.ok(TOOLS_BY_NAME.has(name), `${name} in the instructions is not a tool`);
+  const { tools } = await rpc('tools/list');
+  assert.equal(tools.length, TOOLS.length - 1); // use_tool is for the short list
+  assert.equal(tools.filter((t) => t._meta?.['anthropic/alwaysLoad']).length, 12);
 });
 await check('the reported session from start to end, with 10 edits sent at once', async () => {
   const { project_id } = await call('create_project', { name: 'Check', aspect: '9:16', resolution: '1080p', fps: 30 });
@@ -714,6 +1449,101 @@ await check('the reported session from start to end, with 10 edits sent at once'
   assert.equal(doc.version, 13);
   assert.equal(JSON.parse(rows.get(project_id).doc).clips.length, 11);
   assert.match((await call('add_text', { project_id, text: 'x', base_version: 2 })).error, /changed since version 2/);
+});
+await check('duplicate_project: another shape, sizes kept, the original untouched', async () => {
+  const { project_id } = await call('create_project', { name: 'Wide', aspect: '16:9' });
+  const before = (id) => JSON.parse(rows.get(id).doc);
+  await call('add_text', { project_id, text: 'Hello', start: 0, duration: 3, style: { size: 100 } });
+  await call('add_text', { project_id, text: 'A very long title that fills the wide frame', start: 3, duration: 3, style: { size: 80 } });
+  await call('add_shape', { project_id, type: 'rect', width: 1, height: 1, duration: 6 });
+  await call('add_shape', { project_id, type: 'rect', width: 0.15, height: 0.2, duration: 6, transform: { x: 0.4 } });
+  const wide = before(project_id);
+  const [hello, , , small] = wide.clips;
+  small.parentId = hello.id;
+  hello.keyframes.x = [{ t: 0, v: -0.1, ease: 'linear', so: 0.02 }, { t: 1, v: 0, ease: 'linear', si: -0.02 }];
+  wide.media.push({ id: 'm_copy', name: 'a.mp4', type: 'video', width: 1920, height: 1080, duration: 5 });
+  rows.get(project_id).doc = JSON.stringify(wide);
+  mediaRows.set('r_m_copy', { id: 'r_m_copy', userId: 'u1', projectId: project_id, mediaId: 'm_copy', key: 'k/copy.mp4', size: 5 });
+  const saved = rows.get(project_id).doc;
+
+  const made = await call('duplicate_project', { project_id, aspect: '9:16', name: 'Tall' });
+  assert.equal(made.error, null);
+  assert.equal(rows.get(project_id).doc, saved);
+  const tall = before(made.project_id);
+  assert.deepEqual([tall.name, tall.settings.aspect, made.width, made.height], ['Tall', '9:16', 1080, 1920]);
+  const near = (x, y) => assert.ok(Math.abs(x - y) < 1e-3, `${x} is not ${y}`);
+  const [h, long, back, child] = tall.clips;
+  near(h.transform.scale, 1080 / 1920); // the same number of pixels as before
+  assert.equal(h.text.size, 100);
+  assert.ok(long.transform.scale < h.transform.scale, 'the long title is made smaller to fit');
+  near(back.transform.scale, 1); // fills the frame again: 1080 px of a 1080-high frame are now 1920 px
+  near(child.transform.scale, 1); // its parent carries the change
+  near(child.transform.x * 1080 * h.transform.scale, 0.4 * 1920); // as far from its parent as it was
+  near(h.keyframes.x[0].v, -0.1);
+  assert.deepEqual(made.outside_the_frame.map((i) => i.id), []);
+  // the copy has media ids of its own for the same stored file
+  const copied = tall.media.find((m) => m.name === 'a.mp4');
+  assert.notEqual(copied.id, 'm_copy');
+  assert.equal([...mediaRows.values()].find((r) => r.mediaId === copied.id).key, 'k/copy.mp4');
+  assert.equal(made.files_not_copied, undefined);
+
+  const same = await call('duplicate_project', { project_id });
+  assert.equal(before(same.project_id).name, 'Wide (copy)');
+  assert.deepEqual(before(same.project_id).clips, before(project_id).clips);
+  assert.match((await call('duplicate_project', { project_id, aspect: '9:16', width: 100, height: 100 })).error, /not both/);
+});
+await check('the short address: about 25 tools, and use_tool for the others with their own rights', async () => {
+  const short = async (method, params) => (await (await fetch(`${url}/short`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...signed }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()).result;
+  const { tools } = await short('tools/list');
+  assert.ok(tools.length >= 20 && tools.length <= 30 && tools.every(Boolean), `${tools.length} tools`);
+  const { project_id } = await call('create_project', { name: 'Short' });
+  const via = (tool, args) => short('tools/call', { name: 'use_tool', arguments: { tool, args } });
+  const map = await via('add_map', { project_id, kind: 'route', places: ['Mumbai', 'Paris'] });
+  assert.ok(!map.isError && map.structuredContent.clip_id, JSON.stringify(map).slice(0, 200));
+  assert.match((await via('ad_map', { project_id })).content[0].text, /Did you mean "add_map"/);
+  const had = tokenScopes.slice();
+  tokenScopes.splice(0, tokenScopes.length, 'read');
+  try {
+    assert.match((await via('add_map', { project_id, kind: 'route', places: ['Mumbai', 'Paris'] })).content[0].text, /only read projects/);
+    assert.match((await via('get_frames', { project_id })).content[0].text, /not allowed to see/);
+  } finally {
+    tokenScopes.splice(0, tokenScopes.length, ...had);
+  }
+});
+await check('wrong input to every tool: a clear sentence, never a crash', async () => {
+  const slow = new Set(['get_frame', 'get_frames', 'review_video', 'preview_video', 'run_script', 'generate_sound', 'use_tool', 'list_projects', 'list_checkpoints', 'save_checkpoint', 'restore_checkpoint']); // the last four need the real database
+  const online = new Set(['add_media', 'import_figma', 'add_voiceover', 'update_voiceover', 'make_captions']); // their examples would go out to the internet
+  const run = async (t, args) => Promise.race([t.run({ id: 'u' }, args, { user: { id: 'u' }, record: {}, scopes: ['read', 'write', 'view'] }), new Promise((_, no) => setTimeout(no, 4000, new Error('no answer in 4 s')).unref())]);
+  const bad = [];
+  let tried = 0;
+  const started = performance.now(), took = [];
+  await Promise.all(TOOLS.filter((t) => !slow.has(t.name)).map(async (t) => {
+    const { project_id } = await run(TOOLS_BY_NAME.get('create_project'), { name: 'Wrong input' });
+    const { clip_id } = await run(TOOLS_BY_NAME.get('add_text'), { project_id, text: 'Hello' });
+    const props = Object.keys(t.inputSchema.properties || {}).filter((k) => k !== 'project_id');
+    const good = { ...(online.has(t.name) ? {} : ABOUT[t.name].eg), project_id, ...('clip_id' in (t.inputSchema.properties || {}) ? { clip_id } : {}) };
+    const tries = [{}, { project_id }, { project_id: { a: 1 } }, ...props.flatMap((k) => [{ ...good, [k]: { odd: [null] } }, { ...good, [k]: 'zzz\u0000' }, { ...good, [k]: -1e12 }, { ...good, [k]: null }, { ...good, [k]: [null, {}] }])];
+    for (const args of tries) {
+      tried++;
+      const err = await run(t, args).then(() => null, (e) => e);
+      if (err && (!(err instanceof HttpError) || /undefined|\[object|\bNaN\b/.test(err.message) || err.message.length < 8)) bad.push(`${t.name} ${JSON.stringify(args).slice(0, 170)}: ${err.message.slice(0, 120)}`);
+    }
+    took.push([t.name, Math.round(performance.now() - started)]);
+  }));
+  console.log('      last tools done (ms):', took.slice(-6).join(' '));
+  assert.ok(tried > 1000, String(tried));
+  const kinds = [...new Map(bad.map((b) => [b.replace(/ \{.*\}: /, ' ').replace(/[pcm]_\w+/g, ''), b])).values()];
+  assert.deepEqual(kinds.slice(0, 60), [], `${bad.length} of ${tried}`);
+});
+await check('wrong names: did you mean', async () => {
+  assert.match((await call('add_titel', {})).error, /Unknown tool "add_titel".*find_tools/);
+  assert.match((await call('add_txt', {})).error, /Did you mean "add_text"/);
+  const { project_id } = await call('create_project', { name: 'Names', aspct: '9:16' });
+  assert.match((await call('add_text', { project_id, txt: 'x' })).error, /"txt" is not an argument of add_text. Did you mean "text"/);
+  const odd = await call('add_text', { project_id, text: 'x', duraton: 2 });
+  assert.match(odd.ignored[0], /"duraton".*"duration"/);
+  assert.match((await call('set_transition', { project_id, clip_id: odd.clip_id, side: 'out', type: 'disolve' })).error, /Did you mean "dissolve"/);
+  assert.match((await call('batch_edit', { project_id, edits: [{ tool: 'add_txt', args: {} }] })).error, /Did you mean "add_text"/);
 });
 server.close();
 

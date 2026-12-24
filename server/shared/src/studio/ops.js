@@ -3,8 +3,8 @@
  * document and records undo history around each call), so they stay simple and testable.
  */
 import {
-  clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
-  joinScale, keyOnPath, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
+  clipEnd, clipsOnTrack, compactTrack, durationForSource, fitsComp, fitsTrack, groupOf, linkedOf, MAIN_KINDS, mainTrack, makeClip, makeTrack,
+  joinScale, keyOnPath, newEase, rawValueAt, scaleSplit, setBaseValue, sourceLength, splitScale, trackKind, trackTypeFor, uid, valueAt,
 } from './model.js';
 import { compBox, fitFrame } from './comps.js';
 import { hasHandle } from './motionPath.js';
@@ -131,6 +131,26 @@ export function replaceSource(doc, clipId, media, oldMedia = null) {
       if (track?.main && doc.settings?.magnetic) compactTrack(doc, track.id);
     }
   }
+  return true;
+}
+
+/**
+ * Give a clip the sound that was made again for it: it stays where it is with everything done to it,
+ * and gets the length of the new sound. If it now runs into the next clip it moves to a free track.
+ */
+export function remakeSound(doc, clipId, media) {
+  const clip = byId(doc, clipId);
+  const old = doc.media.find((m) => m.id === clip?.mediaId);
+  const whole = !clip?.in && (!old?.duration || clip.duration + 0.05 >= durationForSource(clip, old.duration));
+  const { in: from = 0, duration } = clip || {};
+  if (!replaceSource(doc, clipId, media, old)) return false;
+  const full = durationForSource(clip, media.duration);
+  if (whole || media.made?.tool === 'voice') clip.duration = full;
+  else { // it was cut shorter by hand: keep that part
+    clip.in = from < media.duration - 0.05 ? from : 0;
+    clip.duration = Math.min(duration, durationForSource(clip, media.duration - clip.in));
+  }
+  settleClips(doc, [clipId]);
   return true;
 }
 
@@ -278,6 +298,11 @@ export function splitAt(doc, time, ids) {
     right.start = time;
     right.duration = clip.duration - local;
     right.transitionIn = null;
+    // a pre-comp fitted to this clip: both halves go on showing it at the length it had
+    if (fitsComp(clip) && !clip.whole) {
+      clip.whole = right.whole = clip.duration;
+      clip.in = 0;
+    }
     if (['video', 'audio', 'compound'].includes(clip.kind) && !clip.freeze && !clip.ramp) {
       if (clip.reverse) {
         // reversed: the left part plays the end of the source range
@@ -304,6 +329,11 @@ export function splitAt(doc, time, ids) {
     clip.keyframes = kfLeft;
     right.keyframes = kfRight;
     shiftPaint(right, -local);
+    // each half keeps the markers that are on it
+    if (clip.markers) {
+      right.markers = clip.markers.filter((m) => m.t >= local - 1e-4).map((m) => ({ ...m, t: Math.max(0, m.t - local) }));
+      clip.markers = clip.markers.filter((m) => m.t < local - 1e-4);
+    }
     if (clip.kind === 'motion' && clip.motion) {
       // the second half carries on where the first stopped, instead of starting over
       const len = clip.motion.len || clip.duration;
@@ -360,6 +390,7 @@ export function relinkCopies(doc, ids) {
     if (c?.matte) c.matte = { ...c.matte, id: swap(c.matte.id) };
     if (c?.ik) c.ik = { ...c.ik, target: swap(c.ik.target) };
     if (c?.flow?.order) c.flow = { ...c.flow, order: c.flow.order.map(swap) };
+    if (c?.controls) c.controls = c.controls.map((x) => (x.type === 'layer' ? { ...x, value: swap(x.value) } : x));
   }
 }
 
@@ -692,10 +723,16 @@ function writeAnimated(clip, key, value, localT) {
     if (existing) existing.v = value;
     else if (keyOnPath(clip, key, t, 'easeInOut')) clip.keyframes[key].find((f) => f.t === t).v = value;
     else {
-      frames.push({ t, v: value, ease: 'easeInOut' });
+      frames.push({ t, v: value, ease: newEase(clip, key, 'easeInOut') });
       frames.sort((a, b) => a.t - b.t);
     }
   } else setBaseValue(clip, key, value);
+}
+
+/** Change the words of a text layer: at the playhead's keyframe when its Source Text is animated. */
+export function setWords(clip, words, localT) {
+  if (clip.keyframes?.['text.content']?.length) writeAnimated(clip, 'text.content', words, localT);
+  else clip.text.content = words;
 }
 
 /** Add a keyframe at the playhead holding the current value, or remove it if one is there. */
@@ -721,7 +758,7 @@ export function toggleKeyframe(doc, id, key, localT) {
       if (!clip.keyframes[twin].length) delete clip.keyframes[twin];
     }
   } else if (!keyOnPath(clip, key, t, 'easeInOut')) {
-    frames.push({ t, v: valueAt(clip, key, t), ease: 'easeInOut' });
+    frames.push({ t, v: valueAt(clip, key, t), ease: newEase(clip, key, 'easeInOut') });
     frames.sort((a, b) => a.t - b.t);
   }
 }

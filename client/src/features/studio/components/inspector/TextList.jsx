@@ -13,6 +13,12 @@ import { Card, Row, Swatches } from './controls';
 import { clusters } from '../../engine/textLayout';
 import { BULLETS, DEFAULT_LIST, LIST_ICONS, NUMBER_FORMATS, listOn, numberLabel } from '../../engine/textList';
 
+/** The list settings a text gets when bullets are switched on (the kind it had before, if any). */
+export const startList = (s) => {
+  const list = { ...DEFAULT_LIST, ...(s.list || {}) };
+  return { ...list, type: list.type !== 'none' ? list.type : list.last || 'bullet' };
+};
+
 const TYPES = [['bullet', 'Bullet'], ['number', 'Number'], ['icon', 'Icon'], ['image', 'Image']];
 
 /** Word / paragraph spacing and the first-line indent (the Letters and Lines rows stay in the card). */
@@ -49,7 +55,7 @@ export function ListCard({ s, set }) {
   const media = useStudio((st) => st.doc?.media);
   const images = (media || []).filter((m) => m.type === 'image');
   const patch = (p, key) => set('list', { ...list, ...p }, key ? `text.list.${key}` : 'text.list');
-  const toggle = (v) => set('list', v ? { ...list, type: list.type !== 'none' ? list.type : list.last || 'bullet' } : { ...list, type: 'none', last: list.type });
+  const toggle = (v) => set('list', v ? startList(s) : { ...list, type: 'none', last: list.type });
 
   const upload = async () => {
     const files = await pickFiles({ accept: 'image/png,image/svg+xml,image/webp,image/jpeg', multiple: false });
@@ -73,8 +79,8 @@ export function ListCard({ s, set }) {
             <Grid label={t('Bullet')}>
               {BULLETS.map((b) => <Choice key={b} on={list.marker === b} title={b} onClick={() => patch({ marker: b })}>{b}</Choice>)}
             </Grid>
-            <label className="flex items-center gap-2.5">
-              <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{t('Your own')}</span>
+            <label className="st-row">
+              <span className="st-name">{t('Your own')}</span>
               <input className="st-input flex-1 !h-8 text-[15px]" value={list.marker} placeholder="• ✓ 🔥 👉"
                 aria-label={t('Any character or emoji as the bullet')}
                 onChange={(e) => patch({ marker: clusters(e.target.value.trim()).slice(-2).join('') || '•' }, 'marker')} />

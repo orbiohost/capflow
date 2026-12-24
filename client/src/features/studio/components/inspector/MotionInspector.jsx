@@ -9,7 +9,8 @@ import { smoothPath } from '@framity/shared/studio/motionPath';
 import { ArrowDown, ArrowUp, ArrowLeftRight, MapPin, MousePointerClick, Plus, RotateCcw, X } from 'lucide-react';
 import { MOTION_BY_ID, MOTION_FONTS } from '../../engine/motion';
 import { PLACES, findPlace } from '../../engine/mapData';
-import { Btn, ColorInput, Dropdown, InfoTip, NumberBox, Section, Select, Slider, Toggle } from '../ui';
+import { Btn, ColorInput, Dropdown, InfoTip, NumberBox, Select, Slider } from '../ui';
+import { Card, SwitchRow } from './controls';
 import { frameSize, valueAt } from '../../model';
 import { useOpenStudio as useStudio } from '../../store';
 import { upd, useLocal } from './common';
@@ -25,21 +26,21 @@ function Field({ clip, def, value }) {
     case 'text':
       return (
         <div className="st-row">
-          <span className="st-label w-[84px] shrink-0 flex items-center gap-1">{labelText}{hint}</span>
+          <span className="st-name">{labelText}{hint}</span>
           <input className="st-input" value={value ?? ''} onChange={(e) => set(e.target.value)} />
         </div>
       );
     case 'area':
       return (
-        <div className="flex flex-col gap-1 py-1">
-          <span className="st-label flex items-center gap-1">{labelText}{hint}</span>
+        <div className="flex flex-col gap-1">
+          <span className="st-sub flex items-center gap-1">{labelText}{hint}</span>
           <textarea className="st-input !h-auto py-1.5 leading-snug" rows={Math.min(6, Math.max(2, String(value || '').split('\n').length))} value={value ?? ''} onChange={(e) => set(e.target.value)} />
         </div>
       );
     case 'number':
       return (
         <div className="st-row">
-          <span className="st-label w-[84px] shrink-0">{labelText}</span>
+          <span className="st-name">{labelText}</span>
           <NumberBox value={Number(value) || 0} onChange={set} width={110} />
         </div>
       );
@@ -50,11 +51,11 @@ function Field({ clip, def, value }) {
     case 'select':
       return <Select label={labelText} value={value} onChange={set} options={extra.options} />;
     case 'toggle':
-      return <Toggle label={labelText} checked={!!value} onChange={set} hint={extra.hint} />;
+      return <SwitchRow label={labelText} checked={value} onChange={set} info={extra.hint} />;
     case 'font':
       return (
         <div className="st-row">
-          <span className="st-label w-[84px] shrink-0">{labelText}</span>
+          <span className="st-name">{labelText}</span>
           <Dropdown className="flex-1 min-w-0" value={value} onChange={(v) => set(String(v))} options={FONT_OPTIONS} searchable ariaLabel={labelText} />
         </div>
       );
@@ -66,16 +67,16 @@ function Field({ clip, def, value }) {
 export function MotionTab({ clip }) {
   const m = clip.motion || {};
   const g = MOTION_BY_ID[m.type];
-  if (!g) return <Section><p className="st-label">Unknown motion graphic.</p></Section>;
+  if (!g) return <p className="st-label p-3">Unknown motion graphic.</p>;
   const reset = () => upd(clip, (c) => (c.motion = { type: m.type, ...structuredClone(g.defaults), ...(m.type === 'map' ? { stops: c.motion.stops } : m.type === 'region' ? { highlights: c.motion.highlights } : {}) }));
   return (
-    <div>
+    <div className="st-cards">
       {m.type === 'cursor' && <CursorMoves clip={clip} />}
       {g.region ? <RegionEditor clip={clip} /> : g.map && <StopsEditor clip={clip} />}
-      <Section title={g.map ? 'Map & animation' : g.name} right={<Btn size="sm" variant="ghost" title="Back to the default look" onClick={reset}><RotateCcw className="w-3.5 h-3.5" />Reset</Btn>}>
+      <Card id="motion.main" defaultOpen title={g.map ? 'Map & animation' : g.name} actions={<Btn size="sm" variant="ghost" title="Back to the default look" onClick={reset}><RotateCcw className="w-3.5 h-3.5" />Reset</Btn>}>
         {g.params.map((def) => <Field key={def[0]} clip={clip} def={def} value={m[def[0]] ?? g.defaults[def[0]]} />)}
         {g.full && !g.map && <p className="st-label mt-1">Covers the whole frame. Use Transform to move or shrink it.</p>}
-      </Section>
+      </Card>
     </div>
   );
 }
@@ -106,13 +107,13 @@ function CursorMoves({ clip }) {
     smoothPath(c, width / height);
   });
   return (
-    <Section title="Moves and clicks" info="Move the playhead, press “Stop here”, and drag the cursor where it should be then. Do the same at the next moment: it glides from stop to stop.">
+    <Card defaultOpen title="Moves and clicks" info="Move the playhead, press “Stop here”, and drag the cursor where it should be then. Do the same at the next moment: it glides from stop to stop.">
       <div className="flex flex-wrap gap-1.5">
         <Btn size="sm" onClick={() => upd(clip, stop)}><MapPin className="w-3.5 h-3.5" />Stop here</Btn>
         <Btn size="sm" onClick={() => upd(clip, click)}><MousePointerClick className="w-3.5 h-3.5" />Click here</Btn>
         <Btn size="sm" disabled={stops < 3} title="Round off the corners between the stops" onClick={smooth}>Smooth the way</Btn>
       </div>
-    </Section>
+    </Card>
   );
 }
 
@@ -153,7 +154,7 @@ function StopsEditor({ clip }) {
     [st[i], st[j]] = [st[j], st[i]];
   });
   return (
-    <Section title="Route" info="Pick each place in order. Choose “Custom coordinates” for anywhere else (latitude, longitude from any map app). The label is the name shown on the map.">
+    <Card defaultOpen title="Route" info="Pick each place in order. Choose “Custom coordinates” for anywhere else (latitude, longitude from any map app). The label is the name shown on the map.">
       <div className="flex flex-col gap-2">
         {stops.map((s, i) => {
           const known = s.place !== CUSTOM && findPlace(s.name) && Math.abs(findPlace(s.name)[2] - s.lat) < 1e-3;
@@ -179,10 +180,10 @@ function StopsEditor({ clip }) {
           );
         })}
       </div>
-      <div className="flex gap-1 mt-2">
+      <div className="flex gap-1">
         <Btn size="sm" className="flex-1" disabled={stops.length >= 12} onClick={add}><Plus className="w-3.5 h-3.5" />Add stop</Btn>
         <Btn size="sm" variant="ghost" title="Reverse the trip" disabled={stops.length < 2} onClick={() => change((st) => st.reverse())}><ArrowLeftRight className="w-3.5 h-3.5" />Reverse</Btn>
       </div>
-    </Section>
+    </Card>
   );
 }

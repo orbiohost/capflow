@@ -52,6 +52,11 @@ model User {
   brandKits      BrandKit[]
   brandAssets    BrandAsset[]
   studioLibrary  StudioLibrary?
+  studioShares   StudioShare[]
+  studioMembers  StudioMember[]   @relation("projectOwner")
+  studioJoined   StudioMember[]   @relation("projectMember")
+  studioReviews  StudioComment[]  @relation("reviewOwner")
+  studioComments StudioComment[]  @relation("commentAuthor")
   mcpTokens      McpToken[]
 }
 
@@ -323,6 +328,54 @@ model StudioProject {
 
   @@unique([userId, clientId])
   @@index([userId])
+}
+
+// An invite link to a Studio project (lib/sharing.js): one per role, "comment" or "edit".
+model StudioShare {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String // the project's owner
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projectId String // StudioProject.clientId
+  role      String
+  token     String   @unique
+  createdAt DateTime @default(now())
+
+  @@unique([userId, projectId, role])
+}
+
+// Someone who joined another person's Studio project with an invite link.
+model StudioMember {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String // the project's owner
+  user      User     @relation("projectOwner", fields: [userId], references: [id], onDelete: Cascade)
+  projectId String // StudioProject.clientId
+  memberId  String
+  member    User     @relation("projectMember", fields: [memberId], references: [id], onDelete: Cascade)
+  role      String // "comment" | "edit"
+  createdAt DateTime @default(now())
+
+  @@unique([memberId, projectId])
+  @@index([userId, projectId])
+}
+
+// A comment on a Studio project, pinned to a moment (and a spot) of the video, or an answer to one.
+model StudioComment {
+  id        String   @id @default(uuid()) @map("_id")
+  userId    String // the project's owner
+  user      User     @relation("reviewOwner", fields: [userId], references: [id], onDelete: Cascade)
+  projectId String // StudioProject.clientId
+  authorId  String
+  author    User     @relation("commentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  parentId  String? // the comment it answers
+  text      String
+  time      Float // seconds
+  x         Float? // the spot in the picture, 0..1
+  y         Float?
+  done      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([userId, projectId, createdAt])
+  @@index([authorId])
 }
 
 // A saved state of a Studio project to go back to (lib/checkpoints.js).

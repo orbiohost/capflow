@@ -11,12 +11,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { portalHost } from './portalHost';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, List, Palette, Space, Type, X } from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Check, Italic, List, Palette, Space, Type, X } from 'lucide-react';
 import { watchViewport } from '@/components/phoneSheet';
 import { useBack } from '../mobile/back';
 import { FontPicker } from './inspector/FontPicker';
 import { ListCard, MoreSpacing } from './inspector/TextList';
 import { Row, Swatches } from './inspector/controls';
+import { allWords } from '../model';
 import { updText } from './inspector/common';
 import { hasDevanagari, devanagariMatch } from '../engine/textLayout';
 import { useT } from '../i18n';
@@ -26,8 +27,8 @@ export const TEXT_TOOLS_KEEP = '.tt-bar, .tt-pop, .ph-sheet';
 /** Open panels / sheets of the bar: while one is up, losing the focus doesn't end the edit. */
 export const TEXT_TOOLS_OPEN = '.tt-pop, .ph-sheet';
 
-const ALIGN = { left: AlignLeft, center: AlignCenter, right: AlignRight };
-const NEXT_ALIGN = { left: 'center', center: 'right', right: 'left' };
+const ALIGN = { left: AlignLeft, center: AlignCenter, right: AlignRight, justify: AlignJustify };
+const NEXT_ALIGN = { left: 'center', center: 'right', right: 'justify', justify: 'left' };
 
 export function TextTools({ clip, onDone }) {
   const t = useT();
@@ -42,11 +43,11 @@ export function TextTools({ clip, onDone }) {
     updText(clip, (c, d) => {
       if (c.id === clip.id) addToDoc?.(d);
       c.text.font = family;
-      if (hasDevanagari(c.text.content) || c.text.hiFont) c.text.hiFont = devanagariMatch(family);
+      if (hasDevanagari(allWords(c)) || c.text.hiFont) c.text.hiFont = devanagariMatch(family);
     });
   const toggle = (id) => setPop((p) => (p === id ? null : id));
   const align = s.align || 'center';
-  const AlignIcon = ALIGN[align] || AlignCenter;
+  const AlignIcon = ALIGN[align] || (align.startsWith('justify') && AlignJustify) || AlignCenter;
   const host = portalHost();
   if (!host) return null;
 

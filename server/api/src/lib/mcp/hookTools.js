@@ -8,6 +8,7 @@
 //            expressions inside read with hook("Name")
 //   pass     a hook of a composition inside this one, shown here too
 // Hooks made in the editor's Essential Graphics (text, colour, visible, a number) are set the same way.
+import { PROFILES, canSetAlpha, canSetProfile, isSequence, setFootage } from '@framity/shared/studio/footage';
 import { badRequest, notFound } from '../errors.js';
 import { frameSize } from '@framity/shared/studio/model';
 import { compFrame, compHolds, compOf, eachUse, linkComps } from '@framity/shared/studio/comps';
@@ -28,7 +29,7 @@ const TIMING_HELP = MEDIA_TIMINGS.map(([id, , about]) => `${id}: ${about.toLower
 
 const compEntry = (doc, id) => {
   const e = typeof id === 'string' ? compOf(doc, id) : null;
-  if (!e) throw notFound(`No composition "${String(id).slice(0, 40)}" (composition_id). get_project lists them under compositions`);
+  if (!e) throw notFound(id === undefined ? 'Give composition_id (get_project lists them), or clip_id of a composition clip' : `No composition "${String(id).slice(0, 40)}" (composition_id). get_project lists them under compositions`);
   return e;
 };
 const mediaOf = (doc, id) => {
@@ -168,6 +169,25 @@ const HOOK_NAME = { type: 'string', description: 'The hook: its name or hook_id 
 const VALUE_TYPES = [{ type: 'number' }, { type: 'boolean' }, { type: 'string' }, { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 }];
 
 export const HOOK_TOOLS = [
+  {
+    name: 'interpret_footage',
+    title: 'Interpret footage',
+    description: 'How a media item is read, everywhere it is used. Image sequences: fps and loop (times it plays). Pictures and sequences: alpha (straight: as saved; ignore: no transparency; matte: the edges are already mixed with matte_color, take it out again). A video\'s frame rate is changed by the user in the editor (Media, right-click, Interpret footage).',
+    scope: 'write',
+    inputSchema: obj({
+      ...P, ...BASE, media_id: { type: 'string' }, fps: { type: 'number', minimum: 1, maximum: 120 }, loop: { type: 'integer', minimum: 1, maximum: 1000 },
+      alpha: { type: 'string', enum: ['straight', 'ignore', 'matte'] }, matte_color: { type: 'string', description: '#rrggbb, default #000000' },
+      profile: { type: 'string', enum: ['none', ...PROFILES.map(([id]) => id)], description: `Video and pictures shot in log or HDR, shown as ordinary colour: ${PROFILES.map(([id, name]) => `${id} ${name}`).join('; ')}` },
+    }, ['project_id', 'media_id']),
+    apply: (doc, a) => {
+      const media = mediaOf(doc, a.media_id);
+      if ((a.fps !== undefined || a.loop !== undefined) && !isSequence(media)) throw badRequest('fps and loop are for image sequences. A video\'s frame rate is changed in the editor: Media, right-click, Interpret footage');
+      if (a.alpha !== undefined && !canSetAlpha(media)) throw badRequest('alpha is for pictures and image sequences');
+      if (a.profile !== undefined && !canSetProfile(media)) throw badRequest('profile is for videos and pictures');
+      setFootage(media, { profile: a.profile, fps: a.fps, loop: a.loop, alpha: a.alpha === 'matte' ? { matte: a.matte_color } : a.alpha });
+      return { media_id: media.id, ...(media.profile ? { profile: media.profile } : {}), ...(media.seq ? { fps: media.seq.fps, loop: media.seq.loop || 1, duration: media.duration } : {}), alpha: !media.alphaMode ? 'straight' : media.alphaMode === 'ignore' ? 'ignore' : `matte ${media.alphaMode.matte}` };
+    },
+  },
   {
     name: 'replace_media',
     title: 'Replace a clip\'s media',

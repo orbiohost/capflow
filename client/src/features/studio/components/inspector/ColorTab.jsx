@@ -1,17 +1,17 @@
 'use client';
 /*
- * Colour, laid out like a Lumetri panel: folding sections from the first fix to the finishing touch.
+ * Colour, as cards, from the first fix to the finishing touch.
  *   Basic Correction  input LUT, white balance, tone (exposure … blacks), saturation
  *   Creative          a look (filter) and its strength, faded film, sharpen, vibrance, hue
  *   Curves            RGB curves, then hue vs saturation / hue vs hue / luma vs saturation
- *   Color Wheels      shadows / midtones / highlights, and the per-colour HSL mixer
+ *   Colour Wheels      shadows / midtones / highlights, and the per-colour HSL mixer
  *   HSL Secondary     key one colour range and correct only that
  *   Vignette          amount, midpoint, roundness, feather
- * Every section folds, shows a dot when it changes the picture, and resets on its own.
+ * Every card shows a dot when it changes the picture, and resets on its own.
  */
 
-import { useEffect, useRef, useState } from 'react';
-import { Copy, ClipboardPaste, RotateCcw, Upload, Wand2, Sparkles, ChevronRight, Pipette, Eye } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Activity, Copy, ClipboardPaste, RotateCcw, Upload, Wand2, Sparkles, Pipette, Eye } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { COLOR_SECONDARY as SECONDARY, DEFAULT_COLOR, uid } from '../../model';
 import { edit } from '../../actions';
@@ -21,8 +21,9 @@ import { autoColor } from '../../engine/ai';
 import { getPlayer } from '../../engine/player';
 import { getImage } from '../../media';
 import { useT } from '../../i18n';
-import { Btn, InfoTip, Section, Select, Slider, Toggle, pickFiles } from '../ui';
-import { Prop, upd } from './common';
+import { Btn, InfoTip, Select, Slider, pickFiles } from '../ui';
+import { upd } from './common';
+import { Card, CardAction, KRow, ResetIcon, SubLabel, SwitchRow } from './controls';
 import { Scopes } from '../Scopes';
 import { findClip } from '../../scope';
 
@@ -52,48 +53,32 @@ const SECTIONS = {
   vignette: { used: (c) => any(c, VIGNETTE_KEYS), reset: (c) => { for (const k of VIGNETTE_KEYS) c[k] = 0; } },
 };
 
-// which sections are open, remembered across clips and sessions
-const OPEN_KEY = 'capflow:studio:lumetriOpen';
-function useOpenSections() {
-  const [open, setOpen] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(OPEN_KEY)) || { basic: true }; } catch { return { basic: true }; }
-  });
-  useEffect(() => { try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)); } catch {} }, [open]);
-  return [open, (id) => setOpen((o) => ({ ...o, [id]: !o[id] }))];
-}
+// a reset takes the keyframes too: they would put the old values straight back
+const KEYED = { basic: BASIC_KEYS, creative: CREATIVE_KEYS, vignette: VIGNETTE_KEYS };
+const dropKeys = (c, keys) => keys.forEach((k) => delete c.keyframes?.[`color.${k}`]);
 
-function Fold({ id, title, open, onToggle, color, clip, children }) {
-  const used = SECTIONS[id].used(color);
+function Fold({ id, title, color, clip, children }) {
+  const used = SECTIONS[id].used(color) || (KEYED[id] || []).some((k) => clip.keyframes?.[`color.${k}`]?.length > 0);
   return (
-    <div className="st-lumetri-sec" data-open={open || undefined}>
-      <div className="st-lumetri-head">
-        <button type="button" className="st-lumetri-title" aria-expanded={!!open} onClick={onToggle}>
-          <ChevronRight className="w-3.5 h-3.5 st-lumetri-chev" />
-          <span>{title}</span>
-          {used && <span className="st-lumetri-dot" title="Changes the picture" />}
-        </button>
-        {used && (
-          <button type="button" className="st-htool" title={`Reset ${title}`} aria-label={`Reset ${title}`} onClick={() => upd(clip, (c) => SECTIONS[id].reset(c.color))}>
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
-      {open && <div className="st-lumetri-body">{children}</div>}
-    </div>
+    <Card id={`color.${id}`} title={title} defaultOpen={id === 'basic'} dot={used}
+      actions={used && <CardAction title={`Reset ${title}`} onClick={() => upd(clip, (c) => (SECTIONS[id].reset(c.color), dropKeys(c, KEYED[id] || [])))}><ResetIcon className="w-3.5 h-3.5" /></CardAction>}>
+      {children}
+    </Card>
   );
 }
 
-export function ColorTab({ clip, local, noScopes }) {
+export function ColorTab({ clip, local }) {
   const t = useT();
-  const [open, toggle] = useOpenSections();
+  // computers have a Scopes panel; phones and tablets show the scopes in here
+  const docked = useStudio((s) => s.dockActive);
   const color = { ...DEFAULT_COLOR, ...clip.color };
   const luts = useStudio((s) => s.doc.luts || []);
   const set = (key, v) => upd(clip, (c) => (c.color[key] = v), `color.${key}`);
   const fold = (id, title, body) => (
-    <Fold id={id} title={title} open={open[id]} onToggle={() => toggle(id)} color={color} clip={clip}>{body}</Fold>
+    <Fold id={id} title={title} color={color} clip={clip}>{body}</Fold>
   );
-  // sliders that can carry keyframes go through Prop, the rest straight to the colour settings
-  const P = (k, label, min = -100, max = 100) => <Prop key={k} clip={clip} k={`color.${k}`} label={t(label)} min={min} max={max} step={1} local={local} />;
+  // sliders that can carry keyframes go through KRow, the rest straight to the colour settings
+  const P = (k, label, min = -100, max = 100) => <KRow key={k} clip={clip} k={`color.${k}`} label={t(label)} min={min} max={max} local={local} />;
   const S = (k, label, min = -100, max = 100) => <Slider key={k} label={t(label)} value={color[k] || 0} min={min} max={max} step={1} onChange={(v) => set(k, v)} />;
 
   const auto = async (enhance) => {
@@ -121,43 +106,33 @@ export function ColorTab({ clip, local, noScopes }) {
   };
 
   return (
-    <div className="st-lumetri">
-      <Section>
+    <div className="st-cards">
+      <div>
         <div className="flex flex-wrap gap-1">
-          <Btn size="sm" onClick={() => auto(false)} title="Balance exposure, contrast and white balance from the current frame"><Wand2 className="w-3.5 h-3.5" />{t('Auto color')}</Btn>
+          <Btn size="sm" onClick={() => auto(false)} title="Balance exposure, contrast and white balance from the current frame"><Wand2 className="w-3.5 h-3.5" />{t('Auto colour')}</Btn>
           <Btn size="sm" onClick={() => auto(true)} title="Auto colour plus a little extra saturation and sharpness"><Sparkles className="w-3.5 h-3.5" />{t('Auto enhance')}</Btn>
-          <Btn size="sm" onClick={edit.copyColor} title="Copy this clip's colour"><Copy className="w-3.5 h-3.5" />{t('Copy color')}</Btn>
-          <Btn size="sm" onClick={edit.pasteColor} disabled={!useStudio.getState().colorClipboard} title="Paste colour onto the selected clips"><ClipboardPaste className="w-3.5 h-3.5" />{t('Paste color')}</Btn>
-          <Btn size="sm" variant="ghost" onClick={() => upd(clip, (c) => (c.color = structuredClone(DEFAULT_COLOR)))} title="Reset every colour setting"><RotateCcw className="w-3.5 h-3.5" />{t('Reset')}</Btn>
+          <Btn size="sm" onClick={edit.copyColor} title="Copy this clip's colour"><Copy className="w-3.5 h-3.5" />{t('Copy colour')}</Btn>
+          <Btn size="sm" onClick={edit.pasteColor} disabled={!useStudio.getState().colorClipboard} title="Paste colour onto the selected clips"><ClipboardPaste className="w-3.5 h-3.5" />{t('Paste colour')}</Btn>
+          <Btn size="sm" variant="ghost" onClick={() => upd(clip, (c) => ((c.color = structuredClone(DEFAULT_COLOR)), dropKeys(c, Object.values(KEYED).flat())))} title="Reset every colour setting"><RotateCcw className="w-3.5 h-3.5" />{t('Reset')}</Btn>
+          {docked && <Btn size="sm" onClick={() => useStudio.getState().showPanel('scopes')} title="Open the Scopes panel: waveform, parade, vectorscope, histogram"><Activity className="w-3.5 h-3.5" />{t('Scopes')}</Btn>}
         </div>
-      </Section>
+      </div>
 
-      {/* scopes inside the panel, for layouts without a Scopes panel (phones, the classic editor) */}
-      {!noScopes && (
-        <div className="st-lumetri-sec" data-open={open.scopes || undefined}>
-          <div className="st-lumetri-head">
-            <button type="button" className="st-lumetri-title" aria-expanded={!!open.scopes} onClick={() => toggle('scopes')}>
-              <ChevronRight className="w-3.5 h-3.5 st-lumetri-chev" />
-              <span>{t('Scopes')}</span>
-            </button>
-          </div>
-          {open.scopes && <div className="st-lumetri-body"><Scopes compact height={190} /></div>}
-        </div>
-      )}
+      {!docked && <Card id="color.scopes" title={t('Scopes')}><Scopes compact height={190} /></Card>}
 
       {fold('basic', t('Basic Correction'), (
         <>
-          <div className="flex items-end gap-1">
+          <div className="flex items-center gap-1">
             <div className="flex-1 min-w-0">
               <Select label="Input LUT" value={color.lutId || ''} onChange={(v) => set('lutId', v || null)} options={[['', 'None'], ...luts.map((l) => [l.id, `${l.name} (${l.size}³)`])]} />
             </div>
             <Btn size="sm" onClick={importLut} title="Import a .cube LUT"><Upload className="w-3.5 h-3.5" />.cube</Btn>
           </div>
           {color.lutId && <Slider label="LUT strength" value={color.lutIntensity ?? 1} min={0} max={1} onChange={(v) => set('lutIntensity', v)} />}
-          <div className="st-lumetri-sub">{t('White balance')}</div>
+          <SubLabel>{t('White balance')}</SubLabel>
           {P('temperature', 'Temperature')}
           {P('tint', 'Tint')}
-          <div className="st-lumetri-sub">{t('Tone')}</div>
+          <SubLabel>{t('Tone')}</SubLabel>
           {P('exposure', 'Exposure')}
           {P('contrast', 'Contrast')}
           {P('highlights', 'Highlights')}
@@ -165,14 +140,13 @@ export function ColorTab({ clip, local, noScopes }) {
           {P('whites', 'Whites')}
           {P('blacks', 'Blacks')}
           {P('brightness', 'Brightness')}
-          <div className="st-lumetri-sub" />
           {P('saturation', 'Saturation')}
         </>
       ))}
 
       {fold('creative', t('Creative'), (
         <>
-          <div className="st-lumetri-sub">{t('Look')}</div>
+          <SubLabel>{t('Look')}</SubLabel>
           <div className="st-grid grid-cols-3">
             <div className={`st-tile !p-1.5 text-[11px] ${!color.filter ? 'active' : ''}`} onClick={() => set('filter', null)}>None</div>
             {FILTERS.map((f) => (
@@ -182,7 +156,7 @@ export function ColorTab({ clip, local, noScopes }) {
             ))}
           </div>
           {color.filter && <Slider label="Intensity" value={color.filterIntensity ?? 1} min={0} max={1} onChange={(v) => set('filterIntensity', v)} />}
-          <div className="st-lumetri-sub">{t('Adjustments')}</div>
+          <SubLabel>{t('Adjustments')}</SubLabel>
           {P('fade', 'Faded film', 0, 100)}
           {S('sharpness', 'Sharpen')}
           {P('vibrance', 'Vibrance')}
@@ -192,10 +166,10 @@ export function ColorTab({ clip, local, noScopes }) {
 
       {fold('curves', t('Curves'), <CurvesEditor clip={clip} color={color} />)}
 
-      {fold('wheels', t('Color Wheels'), (
+      {fold('wheels', t('Colour Wheels'), (
         <>
           <Wheels clip={clip} color={color} />
-          <div className="st-lumetri-sub">{t('HSL by colour')}</div>
+          <SubLabel>{t('HSL by colour')}</SubLabel>
           <HslEditor clip={clip} color={color} />
         </>
       ))}
@@ -223,7 +197,7 @@ function HslEditor({ clip, color }) {
   }, `hsl.${band}.${i}`);
   return (
     <>
-      <div className="flex gap-1.5 mb-3">
+      <div className="flex gap-1.5">
         {BANDS.map(([name, c], i) => (
           <button key={name} type="button" title={name} aria-label={name} onClick={() => setBand(i)} className="w-6 h-6 rounded-full" style={{ background: c, outline: band === i ? '2px solid var(--s-text)' : hsl[i].some((x) => x) ? '1px dashed var(--s-text)' : 'none', outlineOffset: 2 }} />
         ))}
@@ -262,12 +236,12 @@ function CurvesEditor({ clip, color }) {
     }, coalesce && `curve.${ch}.${coalesce}`);
   return (
     <>
-      <div className="flex flex-wrap gap-1 mb-1">
+      <div className="flex flex-wrap gap-1">
         {Object.entries(CH).map(([k, c]) => (
           <Btn key={k} size="sm" pressed={ch === k} onClick={() => setCh(k)}><span style={{ color: c }}>●</span>{k === 'm' ? 'Luma' : k.toUpperCase()}</Btn>
         ))}
       </div>
-      <div className="flex flex-wrap gap-1 mb-2">
+      <div className="flex flex-wrap gap-1">
         {HC.map(([k, label, , tip]) => (
           <Btn key={k} size="sm" pressed={ch === k} onClick={() => setCh(k)} title={tip}>{label}</Btn>
         ))}
@@ -329,7 +303,7 @@ function CurveBox({ points, onChange, stroke, neutral = 'diag', linkEnds, band }
         ref={ref}
         viewBox={`0 0 ${S} ${S}`}
         className="w-full aspect-square rounded cursor-crosshair"
-        style={{ background: 'var(--s-raised)', touchAction: 'none' }}
+        style={{ background: 'var(--s-bg)', touchAction: 'none' }}
         onPointerDown={(e) => {
           const [x, y] = pos(e);
           const next = [...points.map((p) => [...p]), [x, y]].sort((a, b) => a[0] - b[0]);
@@ -382,7 +356,7 @@ function rgbToWheel([r, g, b]) {
 function Wheels({ clip, color }) {
   const wheels = color.wheels || DEFAULT_COLOR.wheels;
   return (
-    <div className="grid grid-cols-3 gap-2 mb-2">
+    <div className="grid grid-cols-3 gap-2">
       {[['lift', 'Shadows'], ['gamma', 'Midtones'], ['gain', 'Highlights']].map(([k, label]) => (
         <Wheel key={k} label={label} value={wheels[k]} onChange={(rgb) => upd(clip, (c) => {
           c.color.wheels = structuredClone(c.color.wheels || DEFAULT_COLOR.wheels);
@@ -480,13 +454,12 @@ function Secondary({ clip, color }) {
   }
   return (
     <>
-      <div className="flex items-center gap-1 mb-1">
+      <div className="flex items-center gap-1">
         {canPick && <Btn size="sm" onClick={pick} title="Pick the colour to key from the screen"><Pipette className="w-3.5 h-3.5" />{t('Pick')}</Btn>}
         <Btn size="sm" pressed={!!sec.show} onClick={() => set('show', !sec.show)} title="Show the key as black and white: white is what gets corrected"><Eye className="w-3.5 h-3.5" />{t('Show mask')}</Btn>
-        <span className="ml-auto" />
-        <Toggle label={t('On')} checked={!!sec.on} onChange={(v) => set('on', v)} />
       </div>
-      <div className="st-lumetri-sub">{t('Key')}</div>
+      <SwitchRow label={t('On')} checked={!!sec.on} onChange={(v) => set('on', v)} />
+      <SubLabel>{t('Key')}</SubLabel>
       <div className="st-lumetri-band" style={{ background: HUE_BG }}>
         <span className="st-lumetri-hue" style={{ left: `${(((sec.hue ?? 0) - (sec.hueRange ?? 25)) / 360) * 100}%`, width: `${((sec.hueRange ?? 25) * 2 / 360) * 100}%` }} />
       </div>
@@ -497,7 +470,7 @@ function Secondary({ clip, color }) {
       {S('lumMin', 'Luma from', 0, 100)}
       {S('lumMax', 'Luma to', 0, 100)}
       {S('soft', 'Softness', 1, 50)}
-      <div className="st-lumetri-sub">{t('Correction')}</div>
+      <SubLabel>{t('Correction')}</SubLabel>
       {S('exposure', 'Exposure', -100, 100)}
       {S('temperature', 'Temperature', -100, 100)}
       {S('tint', 'Tint', -100, 100)}

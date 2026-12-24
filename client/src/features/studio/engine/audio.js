@@ -5,6 +5,7 @@
  * Per clip: buffer (reversed / pitch-shifted copies cached) -> rate (speed, ramps) -> gain
  * (volume keyframes, fades, ducking) -> EQ -> clean-up -> voice effect -> master.
  */
+import { DYNAMICS, dynamicsNode, prepareDynamics } from './dynamics';
 import { getAudioBuffer } from '../media';
 import { clipEnd, rateAt, sourceTimeAt, valueAt } from '../model';
 import { audioSoloTest } from './visibility';
@@ -24,7 +25,7 @@ export function audibleClips(doc, clips = doc.clips, tracks = doc.tracks, offset
     if (!track || track.muted || (soloed && !soloed(track))) continue;
     if (c.kind === 'compound' && c.nested) {
       // a compound's sound goes through the mixer channel of the track it sits on
-      audibleClips(doc, withEssentials(c), c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c)), depth + 1);
+      audibleClips(doc, withEssentials(c), c.nested.tracks, offset + c.start - c.in, out, bus ?? c.trackId, Math.max(from, offset + c.start), Math.min(to, offset + clipEnd(c), c.nested.fixed ? offset + c.start - c.in + c.nested.duration : Infinity), depth + 1);
       continue;
     }
     if (c.freeze || !c.mediaId || offset + c.start >= to || offset + clipEnd(c) <= from) continue;
@@ -219,7 +220,7 @@ function dryWet(ctx, wetIn, wetOut, mix) {
 }
 
 /** Advanced mode audio effects (clip.gfx entries of the Audio group), top to bottom. */
-function audioFxChain(ctx, clip) {
+function audioFxChain(ctx, clip, dynamics, voice) {
   if (clip.fxOff || !clip.gfx?.length) return [null, null];
   let chain = [null, null];
   const biquad = (type, f, gain = 0, q = 1) => {
@@ -231,6 +232,29 @@ function audioFxChain(ctx, clip) {
     return b;
   };
   const one = (node) => [node, node];
+  // something that hums for as long as this piece of the clip plays, stopped with it
+  const hum = (wave, hz) => {
+    const o = ctx.createOscillator();
+    o.type = ['sine', 'square', 'triangle', 'sawtooth'][wave] || 'sine';
+    o.frequency.value = hz;
+    o.start(voice.at);
+    o.stop(voice.end);
+    voice.started.push(o);
+    return o;
+  };
+  const amount = (value) => {
+    const g = ctx.createGain();
+    g.gain.value = value;
+    return g;
+  };
+  const db = (v) => Math.pow(10, v / 20);
+  const mixed = (inp, out, mix) => {
+    const input = ctx.createGain(), output = ctx.createGain();
+    input.connect(amount(1 - mix)).connect(output);
+    input.connect(inp);
+    out.connect(amount(mix)).connect(output);
+    return [input, output];
+  };
   const series = (...nodes) => {
     for (let i = 1; i < nodes.length; i++) nodes[i - 1].connect(nodes[i]);
     return [nodes[0], nodes[nodes.length - 1]];
@@ -255,6 +279,56 @@ function audioFxChain(ctx, clip) {
         const conv = ctx.createConvolver();
         conv.buffer = impulse(ctx, Math.max(0.1, v.size ?? 2), v.decay ?? 3);
         part = dryWet(ctx, conv, conv, (v.mix ?? 30) / 100);
+        break;
+      }
+      case 'compressor':
+      case 'gate':
+      case 'deesser': {
+        const node = dynamics ? dynamicsNode(ctx, e.type, v) : null;
+        if (node) part = one(node);
+        break;
+      }
+      case 'distortion': {
+        const shape = ctx.createWaveShaper(), n = 2048, curve = new Float32Array(n);
+        for (let i = 0; i < n; i++) {
+          const x = (i / (n - 1)) * 2 - 1;
+          curve[i] = v.kind === 1 ? Math.max(-0.8, Math.min(0.8, x * 4)) : v.kind === 2 ? Math.sign(x) * (1 - Math.exp(-Math.abs(x) * 8)) : (Math.tanh(x * 3 + 0.3) - Math.tanh(0.3)) / 1.3;
+        }
+        shape.curve = curve;
+        shape.oversample = '4x';
+        const pre = amount(db(v.drive ?? 18) / 2), tone = biquad('lowpass', v.tone ?? 6000, 0, 0.707), post = amount(db(v.level ?? -6));
+        series(pre, shape, tone, post);
+        part = mixed(pre, post, (v.mix ?? 100) / 100);
+        break;
+      }
+      case 'flangeChorus': {
+        const inp = ctx.createGain(), out = ctx.createGain(), voices = Math.max(1, Math.min(6, Math.round(v.voices ?? 2)));
+        for (let i = 0; i < voices; i++) {
+          const d = ctx.createDelay(0.5), base = ((v.delay ?? 12) * (i + 1)) / voices / 1000, deep = Math.min((v.depth ?? 3) / 1000, base * 0.95);
+          d.delayTime.value = Math.max(0.0005, base);
+          // each voice at a pace of its own, so they don't move together
+          hum(0, (v.rate ?? 0.6) * (1 + i * 0.17)).connect(amount(deep)).connect(d.delayTime);
+          inp.connect(d);
+          d.connect(amount(1 / Math.sqrt(voices))).connect(out);
+          if (v.feedback > 0) d.connect(amount(Math.min(0.9, v.feedback / 100) / voices)).connect(d);
+        }
+        part = mixed(inp, out, (v.mix ?? 50) / 100);
+        break;
+      }
+      case 'modulator': {
+        const lfo = hum(v.wave ? 2 : 0, v.rate ?? 5), d = ctx.createDelay(0.1), g = ctx.createGain(), deep = Math.max(0, v.pitch ?? 2) / 1000, trem = Math.max(0, Math.min(1, (v.level ?? 40) / 100));
+        d.delayTime.value = deep + 0.0005;
+        lfo.connect(amount(deep)).connect(d.delayTime);
+        g.gain.value = 1 - trem / 2;
+        lfo.connect(amount(trem / 2)).connect(g.gain);
+        part = series(d, g);
+        break;
+      }
+      case 'tone': {
+        const input = ctx.createGain(), out = ctx.createGain(), notes = [v.f1, v.f2, v.f3].filter((f) => f > 0);
+        if (!v.only) input.connect(out);
+        for (const f of notes) hum(v.wave || 0, f).connect(amount((v.level ?? 30) / 100 / notes.length)).connect(out);
+        part = [input, out];
         break;
       }
       case 'stereoMixer': {
@@ -304,7 +378,7 @@ export async function prepareMix(doc) {
 export async function duckingCurve(doc, items, depth = 0.25) {
   const ducked = items.filter((i) => i.clip.audio?.duck);
   if (!ducked.length) return null;
-  // what ducks the rest: speech (Essential Sound "Dialogue", or untagged clips)
+  // what ducks the rest: speech (type "Dialogue" in Properties > Audio, or untagged clips)
   const voices = items.filter((i) => !i.clip.audio?.duck && !['music', 'sfx', 'ambience'].includes(i.clip.audio?.role));
   const end = Math.max(...items.map((i) => clipEnd(i.clip) + i.offset), 0);
   const n = Math.ceil(end / ENV_HOP) + 1;
@@ -345,6 +419,8 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination, busFo
     busFor = (id) => buses.track(id);
   }
   const duck = await duckingCurve(doc, items);
+  const usesDynamics = items.some(({ clip }) => !clip.fxOff && clip.gfx?.some((e) => e.enabled !== false && DYNAMICS.includes(e.type)));
+  const dynamics = usesDynamics && (await prepareDynamics(ctx));
   const started = [];
   for (const { clip, offset, bus: busId, from: shownFrom, to: shownTo } of items) {
     const start = clip.start + offset;
@@ -395,7 +471,7 @@ export async function scheduleMix(ctx, doc, { from, to, when, destination, busFo
 
     src.connect(gain);
     const bus = busFor(busId) || destination;
-    const [fxIn, fxOut] = joinChains(effectChain(ctx, clip.audio), audioFxChain(ctx, clip));
+    const [fxIn, fxOut] = joinChains(effectChain(ctx, clip.audio), audioFxChain(ctx, clip, dynamics, { at, end: at + dur + 0.01, started }));
     if (fxIn) {
       gain.connect(fxIn);
       fxOut.connect(bus);
@@ -470,6 +546,10 @@ export function mixOnlyChange(prev, doc) {
 }
 
 /** Live preview audio with a level meter. */
+// dragging the playhead: how much sound each moment plays, and how often (seconds)
+const GRAIN = 0.12;
+const GRAIN_EVERY = 0.07;
+
 export class AudioPlayer {
   constructor() {
     this.ctx = null;
@@ -520,6 +600,80 @@ export class AudioPlayer {
     const sources = await scheduleMix(ctx, doc, { from, to, when, destination: this.masterBus, busFor: (id) => this.channel(id).gain });
     if (gen !== this.generation) sources.forEach((s) => s.stop());
     else this.sources = sources;
+  }
+
+  /**
+   * Play the moment at `t` (the playhead is being dragged). The playback clock isn't touched. Calls
+   * that come while one is being prepared wait for it, and only the last of them plays.
+   */
+  async scrub(doc, t) {
+    this.scrubNext = { doc, t };
+    if (this.scrubbing) return;
+    this.scrubbing = true;
+    try {
+      while (this.scrubNext) {
+        const { doc: d, t: at } = this.scrubNext;
+        this.scrubNext = null;
+        const gen = this.generation;
+        const ctx = this.init();
+        if (ctx.state !== 'running') await ctx.resume().catch(() => {});
+        if (!audibleClips(d).some(({ clip, offset }) => at + GRAIN > clip.start + offset && at < clipEnd(clip) + offset)) {
+          this.stopGrains();
+          continue;
+        }
+        this.applyMix(d, true);
+        const when = ctx.currentTime + 0.01;
+        // each moment fades in and out, so cutting from one to the next never clicks
+        const fades = new Map();
+        const fade = (id) => {
+          if (!fades.has(id)) {
+            const g = ctx.createGain();
+            g.connect(this.channel(id).gain);
+            fades.set(id, g);
+          }
+          return fades.get(id);
+        };
+        const sources = await scheduleMix(ctx, d, { from: at, to: at + GRAIN, when, destination: this.masterBus, busFor: fade });
+        const now = ctx.currentTime;
+        // playback started, or decoding took so long that this moment is over
+        if (gen !== this.generation || now > when + GRAIN / 2) {
+          sources.forEach((s) => s.stop());
+          fades.forEach((g) => g.disconnect());
+          continue;
+        }
+        this.stopGrains();
+        for (const g of fades.values()) {
+          g.gain.setValueAtTime(0, now);
+          g.gain.linearRampToValueAtTime(1, Math.max(now, when) + 0.01);
+          g.gain.setValueAtTime(1, when + GRAIN - 0.03);
+          g.gain.linearRampToValueAtTime(0, when + GRAIN);
+        }
+        const grain = { sources, fades: [...fades.values()] };
+        this.grain = grain;
+        setTimeout(() => {
+          if (this.grain === grain) this.grain = null;
+          grain.fades.forEach((g) => g.disconnect());
+        }, (GRAIN + 0.1) * 1000);
+        await new Promise((r) => setTimeout(r, GRAIN_EVERY * 1000));
+      }
+    } catch (e) {
+      console.warn('[studio] scrub sound', e);
+    } finally {
+      this.scrubbing = false;
+    }
+  }
+
+  /** Fade out the moment that is playing. */
+  stopGrains() {
+    const g = this.grain;
+    if (!g) return;
+    this.grain = null;
+    const now = this.ctx.currentTime;
+    for (const f of g.fades) {
+      f.gain.cancelScheduledValues(now);
+      f.gain.setTargetAtTime(0, now, 0.005);
+    }
+    for (const s of g.sources) s.stop(now + 0.03);
   }
 
   /** A track's channel strip in the live mix (made on first use). */
@@ -588,6 +742,8 @@ export class AudioPlayer {
 
   stop() {
     this.generation++;
+    this.scrubNext = null;
+    this.stopGrains();
     for (const s of this.sources) {
       try {
         s.stop();
@@ -760,11 +916,17 @@ export async function synthSfx(id) {
 const CHORDS = [[0, 4, 7, 11], [5, 9, 12, 16], [9, 12, 16, 19], [7, 11, 14, 17]];
 const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 
-/** Render a built-in music bed (a loop of `bars` bars) to an AudioBuffer. */
-export async function synthMusic(style, bpm, bars = 8) {
+const CHORDS_B = [CHORDS[2], CHORDS[1], CHORDS[0], CHORDS[3]];
+
+/**
+ * Render a built-in music bed to an AudioBuffer of exactly `seconds`. Long ones start without drums,
+ * change every eight bars (other chords, a small melody on top), and all end on the home chord at the
+ * start of a bar and fade, instead of stopping in the middle.
+ */
+export async function synthMusic(style, bpm, seconds) {
   const beat = 60 / bpm;
-  const len = beat * 4 * bars;
-  const ctx = new OfflineAudioContext(2, Math.ceil(48000 * len), 48000);
+  const bar = beat * 4;
+  const ctx = new OfflineAudioContext(2, Math.ceil(48000 * seconds), 48000);
   const bus = ctx.createGain();
   bus.gain.value = 0.7;
   const comp = ctx.createDynamicsCompressor();
@@ -774,26 +936,45 @@ export async function synthMusic(style, bpm, bars = 8) {
   lp.frequency.value = style === 'lofi' ? 1800 : 9000;
   lp.connect(bus);
   const root = { lofi: 57, upbeat: 60, cinematic: 50, trap: 54, corporate: 62, ambient: 48 }[style] || 60;
-  for (let bar = 0; bar < bars; bar++) {
-    const t0 = bar * beat * 4;
-    const chord = CHORDS[bar % 4];
+  const pad = style === 'cinematic' || style === 'ambient';
+
+  // the last chord: at the last bar that leaves it time to ring
+  let bars = Math.floor(seconds / bar);
+  if (bars > 1 && seconds - bars * bar < 1.5) bars -= 1;
+  const end = bars * bar;
+  const tail = seconds - end;
+  const intro = bars >= 12 ? 2 : 0;
+
+  for (let i = 0; i < bars; i++) {
+    const t0 = i * bar;
+    const other = Math.floor(i / 8) % 2 === 1;
+    const chord = (other ? CHORDS_B : CHORDS)[i % 4];
     // pads / keys
     for (const n of chord) {
-      const pad = style === 'cinematic' || style === 'ambient';
-      tone(ctx, lp, { type: pad ? 'sawtooth' : 'triangle', f: midi(root + n), t: t0, a: pad ? 1.2 : 0.01, d: beat * 4 - (pad ? 1.2 : 0.2), peak: pad ? 0.05 : 0.08 });
+      tone(ctx, lp, { type: pad ? 'sawtooth' : 'triangle', f: midi(root + n), t: t0, a: pad ? 1.2 : 0.01, d: Math.max(0.3, bar - (pad ? 1.2 : 0.2)), peak: pad ? 0.05 : 0.08 });
       if (style === 'corporate') for (let k = 1; k < 4; k++) tone(ctx, lp, { type: 'triangle', f: midi(root + n + 12), t: t0 + k * beat, d: beat * 0.8, peak: 0.04 });
     }
+    // the melody of the second part
+    if (other) for (let k = 0; k < (pad ? 2 : 8); k++) tone(ctx, lp, { type: 'sine', f: midi(root + 12 + chord[(k * 3 + i) % 4]), t: t0 + (k * bar) / (pad ? 2 : 8), a: pad ? 0.4 : 0.01, d: pad ? beat : beat * 0.45, peak: 0.07 });
     // bass
     if (style !== 'ambient') tone(ctx, lp, { type: style === 'trap' ? 'sine' : 'square', f: midi(root - 24 + chord[0]), t: t0, d: beat * (style === 'trap' ? 3 : 1.8), peak: style === 'trap' ? 0.6 : 0.12 });
-    if (style === 'ambient' || style === 'cinematic') continue;
+    if (pad || i < intro) continue;
+    const fill = i % 8 === 7; // the drums make room before the next part
     for (let b = 0; b < 4; b++) {
       const t = t0 + b * beat;
       const kick = style === 'upbeat' || style === 'corporate' || b % 2 === 0;
-      if (kick) tone(ctx, bus, { f: 120, f2: 45, t, d: 0.25, peak: 0.9 });
+      if (kick && !(fill && b > 1)) tone(ctx, bus, { f: 120, f2: 45, t, d: 0.25, peak: 0.9 });
       if (b % 2 === 1) noise(ctx, bus, { t, d: style === 'lofi' ? 0.12 : 0.18, peak: 0.35, type: 'bandpass', f: 1800, q: 0.8 });
       const hats = style === 'trap' ? 6 : 2;
       for (let h = 0; h < hats; h++) noise(ctx, bus, { t: t + (h * beat) / hats, d: 0.03, peak: 0.12, f: 7000 });
     }
   }
+
+  const ring = Math.max(0.2, tail - 0.1);
+  for (const n of [0, 4, 7, 12]) tone(ctx, lp, { type: pad ? 'sawtooth' : 'triangle', f: midi(root + n), t: end, a: pad ? Math.min(0.6, ring / 3) : 0.01, d: ring, peak: pad ? 0.06 : 0.1 });
+  if (style !== 'ambient') tone(ctx, lp, { type: 'sine', f: midi(root - 24), t: end, d: ring, peak: 0.35 });
+  const fade = Math.min(2, tail * 0.7);
+  bus.gain.setValueAtTime(0.7, seconds - fade);
+  bus.gain.linearRampToValueAtTime(0, seconds);
   return ctx.startRendering();
 }

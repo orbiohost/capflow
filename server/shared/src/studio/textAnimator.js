@@ -29,6 +29,13 @@ export const EASINGS = {
     const c1 = 1.70158, c3 = c1 + 1;
     return 1 + c3 * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2);
   },
+  bounce: (k) => {
+    const n = 7.5625, d = 2.75;
+    if (k < 1 / d) return n * k * k;
+    if (k < 2 / d) return n * (k -= 1.5 / d) * k + 0.75;
+    if (k < 2.5 / d) return n * (k -= 2.25 / d) * k + 0.9375;
+    return n * (k -= 2.625 / d) * k + 0.984375;
+  },
   elastic: (k) => (k === 0 || k === 1 ? k : Math.pow(2, -10 * k) * Math.sin((k * 10 - 0.75) * ((2 * Math.PI) / 3)) + 1),
 };
 
@@ -62,6 +69,18 @@ export const PROPS = {
   tracking: { label: 'Tracking', def: 30, min: -100, max: 300, step: 1 },
   skew: { label: 'Skew', def: 20, min: -80, max: 80, step: 1, suffix: '°' },
   color: { label: 'Fill colour', def: '#ffd60a', color: true },
+  strokeColor: { label: 'Stroke colour', def: '#ff453a', color: true },
+  // added to the text's own stroke
+  strokeWidth: { label: 'Stroke width', def: 6, min: -100, max: 100, step: 0.5 },
+  scaleX: { label: 'Scale X', def: 0, min: 0, max: 400, step: 1, suffix: '%' },
+  scaleY: { label: 'Scale Y', def: 0, min: 0, max: 400, step: 1, suffix: '%' },
+  // the point each letter turns and grows about, from its middle
+  anchorX: { label: 'Anchor X', def: 0, min: -500, max: 500, step: 1 },
+  anchorY: { label: 'Anchor Y', def: 40, min: -500, max: 500, step: 1 },
+  lineSpacing: { label: 'Line spacing', def: 40, min: -400, max: 400, step: 1 },
+  // other letters in place of these: so many further in the alphabet, or one given by its number (65 = A)
+  charOffset: { label: 'Character offset', def: 10, min: -500, max: 500, step: 1 },
+  charValue: { label: 'Character value', def: 65, min: 32, max: 1000, step: 1 },
 };
 
 export const SHAPES = [['square', 'Square'], ['rampUp', 'Ramp up'], ['rampDown', 'Ramp down'], ['triangle', 'Triangle'], ['round', 'Round'], ['smooth', 'Smooth']];
@@ -395,17 +414,19 @@ const hexRgb = (hex) => {
 
 /**
  * Per-character transforms from every enabled animator at local time t.
- * Returns one { dx, dy, dz, scale, rotation, rx, ry, alpha, blur, tracking, skew, color } per character
+ * Returns one { dx, dy, dz, scale, sx, sy, ax, ay, rotation, rx, ry, alpha, blur, tracking, skew, color,
+ * strokeWidth, strokeColor, lineSpacing, charOffset, charValue } per character
  * (design units for distances), or null when there's nothing to animate.
  */
-export function evaluateAnimators(animators, lines, t, dur, baseColor) {
+export function evaluateAnimators(animators, lines, t, dur, baseColor, baseStroke = '#000000') {
   const list = (animators || []).filter((a) => a.enabled !== false && a.selectors?.length && Object.keys(a.props || {}).length);
   if (!list.length) return null;
   const { chars, totals } = indexUnits(lines);
-  const base = hexRgb(baseColor);
+  const base = hexRgb(baseColor), strokeBase = hexRgb(baseStroke);
+  const mix = (from, hex, s) => hexRgb(hex).map((c, j) => Math.round(from[j] + (c - from[j]) * clamp01(s)));
   return chars.map((unit) => {
-    const out = { dx: 0, dy: 0, dz: 0, scale: 1, rotation: 0, rx: 0, ry: 0, alpha: 1, blur: 0, tracking: 0, skew: 0, color: null };
-    let rgb = null;
+    const out = { dx: 0, dy: 0, dz: 0, scale: 1, rotation: 0, rx: 0, ry: 0, alpha: 1, blur: 0, tracking: 0, skew: 0, color: null, sx: 1, sy: 1, ax: 0, ay: 0, strokeWidth: 0, strokeColor: null, lineSpacing: 0, charOffset: 0, charValue: null };
+    let rgb = null, line = null;
     for (const anim of list) {
       const s = selection(anim, unit, totals, t, dur);
       if (!s) continue;
@@ -421,16 +442,47 @@ export function evaluateAnimators(animators, lines, t, dur, baseColor) {
       if (p.blur !== undefined) out.blur += p.blur * Math.abs(s);
       if (p.tracking !== undefined) out.tracking += p.tracking * s;
       if (p.skew !== undefined) out.skew += p.skew * s;
-      if (p.color !== undefined) {
-        const from = rgb || base, to = hexRgb(p.color), k = clamp01(s);
-        rgb = from.map((c, j) => Math.round(c + (to[j] - c) * k));
+      if (p.color !== undefined) rgb = mix(rgb || base, p.color, s);
+      if (p.strokeColor !== undefined) line = mix(line || strokeBase, p.strokeColor, s);
+      if (p.strokeWidth !== undefined) out.strokeWidth += p.strokeWidth * s;
+      if (p.scaleX !== undefined) out.sx *= 1 + (p.scaleX / 100 - 1) * s;
+      if (p.scaleY !== undefined) out.sy *= 1 + (p.scaleY / 100 - 1) * s;
+      if (p.anchorX !== undefined) out.ax += p.anchorX * s;
+      if (p.anchorY !== undefined) out.ay += p.anchorY * s;
+      if (p.lineSpacing !== undefined) out.lineSpacing += p.lineSpacing * s;
+      if (p.charOffset !== undefined) out.charOffset += p.charOffset * s;
+      if (p.charValue !== undefined) {
+        const now = out.charValue ?? (unit.ch.codePointAt(0) || 32);
+        out.charValue = now + (p.charValue - now) * clamp01(s);
       }
     }
     out.alpha = clamp01(out.alpha);
     out.scale = Math.max(0, out.scale);
+    out.sx = Math.max(0, out.sx);
+    out.sy = Math.max(0, out.sy);
     if (rgb) out.color = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+    if (line) out.strokeColor = `rgb(${line[0]},${line[1]},${line[2]})`;
     return out;
   });
+}
+
+// the alphabets a letter stays in when it is offset: small letters stay small, digits stay digits
+const ALPHABETS = [[97, 26], [65, 26], [48, 10]];
+/**
+ * The letter an animator puts in place of `ch` (Character Offset / Character Value). Spaces, and
+ * letters outside those alphabets when offset (Hindi, emoji), stay what they are.
+ */
+export function otherLetter(ch, a) {
+  if (!a || (!a.charOffset && a.charValue === null) || !ch.trim()) return ch;
+  let code = ch.codePointAt(0);
+  if (a.charValue !== null) {
+    code = Math.max(33, Math.round(a.charValue));
+    if (code >= 127 && code < 161) code = 161; // control characters: nothing to draw
+  } else if (ch.length > 1) return ch;
+  const by = Math.round(a.charOffset);
+  const set = by && ALPHABETS.find(([from, n]) => code >= from && code < from + n);
+  if (set) code = set[0] + ((((code - set[0] + by) % set[1]) + set[1]) % set[1]);
+  return code === ch.codePointAt(0) ? ch : String.fromCodePoint(code);
 }
 
 // ---- presets: whole looks made of animators ---------------------------------------------
@@ -457,6 +509,93 @@ export const ANIMATOR_PRESETS = [
   { id: 'flipChars', name: 'Flip in · 3D', make: () => [{ ...makeAnimator('Flip in', { opacity: 0, ry: -100 }), selectors: [sel({ shape: 'rampUp', end: 35 }, { from: -35, to: 100, duration: 1.3, ease: 'easeOut' })] }] },
   { id: 'tiltWords', name: 'Tilt up · 3D words', make: () => [{ ...makeAnimator('Tilt up', { opacity: 0, rx: 95, y: 50 }), selectors: [sel({ basedOn: 'words', shape: 'rampUp', end: 50 }, { from: -50, to: 100, duration: 1.3, ease: 'easeOut' })] }] },
   { id: 'flyThrough', name: 'Fly in · 3D', make: () => [{ ...makeAnimator('Fly in', { opacity: 0, z: -1100, rx: -40, ry: 60 }), selectors: [sel({ shape: 'rampUp', end: 40, randomize: true, seed: 5 }, { from: -40, to: 100, duration: 1.4, ease: 'easeOut' })] }] },
+  { id: 'decode', name: 'Decode · letters', make: () => [{ ...makeAnimator('Decode', { charOffset: 25 }), selectors: [sel({}, { prop: 'start', from: 0, to: 100, duration: 1.6, ease: 'linear' }), { ...makeSelector('wiggly'), wigglesPerSecond: 12, correlation: 0 }] }] },
+  { id: 'outlineSweep', name: 'Outline sweep', make: () => [{ ...makeAnimator('Outline sweep', { strokeWidth: 5, strokeColor: '#ff453a' }), selectors: [sel({ shape: 'smooth', end: 30 }, { from: -30, to: 100, duration: 1.5, ease: 'linear', loop: 'loop' })] }] },
+  { id: 'growUp', name: 'Grow up · chars', make: () => [{ ...makeAnimator('Grow up', { scaleY: 0, anchorY: 30 }), selectors: [sel({ shape: 'rampUp', end: 30 }, { from: -30, to: 100, duration: 1.1, ease: 'back' })] }] },
   { id: 'spinLoop', name: 'Spin wave · 3D (loop)', make: () => [{ ...makeAnimator('Spin wave', { ry: 360 }), selectors: [{ ...makeSelector('expression'), expression: 'ease(mod(time - textIndex * 0.08, 3), 0, 1, 0, 100)' }] }] },
   { id: 'outFall', name: 'Fall out · chars', make: () => [{ ...makeAnimator('Fall out', { opacity: 0, y: 200, rotation: 45 }), selectors: [sel({ shape: 'rampDown', end: 25 }, { from: -25, to: 100, duration: 1, ease: 'easeIn', anchor: 'out' })] }] },
 ];
+
+// ---- the library: every look, by letter / word / line, in order, backwards or mixed up ---------
+
+/** [id, name, props, extra]: how a piece looks before it comes in (or after it has gone). extra: { ease, dur } */
+export const TEXT_LOOKS = [
+  ['fade', 'Fade', { opacity: 0 }],
+  ['rise', 'Rise', { opacity: 0, y: 60 }],
+  ['drop', 'Drop', { opacity: 0, y: -90 }],
+  ['fromLeft', 'From the left', { opacity: 0, x: -120 }],
+  ['fromRight', 'From the right', { opacity: 0, x: 120 }],
+  ['bounce', 'Bounce', { opacity: 0, y: -160 }, { ease: 'bounce', dur: 1.5 }],
+  ['pop', 'Pop', { opacity: 0, scale: 0 }, { ease: 'back' }],
+  ['shrink', 'From large', { opacity: 0, scale: 280 }],
+  ['blur', 'Blur', { opacity: 0, blur: 24 }],
+  ['blurRise', 'Blur and rise', { opacity: 0, blur: 18, y: 50 }],
+  ['blurZoom', 'Blur zoom', { opacity: 0, blur: 30, scale: 190 }],
+  ['spin', 'Spin', { opacity: 0, rotation: 200, scale: 0 }],
+  ['swing', 'Swing', { opacity: 0, rotation: -75, anchorY: -40 }, { ease: 'back' }],
+  ['tilt', 'Tilt', { opacity: 0, rotation: 25, y: 45 }],
+  ['grow', 'Grow up', { scaleY: 0, anchorY: 30 }],
+  ['open', 'Open sideways', { scaleX: 0 }],
+  ['squash', 'Squash', { opacity: 0, scaleX: 240, scaleY: 10 }, { ease: 'back' }],
+  ['skid', 'Skid', { opacity: 0, x: -160, skew: 45 }, { ease: 'back' }],
+  ['spread', 'Spread', { opacity: 0, tracking: 70 }],
+  ['flip', 'Flip · 3D', { opacity: 0, ry: -100 }],
+  ['tumble', 'Tip over · 3D', { opacity: 0, rx: 95, y: 40 }],
+  ['near', 'From the camera · 3D', { opacity: 0, z: 750 }],
+  ['far', 'From far away · 3D', { opacity: 0, z: -1500 }],
+  ['storm', 'Storm · 3D', { opacity: 0, z: -900, rx: 160, ry: 120, x: 90, y: -90 }],
+  ['ink', 'Outline first', { opacity: 0, strokeWidth: 10, blur: 6 }],
+  ['glint', 'Flash of colour', { opacity: 0, color: '#ffd60a', scale: 150 }],
+  ['decode', 'Decode', { opacity: 0, charOffset: 14 }, { ease: 'linear', dur: 1.6 }],
+];
+export const LOOK_UNITS = [['chars', 'Letters'], ['words', 'Words'], ['lines', 'Lines']];
+export const LOOK_ORDERS = [['forward', 'In order'], ['backward', 'Backwards'], ['mixed', 'Mixed up']];
+const LOOK_WIDTH = { chars: 30, words: 45, lines: 60 };
+
+/** Animators for a look. way: 'in' | 'out', unit: chars | words | lines, order: forward | backward | mixed. */
+export function makeLook(id, { way = 'in', unit = 'chars', order = 'forward' } = {}) {
+  const look = TEXT_LOOKS.find(([x]) => x === id);
+  if (!look) return null;
+  const [, name, props, { ease = 'easeOut', dur = 1.2 } = {}] = look;
+  const w = LOOK_WIDTH[unit] || 30, back = order === 'backward', out = way === 'out';
+  // the part of the text still (or already) away: behind the sweep when leaving, ahead of it when arriving
+  const shape = out === back ? 'rampUp' : 'rampDown';
+  const mixed = order === 'mixed' ? { randomize: true, seed: 14 } : {};
+  return [{ ...makeAnimator(name, structuredClone(props)), selectors: [sel({ basedOn: unit, shape, start: 0, end: w, ...mixed }, {
+    prop: 'offset', from: back ? 100 : -w, to: back ? -w : 100, duration: dur, ease: out ? { back: 'easeIn', bounce: 'easeIn', easeOut: 'easeIn' }[ease] || ease : ease, ...(out ? { anchor: 'out' } : {}),
+  })] }];
+}
+
+const loop = (id, name, props, expression) => ({ id, name, make: () => [{ ...makeAnimator(name, structuredClone(props)), selectors: [{ ...makeSelector('expression'), expression }] }] });
+const sweep = (id, name, props, over = {}, anim = {}) => ({ id, name, make: () => [{ ...makeAnimator(name, structuredClone(props)), selectors: [sel({ shape: 'smooth', end: 30, ...over }, { from: -30, to: 100, duration: 1.6, ease: 'linear', loop: 'loop', ...anim })] }] });
+/** Text that keeps moving. */
+export const LOOP_PRESETS = [
+  loop('loopWave', 'Wave', { y: -40 }, 'sin(time * 6 - textIndex * 0.6) * 100'),
+  loop('loopRipple', 'Ripple of size', { scale: 135 }, 'max(0, sin(time * 4 - textIndex * 0.5)) * 100'),
+  loop('loopSway', 'Sway', { rotation: 14 }, 'sin(time * 3 - textIndex * 0.35) * 100'),
+  loop('loopBreathe', 'Breathe', { tracking: 14 }, '(sin(time * 2) + 1) * 50'),
+  loop('loopSnake', 'Snake', { x: 14, y: 22 }, 'sin(time * 5 - textIndex * 0.8) * 100'),
+  loop('loopHop', 'Hop one by one', { y: -60 }, 'max(0, 1 - abs(mod(time * 8, textTotal + 4) - textIndex)) * 100'),
+  loop('loopTurn', 'Turn · 3D', { ry: 360 }, 'ease(mod(time - textIndex * 0.08, 3), 0, 1, 0, 100)'),
+  loop('loopRoll', 'Roll · 3D', { rx: 360 }, 'ease(mod(time - textIndex * 0.06, 2.6), 0, 0.9, 0, 100)'),
+  loop('loopDepth', 'In and out · 3D', { z: 260 }, 'sin(time * 3 - textIndex * 0.45) * 100'),
+  loop('loopBlink', 'Blink', { opacity: 15 }, 'mod(floor(time * 3 + textIndex * 0.7), 3) < 1 ? 100 : 0'),
+  sweep('sweepColour', 'Colour sweep', { color: '#ffd60a' }),
+  sweep('sweepGrow', 'Grow sweep', { scale: 140 }),
+  sweep('sweepWords', 'Word by word', { color: '#30d158', scale: 112 }, { basedOn: 'words' }, { duration: 2.4 }),
+  sweep('sweepBlur', 'Out of focus sweep', { blur: 14, opacity: 40 }),
+  sweep('sweepOutline', 'Outline sweep', { strokeWidth: 6, strokeColor: '#0a84ff' }),
+  sweep('sweepLift', 'Lift sweep', { y: -34, color: '#ff9f0a' }),
+];
+
+/**
+ * Any preset by id: the classic ones, the loops, and the library's looks as
+ * "<look>.<in|out>.<chars|words|lines>.<forward|backward|mixed>" (what is left out: in, chars, forward).
+ */
+export function presetAnimators(id) {
+  const one = [...ANIMATOR_PRESETS, ...LOOP_PRESETS].find((p) => p.id === id);
+  if (one) return one.make();
+  const [look, way = 'in', unit = 'chars', order = 'forward'] = String(id).split('.');
+  if (!['in', 'out'].includes(way) || !LOOK_UNITS.some(([u]) => u === unit) || !LOOK_ORDERS.some(([o]) => o === order)) return null;
+  return makeLook(look, { way, unit, order });
+}

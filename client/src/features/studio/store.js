@@ -16,6 +16,17 @@ const COALESCE_MS = 700;
 let maxHistoryCache = 0;
 const maxHistory = () => (maxHistoryCache ||= perfProfile().tier === 'low' ? 60 : 200);
 
+// undo steps that get another person's changes (each is merged: see applyRemote)
+const REBASED = 40;
+
+// somebody who may only comment tried to change the project (a drag asks many times a second)
+let refusedAt = 0;
+function refuse(get) {
+  if (Date.now() - refusedAt > 2500) get().notify('You can comment on this project, but not change it.');
+  refusedAt = Date.now();
+  return undefined;
+}
+
 /*
  * Drags can fire many edits per frame. Edits sent with a `frame` key are held until the next
  * animation frame and only the latest one per key is applied; anything that reads or records
@@ -83,6 +94,7 @@ export const useStudio = create((set, get) => ({
   // the viewer's navigation tool (After Effects toolbar): null | 'hand' (drag pans) | 'zoom' (click zooms in, Alt out)
   viewTool: null,
   cropMode: false,
+  librarySection: 'text', // the Libraries panel's open page: 'text' | 'stickers'
   multiPick: false, // phones: taps on the timeline add to the selection
   /*
    * The composition open in the editor, in Basic and Advanced mode alike: clip ids of its uses from
@@ -102,7 +114,7 @@ export const useStudio = create((set, get) => ({
     const left = up && compAt(doc, from).chain[to.length + 1]?.clip;
     set({
       compPath: to, time: doc ? carryTime(doc, time, from, to) : 0,
-      selection: left ? [left.id] : [], selectedMarkerId: null, activeMask: null, canvasTool: null, cropMode: false, kfPick: null, trackPick: null,
+      selection: left ? [left.id] : [], selectedMarkerId: null, activeMask: null, layerView: null, canvasTool: null, cropMode: false, kfPick: null, trackPick: null,
     });
   },
   // the timeline's keyframe diamonds: the picked ones { clipId, times: [clip-local seconds] } or null
@@ -134,6 +146,12 @@ export const useStudio = create((set, get) => ({
   // 3D Camera Tracker points picked in the viewer: { clipId, ids: [point index] }
   trackPick: null,
   setActiveMask: (activeMask) => set({ activeMask }),
+  // one layer on its own in the viewer, to paint or mask it (engine/layerView.js): { clipId, effects }
+  layerView: null,
+  setLayerView: (layerView) => set({ layerView }),
+  // the item of a shape's contents picked in the inspector or timeline: { clipId, itemId }
+  activeItem: null,
+  setActiveItem: (activeItem) => set({ activeItem }),
   // a canvas tool and a viewer tool never run together: picking one puts the other down
   setCanvasTool: (canvasTool) => set(canvasTool ? { canvasTool, viewTool: null } : { canvasTool }),
   setViewTool: (viewTool) => set(viewTool ? { viewTool, canvasTool: null } : { viewTool }),
@@ -141,6 +159,7 @@ export const useStudio = create((set, get) => ({
   // the Basic timeline's active tool (Premiere's Tools panel): 'select' | 'track' | 'ripple' |
   // 'razor' | 'slip' | 'hand' | 'zoom'
   tlTool: 'select',
+  toolsShown: 0, // how many Tools strips are on screen
   setTlTool: (tlTool) => set({ tlTool }),
   // the Source monitor (docking layout): the media item it shows, and its In / Out per item
   sourceMediaId: null,
@@ -175,6 +194,7 @@ export const useStudio = create((set, get) => ({
     // 'smooth' (every screen refresh, up to 144 Hz, so 60 fps
     // clips play at 60) | 60 | 'project' (the project's own frame rate, lightest)
     previewFps: readPref('previewFps', 'auto'),
+    shortcuts: readPref('shortcuts', {}), // the user's own keys (shell/keymap.js)
     lang: readPref('lang', 'en'),
     theme: readPref('theme', 'dark'),
     // computers: the whole interface drawn at this size (as browser zoom does); 0.9 = denser, like 90%
@@ -202,6 +222,8 @@ export const useStudio = create((set, get) => ({
     timeUnit: readPref('timeUnit', 'time'),
     // CTI snap: the playhead lands exactly on a frame when you click, scrub, seek or pause
     ctiSnap: readPref('ctiSnap', false),
+    // hear the sound under the playhead while it is dragged (computers)
+    scrubAudio: readPref('scrubAudio', true),
     // preview monitoring: what you hear while editing (never changes the export)
     // (no control for these in the UI any more: always full volume, never a stuck mute)
     monitorVolume: 1,
@@ -239,24 +261,27 @@ export const useStudio = create((set, get) => ({
     kfShow: readPref('kfShow', 'selected'), // timeline keyframe diamonds: 'off' | 'selected' (the selected clip) | 'all'
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
     view3d: { kind: 'active' },
+    viewCount: readPref('viewCount', 1), // 1, 2 or 4 views of a 3D composition; views3d: what the extra ones show
+    views3d: readPref('views3d', []),
   },
 
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'uiScale', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'uiScale', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'scrubAudio', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded', 'viewCount', 'views3d', 'shortcuts'].includes(key)) writePref(key, value);
   },
 
-  load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),
+  load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, viewOnly: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),
   unload: () => (held = [], set({ doc: null, past: [], future: [], selection: [] })),
   /**
    * Take a version saved elsewhere (an AI assistant through the MCP connector) without reopening
    * the editor: it becomes one undo step, and it is already saved, so nothing is marked unsaved
    * (unsaved: true when it was merged with edits of the user that still have to be saved).
    */
-  applyRemote: (doc, { unsaved = false } = {}) => set((s) => ({
+  applyRemote: (doc, { unsaved = false, rebase = null } = {}) => set((s) => ({
     doc: linkComps(doc, s.doc),
-    past: s.doc ? [...s.past.slice(-maxHistory() + 1), s.doc] : s.past,
+    // rebase: another person's change, put into the latest undo steps instead of being one
+    past: rebase ? s.past.slice(-REBASED).map((d) => linkComps(rebase(d), d)) : s.doc ? [...s.past.slice(-maxHistory() + 1), s.doc] : s.past,
     future: [],
     dirty: unsaved,
     lastCommit: null,
@@ -270,6 +295,7 @@ export const useStudio = create((set, get) => ({
   },
   /** Put a whole other version of the document in place, as one undo step. */
   restore: (doc) => {
+    if (get().viewOnly) return void refuse(get);
     linkComps(doc);
     set((s) => ({ doc, past: [...s.past.slice(-maxHistory() + 1), s.doc], future: [], dirty: true, lastCommit: null }));
     get().pruneSelection();
@@ -280,6 +306,7 @@ export const useStudio = create((set, get) => ({
    * edits never change a document in place, they always make a new one.
    */
   checkpoint: () => {
+    if (get().viewOnly) return;
     get().flushEdits();
     const { doc, past } = get();
     if (!doc) return;
@@ -301,6 +328,7 @@ export const useStudio = create((set, get) => ({
    * only the latest per key is applied (the return value is then undefined).
    */
   mutate: (fn, opts) => {
+    if (get().viewOnly) return refuse(get);
     if (opts?.frame) return hold(opts.frame, () => get().mutate(fn, { ...opts, frame: null }));
     get().flushEdits();
     const doc = get().doc;
@@ -322,6 +350,7 @@ export const useStudio = create((set, get) => ({
    * share one step. opts: as in mutate().
    */
   commit: (fn, coalesce, opts) => {
+    if (get().viewOnly) return refuse(get);
     if (opts?.frame) return hold(opts.frame, () => get().commit(fn, coalesce, { ...opts, frame: null }));
     get().flushEdits();
     const { doc, past, lastCommit } = get();
@@ -368,6 +397,7 @@ export const useStudio = create((set, get) => ({
   },
 
   undo: () => {
+    if (get().viewOnly) return;
     get().flushEdits();
     const { past, doc, future } = get();
     if (!past.length) return;
@@ -375,6 +405,7 @@ export const useStudio = create((set, get) => ({
     get().pruneSelection();
   },
   redo: () => {
+    if (get().viewOnly) return;
     get().flushEdits();
     const { past, doc, future } = get();
     if (!future.length) return;

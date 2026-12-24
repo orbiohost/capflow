@@ -6,7 +6,8 @@ import { useEffect, useState } from 'react';
 import { maintain, mediaIdsOf, migrate, storageReport } from '../../db';
 import { formatBytes } from '../../media';
 import { useOpenStudio as useStudio } from '../../store';
-import { ASPECTS, FRAME_RATES, MARKER_COLORS, RESOLUTIONS, aspectLabel, aspectOf, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../../model';
+import { FrameRatePicker } from '../FrameRatePicker';
+import { ASPECTS, MARKER_COLORS, RESOLUTIONS, aspectLabel, aspectOf, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize, fpsLabel } from '../../model';
 import { CanvasSizeFields, ratioText } from './CanvasSizeFields';
 import { edit } from '../../actions';
 import { Card, Segmented, SubLabel, Swatches, Switch } from './controls';
@@ -52,12 +53,13 @@ export function ProjectSettings() {
   const { width, height } = frameSize(st);
   const custom = isCustomCanvas(st);
   const duration = projectDuration(doc);
+  const docked = useStudio((s) => s.dockActive); // computers have a Markers panel
   const markers = [...doc.markers].sort((a, b) => a.time - b.time);
 
   return (
-    <div className="p-3 flex flex-col">
+    <div className="st-cards">
       {/* name + summary */}
-      <div className="rounded-xl p-3 mb-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+      <div className="st-card p-3">
         <input
           className="w-full bg-transparent outline-none text-[13px] font-semibold rounded-md px-1.5 py-1 -mx-1.5 transition-colors hover:bg-[var(--s-hover)] focus:bg-[var(--s-raised)]"
           value={doc.name}
@@ -65,7 +67,7 @@ export function ProjectSettings() {
           onChange={(e) => set((d) => (d.name = e.target.value), 'name')}
         />
         <div className="text-[11px] mt-1 tabular-nums" style={{ color: 'var(--s-dim)' }}>
-          {aspectLabel(st)} · {width}×{height} · {st.fps} fps · {formatTime(duration, st.fps, false)} · {doc.clips.length} clip{doc.clips.length === 1 ? '' : 's'}
+          {aspectLabel(st)} · {width}×{height} · {fpsLabel(st.fps)} fps · {formatTime(duration, st.fps, false)} · {doc.clips.length} clip{doc.clips.length === 1 ? '' : 's'}
         </div>
       </div>
 
@@ -120,7 +122,7 @@ export function ProjectSettings() {
         )}
 
         <SubLabel>Frame rate</SubLabel>
-        <Segmented value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))} options={FRAME_RATES.map((f) => [f, `${f} fps`])} />
+        <FrameRatePicker value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))} />
 
         <SubLabel>Background</SubLabel>
         <Swatches compact gradient value={st.background} onChange={(v) => set((d) => (d.settings.background = v), 'bg')} />
@@ -137,7 +139,9 @@ export function ProjectSettings() {
         <SettingRow title="Ripple editing" hint="Trimming or deleting moves later clips to close the gap (R)." checked={prefs.ripple} onChange={(v) => S().setPref('ripple', v)} />
       </Card>
 
-      <Card
+      {docked ? (
+        <button type="button" className="st-btn w-full mb-2" onClick={() => S().showPanel('markers')} title="Open the Markers panel"><Flag className="w-3.5 h-3.5" />Markers{markers.length ? ` · ${markers.length}` : ''}</button>
+      ) : <Card
         title={`Markers${markers.length ? ` · ${markers.length}` : ''}`}
         actions={
           <button type="button" title="Add a marker at the playhead (M)" aria-label="Add a marker" onClick={(e) => { e.stopPropagation(); edit.addMarker(); }} className="w-6 h-6 rounded-md flex items-center justify-center hover:bg-[var(--s-hover)]" style={{ color: 'var(--s-dim)' }}>
@@ -175,7 +179,7 @@ export function ProjectSettings() {
             ))}
           </div>
         )}
-      </Card>
+      </Card>}
 
       <StorageCard />
 

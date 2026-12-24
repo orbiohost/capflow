@@ -9,9 +9,11 @@ import { prisma } from '../../db.js';
 import { badRequest, HttpError, notFound } from '../errors.js';
 import { SUMMARY_FIELDS, emitProjectEvent, loadProject, openEditors, saveProject, summary } from '../studioProjects.js';
 import {
-  ASPECTS, CANVAS_MAX, CANVAS_MIN, FRAME_RATES, MARKER_COLORS, setAspect, setCanvasSize, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
+  ASPECTS, frameSize, CANVAS_MAX, CANVAS_MIN, exactFps, MARKER_COLORS, setAspect, setCanvasSize, RESOLUTIONS, clipEnd, clipsOnTrack, makeClip, makeTrack, newProject, projectDuration, uid,
 } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
+import { setGuides } from '@framity/shared/studio/guideLines';
+import { addLayerMarker } from '@framity/shared/studio/layers';
 import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { TEXT_STYLES } from '@framity/shared/studio/textStyles';
@@ -21,7 +23,7 @@ import { CaptionStyleSchema, DEFAULT_STYLE, TEMPLATES, findTemplate, withoutFram
 import { edit } from './edit.js';
 import { ask } from './editorLink.js';
 import { activity } from './presence.js';
-import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, clipOf, fontNote, mediaOfDoc, num, obj, oneOf, pick, placeLayer, projectId, round, str } from './helpers.js';
+import { BASE, CLIP_CHANGES, P, TEXT_ANIMATION, TEXT_STYLE, applyClipChanges, clipOf, editableClip, fontNote, mediaOfDoc, num, obj, oneOf, pick, placeLayer, projectId, round, str } from './helpers.js';
 import { LAYER_CATALOG_KINDS, LAYER_TOOLS, describeLayer, dropLayerEffect, layerCatalog } from './layerTools.js';
 import { MEDIA_TOOLS, uploadsOf } from './mediaTools.js';
 import { CAPTIONS, collisions, moveInside, overlays } from './safeArea.js';
@@ -32,10 +34,18 @@ import { SAAS_TOOLS, describeFlow } from './saasTools.js';
 import { STUDIO_TOOLS, animatorCatalog, describeAnimators } from './studioTools.js';
 import { workTools } from './workTools.js';
 import { SHADER_TOOLS } from './shaderTools.js';
+import { SOUND_TOOLS, soundCatalog } from './soundTools.js';
+import { VOICE_TOOLS, voiceCatalog } from './voiceTools.js';
+import { hardToReshape, reshape } from './reshape.js';
+import { copyProject } from './copyProject.js';
+import { findTools } from './findTools.js';
+import { describeTool } from './about.js';
+import { EFFECT_ABOUT, FILTER_ABOUT, FONT_ABOUT, LOOP_ANIM_ABOUT, TEXT_ANIM_ABOUT, TEXT_STYLE_ABOUT, TRANSITION_ABOUT } from './catalogAbout.js';
+import { didYouMean } from './closest.js';
 
 /** Where captions sit: the middle of the block, in % of the frame, and the size on a 1920 px tall frame. */
 /** A custom canvas size from tool arguments: both sides, whole pixels within the limits. */
-function canvasPx(a) {
+export function canvasPx(a) {
   if (!a.width || !a.height) throw badRequest('A custom canvas needs both width and height (pixels)');
   return [num(a.width, 'width', { min: CANVAS_MIN, max: CANVAS_MAX }), num(a.height, 'height', { min: CANVAS_MIN, max: CANVAS_MAX })];
 }
@@ -179,6 +189,7 @@ function asPicture(out) {
 }
 
 export const TOOLS = [
+  ...findTools(() => TOOLS),
   {
     name: 'list_projects',
     title: 'List projects',
@@ -211,19 +222,21 @@ export const TOOLS = [
     title: 'List effects, transitions, filters…',
     description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, text_animators (letter by letter, for set_text_animator), text_styles (ready-made looks for text, Hindi ones too), caption_templates, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_animators', 'text_styles', 'caption_templates', 'fonts', 'social_guides', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_animators', 'text_styles', 'caption_templates', 'fonts', 'social_guides', 'sound_effects', 'music_styles', 'voices', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
-        case 'transitions': return { transitions: TRANSITIONS.map((t) => ({ id: t.id, name: t.name, pack: t.cat })), eases: TRANSITION_EASES.map(([v]) => v) };
-        case 'effects': return { effects: EFFECTS.map((e) => ({ type: e.type, name: e.name, group: e.group })) };
-        case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name })) };
-        case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v) };
-        case 'text_styles': return { text_styles: TEXT_STYLES.map((s) => ({ id: s.id, name: s.name, category: s.category, font: s.style.font })), use: 'add_text style.preset, or update_clip text.preset (the words stay)' };
+        case 'transitions': return { transitions: TRANSITIONS.map((t) => ({ id: t.id, name: t.name, pack: t.cat, about: TRANSITION_ABOUT[t.id] })), eases: TRANSITION_EASES.map(([v]) => v) };
+        case 'effects': return { effects: EFFECTS.map((e) => ({ type: e.type, name: e.name, group: e.group, about: EFFECT_ABOUT[e.type] })) };
+        case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name, about: FILTER_ABOUT[f.id] })) };
+        case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v), about: TEXT_ANIM_ABOUT, about_loops: LOOP_ANIM_ABOUT };
+        case 'text_styles': return { text_styles: TEXT_STYLES.map((s) => ({ id: s.id, name: s.name, category: s.category, font: s.style.font, about: TEXT_STYLE_ABOUT[s.id] })), use: 'add_text style.preset, or update_clip text.preset (the words stay)' };
         case 'text_animators': return animatorCatalog();
-        case 'caption_templates': return { caption_templates: TEMPLATES.map((t) => ({ id: t.id, name: t.name, category: t.category })), use: 'update_captions template' };
-        case 'fonts': return { fonts: FONT_FAMILIES };
+        case 'caption_templates': return { caption_templates: TEMPLATES.map((t) => ({ id: t.id, name: t.name, category: t.category, about: t.description })), use: 'update_captions template' };
+        case 'fonts': return { fonts: FONT_FAMILIES, about: FONT_ABOUT };
         case 'social_guides': return { for_aspect: '9:16', social_guides: SOCIAL_GUIDES.map(guideInfo) };
+        case 'sound_effects': case 'music_styles': return soundCatalog[a.kind]();
+        case 'voices': return voiceCatalog();
         default: return layerCatalog(a);
       }
     },
@@ -246,7 +259,7 @@ export const TOOLS = [
     title: 'Create a project',
     description: 'A new, empty Studio project. Add media with add_media or get_upload_link, or the user adds theirs in the editor.',
     scope: 'write',
-    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
+    inputSchema: obj({ name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'number', minimum: 1, maximum: 120, description: '23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or another rate' }, social_guide: { type: 'string', enum: GUIDE_IDS, description: 'Show this app\'s safe area (makes the project 9:16)' } }),
     run: async (user, a) => {
       const guide = a.social_guide ? oneOf(a.social_guide, GUIDE_IDS, 'social media guide') : null;
       if (guide && a.aspect && a.aspect !== '9:16') throw badRequest('Social media guides are for 9:16 videos');
@@ -254,7 +267,7 @@ export const TOOLS = [
         name: a.name ? str(a.name, 'name', 200) : 'Untitled project',
         aspect: a.aspect ? oneOf(a.aspect, Object.keys(ASPECTS), 'aspect') : guide ? '9:16' : '16:9',
         resolution: a.resolution ? oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution') : '1080p',
-        fps: a.fps ? oneOf(Number(a.fps), FRAME_RATES, 'fps') : 30,
+        fps: a.fps ? exactFps(num(a.fps, 'fps', { min: 1, max: 120 })) : 30,
       });
       if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
       if (guide && !guideFits(doc.settings)) throw badRequest('Social media guides are for 9:16 videos');
@@ -264,24 +277,77 @@ export const TOOLS = [
     },
   },
   {
+    name: 'duplicate_project',
+    title: 'Copy a project, also into another shape',
+    description: 'A copy of a whole project with its media, captions and compositions. Give a new aspect to make the other version of a video, e.g. a 9:16 Reel or Short from a 16:9 video: titles, shapes and stickers keep their size and look, and are made smaller only when they would not fit. The original is not changed. Use it before trying a very different version too. Returns the new project_id and what to look at. To change the shape of the same project, use update_project. Example: { "project_id": "p_…", "name": "Launch, vertical", "aspect": "9:16" }',
+    scope: 'write',
+    inputSchema: obj({ ...P, name: { type: 'string', description: 'Default: the old name with "(copy)"' }, aspect: { type: 'string', enum: Object.keys(ASPECTS), description: 'The new shape. Leave it out to keep the shape' }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'A size of your own in px, with height, instead of aspect' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX } }, ['project_id']),
+    run: async (user, a) => {
+      const { doc } = await loadProject(user.id, projectId(a));
+      if (!doc) throw new HttpError(500, 'This project could not be read');
+      if (a.aspect && (a.width || a.height)) throw badRequest('Give aspect, or width and height, not both');
+      const from = structuredClone(doc.settings), was = overlays(doc);
+      if (a.aspect) setAspect(doc.settings, oneOf(a.aspect, Object.keys(ASPECTS), 'aspect'));
+      else if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
+      const size = frameSize(doc.settings), old = frameSize(from);
+      const reshaped = Math.abs(size.width / size.height - old.width / old.height) > 0.001;
+      if (reshaped) reshape(doc, from);
+      if (doc.socialGuide && !guideFits(doc.settings)) delete doc.socialGuide;
+      const frame = { l: 0.02, r: 0.98, t: 0.02, b: 0.98 };
+      // what was in the frame is in it again; what stood outside on purpose stays outside
+      const inside = was.items.filter((i) => !outsideSides(i.box, { l: 0, r: 1, t: 0, b: 1 }).length).map((i) => i.id);
+      const moved = reshaped && inside.length ? moveInside(doc, overlays(doc).items, frame, inside).moved.map((m) => m.id) : [];
+      const { missing, version } = await copyProject(user, doc, a.name ? str(a.name, 'name', 200) : `${doc.name || 'Untitled project'} (copy)`.slice(0, 200));
+      const out = { project_id: doc.id, version, open_url: `/studio/${doc.id}`, name: doc.name, width: size.width, height: size.height, duration: round(projectDuration(doc)) };
+      if (missing.length) out.files_not_copied = { names: missing.slice(0, 20), why: 'These files are not uploaded yet. The user has to open the original once and wait for "Synced", then copy again.' };
+      if (!reshaped) return out;
+      const now = overlays(doc), guide = guideFits(doc.settings) ? guideById(activeGuide(doc)?.id || 'all') : null;
+      const list = (items, rect) => items.map((i) => ({ id: i.id, kind: i.kind, name: String(i.name).slice(0, 60), sides: outsideSides(i.box, rect) })).filter((i) => i.sides.length).slice(0, 40);
+      const banded = doc.clips.filter((c) => c.kind === 'video' && (c.fit || 'contain') === 'contain' && (c.transform.scale ?? 1) >= 0.95 && !(c.box?.w < 1 || c.box?.h < 1)).map((c) => c.id);
+      return {
+        ...out,
+        moved_into_the_frame: moved,
+        outside_the_frame: list(now.items, { l: 0, r: 1, t: 0, b: 1 }),
+        ...(guide ? { outside_the_safe_area: list(now.items, safeRect(guide)) } : {}),
+        overlapping: collisions(now.items),
+        ...(banded.length ? { footage_with_bars: banded.slice(0, 60) } : {}),
+        ...(doc.comps?.length ? { compositions: 'What is inside a composition was kept together as one block and made to fit. A ready-made scene (add_scene) can be made again here to get a layout for the new shape.' } : {}),
+        look_at: [...new Set([...now.unchecked.map((i) => i.id), ...hardToReshape(doc)])].slice(0, 60),
+        next: `Look at it with get_frames.${banded.length ? ' To fill the new shape with footage_with_bars: update_clip fit "cover".' : ''}${guide ? ' move_into_safe_area brings what is outside the safe area inside.' : ''}`,
+      };
+    },
+  },
+  {
     name: 'update_project',
     title: 'Change project settings',
     description: 'Rename the project or change its canvas: aspect ratio, resolution, or a custom size in pixels (width + height), frame rate, background colour.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'integer', enum: FRAME_RATES }, background: { type: 'string', description: 'CSS colour, e.g. #000000' }, motion_blur: { type: 'boolean', description: 'The project\'s switch: layers with motion_blur show it' }, shutter_angle: { type: 'number', description: 'How much motion blur: 0..720 degrees, 180 = film' }, work_area: { type: ['object', 'null'], description: 'The In / Out range on the timeline (what plays and can be exported). null: all of it', properties: { start: { type: 'number' }, end: { type: 'number' } } } }, ['project_id']),
+    inputSchema: obj({ ...P, ...BASE, name: { type: 'string' }, aspect: { type: 'string', enum: Object.keys(ASPECTS) }, width: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas width in px (with height; replaces aspect and resolution)' }, height: { type: 'integer', minimum: CANVAS_MIN, maximum: CANVAS_MAX, description: 'Custom canvas height in px (with width)' }, resolution: { type: 'string', enum: Object.keys(RESOLUTIONS) }, fps: { type: 'number', minimum: 1, maximum: 120, description: '23.976, 24, 25, 29.97, 30, 50, 59.94, 60 or another rate' }, background: { type: 'string', description: 'CSS colour, e.g. #000000' }, motion_blur: { type: 'boolean', description: 'The project\'s switch: layers with motion_blur show it' }, shutter_angle: { type: 'number', description: 'How much motion blur: 0..720 degrees, 180 = film' }, bit_depth: { type: 'integer', enum: [8, 16, 32], description: 'Colour depth. 16 and 32 keep light brighter than white between effects and layers' }, linear_blend: { type: 'boolean', description: 'Mix layers in linear light, as real light does' }, film_look: { type: 'string', enum: ['none', 'aces', 'soft'], description: 'A curve on the finished picture that eases bright parts in under white' }, guide_lines: { type: 'object', description: 'Guides to line things up with, in px from the left (x) and the top (y). Replaces the ones there are. Never in the export', properties: { x: { type: 'array', items: { type: 'number' }, maxItems: 50 }, y: { type: 'array', items: { type: 'number' }, maxItems: 50 } } }, work_area: { type: ['object', 'null'], description: 'The In / Out range on the timeline (what plays and can be exported). null: all of it', properties: { start: { type: 'number' }, end: { type: 'number' } } } }, ['project_id']),
     apply: (doc, a) => {
       if (a.motion_blur !== undefined) doc.settings.motionBlur = !!a.motion_blur;
       if (a.shutter_angle !== undefined) doc.settings.shutterAngle = Math.round(num(a.shutter_angle, 'shutter_angle', { min: 0, max: 720 }));
+      if (a.bit_depth !== undefined) {
+        doc.settings.bitDepth = oneOf(a.bit_depth, [8, 16, 32], 'bit_depth');
+        doc.settings.floatLayers = a.bit_depth > 8;
+      }
+      if (a.linear_blend !== undefined) doc.settings.linearBlend = !!a.linear_blend;
+      if (a.film_look === 'none') delete doc.settings.view;
+      else if (a.film_look !== undefined) doc.settings.view = oneOf(a.film_look, ['aces', 'soft'], 'film_look');
       if (a.work_area === null) doc.workArea = null;
       else if (a.work_area) {
         const start = num(a.work_area.start ?? 0, 'work_area.start', { min: 0 });
         doc.workArea = { start, end: num(a.work_area.end, 'work_area.end', { min: start + 0.1 }) };
       }
+      if (a.guide_lines) {
+        const { width, height } = frameSize(doc.settings);
+        const list = (v, max, name) => (v === undefined ? [] : Array.isArray(v) ? v.slice(0, 50).map((n) => num(n, name, { min: 0, max })) : []);
+        setGuides(doc, { x: list(a.guide_lines.x, width, 'guide_lines.x'), y: list(a.guide_lines.y, height, 'guide_lines.y') }, width, height);
+      }
       if (a.name) doc.name = str(a.name, 'name', 200);
       if (a.aspect) setAspect(doc.settings, oneOf(a.aspect, Object.keys(ASPECTS), 'aspect'));
       if (a.width || a.height) setCanvasSize(doc.settings, ...canvasPx(a));
       if (a.resolution) doc.settings.resolution = oneOf(a.resolution, Object.keys(RESOLUTIONS), 'resolution');
-      if (a.fps) doc.settings.fps = oneOf(Number(a.fps), FRAME_RATES, 'fps');
+      if (a.fps) doc.settings.fps = exactFps(num(a.fps, 'fps', { min: 1, max: 120 }));
       if (a.background) doc.settings.background = str(a.background, 'background', 40);
       return { settings: doc.settings, name: doc.name, ...(doc.workArea ? { work_area: doc.workArea } : {}) };
     },
@@ -502,10 +568,15 @@ export const TOOLS = [
   {
     name: 'add_marker',
     title: 'Add a marker',
-    description: 'A timeline marker with a label (e.g. a beat, a section, a note for the user).',
+    description: 'A timeline marker with a label (e.g. a beat, a section, a note for the user). With clip_id: a marker on that layer, which moves with it and can be read by expressions (marker.key(1).time); time is then seconds from the clip\'s start.',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, time: { type: 'number' }, label: { type: 'string' }, color: { type: 'string' } }, ['project_id', 'time']),
+    inputSchema: obj({ ...P, ...BASE, time: { type: 'number' }, label: { type: 'string' }, color: { type: 'string' }, clip_id: { type: 'string' } }, ['project_id', 'time']),
     apply: (doc, a) => {
+      if (a.clip_id !== undefined) {
+        const clip = editableClip(doc, a.clip_id);
+        const t = num(a.time, 'time', { min: 0, max: clip.duration });
+        return { clip_id: clip.id, marker_id: addLayerMarker(doc, clip.id, t, { label: a.label ? str(a.label, 'label', 120) : undefined, color: a.color ? str(a.color, 'color', 20) : undefined }), time: round(clip.start + t) };
+      }
       doc.markers ||= [];
       const marker = { id: uid('mk_'), time: num(a.time, 'time', { min: 0 }), label: a.label ? str(a.label, 'label', 120) : `Marker ${doc.markers.length + 1}`, color: a.color ? str(a.color, 'color', 20) : MARKER_COLORS[doc.markers.length % MARKER_COLORS.length] };
       doc.markers.push(marker);
@@ -639,7 +710,7 @@ export const TOOLS = [
     title: 'Export the video',
     description: 'Videos are rendered on the user\'s device, so this asks the editor they have open to start the export (they confirm it there). If the project isn\'t open, ask the user to open it and try again.',
     scope: 'write',
-    inputSchema: obj({ ...P, format: { type: 'string', enum: ['mp4', 'webm', 'mov', 'gif'] }, resolution: { type: 'string', enum: ['720p', '1080p', '4K'] } }, ['project_id']),
+    inputSchema: obj({ ...P, format: { type: 'string', enum: ['mp4', 'webm', 'mov', 'prores4444', 'prores422', 'gif'] }, resolution: { type: 'string', enum: ['720p', '1080p', '4K'] } }, ['project_id']),
     run: async (user, a) => {
       const id = projectId(a);
       await loadProject(user.id, id);
@@ -723,6 +794,8 @@ export const TOOLS = [
   ...STUDIO_TOOLS,
   ...workTools(asPicture),
   ...SHADER_TOOLS,
+  ...SOUND_TOOLS,
+  ...VOICE_TOOLS,
   {
     name: 'batch_edit',
     title: 'Make several edits at once',
@@ -738,7 +811,7 @@ export const TOOLS = [
       edits.forEach((e, i) => {
         const tool = TOOLS_BY_NAME.get(e?.tool);
         const where = `Edit ${i + 1} (${String(e?.tool).slice(0, 40)})`;
-        if (!tool?.apply || tool.name === 'batch_edit') throw badRequest(`${where}: not a tool that can be used in a batch. Nothing was saved.`);
+        if (!tool?.apply || tool.name === 'batch_edit') throw badRequest(`${where}: ${tool ? 'not a tool that can be used in a batch' : 'there is no such tool'}. Nothing was saved.${tool ? '' : didYouMean(e?.tool, TOOLS.map((t) => t.name))}`);
         // the batch is not marked as destructive, so that apps need not ask each time: keep that true
         if (tool.annotations?.destructiveHint) throw badRequest(`${where}: ${tool.name} removes things, so call it on its own, outside batch_edit. Nothing was saved.`);
         try {
@@ -765,6 +838,39 @@ for (const t of TOOLS) {
     refusesComp(t, a);
     return edit(user, a, (doc) => editLinked(doc, (d) => t.apply(d, a)));
   };
+}
+
+/** What is wrong with the arguments themselves, in a sentence, or ''. */
+function wrongArgs(tool, args) {
+  const { properties = {}, required = [] } = tool.inputSchema;
+  const missing = required.filter((k) => args[k] === undefined || args[k] === null);
+  if (missing.length) return `${tool.name} needs ${missing.map((k) => `"${k}"`).join(' and ')}${missing.includes('clip_id') ? ' (get_project lists the clip ids)' : ''}`;
+  const names = { string: 'text', array: 'a list', object: 'an object', number: 'a number', integer: 'a whole number', boolean: 'true or false' };
+  for (const [k, v] of Object.entries(args)) {
+    const want = [properties[k]?.type ?? []].flat();
+    if (v === undefined || !want.length) continue;
+    const is = v === null ? 'null' : Array.isArray(v) ? 'array' : typeof v;
+    if (!want.includes(is) && !(want.includes('integer') && is === 'number')) return `"${k}" of ${tool.name} must be ${want.map((w) => names[w] || w).join(' or ')}`;
+    if (is === 'array' && v.includes(null)) return `"${k}" of ${tool.name} has an empty item (null)`;
+  }
+  return '';
+}
+
+/** A call that failed over an argument that is missing or of the wrong kind says which one it is. */
+const clearly = (tool, run) => async (user, args, auth) => {
+  try {
+    return await run(user, args, auth);
+  } catch (err) {
+    const unclear = !(err instanceof HttpError) || /undefined|\bnull\b|\[object/.test(err.message);
+    const wrong = unclear && wrongArgs(tool, args);
+    throw wrong ? badRequest(wrong) : err;
+  }
+};
+
+for (const t of TOOLS) {
+  t.plain = t.description;
+  t.description = describeTool(t);
+  t.run = clearly(t, t.run);
 }
 
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));

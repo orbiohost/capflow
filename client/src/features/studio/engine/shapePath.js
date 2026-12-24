@@ -186,18 +186,22 @@ export function bendPaths(paths, s, w, h, unit, time = 0) {
   return out;
 }
 
-/** A stroke that thins towards its ends, as outlines to fill. start / end: how much of it tapers (0..1). */
-export function taperedStroke(pts, width, start, end) {
+/**
+ * A stroke that thins towards its ends, as outlines to fill. start / end: how much of it tapers (0..1).
+ * wave: { amount 0..1, length px, phase ° } makes it thicker and thinner along the way.
+ */
+export function taperedStroke(pts, width, start, end, wave = null) {
   const line = clean({ pts }).pts;
   const total = lengthOf(line);
   if (line.length < 2 || !total) return [];
-  const n = max(8, min(240, Math.ceil(total / max(2, width / 3))));
+  const n = max(8, min(wave ? 1200 : 240, Math.ceil(total / max(2, min(width / 3, wave ? wave.length / 16 : Infinity)))));
   const p = spread(line, n), left = [], right = [];
   for (let i = 0; i <= n; i++) {
     const k = i / n;
     const a = p[max(0, i - 1)], b = p[min(n, i + 1)], l = dist(a, b) || 1;
     const thin = min(start > 0 ? min(1, k / start) : 1, end > 0 ? min(1, (1 - k) / end) : 1);
-    const r = (width / 2) * sin((thin * PI) / 2);
+    const swell = wave ? 1 - wave.amount * (0.5 - 0.5 * cos((2 * PI * k * total) / wave.length + (wave.phase * PI) / 180)) : 1;
+    const r = (width / 2) * sin((thin * PI) / 2) * swell;
     const nx = ((b[1] - a[1]) / l) * r, ny = ((a[0] - b[0]) / l) * r;
     left.push([p[i][0] + nx, p[i][1] + ny]);
     right.push([p[i][0] - nx, p[i][1] - ny]);

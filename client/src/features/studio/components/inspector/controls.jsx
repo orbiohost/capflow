@@ -1,14 +1,14 @@
 'use client';
 
 /* Inspector building blocks shared by the text and video inspectors (CapCut-style cards). */
-import { useEffect, useState } from 'react';
-import { ChevronDown, Link2, Link2Off, Minus, Plus, RotateCcw } from 'lucide-react';
+import { Fragment, useEffect, useState } from 'react';
+import { ChevronDown, Link2, Link2Off, Plus, RotateCcw } from 'lucide-react';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { brandColors, useBrand } from '@/features/brand/store';
 import { scaleSplit, valueAt } from '../../model';
 import { useT } from '../../i18n';
 import { edit } from '../../actions';
-import { InfoTip, KeyframeNav, NumberBox } from '../ui';
+import { InfoTip, Slider, openMenu } from '../ui';
 import { keyframeNav } from './common';
 import { PaintButton } from '../../ui-kit/paint';
 import { gradientFrom, isGradient, paintColor } from '../../engine/paint';
@@ -82,17 +82,17 @@ export function Swatches({ value, onChange, compact, gradient }) {
   );
 }
 
-/** Slider row: label, track, value box. */
-export function Row({ label, value, min, max, step = 1, onChange, suffix }) {
-  // touch screens: − / + nudge by one step (a slider is hard to land exactly with a finger)
-  const nudge = (d) => onChange(Math.max(min, Math.min(max, Math.round(Math.round((value + d * step) / step) * step * 1e6) / 1e6)));
+/** A slider row whose double-click does nothing (sizes and other values without a usual one). */
+export const Row = ({ step = 1, ...props }) => <Slider rest={null} step={step} {...props} />;
+
+/** A setting that is on or off: its name, and a switch on the right. */
+export function SwitchRow({ label, hint, info, checked, onChange }) {
   return (
-    <div className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
-      <button type="button" className="st-step" aria-label={`${label}: less`} onClick={() => nudge(-1)}><Minus className="w-3.5 h-3.5" /></button>
-      <input type="range" className="st-range flex-1 min-w-0" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => onChange(Number(e.target.value))} />
-      <button type="button" className="st-step" aria-label={`${label}: more`} onClick={() => nudge(1)}><Plus className="w-3.5 h-3.5" /></button>
-      <NumberBox value={Math.round(value * 100) / 100} onChange={onChange} suffix={suffix} width={50} />
+    <div className="st-row" title={hint}>
+      <span className="st-name wide">{label}</span>
+      {info && <InfoTip>{info}</InfoTip>}
+      <span className="flex-1" />
+      <Switch checked={!!checked} onChange={onChange} label={label} />
     </div>
   );
 }
@@ -122,30 +122,37 @@ const readCards = () => {
   try { return JSON.parse(localStorage.getItem(CARDS_KEY)) || {}; } catch { return {}; }
 };
 
+/** Remember a card (by its `id`) as open or closed: the next time it is shown, it is. */
+export const rememberCard = (id, open) => {
+  try { localStorage.setItem(CARDS_KEY, JSON.stringify({ ...readCards(), [id]: open })); } catch {}
+};
+
 /**
  * Collapsible card, with an on/off switch in its header when it has `onToggle` (Stroke, Shadow...).
  * `id`: remember whether it is open; only the user opens it then (a style that turns Stroke, Shadow
  * and Background on would push everything else down). `summary`: the current value, shown while closed.
+ * `active`: something inside is in use, so it starts open (and opens when that starts). `sub`: a part of another card. `dot`: it changes the picture.
  */
-export function Card({ id, title, info, enabled, onToggle, children, defaultOpen, actions, summary }) {
-  const [open, setOpenState] = useState(() => (id ? readCards()[id] ?? !!defaultOpen : defaultOpen ?? !!enabled));
+export function Card({ id, title, info, enabled, onToggle, children, defaultOpen, actions, summary, active, sub, dot }) {
+  const [open, setOpenState] = useState(() => (id ? readCards()[id] ?? !!defaultOpen : defaultOpen ?? !!(enabled || active)));
   const setOpen = (v) => {
     setOpenState(v);
-    if (id) try { localStorage.setItem(CARDS_KEY, JSON.stringify({ ...readCards(), [id]: v })); } catch {}
+    if (id) rememberCard(id, v);
   };
   // a preset (or undo) that switches the card on also opens it
   useEffect(() => {
-    if (enabled && !id) setOpenState(true);
-  }, [enabled, id]);
+    if ((enabled || active) && !id) setOpenState(true);
+  }, [enabled, active, id]);
   // switched off: there is nothing to unfold, the switch is the way in
   const off = !!onToggle && !enabled;
   const showBody = open && !off && (enabled ?? true);
   return (
-    <div className="rounded-xl mb-2" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
-      <div className={`st-card-head flex items-center gap-2 px-3 h-10 select-none ${off ? '' : 'cursor-pointer'}`} onClick={off ? undefined : () => setOpen(!open)}>
+    <div className={sub ? 'st-card-sub' : 'st-card'}>
+      <div className={`st-card-head flex items-center gap-2 ${sub ? 'h-9' : 'px-3 h-10'} select-none ${off ? '' : 'cursor-pointer'}`} onClick={off ? undefined : () => setOpen(!open)}>
         <button type="button" className="flex items-center gap-2 min-w-0 text-[12px] font-semibold text-left" aria-expanded={showBody} disabled={off}>
           <ChevronDown className="w-3.5 h-3.5 shrink-0 transition-transform" style={{ color: 'var(--s-faint)', opacity: off ? 0.35 : 1, transform: showBody ? 'none' : 'rotate(-90deg)' }} />
           <span className="truncate">{title}</span>
+          {dot && <span className="st-card-used" title="Changes the picture" />}
         </button>
         {info && <InfoTip>{info}</InfoTip>}
         <span className="flex-1 min-w-0 flex justify-end">
@@ -164,8 +171,34 @@ export function Card({ id, title, info, enabled, onToggle, children, defaultOpen
           />
         )}
       </div>
-      {showBody && <div className="px-3 pb-3 pt-0.5 flex flex-col gap-2">{children}</div>}
+      {showBody && <div className={`st-card-body ${sub ? 'pb-2.5' : 'px-3 pb-3'}`}>{children}</div>}
     </div>
+  );
+}
+
+/**
+ * Cards for things most clips don't use: only those in use are shown, a button adds the others.
+ * items: [{ id, label, used, add, card }]. One that is switched off stays until the clip is left, so
+ * it doesn't vanish under the pointer.
+ */
+export function AddableCards({ items, label, title }) {
+  const t = useT();
+  const [kept, setKept] = useState([]);
+  const used = items.filter((i) => i.used).map((i) => i.id).join();
+  useEffect(() => {
+    if (used) setKept((k) => [...new Set([...k, ...used.split(',')])]);
+  }, [used]);
+  const shown = (i) => i.used || kept.includes(i.id);
+  const more = items.filter((i) => !shown(i));
+  return (
+    <>
+      {items.filter(shown).map((i) => <Fragment key={i.id}>{i.card}</Fragment>)}
+      {more.length > 0 && (
+        <button type="button" className="st-btn w-full" aria-haspopup="menu" title={title} onClick={(e) => openMenu(e, more.map((i) => ({ label: t(i.label), onClick: i.add })))}>
+          <Plus className="w-3.5 h-3.5" />{t(label)}
+        </button>
+      )}
+    </>
   );
 }
 
@@ -198,19 +231,15 @@ export function CardAction({ title, onClick, children }) {
 export const ResetIcon = RotateCcw;
 
 /**
- * An animatable property as a slider row with the keyframe diamond on the right.
+ * An animatable property: the slider row with its keyframe button.
  * `scale` converts between stored and shown values (e.g. 100 for percent).
  */
 export function KRow({ clip, k, label, min, max, step = 1, scale = 1, suffix, local }) {
-  const value = valueAt(clip, k, local) * scale;
-  const set = (v) => edit.setProp(clip, k, v / scale);
+  // a double-click goes back to the usual value: 100% for opacity, scale and the end of a trim
+  const rest = min < 0 && max > 0 ? 0 : /opacity|scale|end$/i.test(k) ? scale : min;
   return (
-    <div className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
-      <input type="range" className="st-range flex-1" min={min} max={max} step={step} value={Math.max(min, Math.min(max, value))} onChange={(e) => set(Number(e.target.value))} onDoubleClick={() => set(min < 0 && max > 0 ? 0 : scale)} />
-      <NumberBox value={Math.round(value * 100) / 100} onChange={set} suffix={suffix} width={54} />
-      <KeyframeNav kf={keyframeNav(clip, k, local)} />
-    </div>
+    <Slider label={label} value={valueAt(clip, k, local) * scale} min={min} max={max} step={step} suffix={suffix} rest={rest}
+      onChange={(v) => edit.setProp(clip, k, v / scale)} keyframe={keyframeNav(clip, k, local)} />
   );
 }
 
@@ -231,15 +260,11 @@ export function ScaleRows({ clip, local }) {
   const t = useT();
   const apart = clip.scaleLink === false || scaleSplit(clip);
   const row = (k, axis, label) => {
-    const value = valueAt(clip, k, local) * 100;
-    const set = (v) => (axis ? edit.setScale(clip, axis, v / 100) : edit.setProp(clip, 'scale', v / 100));
+    // Y has no keyframe button of its own: the one beside X writes both
     return (
-      <div key={label} className="flex items-center gap-2.5 min-h-[28px]">
-        <span className="text-[12px] w-[70px] shrink-0 flex items-center justify-between" style={{ color: 'var(--s-dim)' }}>{t(label)}{axis !== 'y' && <ScaleLink clip={clip} />}</span>
-        <input type="range" className="st-range flex-1" min={5} max={500} step={1} value={Math.max(5, Math.min(500, value))} onChange={(e) => set(Number(e.target.value))} onDoubleClick={() => set(100)} aria-label={t(label)} />
-        <NumberBox value={Math.round(value * 100) / 100} onChange={set} suffix="%" width={54} />
-        {axis === 'y' ? <span className="invisible" aria-hidden="true"><KeyframeNav kf={keyframeNav(clip, 'scale', local)} /></span> : <KeyframeNav kf={keyframeNav(clip, 'scale', local)} />}
-      </div>
+      <Slider key={label} label={t(label)} value={valueAt(clip, k, local) * 100} min={5} max={500} step={1} suffix="%" rest={100}
+        after={axis !== 'y' && <ScaleLink clip={clip} />} keyframe={axis !== 'y' && keyframeNav(clip, 'scale', local)}
+        onChange={(v) => (axis ? edit.setScale(clip, axis, v / 100) : edit.setProp(clip, 'scale', v / 100))} />
     );
   };
   return apart ? <>{row('scale', 'x', 'Scale X')}{row('scaleY', 'y', 'Scale Y')}</> : row('scale', null, 'Scale');
@@ -288,5 +313,5 @@ export function TileGrid({ items, value, onChange, cols = 4 }) {
 }
 
 export function SubLabel({ children, info }) {
-  return <div className="text-[11px] font-semibold flex items-center gap-1" style={{ color: 'var(--s-dim)' }}>{children}{info && <InfoTip>{info}</InfoTip>}</div>;
+  return <div className="st-sub">{children}{info && <InfoTip>{info}</InfoTip>}</div>;
 }

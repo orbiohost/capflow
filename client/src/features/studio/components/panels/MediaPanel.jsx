@@ -11,7 +11,7 @@ import { StorageImportDialog } from './StorageImport';
 import { LinkImportDialog } from './LinkImport';
 import { useAuth } from '@/components/AuthProvider';
 import { useOpenStudio, useStudio } from '../../store';
-import { formatTime } from '../../model';
+import { formatTime, fpsLabel } from '../../model';
 import { canReplaceWith } from '../../ops';
 import { addMedia, addMediaShapes, cancelProxy, edit, importFiles, queueProxy } from '../../actions';
 import { eachClipList } from '@framity/shared/studio/comps';
@@ -20,6 +20,7 @@ import { forgetAsset } from '../../engine/assets';
 import { useT } from '../../i18n';
 import { LABEL_COLORS, MEDIA_MIME } from '../Timeline';
 import { InfoTip, askConfirm, askText, openMenu, pickFiles } from '../ui';
+import { canInterpret, openFootage } from '../FootageDialog';
 import { MEDIA_ACCEPT_3D } from '../../formats';
 
 /** Storage imports in progress (other projects' media, the user's folders): each file with its percentage. */
@@ -133,7 +134,7 @@ const creditOf = (m) => {
   const about = [m.origin?.credit, m.origin?.license].filter(Boolean).join(', ');
   return about ? `\nCredit: ${about}` : '';
 };
-const props = (m) => [resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null, hasTime(m) ? formatTime(m.duration, 30, false) : null].filter(Boolean);
+const props = (m) => [resolution(m), m.type === 'video' && m.fps ? `${fpsLabel(m.fps)} fps` : null, hasTime(m) ? formatTime(m.duration, 30, false) : null].filter(Boolean);
 
 export function MediaPanel() {
   const t = useT();
@@ -178,7 +179,7 @@ export function MediaPanel() {
     return n;
   }, [clips, comps]);
   // compositions sit among the media, as in After Effects' Project panel
-  const everything = useMemo(() => [...compItems(comps), ...media], [comps, media]);
+  const everything = useMemo(() => [...compItems(comps), ...media.filter((m) => m.type !== 'matte')], [comps, media]);
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -238,6 +239,7 @@ export function MediaPanel() {
       S().dockActive && { label: 'Open in Source monitor', onClick: () => openInSource(m) },
       { label: t('Add to timeline'), onClick: () => addMedia(m) },
       m.type === 'image' && (m.svg || m.mime === 'image/png') && { label: m.svg ? 'Add as shape layers…' : 'Add as shape layers (choose its SVG file)…', onClick: () => addMediaShapes(m) },
+      canInterpret(m) && { label: 'Interpret footage…', onClick: () => openFootage(m.id) },
       replaceTarget(m) && { label: 'Replace selected clip', shortcut: 'Alt+drag', onClick: () => edit.replaceMedia(m.id) },
       { label: t('Rename'), onClick: async () => {
         const name = await askText({ title: 'Rename media', label: 'Name', value: m.name, confirmLabel: 'Rename' });
@@ -415,7 +417,7 @@ export function MediaPanel() {
                       <span className="text-[12px] font-medium truncate">{m.name}</span>
                     </div>
                     <div className="st-media-meta truncate">
-                      {[resolution(m), m.type === 'video' && m.fps ? `${m.fps} fps` : null].filter(Boolean).join(' · ') || formatBytes(m.size)}
+                      {[resolution(m), m.type === 'video' && m.fps ? `${fpsLabel(m.fps)} fps` : null].filter(Boolean).join(' · ') || formatBytes(m.size)}
                       <ProxyBadge m={m} proxiesOn={proxiesOn} />
                     </div>
                   </div>
@@ -445,7 +447,7 @@ export function MediaPanel() {
                       <div className="st-media-props">
                         <span className="inline-flex items-center gap-1"><Icon className="w-3 h-3" />{TYPE_NAME[m.type] || m.type}</span>
                         {resolution(m) && <span>{resolution(m)}</span>}
-                        {m.type === 'video' && m.fps ? <span>{m.fps} fps</span> : null}
+                        {m.type === 'video' && m.fps ? <span>{fpsLabel(m.fps)} fps</span> : null}
                         {hasTime(m) && <span>{formatTime(m.duration, 30, false)}</span>}
                         {(m.type === 'video' || m.type === 'audio') && (
                           <span className="inline-flex items-center" title={m.hasAudio ? 'Has audio' : 'No audio'}>

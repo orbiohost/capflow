@@ -1,13 +1,17 @@
 /* Images, GIFs, Lottie animations and fonts the renderer needs synchronously, loaded ahead. */
 import { getGif, getImage, getBlob } from '../media';
+import { noteFootage } from './footage';
+import { hasRoto, loadMattes } from './mattes';
 import { captionFontSpecs } from './captionRender';
 import { designFontSpecs } from '@/features/motion/engine/renderDesign';
 import { getDesign, loadDesigns } from '@/features/motion/registry';
 import { captionStyle } from '../captions';
 import { loadEmojiImage } from '../emoji';
+import { allWords } from '../model';
 import { loadGoogleFont } from '@/features/brand/fonts';
 import { motionFonts } from './motion';
 import { loadMapData, mapData } from './mapData';
+import { rememberFontFile, textFontsReady } from './fontVariants';
 import { bumpFontEpoch, hasDevanagari } from './textLayout';
 import { withEssentials } from '../advanced/essentials';
 
@@ -68,7 +72,9 @@ function load(map, key, loader, onChange) {
 
 /** Start loading everything the document uses; resolves when all of it is ready. */
 export function ensureAssets(doc, onChange) {
-  const jobs = [];
+  noteFootage(doc.media);
+  // fonts set to a width, a slant, extras… of their own
+  const jobs = typeof document === 'undefined' ? [] : [textFontsReady(doc).then((n) => n && onChange?.(), () => {})];
   // font spec -> the text it must draw ('' = any): a font served in parts (Hindi, Latin...)
   // only loads the part for the letters it is asked about
   const fonts = new Map();
@@ -81,6 +87,7 @@ export function ensureAssets(doc, onChange) {
       return;
     }
     if (!c.mediaId && c.kind !== 'text') return;
+    if (c.roto?.mediaId && hasRoto(c)) jobs.push(loadMattes(c.roto.mediaId));
     if (c.kind === 'image') jobs.push(load(images, c.mediaId, getImage, onChange));
     if (c.kind === 'gif') jobs.push(load(gifs, c.mediaId, getGif, onChange));
     if (c.kind === 'lottie') jobs.push(load(lotties, c.mediaId, loadLottie, onChange));
@@ -89,7 +96,8 @@ export function ensureAssets(doc, onChange) {
       // a picture as the list marker
       if (c.text.list?.type === 'image' && c.text.list.mediaId) jobs.push(load(images, c.text.list.mediaId, getImage, onChange));
       const style = `${c.text.italic ? 'italic ' : ''}${c.text.weight || 700} 40px`;
-      const content = c.text.content || '';
+      // every text its Source Text keyframes show
+      const content = allWords(c);
       addFont(`${style} "${c.text.font}"`, content);
       // words with a font or weight of their own (text.runs)
       for (const r of c.text.runs?.list || []) addFont(`${r.italic ?? c.text.italic ? 'italic ' : ''}${r.weight || c.text.weight || 700} 40px "${r.font || c.text.font}"`, content);
@@ -153,6 +161,7 @@ export async function registerFonts(fonts = []) {
   for (const f of fonts) {
     try {
       if (f.kind === 'custom' && f.mediaId) {
+        rememberFontFile(f.family, f.mediaId);
         const key = `custom:${f.family}`;
         if (loadedFonts.has(key)) continue;
         const blob = await getBlob(f.mediaId);

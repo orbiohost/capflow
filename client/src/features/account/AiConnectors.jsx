@@ -106,6 +106,9 @@ export function AiConnectors() {
           <b className="text-white/70 font-medium">Claude</b> (Settings → Connectors → Add custom connector) and <b className="text-white/70 font-medium">ChatGPT</b> (Settings → Connectors, developer mode): paste this URL and sign in when asked.
           {' '}<b className="text-white/70 font-medium">Claude Code, Claude Desktop, Antigravity, Cursor</b> and other MCP clients: use the URL with a token from below.
         </p>
+        <p className="mt-2 text-[12.5px] leading-relaxed text-white/45">
+          If your app says there are too many tools (Cursor takes about 40), use <code className="text-white/70 break-all">{url}/short</code> instead: it lists the everyday tools and reaches all the others through them.
+        </p>
       </div>
 
       {data?.apps?.length > 0 && (

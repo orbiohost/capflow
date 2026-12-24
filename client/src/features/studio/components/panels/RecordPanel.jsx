@@ -8,7 +8,7 @@ import { addMedia, importFiles } from '../../actions';
 import * as ops from '../../ops';
 import { useT } from '../../i18n';
 import { Dropdown, InfoTip, Toggle } from '../ui';
-import { MicLevel } from './LibraryPanels';
+import { MicLevel } from '../sound/Recorder';
 
 const S = () => useStudio.getState();
 

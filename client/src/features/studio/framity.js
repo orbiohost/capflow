@@ -16,7 +16,7 @@ import { openDownload } from '@/features/captions/editor/videoCache';
 import { captionStyle, emptyCaptions } from './captions';
 import { db } from './db';
 import { importFile } from './media';
-import { ASPECTS, newProject } from './model';
+import { ASPECTS, FRAME_RATES, newProject } from './model';
 import { clipFromMedia } from './ops';
 import { linkCaptionVideo } from './storage';
 
@@ -212,7 +212,7 @@ export async function openInStudio(project, onProgress, signal) {
   // the caption editor's framing (crop to a shape, zoom, offset) becomes the project shape + clip transform
   const framing = readFraming(styleOf(project));
   const aspect = framing.frameAspect !== 'original' ? framing.frameAspect : closestAspect(media.width, media.height);
-  const doc = newProject({ name: project.title || 'Untitled project', aspect, fps: [24, 25, 30, 60].includes(Math.round(media.fps)) ? Math.round(media.fps) : 30 });
+  const doc = newProject({ name: project.title || 'Untitled project', aspect, fps: FRAME_RATES.includes(media.fps) ? media.fps : 30 });
   // same id on every device: two devices opening it at once end up with one edit, not two
   doc.id = studioIdFor(project.id);
   doc.media.push(media);

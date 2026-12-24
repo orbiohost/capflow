@@ -2,7 +2,7 @@
 
 /*
  * A pre-comp's controls (its Essential Graphics and media hooks), for one use of it: the Basic
- * inspector's Customize tab and the top of Effect Controls in Advanced mode. Values belong to this
+ * inspector's Customize tab and the list in Templates. Values belong to this
  * use (clip.essentialValues); with `advanced`, hooks can also be made, renamed and removed here.
  *
  * Media hooks get a card: what plays now, Replace (or drop media or a pre-comp on it), how it fits
@@ -10,6 +10,7 @@
  * stand-in box) or pre-comp layer, and be filled with media or a pre-comp of the project.
  */
 import { useState } from 'react';
+import { shownName } from '../spelling';
 import { ArrowUpFromLine, Crosshair, Film, Image as ImageIcon, Layers, ListChecks, MoreHorizontal, Palette, Plus, Replace, RotateCcw, RotateCw, Settings2, SlidersHorizontal, SquareCheck, Type, Unlink } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { frameSize } from '../model';
@@ -17,7 +18,8 @@ import { CONTROL_KINDS, MEDIA_TIMINGS, essentialDefault, essentialsOf, makeContr
 import { addPass, assignTargets, createHook, hookFor, hookTargets, innerControls, joinFit, removeHook, splitFit, targetLabel } from './hooks';
 import { Scrub, propsFor, units } from './layerProps';
 import { pickMedia } from '../components/MediaPicker';
-import { askText, openMenu } from '../components/ui';
+import { NumberBox, askText, openMenu } from '../components/ui';
+import { Switch } from '../components/inspector/controls';
 import { COMP_MIME, MEDIA_MIME } from '../components/timeline/shared';
 import { compHookValue, mediaHookValue } from '@framity/shared/studio/hooks';
 import { findClip } from '../scope';
@@ -30,7 +32,7 @@ const hookLabel = (layer) => layer.name || KIND_LABEL[layer.kind] || (layer.kind
 const ASSIGN = {
   media: ['Replace (media slot)', ImageIcon, 'Swap it for an image, video or pre-comp', 'Media slots (solids, rectangles, footage)'],
   text: ['Text', Type, 'Edit its words', 'Texts'],
-  color: ['Color', Palette, 'Change its colour', 'Colors'],
+  color: ['Colour', Palette, 'Change its colour', 'Colours'],
 };
 
 /**
@@ -83,9 +85,9 @@ export function EssentialControls({ clip, advanced = false }) {
     const targets = assignTargets(clip.nested);
     if (!targets.length) return openMenu(ev, [{ label: 'Nothing inside to assign: add a solid, a rectangle, an image or a text first', disabled: true }]);
     const make = (t, type) => {
-      const label = type === 'media' ? hookLabel(t.layer) : `${t.layer.name || (t.layer.kind === 'text' ? 'Text' : KIND_LABEL[t.layer.kind] || 'Layer')}${type === 'color' ? ' color' : ''}`;
+      const label = type === 'media' ? hookLabel(t.layer) : `${t.layer.name || (t.layer.kind === 'text' ? 'Text' : KIND_LABEL[t.layer.kind] || 'Layer')}${type === 'color' ? ' colour' : ''}`;
       editComp(clip.id, (n) => createHook(n, t.trail, t.layer.id, { type, label }));
-      S().notify(`“${targetLabel(t)}” is now editable here${advanced ? ' and in Basic mode’s Essential Graphics' : ''}`);
+      S().notify(`“${targetLabel(t)}” is now editable here${advanced ? ' and in Basic mode' : ''}`);
     };
     const item = (t, type) => {
       const has = !!hookFor(clip.nested, t.trail, t.layer.id, type);
@@ -112,7 +114,7 @@ export function EssentialControls({ clip, advanced = false }) {
   const addControl = (ev) =>
     openMenu(ev, [
       { heading: 'Add a control (read inside with hook("Name"))' },
-      ...CONTROL_KINDS.map(([kind, label, about]) => ({
+      ...CONTROL_KINDS.map(([kind, name, about]) => [kind, shownName(name), about]).map(([kind, label, about]) => ({
         label,
         hint: about,
         icon: CONTROL_ICONS[kind],
@@ -165,11 +167,17 @@ export function EssentialControls({ clip, advanced = false }) {
       }) },
     ]);
 
+  // what a control's card or row needs
+  const of = (e) => {
+    const overridden = e.id in values;
+    return { clip, e, doc, advanced, overridden, r: resolveEssential(clip.nested, e), v: overridden ? values[e.id] : essentialDefault(clip.nested, e), onMenu: rowMenu };
+  };
+
   return (
-    <div className="ae-ec">
+    <div className="ae-ec st-cards">
       {advanced && (
         <div className="hk-head">
-          <span className="hk-head-title">Essential Graphics</span>
+          <span className="hk-head-title">Customize</span>
           <span className="flex-1" />
           <button type="button" className="st-btn sm" onClick={assign} title="Make a slot (solid, rectangle, image, video, pre-comp), a text or a colour inside this pre-comp, at any depth, editable from here"><Plus className="w-3.5 h-3.5" />Assign</button>
           <button type="button" className="st-btn sm" onClick={addControl} title="A slider, checkbox, colour… that expressions inside read with hook(&quot;Name&quot;)"><SlidersHorizontal className="w-3.5 h-3.5" />Control</button>
@@ -180,19 +188,13 @@ export function EssentialControls({ clip, advanced = false }) {
         <div className="ae-ec-empty">
           {advanced
             ? 'Nothing to customize yet. Use Assign to make a solid, rectangle, image, text or colour inside (at any depth) editable here.'
-            : 'This pre-comp has nothing to customize yet. In Advanced mode, select it and use Assign in Effect Controls.'}
+            : 'This pre-comp has nothing to customize yet. In Advanced mode, select it and use Assign in Properties > Customize.'}
         </div>
       )}
-      {[...list].sort((a, b) => (isMedia(clip, b) ? 1 : 0) - (isMedia(clip, a) ? 1 : 0)).map((e) => {
-        const r = resolveEssential(clip.nested, e);
-        const type = r?.entry.type;
-        const overridden = e.id in values;
-        const v = overridden ? values[e.id] : essentialDefault(clip.nested, e);
-        if (type === 'media') return <MediaHookCard key={e.id} clip={clip} e={e} r={r} v={v} overridden={overridden} doc={doc} advanced={advanced} onMenu={rowMenu} />;
-        return (
-          <ControlRow key={e.id} clip={clip} e={e} r={r} v={v} overridden={overridden} doc={doc} advanced={advanced} onMenu={rowMenu} />
-        );
-      })}
+      {list.filter((e) => isMedia(clip, e)).map((e) => <MediaHookCard key={e.id} {...of(e)} />)}
+      {list.some((e) => !isMedia(clip, e)) && (
+        <div className="st-card pad">{list.filter((e) => !isMedia(clip, e)).map((e) => <ControlRow key={e.id} {...of(e)} />)}</div>
+      )}
     </div>
   );
 }
@@ -207,7 +209,7 @@ function ControlRow({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   if (!r) control = <span className="ae-ec-note">Its layer was deleted</span>;
   else if (type === 'text') control = <textarea className="ae-ess-text" rows={Math.min(4, String(v ?? '').split('\n').length)} value={v ?? ''} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={e.label} />;
   else if (type === 'color') control = <input type="color" className="ae-color" value={/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff'} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={e.label} />;
-  else if (type === 'toggle') control = <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked)} />{v ? 'On' : 'Off'}</label>;
+  else if (type === 'toggle') control = <span className="hk-switch"><Switch checked={!!v} onChange={(on) => set(on)} label={e.label} /></span>;
   else if (type === 'control') control = <CustomControl ctl={r.entry.control || {}} v={v} set={set} coalesce={coalesce} label={e.label} />;
   else {
     const { width: W, height: H } = frameSize(doc.settings);
@@ -218,8 +220,8 @@ function ControlRow({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
     control = <Scrub value={Number(v) || 0} units={u} onChange={(x) => set(x, coalesce)} />;
   }
   return (
-    <div className="ae-ec-row" style={type === 'text' ? { alignItems: 'flex-start' } : undefined}>
-      <span className="ae-ec-label" title={r?.path.length ? `${e.label} (in ${r.path.join(' › ')})` : e.label}>{e.label}</span>
+    <div className="st-row ae-ec-row" style={type === 'text' ? { alignItems: 'flex-start' } : undefined}>
+      <span className="st-name" title={r?.path.length ? `${e.label} (in ${r.path.join(' › ')})` : e.label}>{e.label}</span>
       <span className="ae-ec-values">{control}</span>
       {overridden && <button type="button" className="ae-sw" title="Back to the template's value" onClick={() => resetValue(clip.id, e.id)}><RotateCcw className="w-3 h-3" /></button>}
       {advanced && <button type="button" className="ae-sw" title="Rename or remove" aria-label={`${e.label}: more`} onClick={(ev) => onMenu(ev, e)}><MoreHorizontal className="w-3 h-3" /></button>}
@@ -236,7 +238,7 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
   const [open, setOpen] = useState(false);
   if (!r) {
     return (
-      <div className="hk-card" data-broken>
+      <div className="st-card hk-card" data-broken>
         <div className="hk-main"><Unlink className="w-4 h-4 opacity-60" /><span className="hk-label">{e.label}</span><span className="ae-ec-note">Its layer was deleted</span></div>
         {advanced && <button type="button" className="ae-sw" onClick={(ev) => onMenu(ev, e)} aria-label="More"><MoreHorizontal className="w-3 h-3" /></button>}
       </div>
@@ -273,7 +275,7 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
     : `${media?.name || r.layer.name || 'Placeholder'} · original`;
   return (
     <div
-      className="hk-card"
+      className="st-card hk-card"
       data-over={over || undefined}
       data-open={open || undefined}
       onDragOver={(ev) => {
@@ -338,7 +340,7 @@ function MediaHookCard({ clip, e, r, v, overridden, doc, advanced, onMenu }) {
           <div className="hk-opts">
             <span className="hk-opt-label">Scale</span>
             <span className="hk-slider">
-              <input type="range" min={0.25} max={4} step={0.01} value={Math.max(0.25, Math.min(4, adjust.zoom))} onChange={(ev) => setAdjust({ zoom: Number(ev.target.value) })} disabled={!base} aria-label="Scale" />
+              <input type="range" className="st-range" min={0.25} max={4} step={0.01} value={Math.max(0.25, Math.min(4, adjust.zoom))} onChange={(ev) => setAdjust({ zoom: Number(ev.target.value) })} disabled={!base} aria-label="Scale" />
               <Scrub value={adjust.zoom} units={{ to: (x) => x * 100, from: (d) => Math.max(0.05, d / 100), step: 1, suffix: '%' }} onChange={(zoom) => setAdjust({ zoom })} disabled={!base} label="Scale inside the slot" />
             </span>
           </div>
@@ -382,15 +384,15 @@ function CustomControl({ ctl, v, set, coalesce, label }) {
       const n = Number(v) || 0;
       return (
         <span className="hk-slider">
-          <input type="range" min={lo} max={hi} step={ctl.step ?? 1} value={Math.max(lo, Math.min(hi, n))} onChange={(ev) => set(Number(ev.target.value), coalesce)} aria-label={label} />
-          <Scrub value={n} units={raw(ctl.step ?? 1, '', lo, hi)} onChange={(x) => set(x, coalesce)} />
+          <input type="range" className="st-range" min={lo} max={hi} step={ctl.step ?? 1} value={Math.max(lo, Math.min(hi, n))} onChange={(ev) => set(Number(ev.target.value), coalesce)} aria-label={label} />
+          <NumberBox value={Math.round(n * 100) / 100} onChange={(x) => set(Math.max(lo, Math.min(hi, x)), coalesce)} />
         </span>
       );
     }
     case 'angle':
       return <Scrub value={Number(v) || 0} units={raw(0.5, '°')} onChange={(x) => set(x, coalesce)} />;
     case 'checkbox':
-      return <label className="ae-check"><input type="checkbox" checked={!!v} onChange={(ev) => set(ev.target.checked)} />{v ? 'On' : 'Off'}</label>;
+      return <span className="hk-switch"><Switch checked={!!v} onChange={(on) => set(on)} label={label} /></span>;
     case 'color':
       return <input type="color" className="ae-color" value={/^#[0-9a-f]{6}$/i.test(v) ? v : '#ffffff'} onChange={(ev) => set(ev.target.value, coalesce)} aria-label={label} />;
     case 'point': {

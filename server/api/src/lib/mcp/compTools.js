@@ -2,7 +2,7 @@
 // tool works inside a composition: give it `comp_id` and it edits that timeline instead of the
 // project's. A composition is the same thing wherever it is used, so all its uses change together.
 import { badRequest, notFound } from '../errors.js';
-import { clipEnd, frameSize, makeClip } from '@framity/shared/studio/model';
+import { clipEnd, contentEnd, frameSize, makeClip, projectDuration } from '@framity/shared/studio/model';
 import { addToLibrary, compBox, compDraft, compDuration, compFrame, compHolds, compOf, compUses, compView, duplicateComp, fitFrame, freeCompName, linkComps, newComp, renameComp, setCompFrame } from '@framity/shared/studio/comps';
 import { layersBounds } from './safeArea.js';
 import { CHARACTER_COLORS, CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
@@ -150,6 +150,44 @@ export const COMP_TOOLS = [
       setCompFrame(doc, e.id, frame, { w: W, h: H });
       const f = compFrame(compOf(doc, e.id).nested);
       return { comp_id: e.id, size: f ? { width: Math.round(f.w * W), height: Math.round(f.h * H), x: Math.round(f.x * W), y: Math.round(f.y * H) } : { width: W, height: H, whole_canvas: true } };
+    },
+  },
+  {
+    name: 'set_composition_timing',
+    title: 'Length and frame rate of a composition',
+    description: 'Give a composition (or, without composition_id, the whole project) a fixed length; give a composition a frame rate of its own (12 for a hand-drawn look: it then only moves on those frames); or protect parts of it, such as an intro and an outro: these keep their speed when a clip of the composition is made longer or shorter and only the rest stretches to fit. null takes a setting away.',
+    scope: 'write',
+    inputSchema: obj({
+      ...P, ...BASE, composition_id: { type: 'string' },
+      duration: { type: ['number', 'null'], description: 'Seconds. null: as long as its layers' },
+      fps: { type: ['number', 'null'], description: '1..120. null: the same as the project. Only for a composition (update_project has the project\'s)' },
+      protect: { type: ['array', 'null'], maxItems: 20, items: { type: 'object', properties: { start: { type: 'number' }, end: { type: 'number' } }, required: ['start', 'end'] }, description: 'Parts in the composition\'s own seconds' },
+    }, ['project_id']),
+    apply: (doc, a) => {
+      const e = a.composition_id !== undefined ? entryOf(doc, a.composition_id, 'composition_id') : null;
+      const n = e?.nested;
+      if (!e && (a.fps !== undefined || a.protect !== undefined)) throw badRequest('fps and protect are for a composition: give composition_id');
+      if (a.duration === undefined && a.fps === undefined && a.protect === undefined) throw badRequest('Give duration, fps or protect');
+      if (a.duration !== undefined) {
+        const len = a.duration === null ? null : num(a.duration, 'duration', { min: 0.1, max: 36000 });
+        if (!e) {
+          if (len === null) delete doc.settings.length;
+          else doc.settings.length = len;
+        } else {
+          n.duration = len ?? Math.max(0.1, contentEnd(n));
+          if (len === null) delete n.fixed;
+          else n.fixed = true;
+        }
+      }
+      if (a.fps === null) delete n.fps;
+      else if (a.fps !== undefined) n.fps = num(a.fps, 'fps', { min: 1, max: 120 });
+      if (a.protect !== undefined) {
+        const list = (a.protect || []).slice(0, 20).map((p) => ({ start: num(p?.start, 'start', { min: 0 }), end: num(p?.end, 'end', { min: 0 }) }));
+        if (list.some((p) => p.end <= p.start || p.start >= compDuration(n))) throw badRequest('Each protected part needs an end after its start, inside the composition');
+        if (list.length) n.protect = list;
+        else delete n.protect;
+      }
+      return e ? { comp_id: e.id, duration: round(compDuration(n)), fixed: !!n.fixed, fps: n.fps || doc.settings.fps, protect: n.protect || [] } : { duration: round(projectDuration(doc)), fixed: doc.settings.length > 0 };
     },
   },
   {

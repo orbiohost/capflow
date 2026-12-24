@@ -8,13 +8,15 @@
  */
 import { ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, StreamTarget, getFirstEncodableVideoCodec } from 'mediabunny';
 import { db, onBlobStored } from './db';
-import { uid } from './model';
+import { measuredFps, uid } from './model';
 import { isLowEnd, maxImageSide } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { decodeAnyImage, isHeicFile as isHeic } from './heic';
 import { isDeepColor, openVideoTrack } from './videoTrack';
 import { dropPieces, makeInPieces } from './proxyPieces';
-import { isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
+import { isHdrFile, isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
+import { openSequence, packSequence, withAlpha } from './engine/footage';
+import { sequenceDuration } from '@framity/shared/studio/footage';
 import { MAX_SVG_CHARS, slimSvg } from '@framity/shared/studio/svg';
 
 export function mediaTypeOf(file) {
@@ -97,7 +99,7 @@ async function probeVideo(file) {
       const vt = await input.getPrimaryVideoTrack();
       if (vt) {
         const stats = await vt.computePacketStats(60).catch(() => null);
-        if (stats?.averagePacketRate) fps = Math.round(stats.averagePacketRate);
+        if (stats?.averagePacketRate) fps = measuredFps(stats.averagePacketRate);
         deep = await isDeepColor(vt);
       }
     } catch {
@@ -138,7 +140,7 @@ async function probeWithDecoder(file) {
       // the sink may hand back an OffscreenCanvas, which has no toDataURL: draw it instead
       if (first) thumb = thumbFrom(first.canvas, first.canvas.width, first.canvas.height);
     } catch {}
-    return { duration, width: vt.displayWidth, height: vt.displayHeight, thumb, hasAudio, fps: Math.round(stats?.averagePacketRate || 30), playable: false };
+    return { duration, width: vt.displayWidth, height: vt.displayHeight, thumb, hasAudio, fps: measuredFps(stats?.averagePacketRate), playable: false };
   } finally {
     input.dispose?.();
   }
@@ -207,6 +209,18 @@ async function probeImage(file) {
   return { width, height, thumb, duration: 5, blob };
 }
 
+/** .hdr / .exr: the picture as the eye sees it, with the light values behind the end of the file. */
+async function probeHdr(file) {
+  const { packLight, readHdrFile, seenAs } = await import('./engine/hdr');
+  const pic = await readHdrFile(file);
+  const { canvas, clear } = seenAs(pic);
+  const seen = await new Promise((r) => canvas.toBlob(r, clear ? 'image/png' : 'image/jpeg', 0.94));
+  const light = await packLight(pic);
+  const k = Math.min(1, maxImageSide() / Math.max(pic.w, pic.h));
+  if (k < 1) throw new Error(`${file.name}: too big (${pic.w}×${pic.h}); this device takes up to ${maxImageSide()} px`);
+  return { width: pic.w, height: pic.h, thumb: thumbFrom(canvas, pic.w, pic.h), duration: 5, blob: new Blob([seen, light], { type: seen.type }), hdr: light.size };
+}
+
 async function probeGif(file) {
   const gif = await decodeGif(file);
   const first = gif.frames[0];
@@ -236,6 +250,7 @@ export async function importFile(file, folder = '', { id } = {}) {
     : type === 'gif' ? await probeGif(file)
     : type === 'lottie' ? await probeLottie(file)
     : type === 'model' ? { width: 1024, height: 1024, duration: 10, thumb: null }
+    : isHdrFile(file) ? await probeHdr(file)
     : await probeImage(file);
   if (meta.audioOnly) {
     type = 'audio';
@@ -500,12 +515,58 @@ export async function decodeGif(blob) {
   return { frames: [{ bitmap, t: 0, d: 1 }], duration: 0, width: bitmap.width, height: bitmap.height };
 }
 
+let sequenceRead = null;
+/** Called when another picture of an image sequence has been read (the player draws again). */
+export const onSequenceFrame = (fn) => (sequenceRead = fn);
+
+/** Numbered pictures (files in order, null where one is missing) as one media entry, stored. */
+export async function importSequence({ name, ext, first, files }, folder = '', fps = 30) {
+  // rendered light (.hdr, .exr): each picture as the first one is seen, so the brightness doesn't jump
+  if (isHdrFile(files.find(Boolean))) {
+    const { readHdrFile, seenAs } = await import('./engine/hdr');
+    let k;
+    for (const [i, f] of files.entries()) if (f) {
+      const { canvas, exposure } = seenAs(await readHdrFile(f), k);
+      k ??= exposure;
+      files[i] = new File([await new Promise((r) => canvas.toBlob(r, 'image/webp', 0.95))], f.name.replace(/\.\w+$/, '.webp'), { type: 'image/webp' });
+    }
+  }
+  const start = files.find(Boolean);
+  const bmp = await decodeImage(start);
+  const { width, height } = bmp;
+  const thumb = thumbFrom(bmp, width, height);
+  bmp.close?.();
+  const blob = packSequence(files);
+  const seq = { count: files.length, fps, loop: 1, first, missing: files.filter((f) => !f).length };
+  const entry = {
+    id: uid('m_'), name: `${name} [${first}-${first + files.length - 1}].${ext}`, type: 'gif', mime: blob.type, size: blob.size, folder,
+    createdAt: Date.now(), proxy: 'none', hasAudio: false, width, height, thumb, seq, duration: sequenceDuration(seq),
+  };
+  const saved = await db.putBlob(entry.id, blob);
+  if (saved?.content) entry.content = saved.content;
+  return entry;
+}
+
 export function getGif(mediaId) {
-  if (!gifCache.has(mediaId)) gifCache.set(mediaId, getBlob(mediaId).then((b) => (b ? decodeGif(b) : forgetMissing(gifCache, mediaId))));
+  if (!gifCache.has(mediaId)) gifCache.set(mediaId, getBlob(mediaId).then(async (b) => (b ? (await openSequence(b, () => sequenceRead?.())) || decodeGif(b) : forgetMissing(gifCache, mediaId))));
   return gifCache.get(mediaId);
 }
 
-export function gifFrameAt(gif, t) {
+/**
+ * The picture of a GIF or an image sequence at source time t. pending: gets a promise when the
+ * right one is still being read (the nearest is returned until then).
+ */
+export function gifFrameAt(gif, t, { seq, alphaMode, pending } = {}) {
+  if (gif?.parts) {
+    const fps = seq?.fps || 30, total = gif.count / fps;
+    const { bitmap, wait } = gif.get(Math.floor((((t % total) + total) % total) * fps + 1e-4));
+    if (wait) pending?.push(wait);
+    return withAlpha(bitmap, alphaMode);
+  }
+  return withAlpha(stillAt(gif, t), alphaMode);
+}
+
+function stillAt(gif, t) {
   if (!gif?.frames.length) return null;
   if (!gif.duration) return gif.frames[0].bitmap;
   const local = ((t % gif.duration) + gif.duration) % gif.duration;
@@ -578,13 +639,13 @@ const TEMP_DIR = 'studio-optimize';
  * A file in the browser's private storage to write a copy into, so a long one never has to fit in
  * memory. null where the browser can't (older Safari, private windows): it is built in memory there.
  */
-async function tempFile() {
+export async function tempFile(ext = 'mp4', mime = 'video/mp4') {
   try {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle(TEMP_DIR, { create: true });
     // left behind by a tab that closed half way (a day old: another tab may be writing one now)
     for await (const name of dir.keys()) if (Date.now() - Number.parseInt(name, 10) > 864e5) await dir.removeEntry(name).catch(() => {});
-    const name = `${Date.now()}_${uid('o_')}.mp4`;
+    const name = `${Date.now()}_${uid('o_')}.${ext}`;
     const handle = await dir.getFileHandle(name, { create: true });
     const file = await handle.createWritable();
     // (a stream of our own in between: the output keeps hold of the one it is given, also after a cancel)
@@ -593,7 +654,7 @@ async function tempFile() {
       target: new StreamTarget(writable, { chunked: true, chunkSize: 4 * 1024 * 1024 }),
       blob: async () => {
         const done = await handle.getFile();
-        return done.slice(0, done.size, 'video/mp4');
+        return done.slice(0, done.size, mime);
       },
       remove: async () => {
         await file.abort().catch(() => {}); // still open after a cancel or an error

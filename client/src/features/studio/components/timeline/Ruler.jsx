@@ -8,6 +8,7 @@ import { edit } from '../../actions';
 import { askText, openMenu } from '../ui';
 import { useDrawWindow } from '../timeline-media';
 import { RenderBar, RenderButton } from '../CacheSettings';
+import { RulerMarks } from '../../together/RulerMarks';
 import { HEADER_W, RULER_H } from './shared';
 // true while the CTI is dragged on the ruler: the drag scrolls the lanes itself, so Playhead doesn't
 let scrubbing = false;
@@ -170,6 +171,7 @@ export function Ruler({ timeAt, duration, scrollRef, mobile, onTools }) {
         {/* Premiere-style render bar: green rendered, red / yellow needs rendering, grey plays live */}
         <RenderBar xOf={(t) => t * zoom} />
         <InOutBar zoom={zoom} timeAt={timeAt} />
+        <RulerMarks x={(t) => t * zoom} />
         {markers.map((m) => (
           <div
             key={m.id}

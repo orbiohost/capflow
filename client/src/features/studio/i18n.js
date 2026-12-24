@@ -12,19 +12,40 @@ const HI = {
   'Language': 'भाषा', 'Theme': 'थीम', 'Dark': 'डार्क', 'Light': 'लाइट', 'Tour': 'टूर', 'Save as template': 'टेम्पलेट के रूप में सेव करें', 'Back to projects': 'प्रोजेक्ट पर वापस',
   // panels
   'Media': 'मीडिया', 'Audio': 'ऑडियो', 'Text': 'टेक्स्ट', 'Stickers': 'स्टिकर', 'Effects': 'इफ़ेक्ट', 'Transitions': 'ट्रांज़िशन', 'Filters': 'फ़िल्टर',
-  'Captions': 'कैप्शन', 'Motion': 'मोशन', 'Record': 'रिकॉर्ड', 'AI tools': 'AI टूल्स', 'Overlays': 'ओवरले', 'Inspector': 'इंस्पेक्टर',
+  'Captions': 'कैप्शन', 'Motion': 'मोशन', 'Record': 'रिकॉर्ड', 'AI tools': 'AI टूल्स', 'Overlays': 'ओवरले', 'Properties': 'प्रॉपर्टीज़',
   'Import': 'इम्पोर्ट', 'Search': 'खोजें', 'Folder': 'फ़ोल्डर', 'All': 'सभी', 'New folder': 'नया फ़ोल्डर', 'Sort': 'क्रम', 'Name': 'नाम', 'Date': 'तारीख़', 'Duration': 'अवधि', 'Size': 'साइज़',
   'Drop files here or click to import': 'फ़ाइलें यहाँ छोड़ें या इम्पोर्ट के लिए क्लिक करें', 'Optimize for smooth playback': 'स्मूद प्लेबैक के लिए ऑप्टिमाइज़ करें', 'Add to timeline': 'टाइमलाइन में जोड़ें',
   'Add text': 'टेक्स्ट जोड़ें', 'Title templates': 'टाइटल टेम्पलेट', 'Emoji': 'इमोजी', 'Shapes': 'आकृतियाँ', 'Social': 'सोशल', 'Import PNG / GIF / Lottie': 'PNG / GIF / Lottie इम्पोर्ट करें',
   'Music': 'संगीत', 'Sound effects': 'साउंड इफ़ेक्ट', 'Voiceover': 'वॉइसओवर', 'Apply to all cuts': 'सभी कट पर लगाएँ', 'Adjustment layer': 'एडजस्टमेंट लेयर',
+  // the Sound panel
+  'Sound': 'साउंड', 'Code': 'कोड', 'Sound from code': 'कोड से साउंड', 'Text to voice': 'टेक्स्ट से आवाज़', 'Changing': 'बदल रहे हैं', 'Replace sound': 'साउंड बदलें',
+  'Listen': 'सुनें', 'Write': 'लिखें', 'Making the voice': 'आवाज़ बन रही है', 'Waking up the voice': 'आवाज़ शुरू हो रही है', 'caption lines are spoken now': 'कैप्शन लाइनें अब बोली जाती हैं',
+  'The captions have no words yet': 'कैप्शन में अभी शब्द नहीं हैं', 'caption lines, each at its own time': 'कैप्शन लाइनें, हर एक अपने समय पर', 'Write instead': 'खुद लिखें',
+  'Type or paste what to say, in any language…': 'जो बोलना है वह लिखें या पेस्ट करें, किसी भी भाषा में…', 'What to say': 'क्या बोलना है', 'characters': 'अक्षर',
+  'about': 'लगभग', 'AI minutes': 'AI मिनट', 'AI minutes left': 'AI मिनट बाकी', 'Select a text layer first': 'पहले कोई टेक्स्ट लेयर चुनें', 'Use selected text': 'चुना हुआ टेक्स्ट लें',
+  'This project has no captions yet': 'इस प्रोजेक्ट में अभी कैप्शन नहीं हैं', 'Use all captions': 'सभी कैप्शन लें', 'Longer than their caption': 'अपने कैप्शन से लंबी',
+  'AI voice': 'AI आवाज़', 'Show voices': 'आवाज़ें दिखाएँ', 'Women': 'महिला', 'Men': 'पुरुष', 'Indian': 'भारतीय', 'How to say it': 'कैसे बोलें', 'Your own words': 'अपने शब्दों में',
+  'For example: whisper, like a secret': 'जैसे: फुसफुसाकर, राज़ की तरह', 'Text to voice is not available right now.': 'टेक्स्ट से आवाज़ अभी उपलब्ध नहीं है।',
+  'Not enough AI minutes for this text.': 'इस टेक्स्ट के लिए AI मिनट कम हैं।', 'Get more minutes': 'और मिनट लें', 'Listen and Add use your minutes once for the same text. Tell your viewers when a voice is made by AI.': 'एक ही टेक्स्ट के लिए सुनना और जोड़ना, दोनों मिलाकर मिनट एक बार लगते हैं। आवाज़ AI की हो तो दर्शकों को बताएँ।',
+  'Normal': 'सामान्य', 'Cheerful': 'खुशमिज़ाज', 'Calm': 'शांत', 'News': 'समाचार', 'Story': 'कहानी', 'Advert': 'विज्ञापन', 'Warm young woman': 'स्नेही युवती',
+  'Calm young man': 'शांत युवक', 'Bright young woman': 'चहकती युवती', 'Deep-voiced man': 'भारी आवाज़ वाला पुरुष', 'Lively young woman': 'जोशीली युवती',
+  'Upbeat young man': 'उत्साही युवक', 'Soothing young woman': 'सुकून देने वाली युवती', 'News anchor': 'समाचार एंकर', 'Businesswoman, Indian English': 'बिज़नेस महिला, भारतीय अंग्रेज़ी',
+  'Relaxed man, Indian English': 'सहज पुरुष, भारतीय अंग्रेज़ी', 'Caring older woman': 'ममता भरी बड़ी महिला', 'Elderly storyteller': 'बुज़ुर्ग कहानीकार',
+  'Soft-spoken woman': 'मृदुभाषी महिला', 'British newsreader': 'ब्रिटिश समाचार वाचक', 'Elegant British woman': 'शालीन ब्रिटिश महिला', 'Casual American man': 'सहज अमेरिकी पुरुष',
+  'Kind elderly woman': 'दयालु बुज़ुर्ग महिला', 'Elderly British narrator': 'बुज़ुर्ग ब्रिटिश वाचक', 'Your audio': 'आपका ऑडियो', 'Import music or audio': 'संगीत या ऑडियो इम्पोर्ट करें',
+  'To the end of the video': 'वीडियो के अंत तक', 'Lower the music when someone speaks': 'कोई बोले तो संगीत धीमा करें', 'Do this for all music in the video': 'वीडियो के सारे संगीत पर लगाएँ',
+  'Put the loudest moment on the playhead': 'सबसे तेज़ पल को प्लेहेड पर रखें', 'So a hit lands exactly on a cut': 'ताकि आवाज़ ठीक कट पर पड़े', 'What the kit can do': 'किट क्या कर सकता है',
+  'Variation': 'रूप', 'New': 'नया', 'Another run of the same code: noise and kit.random() come out differently': 'वही कोड फिर से: शोर और kit.random() अलग आएँगे',
+  'Sound effect': 'साउंड इफ़ेक्ट', 'Ambience': 'माहौल', 'Length': 'लंबाई', 'Change and make again': 'बदलकर फिर बनाएँ',
   // inspector
-  'Video': 'वीडियो', 'Color': 'रंग', 'Animation': 'एनिमेशन', 'Speed': 'गति', 'Mask': 'मास्क', 'Position': 'स्थिति', 'Scale': 'स्केल', 'Rotation': 'घुमाव', 'Opacity': 'अपारदर्शिता',
+  'Video': 'वीडियो', 'Animation': 'एनिमेशन', 'Speed': 'गति', 'Mask': 'मास्क', 'Position': 'स्थिति', 'Scale': 'स्केल', 'Rotation': 'घुमाव', 'Anchor point': 'एंकर पॉइंट', 'Transform': 'ट्रांसफ़ॉर्म', 'Advanced': 'एडवांस्ड', 'Opacity': 'अपारदर्शिता',
   'Flip horizontal': 'क्षैतिज पलटें', 'Flip vertical': 'ऊर्ध्वाधर पलटें', 'Crop': 'क्रॉप', 'Blend mode': 'ब्लेंड मोड', 'Background': 'बैकग्राउंड', 'Volume': 'वॉल्यूम',
   'Fade in': 'फ़ेड इन', 'Fade out': 'फ़ेड आउट', 'Reverse': 'उल्टा', 'Freeze frame': 'फ़्रीज़ फ़्रेम', 'Brightness': 'चमक', 'Contrast': 'कंट्रास्ट', 'Saturation': 'संतृप्ति',
   'Exposure': 'एक्सपोज़र', 'Highlights': 'हाइलाइट्स', 'Shadows': 'छाया', 'Temperature': 'तापमान', 'Tint': 'टिंट', 'Vibrance': 'वाइब्रेंस', 'Sharpness': 'शार्पनेस', 'Vignette': 'विनेट',
-  'Auto color': 'ऑटो कलर', 'Auto enhance': 'ऑटो एन्हांस', 'Copy color': 'रंग कॉपी करें', 'Paste color': 'रंग पेस्ट करें', 'Reset': 'रीसेट', 'Nothing selected': 'कुछ चयनित नहीं',
+  'Auto colour': 'ऑटो कलर', 'Auto enhance': 'ऑटो एन्हांस', 'Copy colour': 'रंग कॉपी करें', 'Paste colour': 'रंग पेस्ट करें', 'Reset': 'रीसेट', 'Nothing selected': 'कुछ चयनित नहीं',
   'Select a clip on the timeline to edit it.': 'संपादित करने के लिए टाइमलाइन पर क्लिप चुनें।', 'Project settings': 'प्रोजेक्ट सेटिंग्स', 'Keyframes': 'कीफ़्रेम', 'Copy keyframes': 'कीफ़्रेम कॉपी करें', 'Paste keyframes': 'कीफ़्रेम पेस्ट करें',
   // text panels
+  'Stroke, shadow, background': 'आउटलाइन, छाया, बैकग्राउंड', 'Spacing and box': 'दूरी और बॉक्स', 'In and out': 'शुरुआत और अंत', 'Add': 'जोड़ें', 'Add modifier': 'मॉडिफ़ायर जोड़ें', 'Text box': 'टेक्स्ट बॉक्स', 'Fade': 'फ़ेड', 'Rounded corners': 'गोल कोने', 'Canvas background': 'कैनवास बैकग्राउंड', 'Pan & zoom': 'पैन और ज़ूम',
   'Styles': 'स्टाइल', 'Font & size': 'फ़ॉन्ट और आकार', 'Colour': 'रंग', 'Stroke': 'आउटलाइन', 'Shadow': 'छाया', 'Spacing': 'दूरी', 'Presets': 'प्रीसेट', 'Timing': 'समय', 'Animations': 'एनिमेशन',
   'Show all': 'सभी दिखाएँ', 'Show fewer': 'कम दिखाएँ', 'Search text styles': 'टेक्स्ट स्टाइल खोजें', 'Nothing found for': 'कुछ नहीं मिला:',
   // timeline
@@ -47,6 +68,12 @@ const HI = {
   'Remove silence': 'साइलेंस हटाएँ', 'Remove filler words': 'फ़िलर शब्द हटाएँ', 'Remove background': 'बैकग्राउंड हटाएँ', 'Auto reframe': 'ऑटो रीफ़्रेम', 'Scene detection': 'सीन डिटेक्शन',
   'Detect beats': 'बीट्स पहचानें', 'Stabilize': 'स्थिर करें', 'Blur faces': 'चेहरे धुंधले करें', 'Track motion': 'मोशन ट्रैक करें', 'Highlights reel': 'हाइलाइट्स रील', 'Audio ducking': 'ऑडियो डकिंग',
   'Keyboard shortcuts': 'कीबोर्ड शॉर्टकट', 'Close': 'बंद करें', 'Next': 'आगे', 'Back': 'पीछे', 'Done': 'हो गया', 'Skip tour': 'टूर छोड़ें',
+  // Properties and Effect Controls
+  'All values': 'सभी वैल्यू', 'No effects yet': 'अभी कोई इफ़ेक्ट नहीं', 'Clear': 'साफ़ करें', 'In': 'इन', 'Out': 'आउट', 'Mix': 'मिक्स', 'Type': 'प्रकार', 'Voice': 'आवाज़',
+  'Audio type': 'ऑडियो का प्रकार', 'Auto-match loudness': 'आवाज़ का स्तर अपने आप मिलाएँ', 'Equalizer': 'इक्वलाइज़र', 'Colour Wheels': 'कलर व्हील',
+  'Bullets and numbers, text on a path': 'बुलेट और नंबर, पाथ पर टेक्स्ट', 'Ready-made moves: zoom, pan, pop, shake': 'तैयार मूवमेंट: ज़ूम, पैन, पॉप, शेक',
+  'Save its whole animation as a preset': 'इसका पूरा एनिमेशन प्रीसेट के रूप में सेव करें',
+  'Every value of the clip, to animate with a stopwatch. To just change them, use Properties.': 'क्लिप की हर वैल्यू, जिसे स्टॉपवॉच से एनिमेट कर सकते हैं। सिर्फ़ बदलने के लिए प्रॉपर्टीज़ इस्तेमाल करें।',
 };
 
 const DICTS = { hi: HI };

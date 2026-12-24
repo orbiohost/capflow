@@ -10,41 +10,32 @@
 import { useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Play, Plus, Trash2, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { Dropdown, InfoTip, KeyframeNav, openMenu } from '../ui';
-import { Card, CardAction, Row, Swatches } from './controls';
+import { Dropdown, InfoTip, openMenu } from '../ui';
+import { Card, CardAction, Row, Segmented, Swatches, SwitchRow } from './controls';
 import { keyframeNav, otherSelectedTexts, useLocal } from './common';
 import { valueAt } from '../../model';
 import { edit } from '../../actions';
-import { ANIMATOR_PRESETS, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '../../engine/textAnimator';
+import { ANIMATOR_PRESETS, LOOK_ORDERS, LOOK_UNITS, LOOP_PRESETS, TEXT_LOOKS, makeLook, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '../../engine/textAnimator';
 import { findClip } from '../../scope';
 
 const S = () => useStudio.getState();
 const fresh = (list) => structuredClone(list);
 const relabel = (a) => ({ ...a, id: makeAnimator().id, selectors: a.selectors.map((s) => ({ ...s, id: makeSelector(s.type).id })) });
 
-const EASE_NAMES = { linear: 'Linear', easeIn: 'Ease in', easeOut: 'Ease out', easeInOut: 'Ease in-out', back: 'Overshoot', elastic: 'Elastic' };
+const EASE_NAMES = { linear: 'Linear', easeIn: 'Ease in', easeOut: 'Ease out', easeInOut: 'Ease in-out', back: 'Overshoot', bounce: 'Bounce', elastic: 'Elastic' };
 
 function Select({ label, value, options, onChange }) {
   return (
-    <label className="flex items-center gap-2.5 min-h-[28px]">
-      <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{label}</span>
+    <label className="st-row">
+      <span className="st-name">{label}</span>
       <Dropdown className="flex-1 !h-7" value={value} onChange={onChange} options={options} ariaLabel={label} />
-    </label>
-  );
-}
-
-function Check({ label, checked, onChange, title }) {
-  return (
-    <label className="flex items-center gap-2 cursor-pointer select-none min-h-[26px]" title={title}>
-      <input type="checkbox" className="w-3.5 h-3.5 cursor-pointer" style={{ accentColor: 'var(--s-accent)' }} checked={!!checked} onChange={(e) => onChange(e.target.checked)} />
-      <span className="text-[12px]" style={{ color: 'var(--s-dim)' }}>{label}</span>
     </label>
   );
 }
 
 const Heading = ({ children, action, info }) => (
   <div className="flex items-center mt-1">
-    <span className="flex-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--s-faint)' }}>{children}{info && <InfoTip>{info}</InfoTip>}</span>
+    <span className="flex-1 st-sub">{children}{info && <InfoTip>{info}</InfoTip>}</span>
     {action}
   </div>
 );
@@ -65,10 +56,7 @@ function KeyRow({ clip, k, onChange, ...row }) {
   const local = useLocal(clip);
   const keyed = clip.keyframes?.[k]?.length > 0;
   return (
-    <div className="flex items-center gap-1">
-      <div className="flex-1 min-w-0"><Row {...row} value={keyed ? valueAt(clip, k, local) : row.value} onChange={(v) => (keyed ? edit.setProp(clip, k, v) : onChange(v))} /></div>
-      <KeyframeNav kf={keyframeNav(clip, k, local)} />
-    </div>
+    <Row {...row} value={keyed ? valueAt(clip, k, local) : row.value} onChange={(v) => (keyed ? edit.setProp(clip, k, v) : onChange(v))} keyframe={keyframeNav(clip, k, local)} />
   );
 }
 
@@ -85,10 +73,8 @@ function RangeSelector({ clip, sel, set }) {
       {sel.shape === 'square' && <Row label="Smoothness" value={sel.smoothness ?? 100} min={0} max={100} suffix="%" onChange={(v) => set((s) => (s.smoothness = v), 'smoothness')} />}
       <Row label="Ease high" value={sel.easeHigh || 0} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.easeHigh = v), 'easeHigh')} />
       <Row label="Ease low" value={sel.easeLow || 0} min={-100} max={100} suffix="%" onChange={(v) => set((s) => (s.easeLow = v), 'easeLow')} />
-      <div className="flex items-center gap-3">
-        <Check label="Randomize order" checked={sel.randomize} onChange={(v) => set((s) => (s.randomize = v))} />
-        {sel.randomize && <SmallBtn title="Shuffle again" onClick={() => set((s) => (s.seed = Math.floor(Math.random() * 9999)))}>Shuffle</SmallBtn>}
-      </div>
+      <SwitchRow label="Randomize order" checked={sel.randomize} onChange={(v) => set((s) => (s.randomize = v))} />
+      {sel.randomize && <SmallBtn title="Shuffle again" onClick={() => set((s) => (s.seed = Math.floor(Math.random() * 9999)))}>Shuffle</SmallBtn>}
 
       <Heading>Animate over time</Heading>
       <Select label="Sweep" value={a.prop || 'none'} options={[['none', 'Nothing (static)'], ['offset', 'Offset'], ['start', 'Start'], ['end', 'End']]} onChange={(v) => setA('prop', v)} />
@@ -151,7 +137,7 @@ function ExpressionSelector({ sel, set }) {
 function SelectorBlock({ clip, sel, index, count, set, remove, move }) {
   const title = { range: 'Range selector', wiggly: 'Wiggly selector', expression: 'Expression selector' }[sel.type];
   return (
-    <div className="rounded-lg p-2 flex flex-col gap-1.5" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>
+    <div className="st-card-body rounded-lg p-2 !gap-1.5" style={{ background: 'var(--s-bg)', border: '1px solid var(--s-line)' }}>
       <div className="flex items-center gap-1">
         <span className="flex-1 text-[12px] font-semibold">{title}</span>
         {index > 0 && <CardAction title="Move up" onClick={() => move(-1)}><ArrowUp className="w-3.5 h-3.5" /></CardAction>}
@@ -216,8 +202,8 @@ function AnimatorCard({ clip, anim, index, count, edit, remove, duplicate, move 
           <div key={k} className="flex items-center gap-1">
             <div className="flex-1 min-w-0">
               {p.color ? (
-                <div className="flex items-center gap-2.5">
-                  <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>{p.label}</span>
+                <div className="st-row">
+                  <span className="st-name">{p.label}</span>
                   <div className="flex-1 min-w-0"><Swatches compact value={v} onChange={(c) => setProp(k, c)} /></div>
                 </div>
               ) : (
@@ -274,6 +260,7 @@ export function TextAnimators({ clip }) {
   }, key);
   const edit = (id) => (fn, key) => setList((list) => fn(list.find((a) => a.id === id)), key && `animator.${id}.${key}`);
 
+  const [lib, setLib] = useState({ way: 'in', unit: 'chars', order: 'forward' });
   const toggle = (checked) => change((text) => {
     text.advanced = checked;
     if (checked && !text.animators?.length) text.animators = fresh(ANIMATOR_PRESETS[0].make());
@@ -301,16 +288,25 @@ export function TextAnimators({ clip }) {
       )}>
       <Heading action={<SmallBtn onClick={() => setShowPresets(!showPresets)}>{showPresets ? 'Hide' : 'Show'}</SmallBtn>}>Presets</Heading>
       {showPresets && (
-        <div className="grid grid-cols-2 gap-1">
-          {ANIMATOR_PRESETS.map((p) => (
-            <button key={p.id} type="button" className="st-btn !h-7 !text-[11px] !justify-start !px-2" onClick={(e) => applyPreset(e, p)}>{p.name}</button>
-          ))}
+        <div className="flex flex-col gap-1.5">
+          <Segmented value={lib.way} onChange={(way) => setLib({ ...lib, way })} options={[['in', 'In'], ['out', 'Out'], ['loop', 'Loop'], ['classic', 'Mixes']]} />
+          {(lib.way === 'in' || lib.way === 'out') && (
+            <div className="flex gap-1.5">
+              <Dropdown className="flex-1" value={lib.unit} onChange={(unit) => setLib({ ...lib, unit })} options={LOOK_UNITS} ariaLabel="Animate by" searchable={false} />
+              <Dropdown className="flex-1" value={lib.order} onChange={(order) => setLib({ ...lib, order })} options={LOOK_ORDERS} ariaLabel="Order" searchable={false} />
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-1">
+            {(lib.way === 'classic' ? ANIMATOR_PRESETS : lib.way === 'loop' ? LOOP_PRESETS : TEXT_LOOKS.map(([id, name]) => ({ id, name, make: () => makeLook(id, lib) }))).map((p) => (
+              <button key={p.id} type="button" className="st-btn !h-7 !text-[11px] !justify-start !px-2" onClick={(e) => applyPreset(e, p)}>{p.name}</button>
+            ))}
+          </div>
         </div>
       )}
 
       <Heading action={<SmallBtn title="Add an empty animator" onClick={() => setList((list) => list.push(makeAnimator(`Animator ${list.length + 1}`)))}><Plus className="w-3 h-3" />Animator</SmallBtn>}>Animators</Heading>
       {!animators.length && <p className="st-label">Pick a preset or add an animator.</p>}
-      <div>
+      <div className="flex flex-col gap-2">
         {animators.map((a, i) => (
           <AnimatorCard
             key={a.id}

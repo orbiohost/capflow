@@ -105,14 +105,23 @@ export function effectsByCategory(list = EFFECTS, withTrending = false) {
 }
 
 export const BLEND_MODES = [
-  ['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['darken', 'Darken'],
-  ['lighten', 'Lighten'], ['color-dodge', 'Color dodge'], ['color-burn', 'Color burn'], ['hard-light', 'Hard light'],
-  ['soft-light', 'Soft light'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['hue', 'Hue'],
-  ['saturation', 'Saturation'], ['color', 'Color'], ['luminosity', 'Luminosity'],
-  ['add', 'Add (linear dodge)'], ['stencilAlpha', 'Stencil alpha'], ['silhouetteAlpha', 'Silhouette alpha'],
+  ['normal', 'Normal'], ['dissolve', 'Dissolve'], ['dancingDissolve', 'Dancing dissolve'],
+  ['darken', 'Darken'], ['multiply', 'Multiply'], ['color-burn', 'Color burn'], ['linear-burn', 'Linear burn'], ['darker-color', 'Darker color'],
+  ['add', 'Add (linear dodge)'], ['lighten', 'Lighten'], ['screen', 'Screen'], ['color-dodge', 'Color dodge'], ['lighter-color', 'Lighter color'],
+  ['overlay', 'Overlay'], ['soft-light', 'Soft light'], ['hard-light', 'Hard light'], ['linear-light', 'Linear light'], ['vivid-light', 'Vivid light'], ['pin-light', 'Pin light'], ['hard-mix', 'Hard mix'],
+  ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['subtract', 'Subtract'], ['divide', 'Divide'],
+  ['hue', 'Hue'], ['saturation', 'Saturation'], ['color', 'Color'], ['luminosity', 'Luminosity'],
+  ['stencilAlpha', 'Stencil alpha'], ['stencilLuma', 'Stencil luma'], ['silhouetteAlpha', 'Silhouette alpha'], ['silhouetteLuma', 'Silhouette luma'],
+  ['alphaAdd', 'Alpha add'], ['luminescentPremul', 'Luminescent premul'],
 ];
 // After Effects names that canvas spells differently
-const OPS = { add: 'lighter', stencilAlpha: 'destination-in', silhouetteAlpha: 'destination-out' };
+const OPS = {
+  add: 'lighter', stencilAlpha: 'destination-in', silhouetteAlpha: 'destination-out',
+  // no canvas has these (engine/mixer.js draws them): the nearest one, where there is no GPU
+  dissolve: 'source-over', dancingDissolve: 'source-over', 'linear-burn': 'multiply', 'darker-color': 'darken', 'lighter-color': 'lighten',
+  'linear-light': 'hard-light', 'vivid-light': 'hard-light', 'pin-light': 'hard-light', 'hard-mix': 'hard-light', subtract: 'difference', divide: 'color-dodge',
+  stencilLuma: 'destination-in', silhouetteLuma: 'destination-out', alphaAdd: 'lighter', luminescentPremul: 'source-over',
+};
 export const compositeOp = (blend) => (!blend || blend === 'normal' ? 'source-over' : OPS[blend] || blend);
 
 /** Transition packs, in the order the library shows them. */
@@ -423,6 +432,19 @@ export const SOUND_EFFECTS = [
 export const MUSIC = [
   ['lofi', 'Lo-fi chill', 80], ['upbeat', 'Upbeat pop', 120], ['cinematic', 'Cinematic pad', 70], ['trap', 'Trap beat', 140], ['corporate', 'Corporate', 110], ['ambient', 'Ambient drone', 60],
 ];
+
+/** What the built-in sounds are for, and how long an effect is (seconds). */
+export const SOUND_ABOUT = {
+  whoosh: [1.2, 'air rushing past, rising: a transition, something flying in'], swoosh: [1, 'air rushing past, falling: something leaving, a fast cut'],
+  pop: [0.3, 'short and friendly: an icon, sticker or bubble appears'], ding: [1.6, 'a clear bell: a correct answer, a point made'],
+  click: [0.15, 'a mouse or button click'], boom: [2.2, 'a deep hit: a big title, a reveal, a hard cut'],
+  riser: [3.2, 'tension growing to its end: before a reveal or drop'], notification: [0.8, 'two rising notes: a phone message, an alert'],
+  typing: [2, 'keyboard typing: text being written'], heartbeat: [2, 'suspense'], camera: [0.5, 'a photo is taken: stills, freeze frames'], glitch: [1, 'digital noise: tech, errors, glitch transitions'],
+};
+export const MUSIC_ABOUT = {
+  lofi: 'soft and relaxed: vlogs, study, talking', upbeat: 'happy, driving beat: launches, travel, ads', cinematic: 'slow pads without drums: stories, drama, landscapes',
+  trap: 'hard beat, deep bass: sport, fashion, gaming', corporate: 'bright and tidy: product, business, tutorials', ambient: 'a calm bed without beat: under a voice, nature, wellness',
+};
 
 export const VOICE_EFFECTS = [
   ['none', 'None'], ['chipmunk', 'Chipmunk'], ['deep', 'Deep'], ['robot', 'Robot'], ['echo', 'Echo'], ['radio', 'Radio'], ['telephone', 'Telephone'], ['megaphone', 'Megaphone'], ['cave', 'Cave reverb'],

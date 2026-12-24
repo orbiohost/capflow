@@ -10,7 +10,7 @@
  * plays or exports a project only ever looks at clips; linkComps() puts the same content (and
  * name) back in every use after an edit.
  */
-import { clipEnd, makeTrack, projectDuration, uid } from './model.js';
+import { clipEnd, makeTrack, projectDuration, settleRovers, uid } from './model.js';
 
 const isUse = (c) => c.kind === 'compound' && !!c.nested;
 /** Ids of library entries, as they appear in an open-composition path. */
@@ -33,7 +33,10 @@ export function deepEqual(a, b) {
 }
 
 /** How long a composition is: its set length, or longer when its clips go past it. */
-export const compDuration = (nested) => Math.max(nested?.duration || 0, nested ? projectDuration(nested) : 0) || 5;
+/** Its own fixed length (nested.fixed), or as long as its layers. */
+export const compDuration = (nested) => (nested?.fixed && nested.duration > 0 ? nested.duration : null) ?? (Math.max(nested?.duration || 0, nested ? projectDuration(nested) : 0) || 5);
+/** Past the end of a composition with a fixed length: nothing shows. */
+export const pastEnd = (nested, t) => !!nested?.fixed && nested.duration > 0 && t >= nested.duration - 1e-6;
 
 /** Every use of a composition in the project, nested ones too: fn(clip, holderClips). */
 export function eachUse(doc, fn) {
@@ -112,6 +115,7 @@ const newEntry = (c, name) => ({ id: uid('cp_'), name, nested: c.nested, folder:
  */
 export function linkComps(doc, prev = null) {
   if (!doc) return doc;
+  eachClipList(doc, settleRovers);
   let any = !!doc.comps?.length;
   if (!any) eachUse(doc, () => (any = true));
   if (!any) return doc;
@@ -377,7 +381,7 @@ export function carryTime(doc, time, from, to) {
 }
 
 /** Keys of the document that belong to the open composition; everything else is the project's. */
-const OWN = { tracks: null, clips: null, markers: [], workArea: null };
+const OWN = { tracks: null, clips: null, markers: [], workArea: null, guideLines: [] };
 
 /** A document of just the open composition, to read (same object while nothing changed). */
 const views = new WeakMap();
@@ -393,7 +397,7 @@ export function compView(doc, path) {
   let v = byHolder.get(comp.holder);
   if (!v) {
     const h = comp.holder;
-    v = { ...doc, tracks: h.tracks, clips: h.clips, markers: h.markers || OWN.markers, workArea: h.workArea || null, settings: { ...doc.settings, magnetic: false }, compDuration: comp.duration };
+    v = { ...doc, tracks: h.tracks, clips: h.clips, markers: h.markers || OWN.markers, workArea: h.workArea || null, guideLines: h.guideLines || OWN.guideLines, settings: { ...doc.settings, magnetic: false, fps: h.fps || doc.settings.fps, length: h.fixed ? h.duration : undefined }, compDuration: comp.duration };
     byHolder.set(h, v);
     projects.set(v, doc);
   }
@@ -406,7 +410,7 @@ export function compView(doc, path) {
  * (media, captions, the project's name) goes to the project.
  */
 export function compDraft(draft, holder) {
-  const settings = new Proxy(draft.settings, { get: (s, k) => (k === 'magnetic' ? false : s[k]), set: (s, k, v) => (k === 'magnetic' || (s[k] = v), true) });
+  const settings = new Proxy(draft.settings, { get: (s, k) => (k === 'magnetic' ? false : k === 'fps' ? holder.fps || s.fps : k === 'length' ? (holder.fixed ? holder.duration : undefined) : s[k]), set: (s, k, v) => (k === 'magnetic' || (s[k] = v), true) });
   return new Proxy(draft, {
     get(d, k) {
       if (k === 'settings') return settings;

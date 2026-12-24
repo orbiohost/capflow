@@ -2,15 +2,14 @@
 
 /* The cloner in the Inspector: any layer repeated in a line, a grid or a circle. */
 import { Circle, Grid3x3, MoreHorizontal } from 'lucide-react';
-import { CLONER_DEFAULTS, CLONER_NUMBERS, CLONER_ORDERS, canClone, clonerNumbers, hasCloner, newCloner } from '@framity/shared/studio/cloner';
+import { CLONER_DEFAULTS, CLONER_NUMBERS, CLONER_ORDERS, clonerNumbers, hasCloner } from '@framity/shared/studio/cloner';
 import { Select } from '../ui';
 import { upd } from './common';
-import { Card, KRow, SubLabel, Switch } from './controls';
+import { Card, KRow, SubLabel, SwitchRow } from './controls';
 
 const MODES = [['line', 'Line', MoreHorizontal], ['grid', 'Grid', Grid3x3], ['circle', 'Circle', Circle]];
 
-export function ClonerCard({ clip, local }) {
-  if (!canClone(clip)) return null;
+export function ClonerCard({ clip, local, onToggle }) {
   const c = { ...CLONER_DEFAULTS, ...clip.cloner };
   const set = (k, v) => upd(clip, (x) => (x.cloner = { ...x.cloner, [k]: v }), `cloner.${k}`);
   const keys = clonerNumbers(c.mode);
@@ -21,7 +20,7 @@ export function ClonerCard({ clip, local }) {
   // another shape of cloner: a grid with no Step Y would be one row on top of itself
   const pick = (mode) => upd(clip, (x) => (x.cloner = { ...x.cloner, mode, ...(mode === 'grid' && !x.cloner?.gapY ? { gapY: x.cloner?.gapX || 220 } : {}) }));
   return (
-    <Card title="Cloner" enabled={hasCloner(clip)} onToggle={(on) => upd(clip, (x) => (x.cloner = x.cloner ? { ...x.cloner, on } : newCloner('grid')))}
+    <Card title="Cloner" enabled={hasCloner(clip)} onToggle={onToggle}
       summary={MODES.find(([m]) => m === c.mode)?.[1]}
       info="Repeats this layer in a line, a grid or a circle. The copies follow the layer: move, turn or animate it and they all do. With a delay, each copy does what the layer does a little later, so one animation becomes a wave.">
       <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: 'var(--s-bg)' }}>
@@ -31,10 +30,7 @@ export function ClonerCard({ clip, local }) {
       </div>
       {keys.filter((k) => !CLONER_NUMBERS[k].random && k !== 'delay').map(row)}
       {c.mode === 'circle' && (
-        <div className="flex items-center justify-between">
-          <span className="text-[12px]" style={{ color: 'var(--s-dim)' }} title="Each copy turns to point away from the middle">Face outwards</span>
-          <Switch checked={!!c.align} onChange={(on) => set('align', on)} label="Face outwards" />
-        </div>
+        <SwitchRow label="Face outwards" hint="Each copy turns to point away from the middle" checked={c.align} onChange={(on) => set('align', on)} />
       )}
       {row('delay')}
       <Select label="Delay order" value={c.order} onChange={(v) => set('order', v)} options={CLONER_ORDERS} />

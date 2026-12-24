@@ -9,6 +9,7 @@ import { PROJECT_TEMPLATES, fillPlaceholder, instantiate, isAudioSlot, placehold
 import { projectFromTemplate, reelTemplatesApi } from '@/features/reelTemplates/api';
 import { useAuth } from '@/components/AuthProvider';
 import { SaveReelTemplateDialog } from '../SaveReelTemplate';
+import { CustomizeList } from './CustomizeList';
 import { useT } from '../../i18n';
 import * as ops from '../../ops';
 import { clipFromTemplate } from '../../advanced/essentials';
@@ -84,6 +85,7 @@ export function TemplatesPanel() {
 
   return (
     <div className="st-scroll h-full">
+      <CustomizeList />
       {placeholders.length > 0 && (
         <Section title={`Placeholders in this project (${placeholders.length})`} info="Drop media from the Media panel onto a striped clip, or pick it here.">
           {placeholders.map((p) => (
@@ -150,7 +152,7 @@ export function TemplatesPanel() {
           </div>
         ))}
       </Section>
-      <Section title="Motion graphics templates" info="Titles and lower thirds made in Advanced mode: add one, then change its text, colours and settings in the Inspector (Essential Graphics).">
+      <Section title="Motion graphics templates" info="Titles and lower thirds made in Advanced mode: add one, then change its text, colours and settings in Properties > Customize.">
         {mogrts.length === 0 && <p className="st-label">None yet. In Advanced mode, right-click a pre-comp → Save as Motion Graphics template.</p>}
         {mogrts.map((tpl) => (
           <div key={tpl.id} className="st-row">

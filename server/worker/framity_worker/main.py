@@ -166,7 +166,7 @@ def check_engines():
 
     from . import cueito
     from .config import CUEITO_MODEL
-    from .transcription import check_cloud_engines
+    from .transcription import check_cloud_engines, load_settings
 
     # what this worker can reach, shown on Admin -> Transcription
     status = {
@@ -175,7 +175,7 @@ def check_engines():
     }
     if cueito.enabled():
         try:
-            cueito.check()
+            cueito.check(load_settings()["wapiModel"])  # the model the jobs will use, not only the default
             status["wapi"]["ok"] = True
             print("[Worker] WAPI (Cueito) transcription reachable.")
         except Exception as e:  # noqa: BLE001

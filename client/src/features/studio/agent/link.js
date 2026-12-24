@@ -42,9 +42,11 @@ async function handsOff(max) {
 // ---- the assistant's edits -----------------------------------------------------------------------
 let taking = null;
 let again = false;
+let byPerson = false;
 
-/** Bring the assistant's saved edits into the open project, keeping what the user is doing. */
-export function takeEdits(id) {
+/** Bring the assistant's saved edits (person: somebody else's) into the open project, keeping what the user is doing. */
+export function takeEdits(id, person = false) {
+  byPerson = person;
   if (taking) {
     again = true; // one more arrived meanwhile: look once more when this is done
     return taking;
@@ -53,13 +55,13 @@ export function takeEdits(id) {
     try {
       do {
         again = false;
-        const before = A().edits;
-        await takeAssistantEdit(id, { ready: () => handsOff(30_000), onApply: (mine, after) => A().remember(mine, after) });
-        if (!before && A().edits) S().notify(`${A().name || 'Your AI assistant'} is editing this project. You can undo its changes.`);
+        const before = A().edits, human = byPerson;
+        await takeAssistantEdit(id, { ready: () => handsOff(30_000), person: human, onApply: human ? undefined : (mine, after) => A().remember(mine, after) });
+        if (!human && !before && A().edits) S().notify(`${A().name || 'Your AI assistant'} is editing this project. You can undo its changes.`);
       } while (again);
       finishMedia();
     } catch (e) {
-      console.warn("[studio] could not take the assistant's change", e);
+      console.warn("[studio] could not take the change", e);
     } finally {
       taking = null;
     }
@@ -69,7 +71,7 @@ export function takeEdits(id) {
 
 // ---- requests ------------------------------------------------------------------------------------
 // heavy work, or work that must happen once: only one of the open editors does it
-const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys', 'zoom', 'work']);
+const ONE_EDITOR = new Set(['script', 'review', 'silences', 'preview', 'text', 'audioKeys', 'zoom', 'work', 'sound']);
 
 /** The project as the assistant last saw it, with its last edit in it. */
 async function current(id, e) {
@@ -138,6 +140,11 @@ const ANSWERS = {
     const made = commitComp(path, (cd) => audioToKeyframes(cd, levels, comp.duration));
     const layer = compAt(S().doc, path).clips.find((c) => c.id === made);
     return { id: made, name: layer.name, controls: layer.controls.map((c) => c.name), ...(await saveNow(id, true)) };
+  },
+  // sound effects, music and sound from code: made here, sent to the server, which puts them in the project
+  sound: async (id, e) => {
+    const { makeSounds } = await import('./sound');
+    return makeSounds(id, e.sounds);
   },
   // zooms where something happens in a recording: found in its frames
   zoom: async (id, e) => {

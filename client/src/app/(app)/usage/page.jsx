@@ -324,7 +324,7 @@ export default function UsagePage() {
                           {e.projectTitle || 'Untitled project'}
                         </Link>
                       ) : (
-                        <span className="block truncate text-white/50">{e.projectTitle || 'Deleted project'}</span>
+                        <span className="block truncate text-white/50">{e.kind === 'voice' ? `Text to voice${e.projectTitle ? `: ${e.projectTitle}` : ''}` : e.projectTitle || 'Deleted project'}</span>
                       )}
                       <span className="sm:hidden text-[11.5px] text-white/40">{fmtDateTime(e.createdAt)}</span>
                     </td>
@@ -336,7 +336,7 @@ export default function UsagePage() {
             </table>
           </div>
         ) : (
-          <p className="px-6 py-10 text-center text-[13px] text-white/40">No transcriptions in the last {days} days.</p>
+          <p className="px-6 py-10 text-center text-[13px] text-white/40">No minutes used in the last {days} days.</p>
         )}
       </section>
     </div>

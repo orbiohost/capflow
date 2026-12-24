@@ -1,12 +1,12 @@
 /*
- * Motion presets: chips at the top of the Motion section. Each writes ordinary keyframes on the
+ * Motion presets: the Presets menu in Properties > Transform. Each writes ordinary keyframes on the
  * clip (scale, x, y), so the result can be edited like any other animation.
  */
 import { baseValue, scaleSplit, setBaseValue, writeScaleFrames } from '../../../model';
 
 const MEDIA = ['video', 'image', 'gif', 'compound', 'lottie', 'placeholder'];
 
-/** [id, label] in chip order. */
+/** [id, label] in menu order. */
 export const MOTION_PRESETS = [
   ['zoomIn', 'Zoom in'], ['zoomOut', 'Zoom out'], ['panLeft', 'Pan left'], ['panRight', 'Pan right'],
   ['pop', 'Pop'], ['shake', 'Shake'], ['kenBurns', 'Ken Burns'],

@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom';
 import { portalHost } from '../portalHost';
 import { ChevronLeft, ChevronRight, Loader2, Pause, Play, Plus, Repeat, Replace, SkipBack, Volume2, VolumeX, X } from 'lucide-react';
 import { useOpenStudio, useStudio } from '../../store';
-import { formatTime } from '../../model';
+import { formatTime, fpsLabel } from '../../model';
 import { canReplaceWith } from '../../ops';
 import { resolveEssential } from '../../advanced/essentials';
 import { addMedia, edit } from '../../actions';
@@ -179,7 +179,7 @@ export function MediaPreview({ media, list = [], onClose, onPick }) {
   };
 
   const pct = (t) => `${dur ? (t / dur) * 100 : 0}%`;
-  const info = [m.width && m.height ? `${m.width}×${m.height}` : null, m.type === 'video' && m.fps ? `${m.fps} fps` : null, timed && dur ? formatTime(dur, 30, false) : null, formatBytes(m.size)].filter(Boolean).join(' · ');
+  const info = [m.width && m.height ? `${m.width}×${m.height}` : null, m.type === 'video' && m.fps ? `${fpsLabel(m.fps)} fps` : null, timed && dur ? formatTime(dur, 30, false) : null, formatBytes(m.size)].filter(Boolean).join(' · ');
 
   const mediaProps = {
     ref: el,

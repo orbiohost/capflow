@@ -6,13 +6,15 @@ import { AlertTriangle, Check, Download, FileVideo, Film, HardDriveDownload, Lis
 import { backgroundWork, haptic, keepAwake, notify, requestNotifications } from '../../platform';
 import { PROJECT_EXT, buildProjectFile, chooseSaveTarget, planProjectFile, safeFileName } from '../projectFile';
 import { useStudio } from '../store';
-import { ASPECTS, aspectLabel, aspectOf, formatTime, frameSize, projectDuration, setAspect } from '../model';
+import { allPanels } from '../shell/dock';
+import { currentLayout } from '../shell/workspaces';
+import { ASPECTS, aspectLabel, aspectOf, formatTime, frameSize, projectDuration, setAspect, FRAME_RATES, fpsLabel } from '../model';
 import { deviceCanvasMax } from '../engine/perf';
 import { gpuStatus, onGpuChange } from '../engine/gpu/device';
 import { webgpuOnlyEffects } from '../engine/gpu/needs';
 import { getPlayer } from '../engine/player';
 import { canEncodeVideo } from 'mediabunny';
-import { AUDIO_RATES, CODEC_EFFICIENCY, EXPORT_FORMATS, PLATFORM_PRESETS, QUALITY_PRESETS, VIDEO_CODECS, bitrateForSize, bitsPerPixel, downloadBlob, exportProject, suggestedBitrate } from '../engine/export';
+import { AUDIO_RATES, CODEC_EFFICIENCY, EXPORT_FORMATS, PLATFORM_PRESETS, QUALITY_PRESETS, VIDEO_CODECS, bitrateForSize, bitsPerPixel, downloadBlob, exportProject, proresBitrate, suggestedBitrate } from '../engine/export';
 import { SHORTCUTS } from '../shortcuts';
 import { useT } from '../i18n';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
@@ -72,7 +74,6 @@ function startExport(opts, fileName) {
 }
 
 const RESOLUTIONS = [[480, '480p'], [720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']];
-const FRAME_RATES = [24, 25, 30, 60];
 const QUALITIES = [['small', 'Small'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['max', 'Max']];
 const SIZE_MODES = [['quality', 'Quality'], ['size', 'File size'], ['bitrate', 'Bitrate']];
 // common upload limits, so people don't have to remember them
@@ -175,9 +176,9 @@ export function ExportDialog({ onClose, defaults = null }) {
   // the canvas's own short side, when it isn't one of the usual resolutions (custom canvases)
   const resolutions = RESOLUTIONS.some(([v]) => v === fullShort) ? RESOLUTIONS : [...RESOLUTIONS, [fullShort, `Canvas ${fullShort}p`]].sort((a, b) => a[0] - b[0]);
   const alpha = background === 'transparent';
-  // only WebM (VP9 / VP8 alpha) and GIF carry transparency
-  const fmt = EXPORT_FORMATS.find((f) => f.id === format && (!alpha || f.id === 'webm' || f.kind === 'gif')) || EXPORT_FORMATS.find((f) => f.id === 'webm');
-  const formats = EXPORT_FORMATS.filter((f) => (content === 'all' || f.kind !== 'audio') && (!alpha || f.id === 'webm' || f.kind === 'gif'));
+  // the formats that carry transparency
+  const fmt = EXPORT_FORMATS.find((f) => f.id === format && (!alpha || f.alpha)) || EXPORT_FORMATS.find((f) => f.id === 'webm');
+  const formats = EXPORT_FORMATS.filter((f) => (content === 'all' || f.kind !== 'audio') && (!alpha || f.alpha));
   // the plan's top resolution wins over what was picked
   useEffect(() => {
     if (height > Math.min(cap, devCap)) setHeight(Math.min(cap, devCap));
@@ -207,8 +208,8 @@ export function ExportDialog({ onClose, defaults = null }) {
   const span = range === 'all' || (range === 'work' && !wa) ? [0, total] : range === 'work' ? [wa.start, Math.min(total, wa.end)] : [from, to];
   const length = Math.max(0, span[1] - span[0]);
   const suggested = Math.round(suggestedBitrate(outSize.width, outSize.height, fps) * QUALITY_PRESETS[quality] * (CODEC_EFFICIENCY[vcodec] || 1) * 10) / 10;
-  const mbps = sizeMode === 'size' ? bitrateForSize(targetMb, length, aKbps) : sizeMode === 'bitrate' ? bitrate : suggested;
-  const blocky = fmt.kind === 'video' && bitsPerPixel(mbps / (CODEC_EFFICIENCY[vcodec] || 1), outSize.width, outSize.height, outFps) < BLOCKY_BPP;
+  const mbps = fmt.prores ? proresBitrate(fmt.prores, outSize.width, outSize.height, outFps) : sizeMode === 'size' ? bitrateForSize(targetMb, length, aKbps) : sizeMode === 'bitrate' ? bitrate : suggested;
+  const blocky = fmt.kind === 'video' && !fmt.prores && bitsPerPixel(mbps / (CODEC_EFFICIENCY[vcodec] || 1), outSize.width, outSize.height, outFps) < BLOCKY_BPP;
   // a smaller frame that the same bitrate covers cleanly
   const betterHeight = blocky ? RESOLUTIONS.map(([v]) => v).filter((v) => v < height).reverse().find((v) => bitsPerPixel(mbps / (CODEC_EFFICIENCY[vcodec] || 1), (outSize.width * v) / height, v * (outSize.height / height), outFps) >= BLOCKY_BPP) : null;
   const estimateMb = fmt.kind === 'video' ? ((mbps + aKbps / 1000) * length) / 8 : fmt.kind === 'audio' ? ((fmt.id === 'wav' ? 1411 : audioKbps) * length) / 8000 : null;
@@ -269,7 +270,7 @@ export function ExportDialog({ onClose, defaults = null }) {
     if (v !== 'project' && !limits?.transparentExport) return proOnly();
     setPreset('custom');
     setBackground(v);
-    if (v === 'transparent' && format !== 'gif') setFormat('webm');
+    if (v === 'transparent' && !EXPORT_FORMATS.find((f) => f.id === format)?.alpha) setFormat('webm');
   };
 
   const go = () => {
@@ -306,11 +307,11 @@ export function ExportDialog({ onClose, defaults = null }) {
 
   const summary = [
     ['Format', fmt.kind === 'video'
-      ? [fmt.ext.toUpperCase(), `${codecs.find(([c]) => c === vcodec)?.[1] || ''}${alpha ? ' with alpha' : ''}`, hasAudio && AUDIO_NAME[fmt.id]].filter(Boolean).join(' · ')
+      ? [fmt.ext.toUpperCase(), `${fmt.prores ? (fmt.id === 'prores422' ? 'ProRes 422 HQ' : 'ProRes 4444') : codecs.find(([c]) => c === vcodec)?.[1] || ''}${alpha ? ' with alpha' : ''}`, hasAudio && (fmt.prores ? 'PCM' : AUDIO_NAME[fmt.id])].filter(Boolean).join(' · ')
       : fmt.kind === 'gif' ? `GIF${alpha ? ' · transparent' : ''}` : AUDIO_NAME[fmt.id]],
     fmt.kind !== 'audio' && ['Resolution', `${outSize.width} × ${outSize.height}`],
-    fmt.kind !== 'audio' && ['Frame rate', `${outFps} fps`],
-    fmt.kind === 'video' && ['Bitrate', `${mbps} Mbps${hasAudio ? ` + ${audioKbps} kbps audio` : ''}`],
+    fmt.kind !== 'audio' && ['Frame rate', `${fpsLabel(outFps)} fps`],
+    fmt.kind === 'video' && ['Bitrate', `${fmt.prores ? '~' : ''}${mbps} Mbps${hasAudio && !fmt.prores ? ` + ${audioKbps} kbps audio` : ''}`],
     fmt.id === 'mp3' && ['Bitrate', `${audioKbps} kbps`],
     background !== 'project' && ['Background', alpha ? 'Transparent' : 'Green #00FF00'],
     ['Duration', formatTime(length, doc.settings.fps, false)],
@@ -406,7 +407,7 @@ export function ExportDialog({ onClose, defaults = null }) {
                   <Field
                     label="Background"
                     info="Transparent keeps every spot no clip covers see-through, and so are subjects cut out with AI background removal. Video clips that fill the frame stay solid."
-                    hint={alpha ? 'Transparent video is saved as WebM (VP9 with alpha) or GIF. Premiere, DaVinci Resolve, CapCut and browsers read it.' : null}
+                    hint={alpha ? 'Transparent video is saved as ProRes 4444 (for Premiere, Resolve, After Effects and Final Cut), WebM (small, for browsers and CapCut) or GIF.' : null}
                   >
                     <Seg label="Background" value={background} onChange={pickBackground} options={BACKGROUNDS.map(([v, l]) => [v, l, { locked: v !== 'project' && !limits?.transparentExport, title: v === 'project' ? 'The project background colour' : v === 'transparent' ? 'See-through background (alpha channel)' : 'Pure green, to key out in another editor' }])} />
                   </Field>
@@ -427,12 +428,13 @@ export function ExportDialog({ onClose, defaults = null }) {
                       <Seg label="Resolution" value={height} onChange={(v) => (v > cap ? S().notify(`Your plan exports up to ${limits?.maxResolution || `${cap}p`}. Upgrade for higher resolutions.`, 'error') : v > devCap ? S().notify(`This device exports up to ${deviceCanvasMax()} px a side`, 'error') : custom(setHeight)(v))} options={resolutions.map(([v, l]) => [v, l, { locked: v > cap || v > devCap, title: v > cap ? 'Not on your plan' : v > devCap ? 'Too large for this device' : `${l} output` }])} />
                     </Field>
                     <Field label={t('Frame rate')}>
-                      <Seg label="Frame rate" value={fps} onChange={custom(setFps)} options={FRAME_RATES.map((f) => [f, String(f)])} />
+                      <Seg label="Frame rate" value={fps} onChange={custom(setFps)} options={[...new Set([...FRAME_RATES, doc.settings.fps])].sort((a, b) => a - b).map((f) => [f, fpsLabel(f)])} />
                     </Field>
                   </section>
                 )}
 
-                {(fmt.kind === 'video' || fmt.id === 'mp3') && (
+                {fmt.prores && <p className="st-xp-hint">ProRes keeps nearly all of the picture, for more editing in another app. Files are large: about {fmtSize(estimateMb)} here.</p>}
+                {((fmt.kind === 'video' && !fmt.prores) || fmt.id === 'mp3') && (
                   <section className="st-xp-sec">
                     <div className="st-xp-sech">Quality &amp; size</div>
                     {fmt.kind === 'video' && (
@@ -470,7 +472,7 @@ export function ExportDialog({ onClose, defaults = null }) {
                           <p className="st-xp-hint flex items-start gap-1.5" style={{ color: 'var(--s-warn, #f5a524)' }}>
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
                             <span>
-                              {mbps} Mbps is thin for {outSize.width} × {outSize.height} at {outFps} fps, so the picture may look blocky.
+                              {mbps} Mbps is thin for {outSize.width} × {outSize.height} at {fpsLabel(outFps)} fps, so the picture may look blocky.
                               {betterHeight && <> <button type="button" className="underline" onClick={() => custom(setHeight)(betterHeight)}>Use {RESOLUTIONS.find(([v]) => v === betterHeight)[1]}</button></>}
                               {outFps > 30 && <> <button type="button" className="underline" onClick={() => custom(setFps)(30)}>Use 30 fps</button></>}
                               {vcodec === 'avc' && codecOk.hevc && <> <button type="button" className="underline" onClick={() => custom(setCodec)('hevc')}>Use HEVC</button></>}
@@ -596,18 +598,19 @@ export function ShortcutsDialog({ onClose }) {
 const TOUR = [
   { target: '[data-tour="rail"]', title: 'Your toolbox', body: 'Media, audio, text, stickers, effects, transitions, captions, recording, AI tools and templates live here.' },
   { target: '[data-tour="left"]', title: 'Import media', body: 'Drag video, audio, images, GIFs or Lottie files here (or anywhere on the timeline). Double-click an item to add it at the playhead.' },
-  { target: '[data-tour="preview"]', title: 'Preview', body: 'Click an element to select it, drag to move, use the corners to scale and the round handle to rotate. The buttons below toggle crop, safe-area guides, grid and quality.' },
-  { target: '[data-tour="inspector"]', title: 'Inspector', body: 'Everything about the selected clip: transform, speed, colour, effects, masks, audio and keyframes (the ◇ next to each slider).' },
-  { target: '[data-tour="timeline"]', title: 'Timeline', body: 'Drag clips to move them, drag their edges to trim. S splits, Delete removes, right-click for more. Ctrl + scroll zooms.' },
+  { target: '[data-tour="preview"]', title: 'Preview', body: 'Click an element to select it, drag to move, use the corners to scale and the round handle to rotate. The buttons below are for playback, guides, zoom and full screen.' },
+  { target: '[data-tour="inspector"]', panel: 'properties', title: 'Properties', body: 'The settings of the selected clip: size and position, speed, colour, sound, text. The ◇ beside a slider adds a keyframe. Effects and masks are in Effect Controls.' },
+  { target: '[data-tour="timeline"], .dk-group[data-panel="timeline"]', title: 'Timeline', body: 'Drag clips to move them, drag their edges to trim. S splits (in Basic), Delete removes, right-click for more. Ctrl + scroll zooms.' },
   { target: '[data-tour="export"]', title: 'Export', body: 'MP4, WebM, MOV, GIF or audio only, with presets for YouTube, Reels and TikTok. Exports run in the background. Press ? any time for shortcuts.' },
 ];
 
 /** The desktop docking layout: menus and panels instead of the tool rail. */
 const PRO_TOUR = [
-  { target: '.dk-menus', title: 'Menus', body: 'Every tool and action is in these menus. Window opens any panel: effects, libraries, captions, color, audio mixer, AI tools and more. Ctrl + K searches all of them.' },
-  { target: '.dk-group[data-panel="project"]', title: 'Import media', body: 'Drag video, audio, images, GIFs or Lottie files into the Project panel (or onto the timeline). Double-click an item to add it at the playhead.' },
+  { target: '.dk-menus', title: 'Menus', body: 'Every tool and action is in these menus. Window opens any panel: effects, libraries, captions, scopes, audio mixer, AI tools and more. Ctrl + K searches all of them.' },
+  { target: '.dk-group[data-panel="project"]', panel: 'project', title: 'Import media', body: 'Drag video, audio, images, GIFs or Lottie files into the Project panel (or onto the timeline). Double-click an item to add it at the playhead.' },
   ...TOUR.slice(2, 5),
   { target: '.dk-ws', title: 'Workspaces', body: 'Drag a panel by its tab to dock it somewhere else. Pick a ready-made layout here or save your own. ` makes the panel under the pointer full size.' },
+  { target: '.sp', panel: 'sound', title: 'Sound', body: 'Turn text into a voice, or record your own. Add music that fits the length of the video, and sound effects.' },
   TOUR[5],
 ];
 
@@ -622,12 +625,17 @@ export function Tour({ pro = false, onDone }) {
       const el = document.querySelector(step.target);
       setRect(el ? el.getBoundingClientRect() : null);
     };
+    // its tab is behind another one: bring it forward (a panel this workspace doesn't have is only described)
+    const mode = S().prefs.editorMode === 'advanced' ? 'advanced' : 'basic';
+    if (pro && step.panel && !document.querySelector(step.target) && allPanels(currentLayout(mode).tree).includes(step.panel)) S().showPanel(step.panel);
     update();
+    const later = setTimeout(update, 120);
     window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, [step]);
+    return () => (clearTimeout(later), window.removeEventListener('resize', update));
+  }, [step, pro]);
   const pos = rect
-    ? { left: Math.min(window.innerWidth - 320, Math.max(12, rect.left + (rect.width > 500 ? rect.width / 2 - 150 : rect.width + 12))), top: Math.min(window.innerHeight - 200, Math.max(12, rect.width > 500 ? rect.top - 170 : rect.top + 12)) }
+    // beside the panel: on its left when there is no room on its right
+    ? { left: Math.min(window.innerWidth - 320, Math.max(12, rect.width > 500 ? rect.left + rect.width / 2 - 150 : rect.right + 320 > window.innerWidth && rect.left > 330 ? rect.left - 316 : rect.right + 12)), top: Math.min(window.innerHeight - 200, Math.max(12, rect.width > 500 ? rect.top - 170 : rect.top + 12)) }
     : { left: '50%', top: '40%' };
   return (
     <>

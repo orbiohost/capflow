@@ -4,11 +4,12 @@ import { useBack } from '../mobile/back';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
-import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, HelpCircle, Info, Pencil, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, HelpCircle, Info, Pencil, Search, X, Minus, Plus } from 'lucide-react';
 import { TRANSITIONS, TRANSITION_CATEGORIES } from '../engine/catalog';
 import { ColorButton } from '@/components/color/ColorPicker';
 import { usePhoneSheet } from '@/components/phoneSheet';
 import { MediaPickerHost } from './MediaPicker';
+import { FootageHost } from './FootageDialog';
 import { PrecomposeHost } from './PrecomposeDialog';
 import { ExplodeTextHost } from '../advanced/ExplodeText';
 import { PopoverHost } from './Popover';
@@ -291,10 +292,6 @@ export function InfoTip({ children, className = '', size = 13 }) {
 }
 
 /**
- * Slider with a number box. With `keyframe` = { has, on, onToggle } it shows the keyframe
- * diamond: outlined = not animated, yellow = animated, orange = a keyframe at the playhead.
- */
-/**
  * After Effects / Premiere keyframe controls: ◀ previous keyframe, ◆ add / remove at the playhead,
  * ▶ next keyframe. The arrows appear once the property is animated; their space is always kept so
  * rows line up. kf: { has, on, onToggle, onPrev, onNext } (onPrev / onNext null when there's none).
@@ -316,25 +313,38 @@ export function KeyframeNav({ kf }) {
   );
 }
 
-export function Slider({ label, value, min, max, step = 0.01, onChange, format, keyframe, disabled, suffix }) {
+/**
+ * The one "name, slider, number" row of every panel (Row, KRow and the scale rows are made from it).
+ * `keyframe` (see KeyframeNav) goes on the right. A double-click on the slider goes to `rest`: 0 for
+ * a slider with a middle, else its lowest value (null: nothing). `after`: something beside the name.
+ * Widths: .st-row / .st-name / .st-num in studio.css.
+ */
+export function Slider({ label, value, min, max, step = 0.01, onChange, format, keyframe, disabled, suffix, after, rest = min < 0 && max > 0 ? 0 : min }) {
   const v = Number.isFinite(value) ? value : 0;
   const shown = format ? format(v) : Math.round(v * 100) / 100;
+  // touch screens: − / + nudge by one step (a slider is hard to land exactly with a finger)
+  const nudge = (d) => onChange(Math.max(min, Math.min(max, Math.round(Math.round((v + d * step) / step) * step * 1e6) / 1e6)));
+  const bump = (d, name, Icon) => !keyframe && <button type="button" className="st-step" aria-label={`${label}: ${name}`} disabled={disabled} onClick={() => nudge(d)}><Icon className="w-3.5 h-3.5" /></button>;
   return (
-    <div className="st-row" style={{ minHeight: 26 }}>
-      {keyframe ? <KeyframeNav kf={keyframe} /> : null}
-      <span className="st-label w-[84px] shrink-0 truncate" title={label}>{label}</span>
+    <div className="st-row st-slide">
+      <span className="st-name" title={typeof label === 'string' ? label : undefined}>{label}</span>
+      {after}
+      {bump(-1, 'less', Minus)}
       <input
         type="range"
-        className="st-range flex-1"
+        className="st-range flex-1 min-w-0"
         min={min}
         max={max}
         step={step}
         value={Math.max(min, Math.min(max, v))}
         disabled={disabled}
+        aria-label={typeof label === 'string' ? label : undefined}
         onChange={(e) => onChange(Number(e.target.value))}
-        onDoubleClick={() => onChange(min < 0 && max > 0 ? 0 : min)}
+        onDoubleClick={rest === null ? undefined : () => onChange(Math.max(min, Math.min(max, rest)))}
       />
+      {bump(1, 'more', Plus)}
       <NumberBox value={shown} onChange={(n) => onChange(format?.parse ? format.parse(n) : n)} suffix={suffix} disabled={disabled} />
+      {keyframe && <KeyframeNav kf={keyframe} />}
     </div>
   );
 }
@@ -373,7 +383,7 @@ export function Select({ value, onChange, options, label, className = '' }) {
   if (!label) return sel;
   return (
     <div className="st-row">
-      <span className="st-label w-[84px] shrink-0">{label}</span>
+      <span className="st-name">{label}</span>
       {sel}
     </div>
   );
@@ -394,7 +404,7 @@ export function ColorInput({ value, onChange, label }) {
   if (!label) return box;
   return (
     <div className="st-row">
-      <span className="st-label w-[84px] shrink-0">{label}</span>
+      <span className="st-name">{label}</span>
       {box}
       <input className="st-input" value={value} onChange={(e) => onChange(e.target.value)} />
     </div>
@@ -471,6 +481,7 @@ export function ContextMenuHost() {
       <DialogHost />
       <MediaPickerHost />
       <PrecomposeHost />
+      <FootageHost />
       <ExplodeTextHost />
       <PopoverHost />
     </>
@@ -762,7 +773,7 @@ function DialogHost() {
 
         {dialog.kind === 'confirm' && (
           <div className="st-dialog-actions">
-            <button type="button" className="st-dialog-btn" onClick={() => close(false)}>{dialog.cancelLabel}</button>
+            {dialog.cancelLabel && <button type="button" className="st-dialog-btn" onClick={() => close(false)}>{dialog.cancelLabel}</button>}
             <button type="button" ref={okRef} className={`st-dialog-btn primary ${dialog.danger ? 'danger' : ''}`} onClick={() => close(true)}>{dialog.confirmLabel}</button>
           </div>
         )}

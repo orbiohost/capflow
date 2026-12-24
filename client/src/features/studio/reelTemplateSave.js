@@ -23,6 +23,7 @@ export function templateDoc(doc, userIds) {
         if (c.nested) c.nested.clips = convert(c.nested.clips || []);
         if (c.bgFill?.mediaId && drop.has(c.bgFill.mediaId)) delete c.bgFill;
         if (!c.mediaId || !drop.has(c.mediaId)) return c;
+        delete c.roto; // it was cut from the footage that goes
         // a sound becomes the sound slot (a placeholder on its audio track); footage a placeholder
         if (['video', 'image', 'gif', 'audio'].includes(c.kind)) {
           const media = doc.media.find((m) => m.id === c.mediaId);

@@ -121,6 +121,17 @@ export function MotionPath({ clip, layout, k, toCanvas, drag }) {
       '-',
       { label: 'Smooth the whole path', disabled: keys.length < 3, onClick: () => commit((c) => smoothPath(c, W / H)) },
       '-',
+      { label: `${q.x.rove ? '✓  ' : ''}Rove Across Time (even speed)`, disabled: q === keys[0] || q === keys[keys.length - 1], onClick: () => commit((c, ks) => {
+        const key = ks.find((r) => near(r, q.t));
+        for (const f of key ? [key.x, key.y] : []) {
+          if (q.x.rove) delete f.rove;
+          else f.rove = true;
+        }
+      }) },
+      { label: 'Even speed along the whole path', disabled: keys.length < 3, onClick: () => commit((c, ks) => {
+        for (const r of ks.slice(1, -1)) r.x.rove = r.y.rove = true;
+      }) },
+      '-',
       { label: 'Delete this keyframe', danger: true, onClick: () => commit((c) => {
         for (const key of ['x', 'y']) {
           c.keyframes[key] = c.keyframes[key].filter((f) => !near(f, q.t));

@@ -456,7 +456,7 @@ export async function buildRamPreview(doc, { from, to, width, height, fps, onPro
       if (my.cancelled || !isCurrent()) break;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, width, height);
-      r.comp.render(ctx, doc, times[k], width, height, { preview: true });
+      await r.comp.renderWhole(ctx, doc, times[k], width, height, { preview: true });
       const bmp = await createImageBitmap(canvas);
       if (my.cancelled || !sameContent(state.doc, doc)) {
         bmp.close();

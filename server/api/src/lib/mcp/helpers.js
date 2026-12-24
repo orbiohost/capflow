@@ -1,8 +1,9 @@
 // What every MCP tool file shares: checking arguments, finding clips, and the clip changes an
 // assistant may make (position, text, audio, colour, speed).
+import { didYouMean } from './closest.js';
 import { badRequest, notFound } from '../errors.js';
 import { ID } from '../studioProjects.js';
-import { DEFAULT_CHROMA, DEFAULT_CROP, EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_PATHS } from '@framity/shared/studio/model';
+import { DEFAULT_CHROMA, DEFAULT_CROP, EASE_FUNCS, EASINGS, TEXT_PATH, TEXT_ALIGNS, TEXT_PATHS, textOnMask } from '@framity/shared/studio/model';
 import { SPRINGS, SPRING_LIMITS, springEase, springOf } from '@framity/shared/studio/easing';
 import * as ops from '@framity/shared/studio/ops';
 import { placeOnTop } from '@framity/shared/studio/layers';
@@ -24,13 +25,14 @@ export const str = (v, what, max = 2000) => {
   return v.slice(0, max);
 };
 export const oneOf = (v, list, what) => {
-  if (!list.includes(v)) throw badRequest(`Unknown ${what} "${v}". Use one of: ${list.slice(0, 60).join(', ')}${list.length > 60 ? '…' : ''}`);
-  return v;
+  if (list.includes(v)) return v;
+  const shown = typeof v === 'string' ? v : JSON.stringify(v) ?? 'nothing';
+  throw badRequest(`Unknown ${what} "${shown.slice(0, 60)}".${didYouMean(shown, list)} Use one of: ${list.slice(0, 60).join(', ')}${list.length > 60 ? '…' : ''}`);
 };
 export const round = (n) => Math.round(n * 1000) / 1000;
 export const clipOf = (doc, id) => {
   const c = doc.clips.find((x) => x.id === id);
-  if (!c) throw notFound(`No clip ${id} in this project. Call get_project for the clip ids.`);
+  if (!c) throw notFound(`${typeof id === 'string' ? `No clip ${id}` : 'No such clip (its id is missing or not text)'} in this project. Call get_project for the clip ids.`);
   return c;
 };
 export const mediaOfDoc = (doc) => (id) => doc.media.find((m) => m.id === id);
@@ -42,9 +44,17 @@ export const projectId = (args) => {
 
 // clip fields an assistant may set, by group (merged into the clip)
 export const TRANSFORM_KEYS = ['x', 'y', 'scale', 'scaleY', 'rotation', 'opacity', 'flipH', 'flipV'];
-export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'shadowColor', 'shadowBlur', 'box', 'boxW', 'boxH', 'boxFit', 'vAlign', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength'];
+export const TEXT_KEYS = ['content', 'font', 'weight', 'italic', 'size', 'color', 'strokeColor', 'strokeWidth', 'shadow', 'shadowColor', 'shadowBlur', 'box', 'boxW', 'boxH', 'boxFit', 'vAlign', 'background', 'bgColor', 'align', 'uppercase', 'letterSpacing', 'wordSpacing', 'paraSpacing', 'indent', 'list', 'lineHeight', 'bgMode', 'bgGap', 'bgPadding', 'bgRadius', 'bgAnim', 'path', 'pathBend', 'pathRadius', 'pathOffset', 'pathHeight', 'pathLength', 'pathStart', 'pathEnd', 'pathMask', 'pathReverse', 'pathUpright', 'pathOpen', 'pathSide', 'axes', 'features', 'caps', 'kerning'];
 export const COLOR_KEYS = ['exposure', 'brightness', 'contrast', 'saturation', 'vibrance', 'temperature', 'tint', 'highlights', 'shadows', 'sharpness', 'vignette', 'hue'];
-const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 } };
+const TEXT_PATH_LIMITS = { pathBend: { min: -360, max: 360 }, pathRadius: { min: -5000, max: 5000 }, pathHeight: { min: -2000, max: 2000 }, pathLength: { min: 20, max: 10000 }, pathStart: { min: 0, max: 10000 }, pathEnd: { min: 0, max: 10000 } };
+const FONT_TAG = /^[A-Za-z0-9]{4}$/;
+function fontTags(v, what) {
+  if (!v || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length > 20) throw badRequest(`${what} must be an object such as { "wdth": 120 }`);
+  return Object.fromEntries(Object.entries(v).map(([k, n]) => {
+    if (!FONT_TAG.test(k)) throw badRequest(`${what}: "${String(k).slice(0, 20)}" is not a 4-letter tag`);
+    return [k, num(typeof n === 'boolean' ? Number(n) : n, `${what}.${k}`, { min: -10000, max: 10000 })];
+  }));
+}
 export const pick = (obj, keys) => Object.fromEntries(Object.entries(obj || {}).filter(([k, v]) => keys.includes(k) && v !== undefined && v !== null));
 
 const WEIGHT_NAMES = { thin: 100, extralight: 200, light: 300, normal: 400, regular: 400, medium: 500, semibold: 600, demibold: 600, bold: 700, extrabold: 800, ultrabold: 800, heavy: 900, black: 900 };
@@ -91,6 +101,7 @@ export function applyClipChanges(doc, clip, a, { fresh = false } = {}) {
   }
   if (a.text) {
     if (clip.kind !== 'text') throw badRequest('text changes only apply to text clips');
+    if (a.text.content !== undefined && clip.keyframes?.['text.content']?.length) throw badRequest('The words of this clip are animated: change them with set_keyframes on "text.content" (an empty list makes them one text again)');
     const style = a.text.preset === undefined ? null : TEXT_STYLES.find((s) => s.id === oneOf(a.text.preset, TEXT_STYLES.map((x) => x.id), 'text style (list_catalog kind "text_styles")'));
     const t = pick(a.text, TEXT_KEYS);
     if (t.content !== undefined) t.content = str(t.content, 'text.content', 5000);
@@ -109,12 +120,29 @@ export function applyClipChanges(doc, clip, a, { fresh = false } = {}) {
     if (t.bgRadius !== undefined) t.bgRadius = num(t.bgRadius, 'text.bgRadius', { min: 0, max: 999 });
     if (t.path !== undefined) t.path = oneOf(t.path, TEXT_PATHS.map(([v]) => v), 'text.path');
     for (const k of Object.keys(TEXT_PATH)) if (t[k] !== undefined) t[k] = num(t[k], `text.${k}`, TEXT_PATH_LIMITS[k]);
+    if (t.axes !== undefined) t.axes = fontTags(t.axes, 'text.axes');
+    if (t.features !== undefined) t.features = fontTags(t.features, 'text.features');
+    if (t.caps !== undefined) t.caps = oneOf(t.caps, ['none', 'small'], 'text.caps') === 'small' ? 'small' : null;
+    if (t.kerning !== undefined) t.kerning = t.kerning ? null : false;
+    if (t.align !== undefined) t.align = oneOf(t.align, TEXT_ALIGNS.map(([v]) => v), 'text.align');
+    for (const k of ['pathReverse', 'pathUpright', 'pathOpen', 'pathSide']) if (t[k] !== undefined) t[k] = !!t[k];
+    const onto = t.path === 'mask' || t.pathMask !== undefined ? { id: t.pathMask } : null;
+    if (onto) {
+      if (!clip.masks?.some((m) => m.points?.length > 1)) throw badRequest('This text has no mask to follow: draw one with set_mask first');
+      if (onto.id !== undefined && !clip.masks.some((m) => m.id === onto.id)) throw badRequest(`This text has no mask "${String(onto.id).slice(0, 40)}"`);
+      delete t.path;
+      delete t.pathMask;
+    }
     // the style first, so what is given next to it wins; the words decide its Hindi font
     if (style) {
       if (t.content !== undefined) clip.text.content = t.content;
       applyTextStyle(clip.text, style, { fresh });
     }
     clip.text = { ...clip.text, ...t };
+    if (onto) {
+      const lines = (clip.text.content || '').split('\n');
+      textOnMask(clip, onto.id ?? clip.text.pathMask, clip.text.box ? { w: clip.text.boxW, h: clip.text.boxH } : { w: Math.max(1, ...lines.map((l) => l.length)) * 0.6 * clip.text.size, h: lines.length * clip.text.size * (clip.text.lineHeight || 1.15) });
+    }
     if (style && t.font !== undefined) clip.text.hiFont = hiFontFor({ ...clip.text, hiFont: null });
     if (a.text.animation) {
       const an = a.text.animation;
@@ -205,19 +233,30 @@ export const TEXT_STYLE = {
   bgPadding: range(0, 200),
   bgRadius: range(0, 999),
   bgAnim: texts(TEXT_BG_ANIMS),
-  align: { type: 'string', enum: ['left', 'center', 'right'] },
+  align: { type: 'string', enum: TEXT_ALIGNS.map(([v]) => v), description: 'justify: lines that wrap fill the box (set box); the name says where the last line goes. Vertical text: left = top, right = bottom' },
   uppercase: { type: 'boolean' },
   letterSpacing: { type: 'number' },
   wordSpacing: { type: 'number' },
   paraSpacing: { type: 'number' },
   indent: { type: 'number' },
   lineHeight: { type: 'number', description: '1.15 = normal' },
-  path: { ...texts(TEXT_PATHS), description: 'The letters follow a curve' },
+  path: { ...texts(TEXT_PATHS), description: 'The letters follow a curve; vertical: under each other, each line a column from right to left' },
   pathBend: { ...range(-360, 360), description: 'arc: degrees, below 0 = a smile' },
   pathRadius: { ...range(-5000, 5000), description: 'circle: px, below 0 = along the bottom' },
   pathHeight: { ...range(-2000, 2000), description: 'wave: px' },
   pathLength: { ...range(20, 10000), description: 'wave: px' },
-  pathOffset: { type: 'number', description: 'Moves the text along: degrees, px on a wave' },
+  pathOffset: { type: 'number', description: 'Moves the text along: degrees, px on a wave or mask' },
+  pathMask: { type: 'string', description: 'path "mask": the id of one of the clip\'s masks (set_mask) the letters follow, as in After Effects; the mask then no longer cuts the text' },
+  pathStart: { ...range(0, 10000), description: 'mask: px left free at the start' },
+  pathEnd: { ...range(0, 10000), description: 'mask: px left free at the end' },
+  pathReverse: { type: 'boolean', description: 'mask: the other way round, on the other side' },
+  pathUpright: { type: 'boolean', description: 'mask: letters stay upright' },
+  pathSide: { type: 'boolean', description: 'vertical: Latin letters lie on their side' },
+  pathOpen: { type: 'boolean', description: 'mask: leave out the side that closes it' },
+  axes: { type: 'object', description: 'Variable font settings by tag: { "wdth": 120, "slnt": -8, "opsz": 40 }. Weight is `weight`' },
+  features: { type: 'object', description: 'OpenType extras, 1 or 0: { "tnum": 1 } (even digits, for counters), dlig, liga, ss01, onum, frac, swsh…' },
+  caps: { type: 'string', enum: ['none', 'small'], description: 'small: small letters as small capitals' },
+  kerning: { type: 'boolean' },
 };
 export const TEXT_ANIMATION = { type: 'object', description: 'list_catalog kind "text_animations" has the ids', properties: { in: { type: 'string' }, out: { type: 'string' }, loop: { type: 'string' }, in_unit: { type: 'string', enum: ['letter', 'word', 'line'] } } };
 export const CLIP_CHANGES = {

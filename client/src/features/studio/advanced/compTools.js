@@ -1,6 +1,8 @@
-import { faceTrack, rotoBrushLayer, trackCornerPin, trackMask, trackMotion, warpStabilize } from './tracking';
+import { STABILIZE_METHODS, faceTrack, repairRollingShutter, rotoBrushLayer, trackCornerPin, trackMaskItems, trackMotion, warpStabilize } from './tracking';
 import { contentAwareFill } from './fillLayer';
 import { cameraTrack } from './camtrack';
+import { pickRoto } from './roto';
+import { DEPTH_USES, depthMap, upscaleLayer } from './aiVideo';
 import { audioToKeyframes, levelsOf } from './assistants';
 import { renderMix } from '../engine/audio';
 import { addEssential, clipFromTemplate, essentialsOf, templateFrom } from './essentials';
@@ -24,11 +26,16 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
       { label: other ? `Corner Pin onto “${other.name || other.kind}”` : 'Corner Pin (planar, onto a new solid)', disabled: off, onClick: () => trackCornerPin(footage.id, other?.id) },
       '-',
       { label: '3D Camera Tracker (solve the camera → Camera layer)', disabled: off, onClick: () => cameraTrack(footage.id) },
-      { label: 'Warp Stabilizer', disabled: off, items: [['Low smoothness', 25], ['Medium', 50], ['High', 90]].map(([l, v]) => ({ label: l, onClick: () => warpStabilize(footage.id, v) })) },
+      { label: 'Warp Stabilizer', disabled: off, items: STABILIZE_METHODS.map(([method, name]) => ({ label: name, items: [['Low smoothness', 25], ['Medium', 50], ['High', 90]].map(([l, v]) => ({ label: l, onClick: () => warpStabilize(footage.id, v, null, { method }) })) })) },
+      { label: 'Rolling Shutter Repair (straighten what leans in pans)', disabled: off, onClick: () => repairRollingShutter(footage.id) },
       '-',
       { label: 'Face Tracking (outline mask)', disabled: off, onClick: () => faceTrack(footage.id, 'outline') },
       { label: 'Face Tracking (eye, nose, mouth nulls)', disabled: off, onClick: () => faceTrack(footage.id, 'features') },
-      { label: 'Roto Brush (separate the subject)', disabled: off, onClick: () => rotoBrushLayer(footage.id) },
+      { label: 'Roto Brush (paint on the subject to cut it out)', disabled: off, onClick: () => pickRoto(footage.id) },
+      { label: 'Outline Mask from Subject (one click → mask)', disabled: off, onClick: () => rotoBrushLayer(footage.id) },
+      '-',
+      { label: 'Depth (AI: how far everything is)', disabled: off, items: DEPTH_USES.map(([fx, label]) => ({ label, onClick: () => depthMap(footage.id, fx) })) },
+      { label: 'Upscale (AI: more pixels, sharp)', disabled: off, items: [2, 4].map((n) => ({ label: `${n}×`, onClick: () => upscaleLayer(footage.id, n) })) },
       '-',
       { label: 'Content-Aware Fill (remove what a mask covers)', disabled: off || !footage?.masks?.length, items: (footage?.masks || []).map((m) => ({
         label: m.name,
@@ -39,7 +46,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
       })) },
       footage && !footage.masks?.length && { label: '…draw a mask around the object first (it can be tracked)', disabled: true },
       footage?.masks?.length && '-',
-      ...(footage?.masks || []).map((m) => ({ label: `Track ${m.name}`, onClick: () => trackMask(footage.id, m.id) })),
+      ...(footage?.masks || []).map((m) => ({ label: `Track ${m.name}`, items: trackMaskItems(footage, m, other) })),
     ];
   };
 
@@ -48,7 +55,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
   const owner = comp.root ? null : last.clip || { kind: 'compound', name: last.name, duration: comp.duration, in: 0, nested: comp.holder };
   const expose = (layer, type, key, label) => {
     commitComp(path, (cd, c) => void addEssential(c.holder, layer, type, key, label));
-    S().notify(`Added “${label}” to Essential Graphics. Select this comp's layer in its parent to set it.`);
+    S().notify(`Added “${label}” to Customize. Select this comp's layer in its parent to set it (Properties > Customize).`);
   };
   const editEssentials = (fn) =>
     commitComp(path, (cd, c) => {
@@ -58,7 +65,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
   const essentialsMenu = () => {
     const list = essentialsOf(owner);
     return [
-      !list.length && { label: 'Nothing exposed yet: right-click a property or a layer → Add to Essential Graphics', disabled: true },
+      !list.length && { label: 'Nothing exposed yet: right-click a property or a layer → Add to Customize', disabled: true },
       ...list.map((e, i) => ({
         label: e.label,
         items: [

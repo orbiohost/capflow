@@ -6,6 +6,7 @@
  *  TimecodeField  HH:MM:SS:FF; scrubs in frames, accepts "1:12", "90" (frames), "+15", "-1:00"
  *  PropertyRow    stopwatch | name | value(s) | reset: one row of Effect Controls / Properties
  */
+import { frameToParts, partsToTime } from '@framity/shared/studio/frameRate';
 import { useEffect, useRef, useState } from 'react';
 import { RotateCcw, Timer } from 'lucide-react';
 
@@ -119,11 +120,9 @@ function evalNumber(text, current) {
 // ---- timecode --------------------------------------------------------------------------------
 
 export function formatTimecode(seconds, fps = 30) {
-  const total = Math.max(0, Math.round((seconds || 0) * fps + 1e-6));
-  const f = total % fps;
-  const s = Math.floor(total / fps);
+  const t = frameToParts((seconds || 0) * fps + 1e-6, fps);
   const p = (n) => String(n).padStart(2, '0');
-  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(f)}`;
+  return `${p(t.h)}:${p(t.m)}:${p(t.s)}${t.sep}${p(t.f)}`;
 }
 
 /**
@@ -137,7 +136,7 @@ export function parseTimecode(text, fps = 30, current = 0) {
   const parts = body.split(/[:;.]/).map((x) => Number(x || 0));
   if (!parts.length || parts.some((n) => !Number.isFinite(n))) return NaN;
   const [f = 0, sec = 0, min = 0, hr = 0] = parts.reverse();
-  const t = ((hr * 60 + min) * 60 + sec) + f / fps;
+  const t = partsToTime({ h: hr, m: min, s: sec, f }, fps);
   return sign ? current + sign * t : t;
 }
 

@@ -2,6 +2,7 @@
  * The preview player: owns the preview canvas, keeps <video> elements and audio in step with
  * the store's playhead, and redraws when anything changes. One instance per editor.
  */
+import { layerDoc } from './layerView';
 import { openScope, useOpenStudio, useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
 import { compAt, compFrame } from '@framity/shared/studio/comps';
@@ -9,8 +10,9 @@ import { ensureAssets, registerFonts } from './assets';
 import { AudioPlayer, mixOnlyChange } from './audio';
 import { Compositor } from './compositor';
 import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
-import { onMediaArrived } from '../media';
+import { onMediaArrived, onSequenceFrame } from '../media';
 import { on3DReady } from './three/scene3d';
+import { useViewerTools } from '../viewerTools';
 import { channelFilter } from './layerMath';
 import { PreviewFrames } from './frames';
 import { getFx } from './gl';
@@ -42,6 +44,7 @@ export class Player {
       segment: (clip, src, t) => segmentFrame(src, t * 1000),
       luts: (id, doc) => doc.luts?.find((l) => l.id === id) || null,
     });
+    this.compositor.brushing = true; // the layer the Roto Brush works on shows whole here
     this.layout = [];
     this.listeners = new Set();
     this.raf = 0;
@@ -75,6 +78,7 @@ export class Player {
     // a layer's sound decoded: Audio Spectrum / Waveform can draw it now
     this.offSound = onSoundReady(() => this.invalidate());
     // a file that wasn't on this device yet (cloud download, import) just arrived: show it now
+    onSequenceFrame(() => this.invalidate());
     this.offArrived = onMediaArrived((mediaId) => {
       this.frames.retry(mediaId);
       invalidateMediaFrames([mediaId]);
@@ -99,12 +103,15 @@ export class Player {
     this.checkNeeds();
     // Three.js or a 3D model finished loading: draw again
     this.off3d = on3DReady(() => this.invalidate());
+    // the region of interest was taken off: the rest of the picture is out of date
+    this.offTools = useViewerTools.subscribe((s, prev) => s.roi !== prev.roi && this.invalidate());
     this.unsub = useStudio.subscribe((state, prev) => {
       if (state.doc !== prev.doc || state.compPath !== prev.compPath) {
         // the composition on screen: an open pre-comp, else the project
         const same = state.compPath === prev.compPath;
         this.onDoc(openScope(state).doc, same ? openScope(prev).doc : null);
       }
+      if (state.layerView !== prev.layerView) this.invalidate();
       if (state.doc !== prev.doc) {
         // an edit makes the cached frames it can change stale (saving a thumbnail doesn't)
         invalidateEdit(prev.doc, state.doc);
@@ -130,6 +137,7 @@ export class Player {
         // one step (an arrow key, a click) asks for that very frame; a drag moves it again and again
         this.dragging = !prev.playing && now - (this.lastScrub || 0) < 150;
         this.lastScrub = now;
+        if (!prev.playing && state.doc === prev.doc && state.compPath === prev.compPath) this.scrubSound();
       }
       if ((state.time !== prev.time && !state.playing) || state.prefs.quality !== prev.prefs.quality || state.prefs.pausedQuality !== prev.prefs.pausedQuality || state.prefs.hqPlayback !== prev.prefs.hqPlayback || state.prefs.proxies !== prev.prefs.proxies || state.prefs.previewFps !== prev.prefs.previewFps) this.invalidate();
     });
@@ -156,11 +164,14 @@ export class Player {
     this.unsub?.();
     clearTimeout(this.needsTimer);
     this.off3d?.();
+    this.offTools?.();
+    clearTimeout(this.scrubTimer);
     this.offPerf?.();
     this.offAi?.();
     this.offSound?.();
     this.offArrived?.();
     this.audio.stop();
+    for (const c of this.sides || []) c?.dispose?.();
     this.frames.destroy();
     this.dprQuery?.removeEventListener?.('change', this.onDpr);
     if (typeof document !== 'undefined') {
@@ -185,6 +196,15 @@ export class Player {
     this.frames.jumped();
     if (prev && useStudio.getState().playing) this.restartAudioSoon(150);
     this.invalidate();
+  }
+
+  /** Hear the sound under the playhead while it is dragged or stepped. */
+  scrubSound() {
+    const { prefs } = useStudio.getState();
+    // (pausing puts the playhead on its frame: that is no scrub)
+    if (!prefs.scrubAudio || perfProfile().mobile || performance.now() - (this.stoppedAt || 0) < 150) return;
+    const { doc, time } = useOpenStudio.getState();
+    if (doc) this.audio.scrub(doc, time);
   }
 
   /** Re-schedule audio from the current playhead (after edits or seeks while playing). */
@@ -226,6 +246,23 @@ export class Player {
   checkNeeds() {
     clearTimeout(this.needsTimer);
     this.needsTimer = setTimeout(() => needWebGPU(webgpuOnlyEffects(useStudio.getState().doc).length > 0), 400);
+  }
+
+  /** The frame on screen from another side of the 3D scene, into a pane's canvas: { layout, marks } to pick from, or null. */
+  renderSide(canvas, index, view) {
+    const { doc, time, playing } = useOpenStudio.getState();
+    if (!canvas?.width || !doc) return null;
+    const fps = doc.settings.fps || 30, t = playing ? time : Math.floor(time * fps + 1e-6) / fps;
+    const c = ((this.sides ||= [])[index] ||= new Compositor({ fx: getFx(), fxFactory: getFx, frames: this.frames, luts: (id, d) => d.luts?.find((l) => l.id === id) || null }));
+    try {
+      const ctx = canvas.getContext('2d');
+      const layout = c.render(ctx, doc, t, canvas.width, canvas.height, { preview: true, playing, smoothing: 'medium', noCaptions: true, view3d: view, lite: true });
+      if (c.pending.length) Promise.race(c.pending).then(() => this.invalidate());
+      return { layout: layout.filter((e) => e.three), marks: view.kind === 'active' ? [] : c.r3ds?.[0]?.marks || [] };
+    } catch (e) {
+      console.error('[studio] side view failed', e);
+      return null;
+    }
   }
 
   subscribe(fn) {
@@ -428,6 +465,7 @@ export class Player {
   }
 
   stopPlayback() {
+    this.stoppedAt = performance.now();
     clearTimeout(this.restartTimer);
     this.stats.n = this.stats.cost = this.stats.dropped = this.stats.bad = 0;
     this.stats.tried = null;
@@ -547,6 +585,8 @@ export class Player {
     // a trial (hovering an effect): drawn live, never from the cache
     const trial = !!this.trial;
     if (trial) doc = this.trial(doc);
+    const alone = state.layerView && doc.clips.some((c) => c.id === state.layerView.clipId) ? state.layerView : null;
+    if (alone) doc = layerDoc(doc, alone);
     // paused, show exactly the frame the playhead is on (the one the timecode names and the
     // export renders), not a point somewhere inside it
     const fps = doc.settings.fps || 30;
@@ -585,7 +625,7 @@ export class Player {
     // preview cache: a frame rendered ahead of time (the project view only); no decoding needed.
     // Playing: whenever there is one. Paused: while scrubbing, if it is sharp enough; once the
     // playhead settles the frame is drawn live again (full quality, and the handles' layout)
-    let cached = nested || trial ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
+    let cached = nested || trial || alone ? null : cachedFrame(state.doc, Math.floor(t * fps + 1e-6));
     const ready = cached;
     if (cached && !playing) {
       if (!scrubbing || cached.width < width * 0.7) cached = null;
@@ -639,12 +679,26 @@ export class Player {
       // (moving frames on a small screen look the same; paused ones stay at full quality)
       const prof = perfProfile();
       const smoothing = !playing || sharp || (this.playbackScale() >= 0.75 && prof.tier !== 'low' && !prof.mobile) ? 'high' : 'medium';
-      this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid,
-        ...(this.guard.on && { noFx, lazy: true, fxScale: plan?.level.fx, lite: !!plan?.lite }) });
+      // moving: only the region of interest is drawn. A still frame is whole (thumbnails read it)
+      const roi = playing || scrubbing ? useViewerTools.getState().roi : null;
+      if (roi) {
+        this.ctx.save();
+        this.ctx.beginPath();
+        this.ctx.rect(Math.floor(roi.x * width), Math.floor(roi.y * height), Math.ceil(roi.w * width) + 1, Math.ceil(roi.h * height) + 1);
+        this.ctx.clip();
+      }
+      try {
+        this.layout = this.compositor.render(this.ctx, doc, t, width, height, { preview: true, playing, smoothing, noCaptions: nested || !!alone, view3d: prefs.editorMode === 'advanced' ? prefs.view3d : null, transparent: !!prefs.transparencyGrid,
+          ...(this.guard.on && { noFx, lazy: true, fxScale: plan?.level.fx, lite: !!plan?.lite }) });
+      } finally {
+        if (roi) this.ctx.restore();
+      }
+      // frames around this one are being read (effects that compare moments): draw again when they are here
+      if (this.compositor.pending.length) Promise.race(this.compositor.pending).then(() => this.invalidate());
       if (prefs.channel && prefs.channel !== 'rgb') this.showChannel(prefs.channel, width, height);
       if (nested) for (const e of this.layout) e.nested = true;
       // how long a full preview frame takes on this device: decides if the timeline is "heavy"
-      if (!playing && !nested && !trial) reportRenderCost(performance.now() - t0);
+      if (!playing && !nested && !trial && !alone) reportRenderCost(performance.now() - t0);
     } catch (e) {
       console.error('[studio] render failed', e);
     }

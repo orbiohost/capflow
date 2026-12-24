@@ -2,6 +2,7 @@
 // the facts a project's media entry needs: size of the picture, duration, sound.
 import fs from 'node:fs/promises';
 import { ALL_FORMATS, FilePathSource, Input } from 'mediabunny';
+import { measuredFps } from '@framity/shared/studio/frameRate';
 import { HttpError } from './errors.js';
 
 const MB = 1024 * 1024;
@@ -154,7 +155,7 @@ async function avFacts(path, kind) {
         return { type: 'audio', ext, mime, duration, hasAudio: true };
       }
       const stats = await video.computePacketStats(60).catch(() => null);
-      return { ...kind, width: video.displayWidth, height: video.displayHeight, duration, hasAudio: !!audio, fps: Math.round(stats?.averagePacketRate || 30) };
+      return { ...kind, width: video.displayWidth, height: video.displayHeight, duration, hasAudio: !!audio, fps: measuredFps(stats?.averagePacketRate) };
     };
     return await Promise.race([read(), new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('timed out')), PROBE_MS)))]);
   } finally {

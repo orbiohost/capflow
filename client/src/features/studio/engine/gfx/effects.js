@@ -16,6 +16,9 @@ import { liveParticles } from '../gpu/particles';
 import { DEFAULT_SHADER, customPasses } from '../gpu/customShader';
 import { SHADER_SLOTS, applyShaderSource, parseShaderParams } from '@framity/shared/studio/customShader';
 import { MORE_COST, MORE_GFX } from './effectsMore';
+import { PRO_COST, PRO_GFX } from './effectsPro';
+import { REST_COST, REST_GFX } from './effectsRest';
+import { gridKey, gridSize } from './warps';
 import { H, V, aval, ang, blurPass, boxPass, chk, col, colorFx, grad, num, pct, pt, sel, shader, warpFx } from './fxKit';
 
 export const GFX = [
@@ -807,6 +810,9 @@ void main() {
       num('spread', 'Spread', 60, 0, 360, 0.5), num('gravity', 'Gravity', 400, -5000, 5000, 1), num('size', 'Birth Size', 12, 0, 400, 0.1),
       num('sizeEnd', 'Death Size', 2, 0, 400, 0.1), col('color', 'Birth Color', '#ffd166'), col('colorEnd', 'Death Color', '#ff3377'),
       num('seed', 'Random Seed', 1, 0, 9999, 1), sel('composite', 'Composite', [[0, 'Particles only'], [1, 'Over the layer']]),
+      // on a 3D layer: through the scene, seen by its camera (three/swarm.js)
+      chk('in3d', 'Fly Through 3D Space (3D layer)'), num('spreadZ', '3D: Spread In Depth', 360, 0, 360, 0.5), num('radiusZ', '3D: Producer Depth', 20, 0, 4000, 0.5),
+      sel('look3d', '3D: Look', [[0, 'Disc'], [1, 'Soft'], [2, 'Spark'], [3, 'Square']]), chk('add3d', '3D: Add Light'),
     ],
     draw: drawParticles,
     // WebGPU draws it instanced (gpu/particles.js), up to a million alive at once
@@ -815,7 +821,7 @@ void main() {
 ];
 
 // phase 4 effects (gfx/effectsMore.js)
-GFX.push(...MORE_GFX);
+GFX.push(...MORE_GFX, ...PRO_GFX, ...REST_GFX);
 
 // ---- Custom Shader: the user's own WGSL (WebGPU only; on WebGL the layer passes through) ----
 GFX.push({
@@ -837,6 +843,12 @@ GFX.push({
  * controls its source declares, named as declared, in the slots they are stored in.
  */
 export function effectParams(def, e) {
+  if (def?.type === 'meshWarp') {
+    // the grid's points that were moved
+    const { rows, columns } = gridSize(e?.params), moved = [];
+    for (let r = 0; r <= rows; r++) for (let c = 0; c <= columns; c++) if (e?.params?.[`${gridKey(r, c)}X`] !== undefined) moved.push({ ...pt(gridKey(r, c), `Point ${r + 1}, ${c + 1}`, 0, 0), at: [c / columns, r / rows] });
+    return [...def.params, ...moved];
+  }
   if (def?.type !== 'customShader') return def?.params || [];
   const declared = parseShaderParams(e?.params?.source ?? DEFAULT_SHADER).params;
   return [
@@ -858,6 +870,8 @@ const COST = {
   gaussianBlur: 98, directionalBlur: 48, radialBlur: 48, glow: 102, dropShadow: 102, lensBlur: 110, refineEdge: 280,
   simpleChoker: 170, stroke: 49, longShadow: 49, fractalNoise: 50, turbulentDisplace: 60, findEdges: 14, lumetri: 14, particles: 20,
   ...MORE_COST,
+  ...PRO_COST,
+  ...REST_COST,
 };
 export const fxCost = (type) => COST[type] ?? 4;
 /** A layer's effects that together cost no more than this always run at the frame's own size. */
@@ -893,7 +907,7 @@ const hx = (s) => {
  * 0..1 from (seed, particle, k): a PCG-style integer hash, the twin of rnd() in gpu/particles.js,
  * so the 2D canvas and WebGPU place every particle in the same spot.
  */
-function rand(seed, i, k) {
+export function rand(seed, i, k) {
   let h = (Math.imul(i, 747796405) + Math.imul(Math.max(0, Math.round(seed)), 1013904223) + Math.imul(k, -1403630843)) >>> 0;
   h = Math.imul((h >>> ((h >>> 28) + 4)) ^ h, 277803737) >>> 0;
   h = ((h >>> 22) ^ h) >>> 0;

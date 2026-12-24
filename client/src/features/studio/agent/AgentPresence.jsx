@@ -23,15 +23,15 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const FADE_AFTER = 12_000; // the cursor goes away this long after the last sign of the assistant
 // changes you see in the picture: the cursor goes to the canvas when the clip is on it
 const ON_CANVAS = new Set(['add_text', 'update_clip', 'set_keyframes', 'add_effect', 'remove_effect', 'set_filter', 'move_into_safe_area', 'update_captions',
-  'add_shape', 'update_shape', 'import_svg', 'animate_along_path', 'set_motion_path', 'morph_shape', 'style_words', 'add_motion', 'update_motion', 'add_map', 'update_map', 'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_expression',
-  'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene', 'set_text_animator', 'add_data_chart', 'align_clips', 'grade_color', 'track_video', 'remove_object', 'set_cloner', 'import_figma']);
+  'add_shape', 'update_shape', 'import_svg', 'edit_shape_contents', 'animate_along_path', 'set_motion_path', 'morph_shape', 'style_words', 'add_motion', 'update_motion', 'add_map', 'update_map', 'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_expression',
+  'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene', 'set_text_animator', 'add_data_chart', 'align_clips', 'grade_color', 'track_video', 'remove_object', 'ai_video', 'set_cloner', 'import_figma']);
 const WHOLE_CANVAS = new Set(['get_frame', 'get_frames', 'check_safe_area', 'update_project', 'set_social_guide']);
 
 const visible = (r) => !!r && r.width > 2 && r.height > 2;
 const frameEl = () => [...document.querySelectorAll('.studio .st-frame')].find((el) => visible(el.getBoundingClientRect()));
 
 /** Where a clip is drawn in the viewer, in screen pixels. */
-function canvasRect(id) {
+export function canvasRect(id) {
   const player = getPlayer();
   const size = player?.layoutSize;
   const l = player?.layout?.find((x) => x.id === id && !x.null && !x.adjustment);
@@ -46,7 +46,7 @@ function canvasRect(id) {
 }
 
 /** A clip on the timeline, cut to the part that is scrolled into view. */
-function timelineRect(id) {
+export function timelineRect(id) {
   const q = CSS.escape(id);
   const el = document.querySelector(`.studio .st-clip[data-clip-id="${q}"]`)
     || document.querySelector(`.studio [data-layer-row="${q}"] .ae-bar`)

@@ -17,7 +17,6 @@ export function LayoutCard({ clip }) {
   const f = flowOf(clip) || FLOW_DEFAULTS;
   const set = (k, v) => changeFlow(clip.id, { [k]: v }, k);
   return (
-    <div className="mt-2">
       <Card title="Auto layout" enabled={!!clip.flow} onToggle={(on) => changeFlow(clip.id, on ? {} : null)}
         summary={`${DIRS.find(([d]) => d === f.dir)?.[1]}, ${count} layer${count === 1 ? '' : 's'}`}
         info="Lines up the layers whose parent is this box, and grows the box to fit them when their words change. Drag a layer past its neighbour on the preview to change the order.">
@@ -35,6 +34,5 @@ export function LayoutCard({ clip }) {
         <Select label="Box size" value={f.hug} onChange={(v) => set('hug', v)} options={FLOW_HUGS} />
         {f.hug !== 'both' && <Select label="Spread" value={f.justify} onChange={(v) => set('justify', v)} options={FLOW_JUSTIFY} />}
       </Card>
-    </div>
   );
 }

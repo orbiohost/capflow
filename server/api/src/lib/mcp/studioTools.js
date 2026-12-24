@@ -1,18 +1,20 @@
 // The rest of the editor for an AI assistant: text animators, sliders for expressions, data files and
 // charts, lining clips up, colour grading, captions, and the work that reads a clip's frames or sound
 // (tracking, stabilizing, cutting out, removing an object, beats), which the editor does (agent/work.js).
+import { ANIMATOR_ABOUT, LOOK_ABOUT } from './catalogAbout.js';
 import { HttpError, badRequest, notFound } from '../errors.js';
 import { openEditors } from '../studioProjects.js';
 import { COLOR_SECONDARY, DEFAULT_COLOR, clipEnd, frameSize, uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
-import { CONTROL_TYPES, addControl } from '@framity/shared/studio/layers';
-import { ANIMATOR_PRESETS, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '@framity/shared/studio/textAnimator';
+import { CONTROL_TYPES, addControl, setDropdownItems } from '@framity/shared/studio/layers';
+import { ANIMATOR_PRESETS, LOOK_ORDERS, LOOK_UNITS, LOOP_PRESETS, TEXT_LOOKS, presetAnimators, BASED_ON, EASINGS, MODES, PROPS, SHAPES, compileExpression, makeAnimator, makeSelector } from '@framity/shared/studio/textAnimator';
 import { buildBarChart, columnsOf, dataSource } from '@framity/shared/studio/data';
 import { parseCube } from '@framity/shared/studio/lut';
 import { activeGuide, safeRect } from '@framity/shared/studio/guides';
 import { SPOKEN_LANGUAGES } from '@framity/shared';
 import { ask } from './editorLink.js';
 import { inEditor } from './saasTools.js';
+import { isServerWork, serverWork } from './serverWork.js';
 import { clonerTool, figmaTool } from './cloneTools.js';
 import { COMP_ARG } from './compTools.js';
 import { boxAt } from './safeArea.js';
@@ -103,10 +105,10 @@ export const describeAnimators = (clip) => (clip.kind === 'text' && clip.text?.a
 const animatorTool = {
   name: 'set_text_animator',
   title: 'Animate the letters of a title',
-  description: 'Text animators, as in After Effects: letters, words or lines get a position, scale, rotation, opacity, blur, tracking, skew or colour, as strongly as the selectors pick them, and the selection moves through the text. Start from a preset (list_catalog kind "text_animators") or build your own. A reveal is: props { opacity: 0, y: 60 } with one range selector { type: "range", based_on: "words", shape: "rampUp", end: 40, animate: { prop: "offset", from: -40, to: 100, duration: 1 } }. They work on top of the text\'s in / out / loop animation. rx, ry and z turn and move letters in 3D, in perspective (presets flipChars, tiltWords, flyThrough). For your own timing, set_keyframes on ta.<selector id>.start, end, offset or amount, or on ta.<animator id>.<prop>.',
+  description: 'Text animators, as in After Effects: letters, words or lines get a position, scale, rotation, opacity, blur, tracking, skew, colour, stroke, line spacing or other letters (charOffset: a decoding effect), as strongly as the selectors pick them, and the selection moves through the text. Start from a preset (list_catalog kind "text_animators") or build your own. A reveal is: props { opacity: 0, y: 60 } with one range selector { type: "range", based_on: "words", shape: "rampUp", end: 40, animate: { prop: "offset", from: -40, to: 100, duration: 1 } }. They work on top of the text\'s in / out / loop animation. rx, ry and z turn and move letters in 3D, in perspective (presets flipChars, tiltWords, flyThrough). For your own timing, set_keyframes on ta.<selector id>.start, end, offset or amount, or on ta.<animator id>.<prop>.',
   scope: 'write',
   inputSchema: obj({
-    ...P, ...BASE, clip_id: { type: 'string' }, preset: E(ANIMATOR_PRESETS.map((p) => p.id)), animators: { type: 'array', items: ANIMATOR },
+    ...P, ...BASE, clip_id: { type: 'string' }, preset: { type: 'string', description: `A ready-made look: ${[...ANIMATOR_PRESETS, ...LOOP_PRESETS].map((p) => p.id).join(', ')}; or one from the library, "<look>.<in|out>.<chars|words|lines>.<forward|backward|mixed>" (only the look is needed), look: ${TEXT_LOOKS.map(([id]) => id).join(', ')}` }, animators: { type: 'array', items: ANIMATOR },
     keep: { type: 'boolean', description: 'true: add to the animators it has. Default: replace them (an animator with an id is always changed in place)' },
     remove: { type: 'array', items: { type: 'string' }, description: 'Animator ids to take off' }, off: { type: 'boolean', description: 'Take all of them off' },
   }, ['project_id', 'clip_id']),
@@ -119,7 +121,8 @@ const animatorTool = {
     const find = (id) => list.find((x) => x.id === id) || (() => { throw notFound(`This text has no animator ${String(id).slice(0, 40)}`); })();
     for (const id of a.remove || []) find(id);
     list = list.filter((x) => !(a.remove || []).includes(x.id));
-    const fresh = a.preset ? structuredClone(ANIMATOR_PRESETS.find((p) => p.id === oneOf(a.preset, ANIMATOR_PRESETS.map((x) => x.id), 'preset')).make()) : [];
+    const fresh = a.preset ? presetAnimators(a.preset) : [];
+    if (!fresh) throw badRequest(`No text animation "${a.preset}": list_catalog kind "text_animators" has them`);
     for (const g of given) {
       const selectors = g.selectors === undefined ? null : g.selectors.map(selectorOf);
       if (selectors && (!selectors.length || selectors.length > 10)) throw badRequest('An animator has 1 to 10 selectors');
@@ -147,10 +150,10 @@ const animatorTool = {
 
 const controlTool = {
   name: 'set_control',
-  title: 'Add a slider for expressions',
-  description: 'A named slider, angle, checkbox or point on a layer (often a null) that expressions read: thisComp.layer("Controls").effect("Speed")(), or effect("Speed")() on the layer itself. One slider can drive many layers, and it can be animated with set_keyframes on ctrl.<control_id>. With control_id: change its name or value, or delete it.',
+  title: 'Add a control for expressions',
+  description: 'A named slider, angle, checkbox, point, colour, dropdown or layer picker on a layer (often a null) that expressions read: thisComp.layer("Controls").effect("Speed")(), or effect("Speed")() on the layer itself. A colour gives [r, g, b, a] (each 0..1) and drives fills; a dropdown gives the number of its item, from 1; a layer control gives the layer: effect("Target")().position. One control can drive many layers, and it can be animated with set_keyframes on ctrl.<control_id>. With control_id: change its name or value, or delete it.',
   scope: 'write',
-  inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, type: E(idsOf(CONTROL_TYPES)), name: { type: 'string' }, value: { description: 'slider: a number; angle: degrees; checkbox: true or false; point: [x, y] in project pixels', anyOf: [{ type: 'number' }, { type: 'boolean' }, { type: 'array', items: { type: 'number' } }] }, control_id: { type: 'string' }, delete: { type: 'boolean' } }, ['project_id', 'clip_id']),
+  inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, type: E(idsOf(CONTROL_TYPES)), name: { type: 'string' }, value: { description: 'slider: a number; angle: degrees; checkbox: true or false; point: [x, y] in project pixels; color: "#rrggbb"; dropdown: the item (its number from 1, or its name); layer: a clip id', anyOf: [{ type: 'number' }, { type: 'string' }, { type: 'boolean' }, { type: 'array', items: { type: 'number' } }] }, items: { type: 'array', maxItems: 100, items: { type: 'string' }, description: 'dropdown: its items' }, control_id: { type: 'string' }, delete: { type: 'boolean' } }, ['project_id', 'clip_id']),
   apply: (doc, a) => {
     const clip = editableClip(doc, a.clip_id);
     if (clip.kind === 'audio') throw badRequest('Put controls on a layer with a picture, or on a null');
@@ -170,13 +173,25 @@ const controlTool = {
       c = clip.controls.at(-1);
     }
     if (name) c.name = name;
+    if (a.items !== undefined) {
+      if (c.type !== 'dropdown') throw badRequest('items are for a dropdown');
+      if (!Array.isArray(a.items) || !setDropdownItems(doc, clip.id, c.id, a.items.map((x) => str(x, 'item', 100)))) throw badRequest('A dropdown needs at least one item');
+    }
     if (a.value !== undefined) {
       if (c.type === 'point') {
         if (!Array.isArray(a.value) || a.value.length !== 2) throw badRequest('A point takes [x, y] in project pixels');
         c.value = a.value.map((v) => num(v, 'value'));
+      } else if (c.type === 'color') c.value = color(a.value, 'value');
+      else if (c.type === 'dropdown') {
+        const i = typeof a.value === 'string' ? c.items.indexOf(a.value) + 1 : num(a.value, 'value');
+        if (!Number.isInteger(i) || i < 1 || i > c.items.length) throw badRequest(`The items are: ${c.items.map((x, n) => `${n + 1} ${x}`).join(', ')}`);
+        c.value = i;
+      } else if (c.type === 'layer') {
+        if (a.value === clip.id || !doc.clips.some((x) => x.id === a.value)) throw badRequest('A layer control takes the clip id of another layer of the same composition');
+        c.value = a.value;
       } else c.value = c.type === 'checkbox' ? (a.value ? 1 : 0) : num(a.value, 'value');
     }
-    return { clip_id: clip.id, control_id: c.id, name: c.name, type: c.type, value: c.value, read_with: `thisComp.layer(${JSON.stringify(clip.name || clip.kind)}).effect(${JSON.stringify(c.name)})()`, animate_as: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : `ctrl.${c.id}` };
+    return { clip_id: clip.id, control_id: c.id, name: c.name, type: c.type, value: c.value, ...(c.items ? { items: c.items } : {}), read_with: `thisComp.layer(${JSON.stringify(clip.name || clip.kind)}).effect(${JSON.stringify(c.name)})()`, animate_as: c.type === 'layer' ? null : c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : `ctrl.${c.id}` };
   },
 };
 
@@ -412,30 +427,35 @@ const isVideo = (clip) => {
 const TRACKS = {
   point: ['follow one spot; makes a null that moves with it', 1], two_points: ['follow two spots; the null also turns and scales', 2],
   corner_pin: ['follow a flat surface (a screen, a sign) by its corners: top left, top right, bottom right, bottom left; target_clip_id is bent onto it (none: a new solid)', 4],
-  mask: ['the mask mask_id follows what is under it', 0], camera: ['solve how the camera moved: adds a camera, so 3D layers stick to the scene, and gives points of the scene to put them at', 0],
-  face_mask: ['a mask around the face', 0], face_points: ['nulls on the eyes, nose and mouth', 0], cut_out: ['separates the subject at the point from its background with a mask (Roto Brush)', 1],
-  stabilize: ['smooths a shaky shot', 0],
+  mask: ['the mask mask_id (or several, mask_ids) follows the surface under it; surface bending for cloth, skin or paper; others_in_front when the clip\'s other masks mark what passes in front (track those first); put_on lays a layer on the surface', 0], camera: ['solve how the camera moved: adds a camera, so 3D layers stick to the scene, and gives points of the scene to put them at', 0],
+  face_mask: ['a mask around the face', 0], face_points: ['nulls on the eyes, nose and mouth', 0], cut_out: ['cuts the subject out of its background on every frame (Roto Brush): points on the subject at time; without: points on parts to leave out. Look at several frames afterwards; call it again at a time where the edge is wrong, with more points or without, and it is corrected from there on', 1, 30],
+  stabilize: ['smooths a shaky shot; method: move (default), perspective when the camera also tilts, mesh when near and far things shake differently', 0], rolling_shutter: ['straightens upright things that lean while the camera pans (rolling_rate: % of a frame the sensor takes, default 50; also works with stabilize)', 0],
 };
 const trackTool = {
   name: 'track_video',
   title: 'Track a video',
-  description: `Follows something in a video clip and makes ordinary layers, masks and keyframes from it. ${Object.entries(TRACKS).map(([k, [text]]) => `${k}: ${text}`).join('; ')}. To attach a title to something: track "point", then set_layer parent: the null. Points are fractions of the video's picture from its top left, at \`time\` (look with get_frame first; choose a spot with contrast, well inside the thing and not at its edge). It tracks from there to the end of the clip. Long clips take minutes: trim or split first. To cut out a person without a mask, update_clip remove_background is quicker.`,
+  description: `Makes ordinary layers, masks and keyframes. ${Object.entries(TRACKS).map(([k, [text]]) => `${k}: ${text}`).join('; ')}. To attach a title to something: track "point", then set_layer parent: the null. Points are fractions of the video's picture from its top left, at \`time\` (get_frame first; choose a spot with contrast, inside the thing). It tracks from there to the end of the clip. Long clips take minutes: trim or split first. Quicker for a person: update_clip remove_background.`,
   scope: 'write',
   inputSchema: obj({
-    ...P, ...BASE, comp_id: COMP_ARG, clip_id: { type: 'string' }, what: E(Object.keys(TRACKS)), points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …], 0..1' }, time: N('Timeline seconds. Default: the clip\'s start'),
-    target_clip_id: { type: 'string', description: 'corner_pin' }, mask_id: { type: 'string', description: 'mask' }, smoothness: { type: 'number', minimum: 1, maximum: 100, description: 'stabilize, default 50' },
+    ...P, ...BASE, comp_id: COMP_ARG, clip_id: { type: 'string' }, what: E(Object.keys(TRACKS)), points: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: '[[x, y], …], 0..1' }, without: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'cut_out: points on what to leave out' }, time: N('Timeline seconds. Default: the clip\'s start'),
+    target_clip_id: { type: 'string', description: 'corner_pin' }, mask_id: { type: 'string', description: 'mask' }, mask_ids: { type: 'array', items: { type: 'string' } }, surface: E(['flat', 'bending']), others_in_front: { type: 'boolean' }, put_on: { type: 'string', description: 'mask: a clip id, or "solid" for a new solid' }, smoothness: { type: 'number', minimum: 1, maximum: 100, description: 'stabilize, default 50' }, method: E(['move', 'perspective', 'mesh']), rolling_rate: { type: 'number', minimum: 0, maximum: 100 },
   }, ['project_id', 'clip_id', 'what']),
   run: (user, a) => {
     const what = oneOf(a.what, Object.keys(TRACKS), 'what');
     const need = TRACKS[what][1];
-    const points = need ? (a.points || []).map((p, i) => [num(p?.[0], `point ${i + 1} x`, { min: 0, max: 1 }), num(p?.[1], `point ${i + 1} y`, { min: 0, max: 1 })]) : undefined;
-    if (need && points.length !== need) throw badRequest(`${what} needs ${need} point${need > 1 ? 's' : ''}`);
-    return workOn(user, a, what, { points, time: a.time, target: a.target_clip_id, mask: a.mask_id, smoothness: a.smoothness !== undefined ? num(a.smoothness, 'smoothness', { min: 1, max: 100 }) : undefined }, (clip, doc, view) => {
+    const read = (list, name) => (list || []).slice(0, 30).map((p, i) => [num(p?.[0], `${name} ${i + 1} x`, { min: 0, max: 1 }), num(p?.[1], `${name} ${i + 1} y`, { min: 0, max: 1 })]);
+    const points = need ? read(a.points, 'point') : undefined;
+    const without = what === 'cut_out' && a.without?.length ? read(a.without, 'without') : undefined;
+    const most = TRACKS[what][2] || need;
+    if (need && !without && (points.length < need || points.length > most)) throw badRequest(`${what} needs ${need} point${need > 1 ? 's' : ''}`);
+    return workOn(user, a, what, { points, without, time: a.time, target: what === 'mask' && a.put_on && a.put_on !== 'solid' ? a.put_on : a.target_clip_id, solid: what === 'mask' && a.put_on === 'solid', mask: a.mask_id, masks: a.mask_ids?.length ? a.mask_ids.slice(0, 12) : undefined, bend: a.surface !== undefined && oneOf(a.surface, ['flat', 'bending'], 'surface') === 'bending', front: !!a.others_in_front, method: a.method !== undefined ? oneOf(a.method, ['move', 'perspective', 'mesh'], 'method') : undefined, rolling: a.rolling_rate !== undefined ? num(a.rolling_rate, 'rolling_rate', { min: 0, max: 100 }) : undefined, smoothness: a.smoothness !== undefined ? num(a.smoothness, 'smoothness', { min: 1, max: 100 }) : undefined }, (clip, doc, view) => {
       isVideo(clip);
+      if (without && !points.length && !clip.roto?.mediaId) throw badRequest('Give points on the subject first; without only corrects a cut-out that is there');
       if (a.time !== undefined && (num(a.time, 'time') < clip.start - 1e-6 || a.time >= clipEnd(clip))) throw badRequest(`time is outside the clip, which runs from ${round(clip.start)} to ${round(clipEnd(clip))} s`);
-      if (what === 'mask' && !clip.masks?.some((m) => m.id === a.mask_id)) throw badRequest('mask_id must be a mask of this clip (set_mask makes one)');
-      if (what === 'corner_pin' && a.target_clip_id) {
-        const t = visible(view, a.target_clip_id);
+      if (what === 'mask' && !(a.mask_ids?.length ? a.mask_ids : [a.mask_id]).every((id) => clip.masks?.some((m) => m.id === id))) throw badRequest('mask_id must be a mask of this clip (set_mask makes one)');
+      const on = what === 'corner_pin' ? a.target_clip_id : what === 'mask' && a.put_on !== 'solid' ? a.put_on : null;
+      if (on) {
+        const t = visible(view, on);
         if (t.id === clip.id) throw badRequest('The target must be another clip');
       }
     });
@@ -455,6 +475,27 @@ const removeTool = {
       local.from = a.from !== undefined ? Math.max(0, num(a.from, 'from') - clip.start) : 0;
       local.to = a.to !== undefined ? Math.min(clip.duration, num(a.to, 'to') - clip.start) : clip.duration;
       if (local.to - local.from < 0.05) throw badRequest('from and to must be inside the clip');
+    }, { ownEditor: true });
+  },
+};
+const AI_VIDEO = {
+  depth: 'works out how far everything in the shot is (a hidden grey layer: white is near), then adds effect to the clip: depthBlur (camera focus; focus 0 far..100 near), depthFog (mist in the distance), depthLight (a lamp in the scene). none: only the map, for the mapLayer of any effect. A clip that has its map gets another effect at once',
+  upscale: 'makes the video 2 or 4 times as big with sharp detail (up to 4K); the clip then plays the new video',
+};
+const aiVideoTool = {
+  name: 'ai_video',
+  title: 'Depth or upscale (AI)',
+  description: `Runs an AI model over a video clip on the user's own device and keeps the result in the project. ${Object.entries(AI_VIDEO).map(([k, text]) => `${k}: ${text}`).join('; ')}. The first time downloads the model (depth 50 MB, upscale 5 MB). Upscaling takes about half a second a frame or more: trim the clip first. Set the effects with update_layer_effect.`,
+  scope: 'write',
+  inputSchema: obj({ ...P, ...BASE, comp_id: COMP_ARG, clip_id: { type: 'string' }, what: E(Object.keys(AI_VIDEO)), effect: E(['depthBlur', 'depthFog', 'depthLight', 'none'], 'depth, default depthBlur'), times: { type: 'integer', enum: [2, 4], description: 'upscale, default 2' } }, ['project_id', 'clip_id', 'what']),
+  run: (user, a) => {
+    const what = oneOf(a.what, Object.keys(AI_VIDEO), 'what');
+    const effect = a.effect === undefined ? 'depthBlur' : oneOf(a.effect, ['depthBlur', 'depthFog', 'depthLight', 'none'], 'effect');
+    if (a.times !== undefined && ![2, 4].includes(a.times)) throw badRequest('times is 2 or 4');
+    return workOn(user, a, what, what === 'depth' ? { effect: effect === 'none' ? null : effect } : { times: a.times || 2 }, (clip, doc) => {
+      isVideo(clip);
+      const m = doc.media.find((x) => x.id === clip.mediaId);
+      if (what === 'upscale' && m && 3840 / Math.max(m.width || 1, m.height || 1) < 1.2) throw badRequest('This video is 4K already');
     }, { ownEditor: true });
   },
 };
@@ -501,7 +542,9 @@ const checkTool = {
   annotations: { readOnlyHint: true },
   run: async (user, a) => {
     const id = projectId(a);
-    const answer = await ask(user.id, id, 'workStatus', { work_id: str(a.work_id, 'work_id', 80) }, 55_000);
+    const work = str(a.work_id, 'work_id', 80);
+    if (isServerWork(work)) return tell(await serverWork(user.id, id, work), { project_id: id });
+    const answer = await ask(user.id, id, 'workStatus', { work_id: work }, 55_000);
     return tell(answer, { project_id: id, version: Number(answer.version) || undefined, live: openEditors(user.id, id) > 0, ...(answer.unsaved ? { unsaved: true } : {}) });
   },
 };
@@ -534,20 +577,22 @@ const deleteTracks = {
 const deleteMarkers = {
   name: 'delete_markers',
   title: 'Delete markers',
-  description: 'Take markers off the timeline: by id, all with a label (e.g. "Beat"), or all: true.',
+  description: 'Take markers off the timeline, or off one layer with clip_id: by id, all with a label (e.g. "Beat"), or all: true.',
   scope: 'write',
   annotations: { destructiveHint: true },
-  inputSchema: obj({ ...P, ...BASE, marker_ids: { type: 'array', items: { type: 'string' } }, label: { type: 'string' }, all: { type: 'boolean' } }, ['project_id']),
+  inputSchema: obj({ ...P, ...BASE, marker_ids: { type: 'array', items: { type: 'string' } }, label: { type: 'string' }, all: { type: 'boolean' }, clip_id: { type: 'string' } }, ['project_id']),
   apply: (doc, a) => {
     if (!a.all && a.label === undefined && !a.marker_ids?.length) throw badRequest('Give marker_ids, a label or all');
-    const before = doc.markers || [];
+    const on = a.clip_id !== undefined ? editableClip(doc, a.clip_id) : doc;
+    const before = on.markers || [];
     const kept = before.filter((m) => !(a.all || (a.label !== undefined && m.label === a.label) || a.marker_ids?.includes(m.id)));
     if (kept.length === before.length) throw notFound('No such markers');
-    doc.markers = kept;
+    if (on === doc || kept.length) on.markers = kept;
+    else delete on.markers;
     return { deleted: before.length - kept.length, left: kept.length };
   },
 };
 
-export const STUDIO_TOOLS = [animatorTool, controlTool, dataTool, chartTool, alignTool, gradeTool, trackTool, removeTool, captionsTool, beatsTool, clonerTool, figmaTool(workOn), checkTool, deleteTracks, deleteMarkers];
+export const STUDIO_TOOLS = [animatorTool, controlTool, dataTool, chartTool, alignTool, gradeTool, trackTool, removeTool, aiVideoTool, captionsTool, beatsTool, clonerTool, figmaTool(workOn), checkTool, deleteTracks, deleteMarkers];
 /** list_catalog kind "text_animators". */
-export const animatorCatalog = () => ({ text_animators: ANIMATOR_PRESETS.map((p) => ({ id: p.id, name: p.name })), use: 'set_text_animator preset' });
+export const animatorCatalog = () => ({ text_animators: [...ANIMATOR_PRESETS, ...LOOP_PRESETS].map((p) => ({ id: p.id, name: p.name, about: ANIMATOR_ABOUT[p.id] })), library: { looks: TEXT_LOOKS.map(([id, name]) => ({ id, name, about: LOOK_ABOUT[id] })), way: ['in', 'out'], by: LOOK_UNITS.map(([u]) => u), order: LOOK_ORDERS.map(([o]) => o), example: 'blurRise.in.words.forward' }, use: 'set_text_animator preset' });

@@ -7,8 +7,11 @@
 import { soloTest } from './visibility';
 import { CORNERS, SHAPE_OPERATORS, SHAPE_OPS, TEXT_NUMBERS, TEXT_PATH_KEYS, animatedState, clipEnd, ease, frameSize, hasGlass, scaleSplit, sectionOff, sourceTimeAt, valueAt } from '../model';
 import { gifFrameAt } from '../media';
+import { isMasked, isViewed, rotoAt } from './mattes';
+import { footageOf, withAlpha } from './footage';
 import { assetGif, assetImage, assetLottie, emojiKey } from './assets';
 import { GL_EFFECTS, compositeOp, transitionWindow } from './catalog';
+import { flatOutline, hasSoftPoints } from '@framity/shared/studio/maskShape';
 import { cornerRect, drawLensFlare, drawOverlay, drawSocial, drawText, drawTransition, hash, stickerAnim, tracePath } from './draw';
 import { drawCaptions, drawWatermark } from './captionRender';
 import { drawMotion } from './motion';
@@ -21,7 +24,8 @@ import { liveAnimators } from './textAnimator';
 import { CLONER_NUMBERS, cloneList, hasCloner } from '@framity/shared/studio/cloner';
 import { IDENTITY, applyDir, decompose, invert, lumaFilter, lumaToAlpha, mul, parentMatrix, trs, turnOf } from './layerMath';
 import { shapeWithOutlines } from '@framity/shared/studio/morph';
-import { exprText, restoreExprScope, setExprScope } from './expressions';
+import { itemsAt, movedItems } from '@framity/shared/studio/shapeItems';
+import { textAt, textMoves, restoreExprScope, setEffectDefs, setExprScope } from './expressions';
 import { drawShapeLayer } from './shapeOps';
 import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 
@@ -29,10 +33,10 @@ import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 const PAINT_KEYS = { text: ['color', 'strokeColor', 'bgColor'], shape: ['fill', 'stroke'] };
 /** `obj` with its keyframed paints at local time t (the same object when none are keyframed). */
 function animatedPaints(clip, prefix, obj, fields, t) {
-  if (!clip.keyframes || !obj) return obj;
+  if (!obj) return obj;
   let out = obj;
   for (const f of fields) {
-    if (clip.keyframes[`${prefix}.${f}`]?.length) {
+    if (clip.keyframes?.[`${prefix}.${f}`]?.length || clip.expr?.[`${prefix}.${f}`]) {
       if (out === obj) out = { ...obj };
       out[f] = valueAt(clip, `${prefix}.${f}`, t);
     }
@@ -40,17 +44,26 @@ function animatedPaints(clip, prefix, obj, fields, t) {
   return out;
 }
 import { hookKeyOf, lookupHook, withEssentials } from '../advanced/essentials';
-import { compFrame } from '@framity/shared/studio/comps';
+import { hasDabs, strokeBlend, strokePicture } from './paintStroke';
+import { compFrame, pastEnd } from '@framity/shared/studio/comps';
 import { gfxEngine } from './gfx/engine';
 import { soundNow } from './soundFrame';
-import { GFX_BY_TYPE, LIGHT_COST, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
+import { GFX_BY_TYPE, LIGHT_COST, effectParams, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
+import { lightOf } from './hdr';
 import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
+import { liveCamera } from '@framity/shared/studio/layers';
+import { Mix, drawProfile, freeMixes, mixesAll, needsMixer } from './mixer';
+import { anyCollapsed, openCollapsed } from './collapse';
+
+// effect("Gaussian Blur")("Blurriness") in an expression
+setEffectDefs((e) => (GFX_BY_TYPE[e.type] ? { name: GFX_BY_TYPE[e.type].name, params: effectParams(GFX_BY_TYPE[e.type], e) } : null));
 
 const MEDIA_KINDS = ['video', 'image', 'gif', 'lottie', 'compound', 'placeholder', 'color', 'overlay'];
 
 // offscreen canvases: each nesting depth (compound clips / pre-comps) gets its own block, so a
 // nested comp never draws into a canvas its parent is still using
-const slot = (depth, i) => depth * 24 + i;
+const slot = (depth, i) => depth * 26 + i;
+const EYE_SLOT = 960; // the pictures of a stereo camera's two eyes, past every nesting depth
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -97,6 +110,12 @@ export class Compositor {
     this.layers = [];
     if (this.scratch) this.scratch.width = this.scratch.height = 0;
     this.scratch = null;
+    this.sampler?.dispose();
+    this.sampler = this.samples = null;
+    for (const c of this.nearComps || []) c?.dispose();
+    this.nearComps = null;
+    freeMixes(this.mixes);
+    this.mixes = null;
   }
 
   layer(i, W, H) {
@@ -116,6 +135,16 @@ export class Compositor {
     return { canvas: c, ctx };
   }
 
+  /** render(), drawn again until nothing is missing (exports: effects that look at the frames around). */
+  async renderWhole(...args) {
+    let layout = this.render(...args);
+    for (let i = 0; this.pending.length && i < 60; i++) {
+      await Promise.all(this.pending);
+      layout = this.render(...args);
+    }
+    return layout;
+  }
+
   /**
    * Draw `doc` at time `t`. Returns hit-test layout for the preview's handles:
    * [{ id, cx, cy, rot (rad), sx, sy, x0, y0, x1, y1 }] (local rect around the pivot).
@@ -124,6 +153,7 @@ export class Compositor {
    */
   render(ctx, doc, t, W, H, opts = {}) {
     const layout = [];
+    this.pending = []; // what this frame still waits for (frames around it): draw it again after
     // big video frames scaled down to the canvas: 'low' smoothing makes them shimmer and alias
     this.smoothing = opts.smoothing || 'high';
     this.noFx = !!opts.noFx;
@@ -134,6 +164,58 @@ export class Compositor {
     ctx.imageSmoothingQuality = this.smoothing;
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
+    // a camera set to 3D glasses: the whole frame is drawn once per eye, then put together
+    const cam = !opts.captionsOnly && !(opts.preview && opts.view3d && opts.view3d.kind !== 'active') && threeReady() ? liveCamera(doc.clips, t) : null;
+    const stereo = cam?.cam?.stereo && cam.cam.stereo !== 'off' ? cam.cam.stereo : null;
+    if (stereo) this.stereo(ctx, stereo, W, H, (c, eye) => {
+      this.eye = eye;
+      try {
+        this.paintFrame(c, doc, t, W, H, opts, eye === (stereo === 'right' ? 1 : -1) ? layout : []);
+      } finally {
+        this.eye = 0;
+      }
+    });
+    else this.paintFrame(ctx, doc, t, W, H, opts, layout);
+    ctx.restore();
+    // two pictures in one frame: no layer is where its handles would be
+    return stereo === 'sideBySide' || stereo === 'overUnder' ? [] : layout;
+  }
+
+  /** Put the pictures of both eyes together. draw(ctx, eye): -1 = the left eye, 1 = the right one. */
+  stereo(ctx, mode, W, H, draw) {
+    if (mode === 'left' || mode === 'right') return draw(ctx, mode === 'left' ? -1 : 1);
+    const pair = [-1, 1].map((eye) => {
+      const l = this.layer(EYE_SLOT + (eye < 0 ? 0 : 1), W, H);
+      l.ctx.save();
+      draw(l.ctx, eye);
+      l.ctx.restore();
+      return l;
+    });
+    ctx.clearRect(0, 0, W, H);
+    if (mode === 'anaglyph') {
+      // the left eye's red with the right eye's green and blue
+      pair.forEach(({ canvas, ctx: c }, i) => {
+        const cut = this.layer(EYE_SLOT + 2, W, H);
+        cut.ctx.drawImage(canvas, 0, 0);
+        c.save();
+        c.setTransform(1, 0, 0, 1, 0, 0);
+        c.globalAlpha = 1;
+        c.globalCompositeOperation = 'multiply';
+        c.fillStyle = i ? '#00ffff' : '#ff0000';
+        c.fillRect(0, 0, W, H);
+        c.globalCompositeOperation = 'destination-in'; // keep what was see-through see-through
+        c.drawImage(cut.canvas, 0, 0);
+        c.restore();
+        ctx.globalCompositeOperation = i ? 'lighter' : 'source-over';
+        ctx.drawImage(canvas, 0, 0);
+      });
+      ctx.globalCompositeOperation = 'source-over';
+    } else pair.forEach(({ canvas }, i) => (mode === 'sideBySide' ? ctx.drawImage(canvas, (i * W) / 2, 0, W / 2, H) : ctx.drawImage(canvas, 0, (i * H) / 2, W, H / 2)));
+    return undefined;
+  }
+
+  /** The background, every layer, the captions and the watermark. */
+  paintFrame(ctx, doc, t, W, H, opts, layout) {
     const bg = opts.background || doc.settings?.background || '#000';
     ctx.fillStyle = isGradient(bg) ? canvasPaint(ctx, bg, 0, 0, W, H) : bg;
     if (opts.transparent) ctx.clearRect(0, 0, W, H);
@@ -144,8 +226,6 @@ export class Compositor {
       if (box) layout.push({ id: CAPTIONS_ID, cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, rot: 0, sx: 1, sy: 1, x0: (box.x0 - box.x1) / 2, y0: (box.y0 - box.y1) / 2, x1: (box.x1 - box.x0) / 2, y1: (box.y1 - box.y0) / 2, caption: true });
     }
     if (opts.watermark) drawWatermark(ctx, opts.watermark, W, H);
-    ctx.restore();
-    return layout;
   }
 
   renderTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc) {
@@ -157,22 +237,131 @@ export class Compositor {
     // hook("Name"): the pre-comp uses being drawn around these layers, nearest first
     const stack = this.hookStack;
     const hooks = stack.length ? { hook: (name) => lookupHook(stack, name), hookKey: hookKeyOf(stack) } : { hook: null, hookKey: null };
-    const exprScope = setExprScope({ clips, tracks, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [], markers: depth ? [] : doc?.markers || [], measure: (c, lt) => layerSize(c, lt, doc), ...hooks });
+    if (!depth && this.samples && !this.sampling) this.samples.pictures.clear(); // sampled pictures last one frame
+    const scopeOf = (list, rows, more) => ({ clips: list, tracks: rows, W: size.width, H: size.height, fps: doc?.settings?.fps || 30, data: doc?.dataSources || [], comps: doc?.comps || [], measure: (c, lt) => layerSize(c, lt, doc), sample: (...a) => this.sampleLayer(doc, list, rows, size, opts, ...a), ...more });
+    const exprScope = setExprScope(scopeOf(clips, tracks, { markers: depth ? [] : doc?.markers || [], ...hooks }));
     try {
-      this.drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc);
+      let opened = null;
+      if (anyCollapsed(clips, t)) {
+        const all = openCollapsed(tracks, clips, t, (use, T, fn) => {
+          const before = this.hookStack;
+          if (use.nested.essentials?.length) this.hookStack = [...before, use];
+          const s = this.hookStack;
+          const scope = setExprScope(scopeOf(use.nested.clips, use.nested.tracks, { markers: [], ...(s.length ? { hook: (name) => lookupHook(s, name), hookKey: hookKeyOf(s) } : { hook: null, hookKey: null }) }));
+          try {
+            fn();
+          } finally {
+            this.hookStack = before;
+            restoreExprScope(scope);
+          }
+        });
+        ({ tracks, clips, opened } = all);
+        this.clips = clips;
+      }
+      const inner = opened && layout ? [] : layout;
+      const mixing = mixesAll(doc?.settings) || clips.some((c) => needsMixer(blendOf(c)) && t >= c.start && t < clipEnd(c) + 5);
+      const mix = mixing && !this.sampling ? Mix.open(this.gfx(), ctx, W, H, { pool: (this.mixes ||= {}), key: depth, settings: doc?.settings, view: depth ? '' : doc?.settings?.view, seed: 1 + Math.round(t * 1000) }) : null;
+      this.drawTracks(ctx, tracks, clips, t, W, H, inner, opts, depth, doc, mix);
+      mix?.sync(true);
+      if (opened && layout) this.openedLayout(layout, inner, opened, t, W, H);
     } finally {
       this.clips = outer;
       restoreExprScope(exprScope);
     }
   }
 
-  drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc) {
+  /** Layers of a collapsed pre-comp are picked, outlined and moved as the pre-comp. */
+  openedLayout(layout, inner, opened, t, W, H) {
+    const own = new Map(opened.map((c) => [`${c.id}/`, []]));
+    for (const e of inner) {
+      const key = [...own.keys()].find((k) => e.id.startsWith(k));
+      if (key) own.get(key).push(e);
+      else layout.push(e);
+    }
+    for (const c of opened) {
+      const parts = own.get(`${c.id}/`);
+      if (!c.threeD) {
+        const lt = Math.max(0, Math.min(c.duration, t - c.start)), { transform: tr } = animatedState(c, lt);
+        const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H, f = compFrame(c.nested) || { w: 1, h: 1 };
+        const { cx, cy, rot, sx, sy, sh } = this.poseOf(c, t, W, H);
+        layout.push({ id: c.id, cx, cy, rot, sx, sy, sh, x0: (-W * f.w) / 2 - ax, y0: (-H * f.h) / 2 - ay, x1: (W * f.w) / 2 - ax, y1: (H * f.h) / 2 - ay });
+        continue;
+      }
+      // in 3D: around everything it shows
+      const pts = parts.flatMap((e) => e.quad || [[e.cx + e.x0 * e.sx, e.cy + e.y0 * e.sy], [e.cx + e.x1 * e.sx, e.cy + e.y1 * e.sy]]).map((p) => (Array.isArray(p) ? p : [p.x, p.y])).filter((p) => p.every(Number.isFinite));
+      if (!pts.length) continue;
+      const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+      layout.push({ id: c.id, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rot: 0, sx: 1, sy: 1, x0: (x0 - x1) / 2, y0: (y0 - y1) / 2, x1: (x1 - x0) / 2, y1: (y1 - y0) / 2 });
+    }
+  }
+
+  /** A layer (or a transition into one) drawn by draw(layer) on its own and mixed in on the GPU. */
+  mixIn(mix, clip, W, H, depth, draw) {
+    const l = this.layer(slot(depth, 23), W, H);
+    this.floatPic = null;
+    draw(l);
+    const pic = this.floatPic;
+    this.floatPic = null;
+    const mode = clip.preserve ? 'atop' : blendOf(clip) || 'normal';
+    mix.blend(pic && pic.clip === clip && pic.engine === mix.mixer.engine && pic.engine.runs === pic.run ? pic : l.canvas, mode);
+  }
+
+  /**
+   * sampleImage() in expressions: the average colour of a layer around point p (px from its middle),
+   * [r, g, b, a] each 0..1. The layer is drawn small, on a compositor of its own (this one is in the
+   * middle of a frame), and its picture is kept for the other expressions of the frame.
+   */
+  sampleLayer(doc, clips, tracks, size, opts, clip, p, radius, postEffect, T) {
+    if (this.sampling) return null; // a layer sampled while it is being sampled
+    const k = Math.min(1, 480 / Math.max(size.width, size.height));
+    const W = Math.max(1, Math.round(size.width * k)), H = Math.max(1, Math.round(size.height * k));
+    const key = `${clip.id}@${T}:${postEffect}`;
+    const memo = (this.samples ||= { doc: null, pictures: new Map() });
+    if (memo.doc !== doc) Object.assign(memo, { doc, pictures: new Map() });
+    let px = memo.pictures.get(key);
+    if (!px) {
+      this.sampler ||= new Compositor({ fx: this.ownFx, fxFactory: this.fxFactory, frames: this.frames, segment: this.segment, luts: this.luts, gfx: this.gfx });
+      const s = this.sampler;
+      const { canvas, ctx } = s.layer(slot(0, 20), W, H);
+      this.sampling = s.sampling = true;
+      s.clips = clips;
+      const flat = { ...flatLayer(clip), hidden: false, ...(postEffect ? {} : { gfx: null, effects: [], masks: null }) };
+      try {
+        s.drawLayer(ctx, flat, T, W, H, null, { ...opts, view3d: null }, 0, doc, true);
+        px = canvas.getContext('2d').getImageData(0, 0, W, H).data;
+      } catch {
+        px = new Uint8ClampedArray(W * H * 4);
+      } finally {
+        this.sampling = s.sampling = false;
+      }
+      if (memo.pictures.size > 24) memo.pictures.clear();
+      memo.pictures.set(key, px);
+    }
+    const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
+    const cx = ((box.x + box.w / 2) * size.width + (Number(p?.[0]) || 0)) * k, cy = ((box.y + box.h / 2) * size.height + (Number(p?.[1]) || 0)) * k;
+    const rx = Math.max(0.5, Math.abs(radius[0] || 0) * k), ry = Math.max(0.5, Math.abs(radius[1] ?? radius[0] ?? 0) * k);
+    let r = 0, g = 0, b = 0, a = 0, n = 0;
+    for (let y = Math.max(0, Math.floor(cy - ry + 0.5)); y < Math.min(H, Math.max(Math.floor(cy - ry + 0.5) + 1, Math.ceil(cy + ry - 0.5))); y++) {
+      for (let x = Math.max(0, Math.floor(cx - rx + 0.5)); x < Math.min(W, Math.max(Math.floor(cx - rx + 0.5) + 1, Math.ceil(cx + rx - 0.5))); x++) {
+        const i = (y * W + x) * 4, al = px[i + 3];
+        r += px[i] * al;
+        g += px[i + 1] * al;
+        b += px[i + 2] * al;
+        a += al;
+        n++;
+      }
+    }
+    return a ? [r / a / 255, g / a / 255, b / a / 255, a / n / 255] : [0, 0, 0, 0];
+  }
+
+  drawTracks(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, mix = null) {
     // solo, of tracks (Basic mode) and of layers (Advanced mode): only soloed layers draw
     const soloed = soloTest(tracks, clips);
     const skip = (c) => c.hidden || (c.guide && !opts.preview) || (soloed && !soloed(c));
     // a comp with 3D layers or a camera goes through the 3D path (Three.js, loaded on first use)
     if (needs3D(clips)) {
-      if (threeReady()) return this.drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip);
+      if (threeReady()) return this.drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip, mix);
       load3D();
     }
     // bottom of the list draws first
@@ -193,15 +382,21 @@ export class Compositor {
           // neither side shows: no transition either (one through black would still paint the frame)
           if (skip(A) && skip(B)) break;
           const p = (t - win.from) / tr.duration;
+          mix?.sync();
           const la = this.layer(slot(depth, 1), W, H);
           const lb = this.layer(slot(depth, 2), W, H);
           if (!skip(A)) this.drawLayer(la.ctx, A, t, W, H, null, opts, depth, doc, true, ctx.canvas);
           if (!skip(B)) this.drawLayer(lb.ctx, B, t, W, H, layout, opts, depth, doc, true, ctx.canvas);
-          ctx.save();
-          ctx.globalCompositeOperation = compositeOp(blendOf(B));
           // live: playing in the preview, where weaker GPUs morph at a smaller size (paused + export: full)
-          drawTransition(ctx, tr.type, la.canvas, lb.canvas, p, W, H, opts.preview && opts.playing ? { ...tr, live: true } : tr);
-          ctx.restore();
+          const how = opts.preview && opts.playing ? { ...tr, live: true } : tr;
+          if (mix?.takes(B, blendOf(B))) this.mixIn(mix, B, W, H, depth, (l) => drawTransition(l.ctx, tr.type, la.canvas, lb.canvas, p, W, H, how));
+          else {
+            ctx.save();
+            ctx.globalCompositeOperation = compositeOp(blendOf(B));
+            drawTransition(ctx, tr.type, la.canvas, lb.canvas, p, W, H, how);
+            ctx.restore();
+            mix?.touched();
+          }
           drawn = true;
         }
       }
@@ -211,22 +406,43 @@ export class Compositor {
         if (!(t >= clip.start && t < clipEnd(clip))) continue;
         if (skip(clip)) continue;
         if (clip.kind === 'adjustment') {
+          mix?.sync();
           this.applyAdjustment(ctx, clip, t - clip.start, W, H, doc, opts, depth, layout);
+          mix?.touched();
           continue;
         }
         // a transition at the clip's own start / end with no clip on the other side (from / to black)
         const solo = soloTransition(clip, onTrack[k - 1], onTrack[k + 1], t);
         if (solo) {
+          mix?.sync();
           const l = this.layer(slot(depth, 1), W, H);
           this.drawLayer(l.ctx, clip, t, W, H, layout, opts, depth, doc, true, ctx.canvas);
+          const show = (c) => (solo.side === 'in' ? drawTransition(c, solo.type, null, l.canvas, solo.p, W, H, solo.tr) : drawTransition(c, solo.type, l.canvas, null, solo.p, W, H, solo.tr));
+          if (mix?.takes(clip, blendOf(clip))) {
+            this.mixIn(mix, clip, W, H, depth, (own) => show(own.ctx));
+            continue;
+          }
           ctx.save();
           ctx.globalCompositeOperation = compositeOp(blendOf(clip));
-          if (solo.side === 'in') drawTransition(ctx, solo.type, null, l.canvas, solo.p, W, H, solo.tr);
-          else drawTransition(ctx, solo.type, l.canvas, null, solo.p, W, H, solo.tr);
+          show(ctx);
           ctx.restore();
-        } else this.drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc);
+          mix?.touched();
+        } else this.putLayer(ctx, clip, t, W, H, layout, opts, depth, doc, mix);
       }
     }
+  }
+
+  /** A layer onto the picture: straight on the canvas, or through the GPU mixer. */
+  putLayer(ctx, clip, t, W, H, layout, opts, depth, doc, mix) {
+    if (!mix) return this.drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc);
+    if (!mix.takes(clip, blendOf(clip))) {
+      mix.sync();
+      this.drawLayer(ctx, clip, t, W, H, layout, opts, depth, doc);
+      return mix.touched();
+    }
+    // glass looks at the picture behind it
+    if (hasGlass(clip) || (clip.kind === 'compound' && deepGlass(clip.nested?.clips))) mix.sync();
+    return this.mixIn(mix, clip, W, H, depth, (l) => this.drawLayer(l.ctx, clip, t, W, H, layout, { ...opts, floats: mix.always }, depth, doc, true, ctx.canvas));
   }
 
   /**
@@ -235,7 +451,7 @@ export class Compositor {
    * composited as one picture, the way After Effects groups 3D layers between 2D ones. The camera
    * and lights affect every 3D run.
    */
-  drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip) {
+  drawTracks3D(ctx, tracks, clips, t, W, H, layout, opts, depth, doc, skip, mix = null) {
     const order = [];
     for (let i = tracks.length - 1; i >= 0; i--) {
       const track = tracks[i];
@@ -251,9 +467,12 @@ export class Compositor {
     let block = [];
     const flush = () => {
       if (!block.length) return;
+      const seeing = block.some((c) => hasGlass(c) || (c.kind === 'compound' && deepGlass(c.nested?.clips)));
+      if (!mix?.always || seeing) mix?.sync();
       const out = r3d.render({
         layers: block, all: clips, t, W, H, PW: size.width, PH: size.height,
         view: opts.preview ? opts.view3d : null,
+        eye: this.eye || 0,
         // each 3D layer's own picture: drawn untransformed, with its masks and effects
         // under: what is behind it, in its own space (a pre-comp with glass inside)
         texture: (c, under = null) => {
@@ -268,6 +487,15 @@ export class Compositor {
           const e = flat.find((x) => x.id === c.id);
           r3d.rects.set(c.id, e ? { x0: e.cx + Math.min(e.x0, e.x1) * Math.abs(e.sx), y0: e.cy + Math.min(e.y0, e.y1) * Math.abs(e.sy), x1: e.cx + Math.max(e.x0, e.x1) * Math.abs(e.sx), y1: e.cy + Math.max(e.y0, e.y1) * Math.abs(e.sy) } : null);
           return tex.canvas;
+        },
+        // a title whose letters stand on their own: its picture without them, and the letters
+        letters: (c) => {
+          const list = [], before = this.letters;
+          this.letters = { id: c.id, list };
+          const tex = r3d.texture(c.id, W, H);
+          this.drawLayer(tex.ctx, { ...flatLayer(c), glass: null, gfx: [], masks: [] }, t, W, H, [], opts, depth, doc, true);
+          this.letters = before;
+          return { canvas: tex.canvas, list };
         },
         // which layers need what is behind them drawn first: 'glass', or 'inside' (a pre-comp with glass in it)
         sees: (c) => (hasGlass(c) && this.glassAt(c, t - c.start, H) ? 'glass' : null) || (c.kind === 'compound' && deepGlass(c.nested?.clips) ? 'inside' : null),
@@ -292,6 +520,8 @@ export class Compositor {
           ctx.drawImage(picture, 0, 0);
           ctx.restore();
         },
+        // the real light values, when that layer shows an HDR picture and nothing was done to it
+        envLight: (c) => (c.kind === 'image' && !c.gfx?.some((e) => e.enabled !== false) && !c.masks?.length ? lightOf(doc?.media?.find((m) => m.id === c.mediaId), (p) => this.pending?.push(p)) : null),
         // an environment light's source: that layer's whole picture (shown or hidden), untransformed
         envTexture: (c) => {
           const tex = r3d.texture(`env:${c.id}`, W, H);
@@ -312,12 +542,16 @@ export class Compositor {
         },
       });
       // (with glass in the block, it has already drawn itself in, back to front)
-      if (out) {
+      if (seeing) mix?.touched();
+      if (out && mix?.always && out.width === W && out.height === H) mix.blend(out);
+      else if (out) {
+        mix?.sync();
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.globalCompositeOperation = 'source-over';
         ctx.drawImage(out, 0, 0);
         ctx.restore();
+        mix?.touched();
       }
       // the viewer picks 3D layers by their projected outline and moves them with the gizmo
       if (layout) {
@@ -338,8 +572,11 @@ export class Compositor {
         continue;
       }
       flush();
-      if (c.kind === 'adjustment') this.applyAdjustment(ctx, c, t - c.start, W, H, doc, opts, depth, layout);
-      else this.drawLayer(ctx, c, t, W, H, layout, opts, depth, doc);
+      if (c.kind === 'adjustment') {
+        mix?.sync();
+        this.applyAdjustment(ctx, c, t - c.start, W, H, doc, opts, depth, layout);
+        mix?.touched();
+      } else this.putLayer(ctx, c, t, W, H, layout, opts, depth, doc, mix);
     }
     flush();
     // where the camera is, for the camera tools
@@ -367,11 +604,11 @@ export class Compositor {
 
   drawLayerOn(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition, behind) {
     // (with a cloner the masks cut every copy, in drawClones)
-    const masks = !hasCloner(clip) && clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    const masks = !hasCloner(clip) && isMasked(clip, this.brushing);
     const blur = clip.motionBlur && doc?.settings?.motionBlur && this.shutter(clip, t, doc);
     const matte = clip.matte?.id ? this.matteSource(clip, t) : null;
     if (matte === 'hide') return;
-    const live = clip.fxOff || opts.noFx ? [] : (clip.gfx || []).filter((e) => e.enabled !== false && GFX_BY_TYPE[e.type]);
+    const live = clip.fxOff || opts.noFx ? [] : (clip.gfx || []).filter((e) => e.enabled !== false && GFX_BY_TYPE[e.type] && !(e.type === 'refineEdge' && isViewed(clip, this.brushing)));
     const gfx = live.some((e) => isPictureFx(GFX_BY_TYPE[e.type]));
     // time effects draw the layer at other moments: Posterize Time holds frames, Echo adds trails
     const lt0 = Math.max(0, Math.min(clip.duration, t - clip.start));
@@ -401,6 +638,7 @@ export class Compositor {
     if (gfx) this.applyEffects(a.ctx, clip, t, W, H, opts, depth, doc, false, entry);
     this.preMask = null;
     if (matte) this.applyMatte(a.ctx, clip, matte, t, W, H, opts, depth, doc);
+    if (matte || (behind && hasGlass(clip))) this.floatPic = null;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalCompositeOperation = inTransition ? 'source-over' : layerOp(clip);
@@ -431,7 +669,7 @@ export class Compositor {
   }
 
   /** The outline of a layer's glass, drawn solid into lctx. False when the layer isn't there. */
-  drawPane(lctx, clip, t, W, H, opts, depth, doc, { masks = !hasCloner(clip) && clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2), matte = null, blur = null } = {}) {
+  drawPane(lctx, clip, t, W, H, opts, depth, doc, { masks = !hasCloner(clip) && isMasked(clip, this.brushing), matte = null, blur = null } = {}) {
     const solid = glassPane(clip), local = [];
     const { behind } = this;
     this.behind = null;
@@ -498,7 +736,10 @@ export class Compositor {
         }
         // mesh effects (Puppet) place themselves with the layer's pose, at the canvas's scale
         const items = draft ? batch.map((b) => ({ ...b, k: src.width / W })) : batch;
-        const out = engine.run(src, items, draft ? { ...info, unit: info.unit * k } : info);
+        // mixed in float: the WebGL engine shares its textures with the mixer
+        const keep = opts.floats && !adjustment && !draft && batch.every((b) => b.def.passes || b.def.mesh);
+        const out = engine.run(src, items, draft ? { ...info, unit: info.unit * k } : keep ? { ...info, depth: Math.max(16, info.depth), force: 'webgl' } : info);
+        this.floatPic = keep && engine.webgl?.result ? { clip, engine: engine.webgl, tex: engine.webgl.result, run: engine.webgl.runs } : null;
         lctx.save();
         lctx.setTransform(1, 0, 0, 1, 0, 0);
         lctx.globalCompositeOperation = 'copy';
@@ -507,13 +748,17 @@ export class Compositor {
       }
       batch = [];
     };
-    for (const e of clip.gfx) {
+    for (const [index, e] of clip.gfx.entries()) {
       const def = GFX_BY_TYPE[e.type];
       if (!isPictureFx(def) || e.enabled === false) continue;
       const values = { ...e.params };
       for (const p of def.params) if (isAnimatable(p)) for (const k of paramKeys(p)) values[k] = valueAt(clip, `gfx.${e.id}.${k}`, lt);
+      // points kept with the effect, not in its list of settings (Puppet pins, Mesh Warp)
+      if (def.mesh) for (const k of Object.keys(values)) if (typeof values[k] === 'number') values[k] = valueAt(clip, `gfx.${e.id}.${k}`, lt);
+      const fxInfo = def.near && !adjustment ? { ...info, frame: 1 / (doc?.settings?.fps || 30), near: this.nearPicture(clip, index, t, W, H, opts, doc), wait: (p) => this.pending?.push(p) } : info;
       if (def.draw) {
         flush();
+        this.floatPic = null;
         // Particle World: instanced on WebGPU where it can run now, else the 2D canvas
         const engine = def.gpuParticles && this.gfx();
         const item = { def, values, adjustment: info.adjustment };
@@ -524,7 +769,7 @@ export class Compositor {
           lctx.globalCompositeOperation = 'copy';
           lctx.drawImage(out, 0, 0, W, H);
           lctx.restore();
-        } else def.draw(lctx, values, def.masks ? { ...info, masks: entry ? this.maskOutlines(clip, lt, entry) : [] } : info);
+        } else def.draw(lctx, values, def.masks ? { ...fxInfo, masks: entry ? this.maskOutlines(clip, lt, entry) : [] } : fxInfo);
         continue;
       }
       // effects that look at this frame (Auto Levels: the picture as the effects above left it;
@@ -532,7 +777,7 @@ export class Compositor {
       let frame = null;
       if (def.frame) {
         flush();
-        frame = this.effectFrame(def, values, clip, t, lctx.canvas);
+        frame = this.effectFrame(def, values, clip, t, lctx.canvas, { ...fxInfo, lut: (id) => (id ? this.luts(id, doc) : null) });
       }
       // a layer parameter (Displacement Map): that layer drawn on its own (not a sound source)
       let map = null;
@@ -547,6 +792,25 @@ export class Compositor {
         map = m.canvas;
       }
       if (def.type === 'refineEdge') map = this.preMask || null;
+      // the frames before and after, side by side (Remove Grain)
+      if (def.nearPair && fxInfo.near && values.temporal > 0) {
+        flush();
+        const pair = (this.pairCanvas ||= makeCanvas(2, 2));
+        if (pair.width !== W * 2 || pair.height !== H) Object.assign(pair, { width: W * 2, height: H });
+        const x = pair.getContext('2d');
+        x.globalCompositeOperation = 'copy';
+        x.drawImage(lctx.canvas, 0, 0); // (where one is missing: this frame, which changes nothing)
+        x.globalCompositeOperation = 'source-over';
+        x.drawImage(lctx.canvas, W, 0);
+        [-1, 1].forEach((s, i) => {
+          const p = fxInfo.near(s * fxInfo.frame);
+          if (!p) return;
+          x.clearRect(i * W, 0, W, H);
+          x.drawImage(p, i * W, 0);
+        });
+        map = pair;
+        frame = { pair: true };
+      }
       batch.push({ def, values, map, entry, frame });
     }
     flush();
@@ -591,8 +855,37 @@ export class Compositor {
     return out;
   }
 
+  /**
+   * near(seconds, small) for an effect: the layer as it is that much later (earlier when negative),
+   * with the effects above this one, on a canvas that holds until the next call. null when the
+   * layer isn't there then, or its video frame is still being read (this.pending gets it).
+   * Drawn by a compositor of its own: this one is in the middle of the layer.
+   */
+  nearPicture(clip, index, t, W, H, opts, doc) {
+    const above = clip.gfx.slice(0, index).filter((e) => isPictureFx(GFX_BY_TYPE[e.type]) && !GFX_BY_TYPE[e.type].near);
+    const plain = { ...clip, gfx: above.length ? above : null, matte: null, motionBlur: false, blend: 'normal', glass: null };
+    return (dt, small = false) => {
+      const at = t + dt;
+      if (at < clip.start - 1e-6 || at >= clipEnd(clip)) return null;
+      const comps = (this.nearComps ||= []);
+      const c = (comps[small ? 1 : 0] ||= new Compositor({ fx: this.ownFx, fxFactory: this.fxFactory, frames: this.frames, segment: this.segment, luts: this.luts, gfx: this.gfx }));
+      const w = small ? 192 : W, h = small ? Math.max(2, Math.round((192 * H) / W)) : H;
+      c.clips = this.clips;
+      c.pending = [];
+      c.smoothing = this.smoothing;
+      c.isNear = true;
+      const l = c.layer(slot(0, 20), w, h);
+      c.drawLayer(l.ctx, plain, Math.max(clip.start, at), w, h, null, { ...opts, playing: false }, 0, doc, true);
+      if (c.pending.length) {
+        this.pending?.push(...c.pending);
+        return null;
+      }
+      return l.canvas;
+    };
+  }
+
   /** What an effect with def.frame needs for this frame: its input picture, a layer's sound. */
-  effectFrame(def, values, clip, t, source) {
+  effectFrame(def, values, clip, t, source, info) {
     let sound = null, soundTime = 0;
     if (def.sound) {
       // the chosen layer's sound, else the layer's own
@@ -602,7 +895,7 @@ export class Compositor {
       soundTime = sourceTimeAt(src, t - src.start);
     }
     try {
-      return def.frame({ source, values, sound, soundTime }) || null;
+      return def.frame({ source, values, sound, soundTime, near: info.near, frame: info.frame, lut: info.lut }) || null;
     } catch (e) {
       console.warn(`[effects] ${def.name}: frame data failed`, e);
       return null;
@@ -714,9 +1007,13 @@ export class Compositor {
         const m = this.layer(slot(depth, 7), W, H);
         m.ctx.save();
         place(m.ctx);
-        trace(m.ctx);
-        m.ctx.strokeStyle = '#fff';
-        m.ctx.stroke();
+        const soft = hasDabs(s) && strokePicture(s, w, h, Math.abs(e.sx), reveal, '#ffffff');
+        if (soft) m.ctx.drawImage(soft.canvas, mx + soft.x, my + soft.y, soft.w, soft.h);
+        else {
+          trace(m.ctx);
+          m.ctx.strokeStyle = '#fff';
+          m.ctx.stroke();
+        }
         m.ctx.restore();
         const [ox, oy] = s.offset || [0, 0];
         const dx = ox * w * e.sx, dy = oy * h * e.sy;
@@ -726,17 +1023,22 @@ export class Compositor {
         lctx.save();
         lctx.setTransform(1, 0, 0, 1, 0, 0);
         lctx.globalAlpha = s.opacity ?? 1;
+        lctx.globalCompositeOperation = strokeBlend(s);
         lctx.drawImage(m.canvas, 0, 0);
         lctx.restore();
         continue;
       }
       lctx.save();
       place(lctx);
-      trace(lctx);
       lctx.globalAlpha = s.opacity ?? 1;
-      lctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over';
-      lctx.strokeStyle = s.color || '#ffffff';
-      lctx.stroke();
+      lctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : strokeBlend(s);
+      const pic = hasDabs(s) ? strokePicture(s, w, h, Math.abs(e.sx), reveal) : null;
+      if (pic) lctx.drawImage(pic.canvas, mx + pic.x, my + pic.y, pic.w, pic.h);
+      else if (!hasDabs(s)) {
+        trace(lctx);
+        lctx.strokeStyle = s.color || '#ffffff';
+        lctx.stroke();
+      }
       lctx.restore();
     }
   }
@@ -746,12 +1048,12 @@ export class Compositor {
    * combined with the ones before it by its mode; the result cuts the layer.
    */
   applyMasks(lctx, clip, t, e, W, H, depth) {
-    const masks = clip.masks.filter((m) => m.mode !== 'none' && m.points?.length > 2);
+    const masks = (clip.masks || []).filter((m) => m.mode !== 'none' && m.points?.length > 2);
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
     const unit = H / 1080;
     const acc = this.layer(slot(depth, 11), W, H);
     // starting with Subtract / Intersect cuts out of the whole layer, as in AE
-    if (masks[0].mode === 'subtract' || masks[0].mode === 'intersect' || masks[0].mode === 'darken') {
+    if (!masks.length || masks[0].mode === 'subtract' || masks[0].mode === 'intersect' || masks[0].mode === 'darken') {
       acc.ctx.fillStyle = '#fff';
       acc.ctx.fillRect(0, 0, W, H);
     }
@@ -768,14 +1070,19 @@ export class Compositor {
       c.rotate(e.rot);
       c.scale(e.sx, e.sy);
       if (e.sh) c.transform(1, 0, e.sh, 1, 0, 0);
-      if (feather > 0.3) c.filter = `blur(${feather / 2}px)`;
-      c.beginPath();
-      tracePath(c, pts, true, w, h, mx, my);
+      const soft = hasSoftPoints(pts);
+      if (feather > 0.3 && !soft) c.filter = `blur(${feather / 2}px)`;
       c.fillStyle = '#fff';
       c.strokeStyle = '#fff';
       c.lineJoin = 'round';
-      c.fill();
-      if (Math.abs(grow) > 0.01) {
+      let smooth = 0;
+      if (soft) smooth = softOutline(c, flatOutline(pts, w, h, mx, my), unit, grow) * Math.abs(e.sx);
+      else {
+        c.beginPath();
+        tracePath(c, pts, true, w, h, mx, my);
+        c.fill();
+      }
+      if (!soft && Math.abs(grow) > 0.01) {
         c.lineWidth = Math.abs(grow) * 2;
         if (grow < 0) c.globalCompositeOperation = 'destination-out';
         c.stroke();
@@ -788,8 +1095,40 @@ export class Compositor {
       }
       acc.ctx.globalAlpha = opacity;
       acc.ctx.globalCompositeOperation = MASK_OPS[m.mode] || 'source-over';
+      const blur = soft ? Math.hypot(feather / 2, smooth) : 0;
+      if (blur > 0.3) acc.ctx.filter = `blur(${blur}px)`;
       acc.ctx.drawImage(one.canvas, 0, 0);
+      acc.ctx.filter = 'none';
       acc.ctx.globalAlpha = 1;
+    }
+    // the Roto Brush's matte, laid over the picture it was made from
+    const roto = rotoAt(clip, lt, this.pending, this.brushing);
+    if (roto) {
+      const one = this.layer(slot(depth, 22), W, H);
+      const c = clip.crop || { l: 0, t: 0, r: 0, b: 0 }, { pic } = roto;
+      const cw = Math.max(0.05, 1 - c.l - c.r), ch = Math.max(0.05, 1 - c.t - c.b);
+      if (roto.dim) {
+        // under the brush: what is left out goes dark
+        one.ctx.fillStyle = 'rgba(0,0,0,0.72)';
+        one.ctx.fillRect(0, 0, W, H);
+        one.ctx.globalCompositeOperation = 'destination-out';
+      }
+      one.ctx.translate(e.cx, e.cy);
+      one.ctx.rotate(e.rot);
+      one.ctx.scale(e.sx, e.sy);
+      if (e.sh) one.ctx.transform(1, 0, e.sh, 1, 0, 0);
+      one.ctx.imageSmoothingQuality = 'high';
+      one.ctx.drawImage(pic, c.l * pic.width, c.t * pic.height, cw * pic.width, ch * pic.height, e.x0, e.y0, w, h);
+      if (roto.dim) {
+        lctx.save();
+        lctx.setTransform(1, 0, 0, 1, 0, 0);
+        lctx.globalCompositeOperation = 'source-atop';
+        lctx.drawImage(one.canvas, 0, 0);
+        lctx.restore();
+      } else {
+        acc.ctx.globalCompositeOperation = 'destination-in';
+        acc.ctx.drawImage(one.canvas, 0, 0);
+      }
     }
     lctx.save();
     lctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -857,7 +1196,7 @@ export class Compositor {
    */
   applyAdjustment(ctx, clip, local, W, H, doc, opts = {}, depth = 0, layout = null) {
     const t = clip.start + local;
-    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    const masks = isMasked(clip, this.brushing);
     const lt = Math.max(0, Math.min(clip.duration, local));
     const { transform: tr } = animatedState(clip, lt);
     tr.rotation = turnOf(this.clips || [], clip, t, W, H) ?? tr.rotation;
@@ -938,22 +1277,33 @@ export class Compositor {
     return this.scratch;
   }
 
+  /** Footage shot in a log or HDR profile (Interpret footage), as an ordinary picture. */
+  profiled(clip, pic, depth) {
+    const profile = footageOf(clip.mediaId)?.profile;
+    if (!profile || !pic.w || !pic.h) return pic;
+    const l = this.layer(slot(depth, 24), pic.w, pic.h);
+    return drawProfile(this.gfx(), l.ctx, pic.src, pic.w, pic.h, profile) ? { ...pic, src: l.canvas } : pic;
+  }
+
   /** The drawable and its size for a media clip at time t, or null. */
   source(clip, t, W, H, opts, depth, doc, through = null) {
     const local = t - clip.start;
     switch (clip.kind) {
       case 'video': {
-        const f = this.frames.frame(clip, Math.max(0, sourceTimeAt(clip, Math.max(-clip.in, local))));
+        const at = Math.max(0, sourceTimeAt(clip, Math.max(-clip.in, local)));
+        const near = this.isNear && !clip.freeze ? this.frames.near?.(clip.from0 || clip, at) : null;
+        if (near?.wait) this.pending?.push(near.wait);
+        const f = near ? near.frame : this.frames.frame(clip.from0 || clip, at);
         if (!f) return null;
-        return { src: f, w: f.videoWidth || f.width, h: f.videoHeight || f.height };
+        return this.profiled(clip, { src: f, w: f.videoWidth || f.width, h: f.videoHeight || f.height }, depth);
       }
       case 'image': {
-        const img = assetImage(clip.mediaId);
-        return img ? { src: img, w: img.width, h: img.height } : null;
+        const img = withAlpha(assetImage(clip.mediaId), footageOf(clip.mediaId)?.alphaMode);
+        return img ? this.profiled(clip, { src: img, w: img.width, h: img.height }, depth) : null;
       }
       case 'gif': {
         const gif = assetGif(clip.mediaId);
-        const bmp = gif && gifFrameAt(gif, sourceTimeAt(clip, local));
+        const bmp = gif && gifFrameAt(gif, sourceTimeAt(clip, local), { ...footageOf(clip.mediaId), pending: this.pending });
         return bmp ? { src: bmp, w: bmp.width, h: bmp.height } : null;
       }
       case 'lottie': {
@@ -961,7 +1311,7 @@ export class Compositor {
         return c ? { src: c, w: c.width, h: c.height } : null;
       }
       case 'compound': {
-        if (depth > 3) return null;
+        if (depth > 3 || pastEnd(clip.nested, sourceTimeAt(clip, local))) return null;
         const l = this.layer(slot(depth, 4), W, H);
         // this use of the comp, with its Essential Graphics values applied
         // its controls are what hook("Name") reads inside (only uses that have some go on the stack)
@@ -994,7 +1344,7 @@ export class Compositor {
       case 'color': {
         // drawn at frame size: masks and effects on a solid then stay sharp
         const c = this.layer(slot(depth, 5), W, H);
-        const fill = clip.keyframes?.fill?.length ? valueAt(clip, 'fill', local) : clip.fill;
+        const fill = clip.keyframes?.fill?.length || clip.expr?.fill ? valueAt(clip, 'fill', local) : clip.fill;
         c.ctx.fillStyle = isGradient(fill) ? canvasPaint(c.ctx, fill, 0, 0, W, H) : paintColor(fill, '#222');
         c.ctx.fillRect(0, 0, W, H);
         return { src: c.canvas, w: W, h: H };
@@ -1040,7 +1390,7 @@ export class Compositor {
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
     const unit = H / 1080;
     const list = cloneList(clip.cloner, (k) => valueAt(clip, `clone.${k}`, lt));
-    const masks = clip.masks?.some((m) => m.mode !== 'none' && m.points?.length > 2);
+    const masks = isMasked(clip, this.brushing);
     // expensive to draw and the same in every copy: drawn once, then the picture is repeated
     const together = list.every((c) => Math.abs(c.lag - list[0].lag) < 1e-4);
     const costly = masks || clip.kind === 'compound' || clip.kind === 'video' || clip.cutout || clip.chroma?.enabled || clip.effects?.length || (clip.mask && clip.mask.type !== 'none') || !colorIsNeutral(effectiveColor(clip.color));
@@ -1136,7 +1486,7 @@ export class Compositor {
     // part of a rigged limb: it turns to where its controller is; auto-orient: the way it moves
     const turn = turnOf(this.clips || [], clip, t, W, H);
     if (turn != null) tr.rotation = turn;
-    tr.opacity *= fadeFactor(clip, lt);
+    tr.opacity *= fadeFactor(clip, lt) * (clip.dim ?? 1);
     if (tr.opacity <= 0.001) return;
     const unit = H / 1080;
     const box = clip.box || { x: 0, y: 0, w: 1, h: 1 };
@@ -1188,16 +1538,18 @@ export class Compositor {
       // a model shows only in 3D (Three.js still loading)
       else if (clip.kind === 'model') size = null;
       else if (clip.kind === 'text') {
-        // Source Text expression (data-driven titles, counters)
-        const content = clip.expr?.text ? exprText(clip, lt) : null;
+        // Source Text keyframes, or an expression (data-driven titles, counters)
+        const content = textMoves(clip) ? textAt(clip, lt) : null;
         let tx = animatedPaints(clip, 'text', clip.text, PAINT_KEYS.text, lt);
         // keyframed size, spacing and outline, and keyframes on its animators
         const moved = TEXT_NUMBERS.filter(([k]) => clip.keyframes?.[`text.${k}`]?.length || clip.expr?.[`text.${k}`]);
         if (moved.length) tx = { ...tx, ...Object.fromEntries(moved.map(([k, , lo, hi]) => [k, Math.max(lo, Math.min(hi, valueAt(clip, `text.${k}`, lt)))])) };
         if (tx.advanced) tx = { ...tx, animators: liveAnimators(clip, (k) => valueAt(clip, k, lt)) };
+        if (moved.some(([k]) => k === 'weight')) tx = { ...tx, weight: Math.round(tx.weight), anyWeight: true };
+        if (tx.path === 'mask') tx = { ...tx, pathPoints: valueAt(clip, `mask.${tx.pathMask}.path`, lt) };
         if (TEXT_PATH_KEYS[tx.path]) tx = { ...tx, ...Object.fromEntries(TEXT_PATH_KEYS[tx.path].map((k) => [k, valueAt(clip, `text.${k}`, lt)])) };
         // preview on a slow device skips the per-letter blur (export always draws it)
-        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { fast: !!opts.preview && perfProfile().tier === 'low', markerImage: tx.list?.type === 'image' ? assetImage(tx.list.mediaId) : null });
+        size = drawText(ctx, content == null ? tx : { ...tx, content }, lt, clip.duration, unit, { letters: this.letters?.id === clip.id ? this.letters.list : null, fast: !!opts.preview && perfProfile().tier === 'low', markerImage: tx.list?.type === 'image' ? assetImage(tx.list.mediaId) : null });
       }
       else if (clip.kind === 'motion') size = drawMotion(ctx, clip.motion, lt, clip.duration, unit, W, H);
       else size = this.drawSticker(ctx, clip, lt, unit);
@@ -1265,7 +1617,7 @@ export class Compositor {
     let pw = s.w, ph = s.h;
     const color = effectiveColor(clip.color);
     const glFx = Object.keys(effects).some((k) => effects[k].gl && effects[k].intensity > 0);
-    const seg = clip.cutout ? this.segment(clip, s.src, t) : null;
+    const seg = clip.cutout ? this.segment(clip.from0 || clip, s.src, t) : null;
     const mosaic = mosaicAt(clip, lt);
     const needsGL = this.fx && (glFx || !colorIsNeutral(color) || clip.chroma?.enabled || (clip.mask && clip.mask.type !== 'none') || seg || mosaic.length);
     if (needsGL) {
@@ -1365,10 +1717,14 @@ export class Compositor {
       const shape = { ...animatedPaints(clip, 'shape', clip.shape, PAINT_KEYS.shape, t), strokeWidth: (clip.shape.strokeWidth || 0) * unit };
       // the operators' settings can be keyframed
       if (SHAPE_OPERATORS.some((o) => shape[o.id])) for (const k of Object.keys(SHAPE_OPS)) shape[k] = valueAt(clip, `shape.${k}`, t);
+      if (shape.items) {
+        const moved = movedItems(clip);
+        if (moved.length) shape.items = itemsAt(shape.items, moved, (k) => valueAt(clip, k, t));
+      }
       const radii = cornersAt(clip, t, unit);
       if (radii) shape.corners = radii;
       // an animated path: drawn from its outlines, whatever the shape was
-      drawShapeLayer(ctx, clip.keyframes?.['shape.path']?.length ? shapeWithOutlines(shape, valueAt(clip, 'shape.path', t)) : shape, w, h, unit, t);
+      drawShapeLayer(ctx, clip.keyframes?.['shape.path']?.length || clip.expr?.['shape.path']?.code ? shapeWithOutlines(shape, valueAt(clip, 'shape.path', t)) : shape, w, h, unit, t);
       return { w, h };
     }
     const st = clip.sticker || {};
@@ -1389,6 +1745,8 @@ export class Compositor {
 }
 
 // ---- helpers -------------------------------------------------------------------------------
+
+const whiteItems = (items) => items.map((i) => ({ ...i, ...(i.color !== undefined ? { color: solidPaint(i.color) } : {}), ...(i.items ? { items: whiteItems(i.items) } : {}) }));
 
 /** Is there glass in a pre-comp's layers, or in the pre-comps inside it? */
 const deepGlass = (clips) => !!clips?.some((c) => !c.hidden && (hasGlass(c) || deepGlass(c.nested?.clips)));
@@ -1458,7 +1816,7 @@ function glassPane(clip) {
   const c = {
     ...clip,
     transform: { ...clip.transform, opacity: 1 },
-    keyframes: without(clip.keyframes, ['opacity', 'fill', 'shape.fill', 'shape.stroke', 'text.color', 'text.strokeColor', 'text.bgColor']),
+    keyframes: without(clip.keyframes, ['opacity', 'fill', 'shape.fill', 'shape.stroke', 'text.color', 'text.strokeColor', 'text.bgColor', ...movedItems(clip).filter((k) => k.endsWith('.color'))]),
     expr: without(clip.expr, ['opacity']),
     fade: null,
     color: null,
@@ -1470,6 +1828,7 @@ function glassPane(clip) {
   if (clip.kind === 'shape' && clip.shape) {
     const s = clip.shape;
     c.shape = { ...s, fill: '#fff', stroke: solidPaint(s.stroke) };
+    if (s.items) c.shape.items = whiteItems(s.items);
     if (s.parts) c.shape.parts = s.parts.map((p) => ({ ...p, ...(p.fill === undefined ? {} : { fill: solidPaint(p.fill) }), ...(p.stroke === undefined ? {} : { stroke: solidPaint(p.stroke) }) }));
   }
   if (clip.kind === 'text' && clip.text) {
@@ -1510,6 +1869,28 @@ export function soloTransition(clip, prev, next, t) {
 
 // how a mask combines with the masks above it (canvas has no alpha min / max, so Darken and
 // Lighten use the closest operation)
+/**
+ * A mask whose soft edge differs from point to point: outlines from the path to where each point's
+ * feather ends, each adding a little. Returns the size of a step, for smoothing them over.
+ */
+function softOutline(c, line, unit, grow) {
+  const far = Math.max(...line.map((p) => Math.abs(p.f))) * unit;
+  const steps = far > 100 ? 64 : far > 12 ? 32 : 16;
+  c.globalCompositeOperation = 'lighter';
+  c.globalAlpha = 1 / steps;
+  for (let i = 0; i < steps; i++) {
+    c.beginPath();
+    for (const p of line) {
+      const d = grow + p.f * unit * ((i + 0.5) / steps);
+      c.lineTo(p.x + p.nx * d, p.y + p.ny * d);
+    }
+    c.closePath();
+    c.fill();
+  }
+  c.globalAlpha = 1;
+  c.globalCompositeOperation = 'source-over';
+  return far / steps;
+}
 const MASK_OPS = { add: 'source-over', lighten: 'source-over', subtract: 'destination-out', intersect: 'destination-in', darken: 'destination-in', difference: 'xor' };
 
 /** How a layer composites onto what is below it. */

@@ -4,7 +4,7 @@
  *   Track Motion      -> a null that follows the point (parent anything to it)
  *   Two-point track   -> a null that follows, turns and scales
  *   Corner pin        -> a Corner Pin effect on the chosen layer (screen replacement)
- *   Warp Stabilizer   -> counter-motion keyframes on the footage itself
+ *   Warp Stabilizer   -> counter-motion keyframes on the footage itself, or a keyframed Mesh Warp
  *   Face tracking     -> an animated mask (outline) or nulls (eyes, nose, mouth…)
  *   Roto Brush        -> an animated mask around the object
  *   Track mask        -> a mask's path follows the surface under it
@@ -20,7 +20,9 @@ import { frameSize, valueAt } from '../model';
 import { done, fail, work } from './job';
 import { apply, drawnSize, mul, parentMatrix, trs, layerPose } from '../engine/layerMath';
 import { applyH, fitHomography } from '../engine/track/klt';
-import { FACE_FEATURES, analyzeStabilize, rotoBrush, trackFace, trackPlanar, trackPoints } from '../engine/track/analyze';
+import { steadyGrid } from '../engine/track/steady';
+import { gridKey } from '../engine/gfx/warps';
+import { FACE_FEATURES, analyzeMotion, analyzeStabilize, rotoBrush, trackFace, trackPoints, trackSurfaces } from '../engine/track/analyze';
 import { makeEffect } from '../engine/gfx/effects';
 import { commitComp, compAt, newLayer, toCompTime } from './comp';
 
@@ -180,6 +182,61 @@ export async function trackMotion(clipId, twoPoint = false, job = null) {
   });
 }
 
+const BEND = 4; // cells along each side of a bending surface
+
+/**
+ * Put a layer (none: a new solid) on a tracked surface: it fills the frame, a Corner Pin lays that
+ * frame on the surface, and where the surface bends a Mesh Warp bends it first.
+ * frames: [[lt, corners in comp px (top left, top right, bottom right, bottom left), at(u, v) -> comp px | null]]
+ */
+function pinLayer(cd, c, targetId, clip, frames, W, H) {
+  let target = targetId && cd.clips.find((x) => x.id === targetId);
+  if (!target) {
+    const id = newLayer(cd, c, 'color', null);
+    target = cd.clips.find((x) => x.id === id);
+    target.name = 'Screen (replace me)';
+    target.start = clip.start;
+    target.duration = clip.duration;
+  }
+  target.fit = 'fill';
+  target.box = { x: 0, y: 0, w: 1, h: 1 };
+  target.transform = { ...target.transform, x: 0, y: 0, scale: 1, scaleY: undefined, rotation: 0, ax: 0, ay: 0 };
+  target.keyframes ||= {};
+  for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete target.keyframes[k];
+  const time = (lt) => clip.start + lt - target.start;
+  const add = (e, lists) => {
+    target.gfx = [...(target.gfx || []), e];
+    for (const [name, list] of Object.entries(lists)) {
+      const keys = keysOf(list, 0.05);
+      e.params[name] = keys[0].v;
+      target.keyframes[`gfx.${e.id}.${name}`] = keys;
+    }
+  };
+  if (frames[0][2]) {
+    const lists = {};
+    for (const [lt, corners, at] of frames) {
+      const back = fitHomography(corners, [[0, 0], [W, 0], [W, H], [0, H]]);
+      for (let r = 0; r <= BEND; r++) for (let k = 0; k <= BEND; k++) {
+        const u = k / BEND, v = r / BEND, p = back ? applyH(back, at(u, v)) : [u * W, v * H];
+        (lists[`${gridKey(r, k)}X`] ||= []).push([time(lt), p[0] - u * W]);
+        (lists[`${gridKey(r, k)}Y`] ||= []).push([time(lt), p[1] - v * H]);
+      }
+    }
+    const e = makeEffect('meshWarp');
+    Object.assign(e.params, { rows: BEND, columns: BEND });
+    add(e, lists);
+  }
+  const corner = {};
+  for (const [lt, corners] of frames) ['ul', 'ur', 'lr', 'll'].forEach((name, k) => [0, 1].forEach((n) => (corner[`${name}${'XY'[n]}`] ||= []).push([time(lt), corners[k][n]])));
+  add(makeEffect('cornerPin'), corner);
+  return target.id;
+}
+
+const covered = (seen) => {
+  const n = seen.filter((s) => !s).length;
+  return n ? ` It could not be seen in ${n} of ${seen.length} frames: there the motion is a guess, so check them.` : '';
+};
+
 /** Corner pin (planar): four corners of a flat surface -> a Corner Pin on the chosen layer. */
 export async function trackCornerPin(clipId, targetId, job = null) {
   const ctx = context(clipId, job);
@@ -187,44 +244,69 @@ export async function trackCornerPin(clipId, targetId, job = null) {
   const pts = job?.points || await pickPoints(clipId, ['the top-left corner', 'the top-right corner', 'the bottom-right corner', 'the bottom-left corner']);
   if (!pts) return;
   return work('Corner pin track', job, async (progress, signal) => {
-    const data = await trackPlanar(ctx.clip, pts, { ...range(ctx), onProgress: (p) => progress(p), signal });
+    const T = await trackSurfaces(ctx.clip, [{ id: 'pin', poly: pts, mesh: 0 }], { ...range(ctx), onProgress: (p) => progress(p), signal });
     const fresh = context(clipId, job);
-    if (!fresh.clip) return fail(job, GONE);
+    if (!fresh.clip || !T.times.length) return fail(job, T.times.length ? GONE : 'No frames could be read from this clip');
     const { clip, media, W, H, comp } = fresh;
-    const corner = { ul: [], ur: [], lr: [], ll: [] };
-    for (const [lt, quad] of data) {
-      const names = ['ul', 'ur', 'lr', 'll'];
-      quad.forEach(([u, v], k) => corner[names[k]].push([lt, uvToComp(comp.clips, clip, media, lt, u, v, W, H)]));
-    }
-    const made = commitComp(fresh.path, (cd, c) => {
-      let target = targetId && cd.clips.find((x) => x.id === targetId);
-      if (!target) {
-        const id = newLayer(cd, c, 'color', null);
-        target = cd.clips.find((x) => x.id === id);
-        target.name = 'Screen (replace me)';
-      }
-      // the pinned layer fills the frame; the Corner Pin bends that frame onto the surface
-      target.fit = 'fill';
-      target.box = { x: 0, y: 0, w: 1, h: 1 };
-      target.transform = { ...target.transform, x: 0, y: 0, scale: 1, scaleY: undefined, rotation: 0, ax: 0, ay: 0 };
-      for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete target.keyframes?.[k];
-      const e = makeEffect('cornerPin');
-      target.gfx = [...(target.gfx || []), e];
-      target.keyframes ||= {};
-      for (const [name, list] of Object.entries(corner)) {
-        target.keyframes[`gfx.${e.id}.${name}X`] = keysOf(list.map(([t, p]) => [clip.start + t - target.start, p[0]]), 0.05);
-        target.keyframes[`gfx.${e.id}.${name}Y`] = keysOf(list.map(([t, p]) => [clip.start + t - target.start, p[1]]), 0.05);
-      }
-      return target.id;
-    });
-    return done(job, `Corner pin tracked over ${data.length} frames`, { ids: [made] });
+    const frames = T.times.map((lt, i) => [lt, pts.map((p) => uvToComp(comp.clips, clip, media, lt, ...T.at('pin', i, p), W, H)), null]);
+    const made = commitComp(fresh.path, (cd, c) => pinLayer(cd, c, targetId, clip, frames, W, H));
+    return done(job, `Corner pin tracked over ${frames.length} frames.${covered(T.seen.pin)}`, { ids: [made] });
   });
 }
 
-/** Warp Stabilizer: smooth the camera path, keyframe the counter-motion and the zoom that hides the edges. */
-export async function warpStabilize(clipId, smoothness = 50, job = null) {
+/** How the Warp Stabilizer puts the picture right. */
+export const STABILIZE_METHODS = [['move', 'Position, turn, size'], ['perspective', 'Perspective'], ['mesh', 'Mesh (near and far apart)']];
+
+/** The Mesh Warp a stabilizer made, taken off (it is worked out anew from the untouched footage). */
+function dropSteady(c) {
+  for (const e of c.gfx || []) {
+    if (!e.steady) continue;
+    for (const k of Object.keys(c.keyframes || {})) if (k.startsWith(`gfx.${e.id}.`)) delete c.keyframes[k];
+  }
+  if (c.gfx) c.gfx = c.gfx.filter((e) => !e.steady);
+}
+
+/** Perspective / Mesh stabilizing and rolling shutter repair: a keyframed Mesh Warp on the layer. */
+async function steadyMesh(ctx, clipId, { method, smoothness, rolling }, job, label) {
+  if (method === 'mesh' && ctx.clip.duration > 60) return fail(job, 'Mesh works on up to a minute: split the clip, or use Perspective');
+  return work(label, job, async (progress, signal) => {
+    const m = await analyzeMotion(ctx.clip, { from: 0, to: ctx.clip.duration, fps: ctx.fps, onProgress: (p) => progress(p), signal });
+    const fresh = context(clipId, job);
+    if (!fresh.clip || !m.motion.length) return fail(job, m.motion.length ? GONE : 'No frames could be read from this clip');
+    const { grid, zoom, rows, columns } = steadyGrid(m.motion, { w: m.w, h: m.h, fps: ctx.fps, smoothness, mode: method, rolling, ...(method === 'mesh' ? { rows: 2, columns: 3 } : { rows: 2, columns: 2 }) });
+    const { W, H, media } = fresh;
+    commitComp(fresh.path, (cd) => {
+      const c = cd.clips.find((x) => x.id === clipId);
+      dropSteady(c);
+      const { dw, dh } = drawnSize(c, media, W, H);
+      const e = { ...makeEffect('meshWarp'), steady: true };
+      Object.assign(e.params, { rows, columns });
+      c.keyframes ||= {};
+      for (let r = 0, q = 0; r <= rows; r++) for (let k = 0; k <= columns; k++, q++) for (const [s, axis] of [[0, 'X'], [1, 'Y']]) {
+        const key = `${gridKey(r, k)}${axis}`, size = s ? dh : dw;
+        const keys = keysOf(grid.map((g, i) => [Math.round(m.lts[i] * 1e5) / 1e5, Math.round(g[q * 2 + s] * size * 20) / 20]), 0.2);
+        e.params[key] = keys[0].v;
+        c.keyframes[`gfx.${e.id}.${key}`] = keys;
+      }
+      // first of all: later effects see the steady picture
+      c.gfx = [e, ...(c.gfx || [])];
+    });
+    return done(job, `${label} done (zoomed ${Math.round((zoom - 1) * 100)}% to hide the moving edges). It is a Mesh Warp on the layer: lower its Amount for less.`);
+  });
+}
+
+/** Rolling shutter repair: straightens what leans when the camera pans. rate: % of a frame's time the sensor takes. */
+export async function repairRollingShutter(clipId, rate = 50, job = null) {
   const ctx = context(clipId, job);
   if (!needFootage(ctx, job)) return;
+  return steadyMesh(ctx, clipId, { method: 'mesh', smoothness: 0, rolling: rate / 100 }, job, 'Rolling shutter repair');
+}
+
+/** Warp Stabilizer: smooth the camera path, keyframe the counter-motion and the zoom that hides the edges. */
+export async function warpStabilize(clipId, smoothness = 50, job = null, { method = 'move', rolling = 0 } = {}) {
+  const ctx = context(clipId, job);
+  if (!needFootage(ctx, job)) return;
+  if (method !== 'move') return steadyMesh(ctx, clipId, { method, smoothness, rolling: rolling / 100 }, job, 'Warp Stabilizer');
   return work('Warp Stabilizer', job, async (progress, signal) => {
     const { data, zoom } = await analyzeStabilize(ctx.clip, { from: 0, to: ctx.clip.duration, fps: ctx.fps, smoothness, onProgress: (p) => progress(p), signal });
     const fresh = context(clipId, job);
@@ -232,6 +314,7 @@ export async function warpStabilize(clipId, smoothness = 50, job = null) {
     const { W, H, media } = fresh;
     commitComp(fresh.path, (cd) => {
       const c = cd.clips.find((x) => x.id === clipId);
+      dropSteady(c);
       const base = { x: valueAt(c, 'x', 0), y: valueAt(c, 'y', 0), r: valueAt(c, 'rotation', 0), s: valueAt(c, 'scale', 0), sy: valueAt(c, 'scaleY', 0) };
       const uneven = base.s !== base.sy;
       const { dw, dh } = drawnSize(c, media, W, H);
@@ -364,43 +447,92 @@ export async function rotoBrushLayer(clipId, job = null) {
   });
 }
 
-/** Track a mask: its path follows the surface under it (planar track of the mask's area). */
-export async function trackMask(clipId, maskId, job = null) {
+/** A mask's outline as points of the source frame, its curves cut into short lines. */
+function outlineOf(clip, points) {
+  const out = [];
+  points.forEach((a, i) => {
+    const b = points[(i + 1) % points.length], round = a.ox || a.oy || b.ix || b.iy, n = round ? 8 : 1;
+    for (let k = 0; k < n; k++) {
+      const t = k / n, s = 1 - t, q = [s * s * s, 3 * s * s * t, 3 * s * t * t, t * t * t];
+      const at = (c, o, m) => q[0] * a[c] + q[1] * (a[c] + (a[o] || 0)) + q[2] * (b[c] + (b[m] || 0)) + q[3] * b[c];
+      out.push(maskToUv(clip, at('x', 'ox', 'ix'), at('y', 'oy', 'iy')));
+    }
+  });
+  return out;
+}
+
+/**
+ * Track masks: each one's path follows the surface under it, from the playhead on.
+ *   bend    the surface bends (cloth, skin, paper); otherwise it is flat
+ *   front   the clip's other masks mark what is in front (with their own movement): not tracked, not in the way
+ *   pin     put a layer on the surface: a layer's id, or 'new' for a solid to replace
+ */
+export async function trackMask(clipId, maskIds, job = null, { bend = false, front = false, pin = null } = {}) {
   const ctx = context(clipId, job);
   if (!needFootage(ctx, job)) return;
-  const mask = ctx.clip.masks?.find((m) => m.id === maskId);
-  if (!mask) return job && fail(job, 'That mask is not on this clip');
-  const pts0 = valueAt(ctx.clip, `mask.${maskId}.path`, ctx.lt);
-  if (!pts0?.length) return job && fail(job, 'That mask has no points');
-  const uv = pts0.map((p) => maskToUv(ctx.clip, p.x, p.y));
-  const xs = uv.map((p) => p[0]), ys = uv.map((p) => p[1]);
-  const pad = 0.01;
-  const quad = [[Math.min(...xs) - pad, Math.min(...ys) - pad], [Math.max(...xs) + pad, Math.min(...ys) - pad], [Math.max(...xs) + pad, Math.max(...ys) + pad], [Math.min(...xs) - pad, Math.max(...ys) + pad]]
-    .map(([u, v]) => [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))]);
-  return work(`Track ${mask.name}`, job, async (progress, signal) => {
-    const data = await trackPlanar(ctx.clip, quad, { ...range(ctx), onProgress: (p) => progress(p), signal });
+  const ids = [maskIds].flat();
+  const masks = ids.map((id) => ctx.clip.masks?.find((m) => m.id === id));
+  if (!masks.length || masks.some((m) => !m)) return fail(job, 'That mask is not on this clip');
+  const start = ids.map((id) => valueAt(ctx.clip, `mask.${id}.path`, ctx.lt));
+  if (start.some((p) => !(p?.length > 2))) return fail(job, 'A mask needs at least three points to be tracked');
+  const mesh = bend ? BEND : 0;
+  const shapes = ids.map((id, i) => ({ id, poly: outlineOf(ctx.clip, start[i]), mesh }));
+  const others = front ? ctx.clip.masks.filter((m) => !ids.includes(m.id) && m.mode !== 'none') : [];
+  const covers = others.length ? (lt) => others.map((m) => valueAt(ctx.clip, `mask.${m.id}.path`, lt)).filter((p) => p?.length > 2).map((p) => outlineOf(ctx.clip, p)) : null;
+  const label = ids.length > 1 ? `${ids.length} masks` : masks[0].name;
+  return work(`Track ${label}`, job, async (progress, signal) => {
+    const T = await trackSurfaces(ctx.clip, shapes, { ...range(ctx), covers, onProgress: (p) => progress(p), signal });
     const fresh = context(clipId, job);
-    if (!fresh.clip || !data.length) return fail(job, data.length ? GONE : 'No frames could be read from this clip');
-    commitComp(fresh.path, (cd) => {
+    if (!fresh.clip || !T.times.length) return fail(job, T.times.length ? GONE : 'No frames could be read from this clip');
+    const { clip, media, W, H, comp } = fresh;
+    const made = commitComp(fresh.path, (cd, view) => {
       const c = cd.clips.find((x) => x.id === clipId);
-      const key = `mask.${maskId}.path`;
-      const at = (H, p) => {
-        const map = (x, y) => uvToMask(c, ...applyH(H, maskToUv(c, x, y)));
-        const [x, y] = map(p.x, p.y);
-        const [ix, iy] = map(p.x + (p.ix || 0), p.y + (p.iy || 0));
-        const [ox, oy] = map(p.x + (p.ox || 0), p.y + (p.oy || 0));
-        return { x, y, ix: ix - x, iy: iy - y, ox: ox - x, oy: oy - y };
-      };
-      const before = (c.keyframes?.[key] || []).filter((f) => f.t < ctx.lt - 1e-4);
-      const tracked = data.map(([lt, corners]) => {
-        const H = fitHomography(quad, corners) || [1, 0, 0, 0, 1, 0, 0, 0, 1];
-        return { t: lt, v: pts0.map((p) => at(H, p)), ease: 'linear' };
-      });
       c.keyframes ||= {};
-      c.keyframes[key] = [...before, ...tracked];
+      ids.forEach((id, n) => {
+        const key = `mask.${id}.path`;
+        const before = (c.keyframes[key] || []).filter((f) => f.t < ctx.lt - 1e-4);
+        c.keyframes[key] = [...before, ...T.times.map((lt, i) => {
+          const map = (x, y) => uvToMask(c, ...T.at(id, i, maskToUv(c, x, y)));
+          return { t: lt, ease: 'linear', v: start[n].map((p) => {
+            const [x, y] = map(p.x, p.y);
+            // (handles by a short step along them: near a bend their far end may lie on another part)
+            const turn = (dx, dy) => {
+              if (!dx && !dy) return [0, 0];
+              const [a, b] = map(p.x + dx / 4, p.y + dy / 4);
+              return [(a - x) * 4, (b - y) * 4];
+            };
+            const [ix, iy] = turn(p.ix || 0, p.iy || 0), [ox, oy] = turn(p.ox || 0, p.oy || 0);
+            return { ...p, x, y, ix, iy, ox, oy };
+          }) };
+        })];
+      });
+      if (!pin) return null;
+      const box = { x0: Math.min(...shapes[0].poly.map((p) => p[0])), y0: Math.min(...shapes[0].poly.map((p) => p[1])), x1: Math.max(...shapes[0].poly.map((p) => p[0])), y1: Math.max(...shapes[0].poly.map((p) => p[1])) };
+      const frames = T.times.map((lt, i) => {
+        const at = (u, v) => uvToComp(comp.clips, clip, media, lt, ...T.at(ids[0], i, [box.x0 + (box.x1 - box.x0) * u, box.y0 + (box.y1 - box.y0) * v]), W, H);
+        return [lt, [at(0, 0), at(1, 0), at(1, 1), at(0, 1)], bend ? at : null];
+      });
+      return pinLayer(cd, view, pin === 'new' ? null : pin, clip, frames, W, H);
     });
-    return done(job, `${mask.name} tracked over ${data.length} frames`, { mask: maskId });
+    return done(job, `${label} tracked over ${T.times.length} frames.${covered(T.seen[ids[0]])}`, { mask: ids[0], ...(made ? { ids: [made] } : {}) });
   });
+}
+
+/** The menu for tracking a mask of a video layer. `target`: another selected layer, to put on the surface. */
+export function trackMaskItems(clip, mask, target = null) {
+  const run = (opts, ids = mask.id) => () => trackMask(clip.id, ids, null, opts);
+  const more = clip.masks.length > 1, on = target && target.id !== clip.id ? target : null, pin = on?.id || 'new';
+  return [
+    { label: 'Flat surface (screen, wall, sign)', onClick: run({}) },
+    { label: 'Bending surface (cloth, skin, paper)', onClick: run({ bend: true }) },
+    more && '-',
+    more && { label: 'Flat, the other masks are in front', onClick: run({ front: true }) },
+    more && { label: 'Bending, the other masks are in front', onClick: run({ bend: true, front: true }) },
+    more && { label: 'Every mask, each on its own surface', onClick: run({}, clip.masks.filter((m) => m.points?.length > 2).map((m) => m.id)) },
+    '-',
+    { label: on ? `Put “${on.name || on.kind}” on the flat surface` : 'Put a new solid on the flat surface', onClick: run({ pin }) },
+    { label: on ? `Put “${on.name || on.kind}” on the bending surface` : 'Put a new solid on the bending surface', onClick: run({ pin, bend: true }) },
+  ].filter(Boolean);
 }
 
 /** For tests: lets the apply step run without the viewer. */

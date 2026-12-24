@@ -13,7 +13,7 @@
 import { useState } from 'react';
 import { create } from 'zustand';
 import { useStudio } from '../store';
-import { frameSize, valueAt } from '../model';
+import { frameSize, textWithPath, valueAt, withWordsAt } from '../model';
 import { textPieces } from '../engine/draw';
 import { commitComp, compAt, dropEmptyTracks, duplicateLayers, newLayer, setParent, toCompTime } from './comp';
 import { writeAnchor } from './anchor';
@@ -55,9 +55,10 @@ export function explodeText(id, { unit = 'words', keep = true, parent = false, s
   };
   const path = at || st.compPath;
   const comp = compAt(st.doc, path);
-  const src = comp.clips.find((c) => c.id === id);
+  const layer = comp.clips.find((c) => c.id === id);
+  const src = withWordsAt(layer, (agent ? time ?? layer?.start : toCompTime(comp, st.time)) - (layer?.start || 0));
   if (src?.kind !== 'text') return agent ? say('That layer is not a text layer') : [];
-  const { size, pieces } = textPieces(src.text, unit);
+  const { size, pieces } = textPieces(textWithPath(src), unit);
   if (pieces.length < 2) return say(pieces.length ? 'There is only one piece: nothing to split.' : 'The layer has no text to split.');
   if (pieces.length > MAX_PIECES) return say(`That makes ${pieces.length} layers. Split by words or lines instead (at most ${MAX_PIECES}).`, 'error');
   const { width: W, height: H } = frameSize(st.doc.settings);
@@ -84,7 +85,8 @@ export function explodeText(id, { unit = 'words', keep = true, parent = false, s
       if (!c) return;
       c.name = p.text.trim().slice(0, 40);
       c.hidden = false;
-      c.text = { ...c.text, content: p.text, runs: p.runs || null, size, box: false, list: null, path: null };
+      c.text = { ...c.text, content: p.text, runs: p.runs || null, size, box: false, list: null, path: null, ...(p.ws ? { wordSpacing: (c.text.wordSpacing || 0) + p.ws } : {}) };
+      delete c.keyframes?.['text.content'];
       // the piece's middle sits where its letters were: the anchor moves by the opposite amount
       const ox = (p.x * H) / 1080 / W, oy = p.y / 1080;
       c.transform.ax = (c.transform.ax ?? 0) - ox;
@@ -150,7 +152,7 @@ function ExplodeDialog({ id }) {
   const counts = (() => {
     if (!clip?.text) return {};
     const out = {};
-    for (const [u] of EXPLODE_UNITS) out[u] = textPieces(clip.text, u).pieces.length;
+    for (const [u] of EXPLODE_UNITS) out[u] = textPieces(textWithPath(clip), u).pieces.length;
     return out;
   })();
   const onPath = !!clip?.text?.path && clip.text.path !== 'none';

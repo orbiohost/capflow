@@ -1,20 +1,15 @@
 'use client';
 /*
- * Panels of the Advanced workspace (After Effects' small panels): Info, Align, Character (with
- * Paragraph), Tracker and Preview. They act on the open composition's selected layers and reuse
- * the editor's own operations (align.js, the text style helpers, the trackers, playback).
+ * Panels of the Advanced workspace (After Effects' small panels): Info, Tracker and
+ * Preview. They act on the open composition's selected layers and reuse the editor's own operations
+ * (the trackers).
  */
 import { useEffect, useState } from 'react';
 import {
-  AlignCenter, AlignHorizontalSpaceAround, AlignLeft, AlignRight, AlignVerticalSpaceAround, Bold, CaseUpper, ChevronFirst, ChevronLast, Crosshair,
-  Italic, Pause, Play, Repeat, StepBack, StepForward, Zap,
+  Aperture, Brush, CloudFog, Crosshair, Frame, Hand, Lightbulb, Maximize2, PersonStanding, ScanFace, Smile, Video, Waypoints, Zap,
 } from 'lucide-react';
 import { useOpenStudio as useStudio, useShownTime } from '../store';
-import { clipEnd, formatTime, frameSize } from '../model';
-import { align, distribute } from '../align';
-import { ALIGNS, useAlign } from '../components/AlignTools';
-import { activeGuide } from '../socialGuide';
-import { playback } from '../actions';
+import { clipEnd, formatTime, frameSize, fpsLabel } from '../model';
 import { compAt, toCompTime } from '../advanced/comp';
 // the trackers are loaded when one is first used: they are large and most edits never need them
 const tracking = () => import('../advanced/tracking');
@@ -22,14 +17,19 @@ const trackMotion = (...a) => tracking().then((m) => m.trackMotion(...a));
 const trackCornerPin = (...a) => tracking().then((m) => m.trackCornerPin(...a));
 const warpStabilize = (...a) => tracking().then((m) => m.warpStabilize(...a));
 const faceTrack = (...a) => tracking().then((m) => m.faceTrack(...a));
+const aiVideo = () => import('../advanced/aiVideo');
+const pickRoto = (id) => import('../advanced/roto').then((m) => m.pickRoto(id));
 const rotoBrushLayer = (...a) => tracking().then((m) => m.rotoBrushLayer(...a));
-const trackMask = (...a) => tracking().then((m) => m.trackMask(...a));
+const maskMenu = (e, footage, m, other) => {
+  const at = { clientX: e.clientX, clientY: e.clientY, preventDefault() {}, stopPropagation() {} };
+  tracking().then(({ trackMaskItems }) => openMenu(at, trackMaskItems(footage, m, other)));
+};
 const cameraTrack = (...a) => import('../advanced/camtrack').then((m) => m.cameraTrack(...a));
 const contentAwareFill = (...a) => import('../advanced/fillLayer').then((m) => m.contentAwareFill(...a));
-import { updText } from '../components/inspector/common';
-import { FontPicker } from '../components/inspector/FontPicker';
+import { Slider, openMenu } from '../components/ui';
+import { Card, SwitchRow } from '../components/inspector/controls';
 import { useViewerProbe, watchViewerProbe } from '../components/Preview';
-import { PaintButton, Dropdown, IconButton, ScrubbyNumber, SegmentedControl } from '../ui-kit';
+import { Dropdown } from '../ui-kit';
 
 const S = useStudio.getState;
 
@@ -77,7 +77,7 @@ export function InfoPanel() {
       {!info && <Note>Point at the Composition viewer to read a pixel.</Note>}
       <div className="ae-info-rows">
         <div><span>Composition</span><b>{comp.root ? doc.name : comp.chain[comp.chain.length - 1].name}</b></div>
-        <div><span>Size</span><b>{W} × {H} · {fps} fps</b></div>
+        <div><span>Size</span><b>{W} × {H} · {fpsLabel(fps)} fps</b></div>
         <div><span>Time</span><b className="ae-mono">{formatTime(Math.max(0, t), fps)} / {formatTime(comp.duration, fps)}</b></div>
         {layer && (
           <>
@@ -91,157 +91,67 @@ export function InfoPanel() {
   );
 }
 
-// ---- Align -----------------------------------------------------------------------------------
-
-/** Both editor modes: the Align tab beside Properties (Basic) or Character (Advanced). */
-export function AlignPanel() {
-  const { count, to, setTo, target } = useAlign();
-  const guide = useStudio((s) => !!activeGuide(s.doc));
-  const off = !count;
-  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
-  const frame = advanced ? 'Composition' : 'Frame';
-  const what = advanced ? 'layers' : 'clips';
-  return (
-    <div className="ae-panel">
-      <div className="ae-prow">
-        <span className="ae-plbl">Align {what} to</span>
-        <SegmentedControl size="sm" value={to} onChange={setTo} options={[{ value: 'frame', label: frame }, ...(guide ? [{ value: 'safe', label: 'Safe area' }] : []), { value: 'selection', label: 'Selection' }]} />
-      </div>
-      <div className="ae-btnrow" role="group" aria-label="Align">
-        {ALIGNS.map(([mode, label, Icon]) => <IconButton key={mode} icon={Icon} label={label} disabled={off} onClick={() => align(mode, target)} />)}
-        <IconButton icon={Crosshair} label={target === 'safe' ? 'Centre in safe area' : `Centre in ${frame.toLowerCase()}`} disabled={off} onClick={() => align('center', target === 'safe' ? 'safe' : 'frame')} />
-      </div>
-      <div className="ae-plbl">Distribute {what}</div>
-      <div className="ae-btnrow" role="group" aria-label="Distribute">
-        <IconButton icon={AlignHorizontalSpaceAround} label={`Distribute horizontally (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('h')} />
-        <IconButton icon={AlignVerticalSpaceAround} label={`Distribute vertically (equal gaps, 3 or more ${what})`} disabled={off || count < 3} onClick={() => distribute('v')} />
-      </div>
-      {!count && <Note>Select one or more {what}. A single one aligns to the {frame.toLowerCase()}.</Note>}
-    </div>
-  );
-}
-
-// ---- Character / Paragraph ---------------------------------------------------------------------
-
-const WEIGHTS = [[300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'], [800, 'Extra bold'], [900, 'Black']];
-
-/** The selected text layer of the open composition. */
-function useTextLayer() {
-  const { layers } = useComp();
-  return [...layers].reverse().find((c) => c.kind === 'text' && c.text) || null;
-}
-
-const NoText = () => <div className="ae-panel"><Note>Select a text layer to style it.</Note></div>;
-
-export function CharacterPanel() {
-  const clip = useTextLayer();
-  if (!clip) return <NoText />;
-  const s = clip.text;
-  const set = (k, v) => updText(clip, (c) => (c.text[k] = v), `text.${k}`);
-  return (
-    <div className="ae-panel">
-      <FontPicker value={s.font} onPick={(family, addToDoc) => updText(clip, (c, d) => { if (c.id === clip.id) addToDoc?.(d); c.text.font = family; })} />
-      <div className="ae-prow">
-        <Dropdown value={s.weight} onChange={(v) => set('weight', Number(v))} ariaLabel="Font weight" options={WEIGHTS} />
-      </div>
-      <div className="ae-grid2">
-        <label className="ae-field" title="Font size"><span>Size</span><ScrubbyNumber value={s.size} min={4} max={1000} suffix=" px" ariaLabel="Font size" onChange={(v) => set('size', v)} /></label>
-        <label className="ae-field" title="Leading: the space between lines"><span>Leading</span><ScrubbyNumber value={s.lineHeight} min={0.5} max={4} step={0.05} ariaLabel="Leading" onChange={(v) => set('lineHeight', v)} /></label>
-        <label className="ae-field" title="Tracking: the space between letters"><span>Tracking</span><ScrubbyNumber value={s.letterSpacing} min={-50} max={200} step={0.5} ariaLabel="Tracking" onChange={(v) => set('letterSpacing', v)} /></label>
-        <label className="ae-field" title="Stroke width (0: no stroke)"><span>Stroke</span><ScrubbyNumber value={s.strokeWidth} min={0} max={60} step={0.5} suffix=" px" ariaLabel="Stroke width" onChange={(v) => set('strokeWidth', v)} /></label>
-      </div>
-      <div className="ae-prow">
-        <span className="ae-plbl">Fill</span>
-        <PaintButton value={s.color} label="Fill" allowNone={false} width={28} height={18} onChange={(v) => set('color', v)} />
-        <span className="ae-plbl">Stroke</span>
-        <PaintButton value={s.strokeColor} label="Stroke" allowNone={false} width={28} height={18} onChange={(v) => updText(clip, (c) => { c.text.strokeColor = v; if (!c.text.strokeWidth) c.text.strokeWidth = 4; }, 'text.strokeColor')} />
-      </div>
-      <div className="ae-btnrow" role="group" aria-label="Style">
-        <IconButton icon={Bold} label="Bold" active={s.weight >= 700} onClick={() => set('weight', s.weight >= 700 ? 400 : 800)} />
-        <IconButton icon={Italic} label="Italic" active={!!s.italic} onClick={() => set('italic', !s.italic)} />
-        <IconButton icon={CaseUpper} label="All caps" active={!!s.uppercase} onClick={() => set('uppercase', !s.uppercase)} />
-      </div>
-      {/* Paragraph: once a panel of its own, now part of Character */}
-      <div className="ae-psec">Paragraph</div>
-      <Paragraph s={s} set={set} />
-    </div>
-  );
-}
-
-function Paragraph({ s, set }) {
-  return (
-    <>
-      <div className="ae-btnrow" role="group" aria-label="Alignment">
-        <IconButton icon={AlignLeft} label="Left align text" active={s.align === 'left'} onClick={() => set('align', 'left')} />
-        <IconButton icon={AlignCenter} label="Centre text" active={s.align === 'center'} onClick={() => set('align', 'center')} />
-        <IconButton icon={AlignRight} label="Right align text" active={s.align === 'right'} onClick={() => set('align', 'right')} />
-      </div>
-      <div className="ae-prow">
-        <span className="ae-plbl">Text</span>
-        <SegmentedControl size="sm" value={s.box ? 'box' : 'point'} onChange={(v) => set('box', v === 'box')}
-          options={[{ value: 'point', label: 'Point' }, { value: 'box', label: 'Paragraph box' }]} />
-      </div>
-      {s.box && (
-        <>
-          <div className="ae-grid2">
-            <label className="ae-field"><span>Width</span><ScrubbyNumber value={s.boxW} min={40} max={4000} ariaLabel="Box width" onChange={(v) => set('boxW', Math.round(v))} /></label>
-            <label className="ae-field"><span>Height</span><ScrubbyNumber value={s.boxH} min={20} max={4000} ariaLabel="Box height" onChange={(v) => set('boxH', Math.round(v))} /></label>
-          </div>
-          <div className="ae-prow">
-            <span className="ae-plbl">Fit</span>
-            <Dropdown value={s.boxFit || 'shrink'} onChange={(v) => set('boxFit', v)} ariaLabel="Fit text in the box"
-              options={[['shrink', 'Shrink text to fit'], ['height', 'Grow the box'], ['none', 'Overflow']]} />
-          </div>
-          <div className="ae-prow">
-            <span className="ae-plbl">Vertical</span>
-            <SegmentedControl size="sm" value={s.vAlign || 'middle'} onChange={(v) => set('vAlign', v)}
-              options={[{ value: 'top', label: 'Top' }, { value: 'middle', label: 'Middle' }, { value: 'bottom', label: 'Bottom' }]} />
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
 // ---- Tracker ---------------------------------------------------------------------------------
 
+/** One tool: icon, name, and what it does in a few words. */
+function Tool({ icon: Icon, name, hint, off, onClick }) {
+  return (
+    <button type="button" className="ae-tool" disabled={off} onClick={onClick}>
+      <Icon className="ae-tool-icon" strokeWidth={1.5} />
+      <span className="ae-tool-text"><b>{name}</b><span>{hint}</span></span>
+    </button>
+  );
+}
+
+/** In four groups, by what you want to do: follow something, steady the shot, cut something out, use its depth. */
 export function TrackerPanel() {
   const { layers } = useComp();
   const footage = layers.find((c) => c.kind === 'video');
   const other = layers.find((c) => c !== footage && c.kind !== 'audio');
   const [smooth, setSmooth] = useState(50);
+  const [method, setMethod] = useState('move');
+  const [rolling, setRolling] = useState(false);
   const off = !footage;
   const masks = footage?.masks || [];
+  const depth = (fx) => () => aiVideo().then((m) => m.depthMap(footage.id, fx));
   return (
-    <div className="ae-panel">
+    <div className="st-cards ae-tracker">
       <div className="ae-prow"><span className="ae-plbl">Source</span><b className="ae-pval">{footage ? footage.name || 'Video layer' : 'None: select a video layer'}</b></div>
-      <div className="ae-plbl">Motion</div>
-      <div className="ae-actions">
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => trackMotion(footage.id)}>Track Motion</button>
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => trackMotion(footage.id, true)} title="Position, rotation and scale from two points">Two-point</button>
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => trackCornerPin(footage.id, other?.id)} title={other ? `Pin “${other.name || other.kind}” onto a tracked plane` : 'Pin a new solid onto a tracked plane'}>Corner pin</button>
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => cameraTrack(footage.id)} title="Solve the camera, then place layers on the tracked points">Track Camera</button>
-      </div>
-      <div className="ae-prow">
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => warpStabilize(footage.id, smooth)}>Warp Stabilize</button>
-        <span className="ae-plbl">Smoothness</span>
-        <ScrubbyNumber value={smooth} min={5} max={100} suffix="%" ariaLabel="Stabilizer smoothness" onChange={(v) => setSmooth(Math.round(v))} />
-      </div>
-      <div className="ae-plbl">Subject</div>
-      <div className="ae-actions">
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => faceTrack(footage.id, 'outline')}>Face outline</button>
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => faceTrack(footage.id, 'features')}>Face features</button>
-        <button type="button" className="st-btn sm" disabled={off} onClick={() => rotoBrushLayer(footage.id)}>Roto Brush</button>
-      </div>
-      {footage && <div className="ae-plbl">Masks</div>}
-      {footage && !masks.length && <Note>Draw a mask on the layer (Pen tool in its Masks group) to track it or fill what it covers.</Note>}
-      {masks.map((m) => (
-        <div key={m.id} className="ae-prow">
-          <b className="ae-pval">{m.name}</b>
-          <button type="button" className="st-btn sm" onClick={() => trackMask(footage.id, m.id)}>Track</button>
-          <button type="button" className="st-btn sm" onClick={() => contentAwareFill(footage.id, m.id, { method: 'object' })} title="Content-Aware Fill: remove what the mask covers, from other frames">Fill</button>
+      <Card id="tracker.follow" title="Follow" defaultOpen info="Follow something in the video, so text or a picture can move with it.">
+        <Tool icon={Crosshair} name="Track motion" hint="One point: things move with it" off={off} onClick={() => trackMotion(footage.id)} />
+        <Tool icon={Waypoints} name="Track two points" hint="Follows turning and size too" off={off} onClick={() => trackMotion(footage.id, true)} />
+        <Tool icon={Frame} name="Corner pin" hint={other ? `Puts “${other.name || other.kind}” on a screen or sign` : 'Puts a layer on a screen or sign'} off={off} onClick={() => trackCornerPin(footage.id, other?.id)} />
+        <Tool icon={ScanFace} name="Face points" hint="Follows eyes, nose and mouth" off={off} onClick={() => faceTrack(footage.id, 'features')} />
+      </Card>
+      <Card id="tracker.steady" title="Steady" defaultOpen info="Takes the shake out of handheld video.">
+        <Slider label="Smoothness" value={smooth} min={5} max={100} step={1} suffix="%" onChange={(v) => setSmooth(Math.round(v))} rest={50} />
+        <div className="st-row">
+          <span className="st-name">Method</span>
+          <Dropdown className="flex-1" value={method} onChange={setMethod} ariaLabel="Stabilizer method" options={[['move', 'Position, turn, size'], ['perspective', 'Perspective'], ['mesh', 'Mesh (near and far apart)']]} />
         </div>
-      ))}
+        {method !== 'move' && <SwitchRow label="Straighten leaning lines" info="Repairs rolling shutter: upright things that lean when a phone camera moves fast." checked={rolling} onChange={setRolling} />}
+        <Tool icon={Hand} name="Stabilize" hint="Smooths the camera's movement" off={off} onClick={() => warpStabilize(footage.id, smooth, null, { method, rolling: rolling && method !== 'move' ? 50 : 0 })} />
+      </Card>
+      <Card id="tracker.cut" title="Cut out" defaultOpen info="Separate a person or thing from the background, or remove it from the shot.">
+        <Tool icon={Brush} name="Roto brush" hint="Paint on it to cut it out of every frame" off={off} onClick={() => pickRoto(footage.id)} />
+        <Tool icon={PersonStanding} name="Subject outline" hint="One click: an animated mask" off={off} onClick={() => rotoBrushLayer(footage.id)} />
+        <Tool icon={Smile} name="Face outline" hint="A mask that follows the face" off={off} onClick={() => faceTrack(footage.id, 'outline')} />
+        {footage && !masks.length && <Note>Draw a mask on the layer (Pen tool in its Masks group) to track it or to remove what it covers.</Note>}
+        {masks.map((m) => (
+          <div key={m.id} className="ae-prow">
+            <b className="ae-pval">{m.name}</b>
+            <button type="button" className="st-btn sm" onClick={(e) => maskMenu(e, footage, m, other)} title="Follow the surface under this mask, or put a layer on it">Track…</button>
+            <button type="button" className="st-btn sm" onClick={() => contentAwareFill(footage.id, m.id, { method: 'object' })} title="Content-aware fill: removes what the mask covers, using other frames">Remove</button>
+          </div>
+        ))}
+      </Card>
+      <Card id="tracker.depth" title="Depth" defaultOpen info="Works out how near and far everything is. This takes a while the first time, then the result is kept.">
+        <Tool icon={Video} name="Track camera" hint="Place layers inside the scene" off={off} onClick={() => cameraTrack(footage.id)} />
+        <Tool icon={Aperture} name="Depth blur" hint="Blurs what is far away" off={off} onClick={depth('depthBlur')} />
+        <Tool icon={CloudFog} name="Fog" hint="Thicker with distance" off={off} onClick={depth('depthFog')} />
+        <Tool icon={Lightbulb} name="Relight" hint="Adds a light to the scene" off={off} onClick={depth('depthLight')} />
+        <Tool icon={Maximize2} name="Upscale 2×" hint="Twice the size, with sharper detail" off={off} onClick={() => aiVideo().then((m) => m.upscaleLayer(footage.id, 2))} />
+      </Card>
     </div>
   );
 }
@@ -249,20 +159,13 @@ export function TrackerPanel() {
 // ---- Preview (playback settings) ----------------------------------------------------------------
 
 export function PreviewPanel() {
-  const playing = useStudio((s) => s.playing);
   const prefs = useStudio((s) => s.prefs);
-  const advanced = prefs.editorMode === 'advanced';
   return (
     <div className="ae-panel">
-      <div className="ae-btnrow ae-transport" role="group" aria-label="Playback">
-        <IconButton icon={ChevronFirst} label="First frame (Home)" onClick={playback.toStart} />
-        <IconButton icon={StepBack} label="Previous frame (←)" onClick={() => playback.step(-1)} />
-        <IconButton icon={playing ? Pause : Play} label={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={playback.toggle} />
-        <IconButton icon={StepForward} label="Next frame (→)" onClick={() => playback.step(1)} />
-        <IconButton icon={ChevronLast} label="Last frame (End)" onClick={playback.toEnd} />
-        <IconButton icon={Repeat} label="Loop (\)" active={!!prefs.loop} onClick={() => S().setPref('loop', !prefs.loop)} />
-        {advanced && <IconButton icon={Zap} label="RAM preview: render from the playhead, then play in real time (Enter or Numpad 0)" onClick={() => window.dispatchEvent(new Event('studio:ram-preview'))} />}
-      </div>
+      {/* play, step and loop are under the viewer */}
+      <button type="button" className="st-btn sm" title="Renders from the playhead, then plays in real time (Enter or Numpad 0)" onClick={() => window.dispatchEvent(new Event('studio:ram-preview'))}>
+        <Zap className="w-3.5 h-3.5" />RAM preview
+      </button>
       <div className="ae-prow">
         <span className="ae-plbl">Frame rate</span>
         <Dropdown value={String(prefs.previewFps)} onChange={(v) => S().setPref('previewFps', v === 'auto' || v === 'smooth' || v === 'project' ? v : Number(v))} ariaLabel="Preview frame rate"

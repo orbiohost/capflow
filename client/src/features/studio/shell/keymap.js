@@ -73,10 +73,10 @@ export const COMMANDS = [
   ['toolZoom', 'Zoom tool', 'Tools', ['Z'], () => S().setTlTool('zoom'), 'basic'],
 
   // no default keys: assign your own
-  ['pColor', 'Show Lumetri Color', 'Panels', [], panel('color')],
-  ['pScopes', 'Show Lumetri Scopes', 'Panels', [], panel('scopes')],
+  ['pColor', 'Show colour settings (Properties)', 'Panels', [], panel('color')],
+  ['pScopes', 'Show Scopes', 'Panels', [], panel('scopes')],
   ['pMixer', 'Show Audio Track Mixer', 'Panels', [], panel('mixer')],
-  ['pSound', 'Show Essential Sound', 'Panels', [], panel('essentialSound')],
+  ['pSound', 'Show sound settings (Properties)', 'Panels', [], panel('essentialSound')],
   ['pHistory', 'Show History', 'Panels', [], panel('history')],
   ['pMarkers', 'Show Markers', 'Panels', [], panel('markers')],
   ['export', 'Export', 'Panels', [], send('studio:open-export')],

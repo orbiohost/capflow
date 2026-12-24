@@ -1,7 +1,7 @@
 """
 Writing-script clean-up for Indic captions.
 
-Whisper (and Cueito's wapi-v1, which is Whisper large-v3) often leaks letters from a related
+Whisper (and Cueito's wapi models, which behave like it) often leaks letters from a related
 script into a transcript: Punjabi lines come back in Gurmukhi with a stray Devanagari word
 ("तेरे ਬੁਲਾਂ") or an Urdu letter glued to a word ("سਾਡੇ"), and Hindi lines pick up Gurmukhi.
 fix_script() rewrites those letters into the line's own script so captions read cleanly.

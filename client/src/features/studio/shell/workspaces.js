@@ -5,29 +5,52 @@
  */
 import { useStudio } from '../store';
 import { allPanels, normalize } from './dock';
-import { PANELS } from './panels';
+import { CAPTIONS_ID } from '../captions';
+import { MOVED_PANELS, PANELS } from './panels';
 import { PRESETS_VERSION, PRESET_INFO, defaultPreset, isStalePreset, presetsFor } from './layouts';
 
 const S = () => useStudio.getState();
 
-/** Drop panels this version doesn't have (a layout saved by a newer / older build). */
+/**
+ * Fit a saved layout to this version: a panel whose settings moved (MOVED_PANELS) becomes the panel
+ * that has them now, unless the layout holds that one already; panels it doesn't know are dropped.
+ */
 function clean(tree) {
-  const strip = (n) => (n.type === 'group' ? { ...n, panels: n.panels.filter((p) => PANELS[p]) } : { ...n, children: n.children.map(strip) });
-  return tree ? normalize(strip(structuredClone(tree))) : null;
+  if (!tree) return null;
+  const here = new Set(allPanels(tree));
+  const strip = (n) => {
+    if (n.type !== 'group') return { ...n, children: n.children.map(strip) };
+    const panels = n.panels.flatMap((p) => {
+      const to = MOVED_PANELS[p]?.panel;
+      if (!to) return PANELS[p] ? [p] : [];
+      if (here.has(to)) return [];
+      here.add(to);
+      return [to];
+    });
+    // the moved panel was the open tab: its new home is, when it is in the same group
+    return { ...n, panels, active: MOVED_PANELS[n.active]?.panel || n.active };
+  };
+  return normalize(strip(structuredClone(tree)));
 }
 
-/** Layouts saved before Transitions had a tab of its own (Basic v4, Advanced v5) get it once. */
-const needsTransitions = (mode, v) => (v || 0) < (mode === 'advanced' ? 5 : 4);
+/** Tabs that came later: a layout saved before that version gets the tab once, beside its neighbour. Closing it later sticks. */
+const NEW_TABS = [
+  { tab: 'transitions', beside: 'effects', since: { basic: 4, advanced: 5 } },
+  { tab: 'sound', beside: 'libraries', since: { basic: 6, advanced: 6 } }, // it was a page of Libraries
+];
 
-/** It joins the Effects tab's group. Closing it later sticks. */
-function withTransitions(tree) {
-  if (!tree || allPanels(tree).includes('transitions')) return tree;
-  const add = (n) => {
-    if (n.type !== 'group') return { ...n, children: n.children.map(add) };
-    const i = n.panels.indexOf('effects');
-    return i < 0 ? n : { ...n, panels: [...n.panels.slice(0, i + 1), 'transitions', ...n.panels.slice(i + 1)] };
-  };
-  return add(tree);
+function withNewTabs(tree, mode, v) {
+  if (!tree) return tree;
+  for (const { tab, beside, since } of NEW_TABS) {
+    if ((v || 0) >= since[mode] || allPanels(tree).includes(tab)) continue;
+    const add = (n) => {
+      if (n.type !== 'group') return { ...n, children: n.children.map(add) };
+      const i = n.panels.indexOf(beside);
+      return i < 0 ? n : { ...n, panels: [...n.panels.slice(0, i + 1), tab, ...n.panels.slice(i + 1)] };
+    };
+    tree = add(tree);
+  }
+  return tree;
 }
 
 export function currentLayout(mode) {
@@ -35,8 +58,7 @@ export function currentLayout(mode) {
   // a built-in preset arranged by an older build: start again from the new preset (it may hold
   // panels the old one didn't). The user's own saved workspaces are never replaced.
   const stale = saved && presetsFor(mode)[saved.name] && isStalePreset(saved.name, saved.v);
-  let tree = stale ? null : clean(saved?.tree);
-  if (needsTransitions(mode, saved?.v)) tree = withTransitions(tree);
+  const tree = stale ? null : withNewTabs(clean(saved?.tree), mode, saved?.v);
   if (tree && allPanels(tree).includes('program') && allPanels(tree).includes('timeline')) return { name: saved.name, tree };
   const name = stale ? saved.name : defaultPreset(mode);
   return { name, tree: presetsFor(mode)[name]() };
@@ -50,6 +72,8 @@ export function applyPreset(mode, name) {
   const make = presetsFor(mode)[name];
   if (!make) return;
   saveLayout(mode, { name, tree: make() });
+  // the caption workspace opens on the caption style (it had a panel of its own)
+  if (PRESET_INFO[mode][name]?.tab === 'captions' && !S().selection.length) S().select([CAPTIONS_ID]);
   // the page bar's Edit page comes back to the editing layout used last
   if (mode === 'basic' && PRESET_INFO.basic[name]?.page === 'edit') S().setPref('editWorkspace', name);
   if (mode === 'basic' && name === 'Vertical Captions') S().setPref('editWorkspace', 'Vertical Video');
@@ -59,7 +83,7 @@ export const customWorkspaces = (mode) => (S().prefs.workspaces || []).filter((w
 
 export function applyCustom(mode, name) {
   const w = customWorkspaces(mode).find((x) => x.name === name);
-  if (w) saveLayout(mode, { name, tree: needsTransitions(mode, w.v) ? withTransitions(clean(w.tree)) : clean(w.tree) });
+  if (w) saveLayout(mode, { name, tree: withNewTabs(clean(w.tree), mode, w.v) });
 }
 
 export function saveCustom(mode, name, tree) {

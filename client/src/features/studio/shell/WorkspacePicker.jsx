@@ -7,7 +7,7 @@ import { Trash2, X } from 'lucide-react';
 import { useStudio } from '../store';
 import { aspectOf } from '../model';
 import { askText } from '../components/ui';
-import { PRESET_GROUPS, PRESET_INFO, presetsFor } from './layouts';
+import { PRESET_GROUPS, PRESET_INFO, presetLabel, presetsFor } from './layouts';
 import { applyCustom, applyPreset, currentLayout, customWorkspaces, deleteCustom, resetLayout, saveCustom } from './workspaces';
 
 const S = () => useStudio.getState();
@@ -50,7 +50,7 @@ function Picker({ mode, close }) {
         <section key={g}>
           <h4>{g}</h4>
           <div className="dk-wsgrid">
-            {names.map((n) => <Card key={n} name={n} about={PRESET_INFO[mode][n]?.about} tree={presets[n]()} on={cur === n} onPick={() => (close(), applyPreset(mode, n))} />)}
+            {names.map((n) => <Card key={n} name={presetLabel(mode, n)} about={PRESET_INFO[mode][n]?.about} tree={presets[n]()} on={cur === n} onPick={() => (close(), applyPreset(mode, n))} />)}
           </div>
         </section>
       ))}
@@ -83,7 +83,7 @@ export function workspaceMenu(mode) {
   const item = (name, onClick) => ({ label: `${cur === name ? '✓  ' : '    '}${name}`, onClick });
   const mine = customWorkspaces(mode);
   return [
-    ...Object.keys(presetsFor(mode)).map((name) => item(name, () => applyPreset(mode, name))),
+    ...Object.keys(presetsFor(mode)).map((name) => ({ ...item(name, () => applyPreset(mode, name)), label: `${cur === name ? '✓  ' : '    '}${presetLabel(mode, name)}` })),
     ...(mine.length ? ['-', ...mine.map((w) => item(w.name, () => applyCustom(mode, w.name)))] : []),
     '-',
     ...resetAndSave(mode),

@@ -1,15 +1,17 @@
 'use client';
 /*
- * Effect Controls (Premiere style): everything about one clip in one scrolling list. Motion,
- * Opacity & blend, Crop, Speed, Volume, then every effect from both systems (clip.effects and
- * clip.gfx) as the same kind of card, then Mask & cutout. With room (or the ◧ button) a mini
+ * Effect Controls (Premiere style): what was added to one clip, in one scrolling list. Every effect
+ * from both systems (clip.effects and clip.gfx) as the same kind of card, then Mask & cutout, then
+ * the properties that are animated. The clip's other values (motion, opacity, crop, volume...) have
+ * their home in Properties; here they wait in one closed group, "All values", for their stopwatches. With room (or the ◧ button) a mini
  * timeline on the right shows each property's keyframes on the same line as the property.
  *
  * Used by the Effect Controls panel (Basic and Advanced) and, on phones and tablets, inside the
  * Inspector sheet.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { shownName } from '../../../spelling';
+import { ArrowLeft, Check, Columns2, Gauge, Maximize2, Minus, MoreHorizontal, Plus, RotateCcw } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../../store';
 import { CORNERS, GLASS_DEFAULTS, baseValue, joinScale, setBaseValue, uid } from '../../../model';
 import { CLONER_NUMBERS } from '@framity/shared/studio/cloner';
@@ -19,16 +21,14 @@ import { Popover } from '../../Popover';
 
 const EFFECT_NAME = Object.fromEntries(EFFECTS.map((e) => [e.type, e.name]));
 import { GFX_BY_TYPE } from '../../../engine/gfx/effects';
-import { askConfirm, openMenu } from '../../ui';
+import { openMenu } from '../../ui';
 import { SegmentedControl } from '../../../ui-kit';
 import { duplicateEffect, moveEffect, removeEffect, resetEffect } from '../../../advanced/comp';
 import { EffectsLibrary } from '../../effects/EffectsLibrary';
 import { upd, useLocal } from '../common';
 import { useWidth } from '../keyframes/KeyframeIcon';
 import { DEFAULT_INFLUENCE, applyAssist } from '../keyframes/ease';
-import { SWITCHABLE, filterRows, rowEdited, sectionsFor } from './sections';
-import { EssentialControls } from '../../../advanced/EssentialControls';
-import { MOTION_PRESETS, applyPreset, presetConflicts } from './presets';
+import { SWITCHABLE, filterRows, rowAnimated, rowEdited, sectionsFor } from './sections';
 import { Lane, Ruler, ScrollBar, same, targetsAt, useTimeView } from './lanes';
 import { deleteAt, openKeyframePopover } from './keyframeUi';
 import { PropRow, StaticRow } from './rows';
@@ -61,8 +61,29 @@ const FIXED_DEFAULTS = { ...MOTION_DEFAULTS, opacity: 1, 'crop.l': 0, 'crop.r': 
 };
 
 /** Where a section's open / closed state is kept (per clip kind; effects by type). */
-const openKey = (sec) => (sec.effect ? `${sec.kind}:${sec.effect.type}` : sec.id);
-const openByDefault = (sec) => sec.id === 'motion' || sec.id === 'text' || sec.id === 'shape' || !!sec.effect;
+const openKey = (sec) => (sec.effect ? `${sec.kind}:${sec.effect.type}` : sec.part === 'animated' ? `animated:${sec.id}` : sec.id);
+const openByDefault = (sec) => sec.part === 'animated' || sec.id === 'motion' || sec.id === 'text' || sec.id === 'shape' || !!sec.effect;
+
+/**
+ * The panel's order: { added: effects, masks, animated: what moves (and sections switched off, so it
+ * shows why), rest: every other value }. A fixed section can be in both of the last two, with
+ * different rows; `all` keeps its whole list for Reset and Copy.
+ */
+function arrange(clip, sections) {
+  const out = { added: [], masks: [], animated: [], rest: [] };
+  for (const sec of sections) {
+    if (sec.effect) out.added.push(sec);
+    else if (sec.kind === 'custom') out.masks.push(sec);
+    else if (sec.on === false) out.animated.push({ ...sec, part: 'animated' });
+    else {
+      const moving = sec.rows.filter((r) => rowAnimated(clip, r));
+      if (moving.length) out.animated.push({ ...sec, part: 'animated', rows: moving, all: sec.rows });
+      const still = sec.rows.filter((r) => !moving.includes(r));
+      if (still.length || sec.kind === 'link') out.rest.push({ ...sec, part: 'rest', rows: still, all: sec.rows });
+    }
+  }
+  return out;
+}
 
 export function EffectControls({ clip, onBack }) {
   const t = useT();
@@ -78,18 +99,15 @@ export function EffectControls({ clip, onBack }) {
   const [adding, setAdding] = useState(null);
   const closeAdding = useCallback(() => setAdding(null), []);
   useEffect(() => setAdding(null), [clip.id]);
-  // Advanced mode: the panel has two tabs, its controls and the effects library (in place of the
-  // popover, which covered the controls). Basic mode keeps the popover.
-  const [tab, setTab] = useState('controls');
-  const view = advanced ? tab : 'controls';
-  const fxCount = (clip.effects?.length || 0) + (clip.gfx?.length || 0);
   const [rootRef, width] = useWidth(320);
   const lanesOn = lanesPref === 'on' || (lanesPref === 'auto' && width >= LANES_MIN_WIDTH);
   const tv = useTimeView(clip, fps);
   const sections = useMemo(() => sectionsFor(clip, media), [clip, media]);
+  const parts = useMemo(() => arrange(clip, sections), [clip, sections]);
   const rowById = useMemo(() => new Map(sections.flatMap((s) => s.rows.map((r) => [r.id, r]))), [sections]);
   const [picked, setPicked] = useState([]); // [{ row: row id, t }]
   const [forced, setForced] = useState(NONE); // sections opened by a request (ecFocus)
+  const [allForced, setAllForced] = useState(false); // "All values" opened by a request
   const [box, setBox] = useState(null);
   const listRef = useRef(null);
 
@@ -103,10 +121,14 @@ export function EffectControls({ clip, onBack }) {
     setForced((f) => ({ ...f, [sec.id]: true }));
     // a property and a keyframe time (a double-clicked diamond on the timeline): pick that keyframe
     const row = focus.key && sec.rows.find((r) => r.id === focus.key);
+    // a value that isn't animated: in the closed group
+    const up = parts.animated.find((s) => s.id === sec.id);
+    const inRest = parts.rest.some((s) => s.id === sec.id) && (row ? !up?.rows.includes(row) : !up);
+    if (inRest) setAllForced(true);
     if (row && focus.t != null) setPicked([{ row: row.id, t: focus.t }]);
     requestAnimationFrame(() => {
       const list = listRef.current;
-      const el = (row && list?.querySelector(`.ec-kf[data-row="${CSS.escape(row.id)}"]`)) || list?.querySelector(`[data-sec="${CSS.escape(sec.id)}"]`);
+      const el = (row && list?.querySelector(`.ec-kf[data-row="${CSS.escape(row.id)}"]`)) || list?.querySelector(`${inRest ? '.ec-all ' : ''}[data-sec="${CSS.escape(sec.id)}"]`);
       el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -259,29 +281,28 @@ export function EffectControls({ clip, onBack }) {
   );
 
   // ---- sections ------------------------------------------------------------------------------
-  const shown = sections
-    .map((sec) => ({ sec, rows: filterRows(clip, sec.rows, filter) }))
-    .filter(({ sec, rows }) => filter === 'all' || rows.length);
+  const canAdd = clip.kind !== 'audio' || advanced;
+  const filtered = filter === 'all' ? [] : [...parts.added, ...sections.filter((s) => !s.effect)]
+    .map((sec) => ({ ...sec, rows: filterRows(clip, sec.rows, filter), all: sec.rows }))
+    .filter((sec) => sec.rows.length);
+  const allOpen = allForced || !!opened.all;
+  const toggleAll = () => {
+    setAllForced(false);
+    const all = S().prefs.ecOpen || {};
+    S().setPref('ecOpen', { ...all, [clip.kind]: { ...(all[clip.kind] || {}), all: !allOpen } });
+  };
+  const sectionView = (sec) => (
+    <SectionView key={`${sec.part || ''}${sec.id}`} clip={clip} sec={sec} open={isOpen(sec)} onToggle={() => toggleOpen(sec)} lanesOn={lanesOn}>
+      {sec.kind === 'link' && <SpeedLink clip={clip} lanesOn={lanesOn} />}
+      {sec.kind === 'custom' && <div className="ec-custom-wrap"><MaskSection clip={clip} /></div>}
+      {sec.rows.map((row) => (row.static
+        ? <StaticRow key={row.id} clip={clip} row={row} section={sec} lane={lanesOn && <div className="ec-lane ec-lane-empty" />} />
+        : <PropRow key={row.id} clip={clip} row={row} local={local} lane={laneFor(row)} />))}
+    </SectionView>
+  );
 
   return (
     <div ref={rootRef} className="ec" data-lanes={lanesOn || undefined}>
-      {advanced && (
-        <div className="ec-tabs" role="tablist" aria-label={t('Effect Controls')}>
-          <button type="button" role="tab" aria-selected={view === 'controls'} onClick={() => setTab('controls')}>
-            <SlidersHorizontal className="w-3.5 h-3.5" />{t('Controls')}
-          </button>
-          <button type="button" role="tab" aria-selected={view === 'effects'} onClick={() => setTab('effects')}>
-            <Sparkles className="w-3.5 h-3.5" />{t('Effects')}
-            {fxCount > 0 && <span className="ec-tabs-count">{fxCount}</span>}
-          </button>
-        </div>
-      )}
-      {view === 'effects' ? (
-        <div className="ec-fxview" role="tabpanel">
-          <AppliedStrip clip={clip} onOpen={() => setTab('controls')} />
-          <EffectsLibrary popover ids={[clip.id]} />
-        </div>
-      ) : (<>
       <div className="ec-bar">
         {onBack && <button type="button" className="ec-icon ec-back" onClick={onBack} title={t('Back')} aria-label={t('Back')}><ArrowLeft className="w-4 h-4" /></button>}
         <span className="ec-clip" title={clip.name || clip.kind}>{clip.name || clip.kind}</span>
@@ -307,30 +328,35 @@ export function EffectControls({ clip, onBack }) {
         )}
         {box && <div className="ec-box" style={{ left: box.x, top: box.y, width: box.w, height: box.h }} />}
 
-        {/* a pre-comp: its hooks (replace media deep inside) and Essential Graphics, made and set here */}
-        {clip.kind === 'compound' && clip.nested && filter === 'all' && (
-          <section className="ec-sec ec-hooks" data-sec="hooks"><EssentialControls clip={clip} advanced /></section>
-        )}
-
-        {shown.map(({ sec, rows }) => (
-          <SectionView key={sec.id} clip={clip} sec={sec} open={isOpen(sec)} onToggle={() => toggleOpen(sec)} lanesOn={lanesOn} advanced={advanced}>
-            {sec.presets && filter === 'all' && <Presets clip={clip} lanesOn={lanesOn} />}
-            {sec.kind === 'link' && <SpeedLink clip={clip} lanesOn={lanesOn} />}
-            {sec.kind === 'custom' && <div className="ec-custom-wrap"><MaskSection clip={clip} /></div>}
-            {rows.map((row) => (row.static
-              ? <StaticRow key={row.id} clip={clip} row={row} section={sec} lane={lanesOn && <div className="ec-lane ec-lane-empty" />} />
-              : <PropRow key={row.id} clip={clip} row={row} local={local} lane={laneFor(row)} />))}
-          </SectionView>
-        ))}
-
-        {filter !== 'all' && !shown.length && (
-          <p className="ec-note ec-empty">{filter === 'animated' ? t('Nothing is animated yet. Click a stopwatch to start.') : t('Nothing differs from its default yet.')}</p>
-        )}
-
-        {filter === 'all' && (clip.kind !== 'audio' || advanced) && (
-          <div className="ec-add">
-            <button type="button" className="st-btn sm" aria-expanded={!!adding} onClick={(e) => (advanced ? setTab('effects') : setAdding(adding ? null : e.currentTarget))}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
-          </div>
+        {filter !== 'all' ? (
+          filtered.length ? filtered.map(sectionView)
+            : <p className="ec-note ec-empty">{filter === 'animated' ? t('Nothing is animated yet. Click a stopwatch to start.') : t('Nothing differs from its default yet.')}</p>
+        ) : (
+          <>
+            {parts.added.map(sectionView)}
+            {canAdd && (
+              <div className="ec-add">
+                {!parts.added.length && <span className="ec-none">{t('No effects yet')}</span>}
+                <button type="button" className="st-btn sm" aria-expanded={!!adding} onClick={(e) => setAdding(adding ? null : e.currentTarget)}><Plus className="w-3.5 h-3.5" />{t('Add effect')}</button>
+              </div>
+            )}
+            {parts.masks.map(sectionView)}
+            {parts.animated.map(sectionView)}
+            {parts.rest.length > 0 && (
+              <div className="ec-all">
+                <div className="ec-row ec-all-head">
+                  <div className="ec-left">
+                    <button type="button" className="ec-title" aria-expanded={allOpen} onClick={toggleAll} title={t('Every value of the clip, to animate with a stopwatch. To just change them, use Properties.')}>
+                      <span className="ec-twirl" aria-hidden="true">▸</span>
+                      <span className="truncate">{t('All values')}</span>
+                    </button>
+                  </div>
+                  {lanesOn && <div className="ec-lane ec-lane-head" />}
+                </div>
+                {allOpen && parts.rest.map(sectionView)}
+              </div>
+            )}
+          </>
         )}
         {adding && (
           <Popover anchor={adding} onClose={closeAdding} label={t('Add effect')}>
@@ -339,16 +365,15 @@ export function EffectControls({ clip, onBack }) {
           </Popover>
         )}
       </div>
-      </>)}
     </div>
   );
 }
 
 /* ---- one section ---------------------------------------------------------------------------- */
 
-function SectionView({ clip, sec, open, onToggle, lanesOn, advanced, children }) {
+function SectionView({ clip, sec, open, onToggle, lanesOn, children }) {
   const t = useT();
-  const edited = sec.rows.some((r) => rowEdited(clip, r));
+  const edited = (sec.all || sec.rows).some((r) => rowEdited(clip, r));
   const canSwitch = sec.switch || !!sec.effect;
   const on = sec.effect ? sec.effect.enabled !== false : sec.on !== false;
   const resettable = !!(FIXED_KEYS[sec.id] || sec.effect);
@@ -365,36 +390,13 @@ function SectionView({ clip, sec, open, onToggle, lanesOn, advanced, children })
           </button>
           {resettable && edited && <button type="button" className="ec-icon" onClick={() => resetSection(clip, sec)} title={t('Reset')} aria-label={`${t('Reset')} ${sec.title}`}><RotateCcw className="w-3 h-3" /></button>}
           {(resettable || sec.kind === 'fixed') && (
-            <button type="button" className="ec-icon" onClick={(e) => sectionMenu(e, clip, sec, t, advanced)} title={t('More')} aria-label={`${sec.title}: ${t('More')}`}><MoreHorizontal className="w-3.5 h-3.5" /></button>
+            <button type="button" className="ec-icon" onClick={(e) => sectionMenu(e, clip, sec, t)} title={t('More')} aria-label={`${sec.title}: ${t('More')}`}><MoreHorizontal className="w-3.5 h-3.5" /></button>
           )}
         </div>
         {lanesOn && <div className="ec-lane ec-lane-head" />}
       </div>
       {open && <div className="ec-body">{children}</div>}
     </section>
-  );
-}
-
-const KEY_LABEL = { scale: 'Scale', x: 'Position', y: 'Position' };
-
-function Presets({ clip, lanesOn }) {
-  const t = useT();
-  const apply = async (id, label) => {
-    const clash = presetConflicts(clip, id);
-    const names = [...new Set(clash.map((k) => t(KEY_LABEL[k] || k)))].join(', ');
-    if (clash.length && !(await askConfirm({ title: t('Replace keyframes?'), message: `${t(label)} ${t('replaces the keyframes on')} ${names}.`, confirmLabel: t('Replace') }))) return;
-    upd(clip, (c) => applyPreset(c, id));
-    S().notify(`${t(label)}: ${t('keyframes added')}`);
-  };
-  return (
-    <div className="ec-row ec-presets-row">
-      <div className="ec-left ec-presets" role="group" aria-label={t('Motion presets')}>
-        {MOTION_PRESETS.map(([id, label]) => (
-          <button key={id} type="button" className="ec-chip" onClick={() => apply(id, label)}>{t(label)}</button>
-        ))}
-      </div>
-      {lanesOn && <div className="ec-lane ec-lane-empty" />}
-    </div>
   );
 }
 
@@ -468,7 +470,7 @@ function copySection(clip, sec) {
     const keyframes = Object.fromEntries(Object.entries(clip.keyframes || {}).filter(([k]) => (sec.kind === 'gfx' ? k.startsWith(prefix) : k === prefix)).map(([k, v]) => [k, structuredClone(v)]));
     clipboard = { kind: sec.kind, effect: structuredClone(sec.effect), keyframes };
   } else {
-    const keys = sec.rows.flatMap((r) => r.keys || []);
+    const keys = (sec.all || sec.rows).flatMap((r) => r.keys || []);
     clipboard = {
       kind: 'fixed', id: sec.id,
       values: Object.fromEntries(keys.map((k) => [k, structuredClone(baseValue(clip, k))])),
@@ -541,20 +543,18 @@ function sectionMenu(e, clip, sec, t) {
   openMenu(e, items);
 }
 
-/** The top of the effects library: what this clip already has (onOpen: a chip goes to its controls). */
-function AppliedStrip({ clip, onOpen }) {
+/** The top of the effects library: what this clip already has . */
+function AppliedStrip({ clip }) {
   const t = useT();
   const names = [
     ...(clip.effects || []).map((fx) => [fx.id, EFFECT_NAME[fx.type] || fx.type]),
-    ...(clip.gfx || []).map((fx) => [fx.id, GFX_BY_TYPE[fx.type]?.name || fx.type]),
+    ...(clip.gfx || []).map((fx) => [fx.id, shownName(GFX_BY_TYPE[fx.type]?.name) || fx.type]),
   ];
   if (!names.length) return null;
   return (
     <div className="ec-applied">
       <span className="ec-applied-label">{t('On this clip')}</span>
-      {names.map(([id, name]) => (onOpen
-        ? <button key={id} type="button" className="ec-applied-chip" onClick={onOpen} title={t('Show its controls')}><Check className="w-3 h-3" />{name}</button>
-        : <span key={id} className="ec-applied-chip"><Check className="w-3 h-3" />{name}</span>))}
+      {names.map(([id, name]) => <span key={id} className="ec-applied-chip"><Check className="w-3 h-3" />{name}</span>)}
     </div>
   );
 }

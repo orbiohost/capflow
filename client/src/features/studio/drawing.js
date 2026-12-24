@@ -2,6 +2,7 @@
  * Drawing and rigging on the canvas: what the pencil tool and the Rig limb tool (Preview.jsx runs
  * the pointer, components/CanvasToolBar.jsx shows their options) do to the project.
  */
+import { hasItems, paintItems, strokeOfItems } from '@framity/shared/studio/shapeItems';
 import { create } from 'zustand';
 import { boundsOf, intoBox } from '@framity/shared/studio/svg';
 import { CHARACTER_MOVES, flipLimb, limbOf, newCharacter, rigLimb, unrigLimb } from '@framity/shared/studio/rig';
@@ -114,6 +115,7 @@ export function addPencilLine(raw, k, layout) {
  * `width` in px of a 1080 px tall frame.
  */
 export function paintShape(shape, { fill, stroke, strokeWidth }) {
+  if (hasItems(shape)) return paintItems(shape, { fill, stroke, strokeWidth });
   const parts = shape.parts || [];
   const has = (p, key) => p[key] && p[key] !== 'transparent';
   for (const [key, v] of [['fill', fill], ['stroke', stroke]]) {
@@ -130,7 +132,7 @@ export function paintShape(shape, { fill, stroke, strokeWidth }) {
 }
 
 /** The outline width a shape shows: a drawing's widest line when its parts have their own. */
-export const strokeOf = (shape) => Math.max(shape.strokeWidth || 0, ...(shape.parts || []).map((p) => Math.round((p.strokeWidth || 0) * Math.max(shape.w, shape.h) * 10) / 10));
+export const strokeOf = (shape) => hasItems(shape) ? strokeOfItems(shape) : Math.max(shape.strokeWidth || 0, ...(shape.parts || []).map((p) => Math.round((p.strokeWidth || 0) * Math.max(shape.w, shape.h) * 10) / 10));
 
 /** Take the last line of the current drawing off again (the whole layer when it was the only one). */
 export function undoPencilLine() {

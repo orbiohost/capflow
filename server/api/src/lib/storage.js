@@ -29,7 +29,7 @@ const EXT_TYPES = {
   gif: ['.gif'],
   lottie: ['.json', '.lottie'],
   // 3D models for Advanced mode layers
-  model: ['.glb', '.gltf', '.obj'],
+  model: ['.glb', '.gltf', '.obj', '.fbx', '.stl', '.ply', '.usdz', '.usd', '.usda', '.usdc'],
 };
 export const STORAGE_EXTENSIONS = Object.values(EXT_TYPES).flat();
 const MEDIA_TYPES = new Set([...Object.keys(EXT_TYPES), 'other']);

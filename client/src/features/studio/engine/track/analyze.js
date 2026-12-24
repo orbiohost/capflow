@@ -8,19 +8,24 @@
  */
 import { sampleFrames, faceLandmarks, loadFaceLandmarker } from '../ai';
 import { sourceTimeAt } from '../../model';
-import { applyH, goodFeatures, invertH, lkTrackChecked, pyramid, ransac, toGray } from './klt';
+import * as klt from './klt';
+import { fitHomography, goodFeatures, lkTrackChecked, pyramid, ransac, toGray } from './klt';
+import { planarTracker, surfacePoint } from './planar';
 import { traceOutlines } from '../three/scene3d';
 
 const ANALYSIS_WIDTH = 640;
 
 // ---- the worker (with a same-thread fallback) ----------------------------------------------
 
-// klt.js has no imports, so the bundler can ship it as a plain file; the worker is a small module
+// klt.js and planar.js have no imports, so the bundler can ship them as plain files; the worker is a small module
 // built here that imports it from there (bundlers copy worker files verbatim, which breaks imports)
 const KLT_URL = new URL('./klt.js', import.meta.url).href;
+const PLANAR_URL = new URL('./planar.js', import.meta.url).href;
 const WORKER_SOURCE = `
-import { goodFeatures, lkTrackChecked, pyramid, ransac } from ${JSON.stringify(KLT_URL)};
-let prev = null, cur = null;
+import * as klt from ${JSON.stringify(KLT_URL)};
+import { planarTracker } from ${JSON.stringify(PLANAR_URL)};
+const { goodFeatures, lkTrackChecked, pyramid, ransac } = klt;
+let prev = null, cur = null, planar = null;
 self.onmessage = (e) => {
   const { id, cmd } = e.data;
   try {
@@ -30,13 +35,15 @@ self.onmessage = (e) => {
     else if (cmd === 'track') result = prev && cur ? e.data.points.map(([x, y]) => { const r = lkTrackChecked(prev, cur, x, y); return [r.x, r.y, r.ok ? 1 : 0]; }) : [];
     else if (cmd === 'features') result = cur ? goodFeatures(cur[0], e.data.box, e.data.max, e.data.minDist) : [];
     else if (cmd === 'fit') result = ransac(e.data.src, e.data.dst, e.data.kind, e.data.tol);
+    else if (cmd === 'surfaceStart') result = (planar ||= planarTracker(klt)).start(e.data.surface, e.data.poly, { mesh: e.data.mesh });
+    else if (cmd === 'surfaceNext') result = planar.next(e.data.surface, prev, cur, e.data.holes);
     self.postMessage({ id, result });
   } catch (err) {
     self.postMessage({ id, error: String((err && err.message) || err) });
   }
 };`;
 
-class Tracker {
+export class Tracker {
   /** A tracker on a worker thread when that starts within a few seconds, else on this thread. */
   static async create() {
     const T = new Tracker();
@@ -97,6 +104,8 @@ class Tracker {
     if (cmd === 'track') return L.prev ? d.points.map(([x, y]) => { const r = lkTrackChecked(L.prev, L.cur, x, y); return [r.x, r.y, r.ok ? 1 : 0]; }) : [];
     if (cmd === 'features') return L.cur ? goodFeatures(L.cur[0], d.box, d.max, d.minDist) : [];
     if (cmd === 'fit') return ransac(d.src, d.dst, d.kind, d.tol);
+    if (cmd === 'surfaceStart') return (L.planar ||= planarTracker(klt)).start(d.surface, d.poly, { mesh: d.mesh });
+    if (cmd === 'surfaceNext') return L.planar.next(d.surface, L.prev, L.cur, d.holes);
     return null;
   }
 
@@ -184,62 +193,60 @@ export async function trackPoints(clip, points, { from, to, fps, region = 0.05, 
   return out;
 }
 
-// ---- planar tracking (Mocha style): a flat surface's four corners ----------------------------
+// ---- surfaces (Mocha style): flat or bending, with things passing in front --------------------
 
-const insideQuad = (q, [x, y]) => {
-  let c = false;
-  for (let i = 0, j = 3; i < 4; j = i++) {
-    const [xi, yi] = q[i], [xj, yj] = q[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) c = !c;
-  }
-  return c;
-};
+const boxOf = (pts) => ({ x0: Math.min(...pts.map((p) => p[0])), y0: Math.min(...pts.map((p) => p[1])), x1: Math.max(...pts.map((p) => p[0])), y1: Math.max(...pts.map((p) => p[1])) });
+const areaOf = (pts) => Math.abs(pts.reduce((s, p, i) => s + p[0] * pts[(i + 1) % pts.length][1] - pts[(i + 1) % pts.length][0] * p[1], 0)) / 2;
 
 /**
- * Follow a flat surface (screen, sign, wall) given by its corners (u, v): many features inside it
- * are tracked and a homography (RANSAC) maps the first frame to each later one.
- * Returns [[lt, [[u, v] x4]]] (corners in order top-left, top-right, bottom-right, bottom-left).
+ * Follow surfaces, each given by an outline (u, v) at `from` (planar.js says how).
+ *   shapes   [{ id, poly: [[u, v]], mesh }]  mesh: cells along each side for a bending surface, 0 = flat
+ *   covers   lt => [[[u, v]]]: outlines of what is in front of them at that time
+ * Of several shapes that overlap, the smaller is taken to be in front.
+ * Returns { times, seen: { id: [bool] }, at(id, i, [u, v]) }: where a point of the first frame is in
+ * frame i; seen is false where everything was covered and the last motion was carried on.
  */
-export async function trackPlanar(clip, quad, { from, to, fps, onProgress, signal }) {
+export async function trackSurfaces(clip, shapes, { from, to, fps, covers = null, onProgress, signal }) {
   const T = await Tracker.create();
-  const out = [];
-  let q0 = null, H = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-  let pts = [], src0 = [];
+  const order = [...shapes].sort((a, b) => areaOf(a.poly) - areaOf(b.poly));
+  const times = [], states = {}, box = {}, polys = {}, seen = {};
+  let w = 0, h = 0;
+  const px = (poly) => poly.map(([u, v]) => [u * w, v * h]);
   try {
     for await (const f of layerFrames(clip, from, to, fps)) {
       check(signal);
       if (!f.canvas) continue;
+      const first = !times.length;
+      (w = f.w), (h = f.h);
       await T.frame(f.canvas);
-      if (!q0) q0 = quad.map(([u, v]) => [u * f.w, v * f.h]);
-      else if (pts.length) {
-        const moved = await T.call('track', { points: pts });
-        const keep = moved.map((r, i) => (r[2] ? i : -1)).filter((i) => i >= 0);
-        const fit = keep.length >= 6 ? await T.call('fit', { src: keep.map((i) => src0[i]), dst: keep.map((i) => [moved[i][0], moved[i][1]]), kind: 'homography', tol: 2.5 }) : null;
-        if (fit) {
-          H = fit.model;
-          const inl = new Set(fit.inliers.map((k) => keep[k]));
-          src0 = src0.filter((_, i) => inl.has(i));
-          pts = moved.filter((_, i) => inl.has(i)).map((r) => [r[0], r[1]]);
+      const front = (covers?.(f.lt) || []).map(px);
+      for (const s of order) {
+        if (first) {
+          polys[s.id] = px(s.poly);
+          box[s.id] = boxOf(polys[s.id]);
+          states[s.id] = [];
+          seen[s.id] = [];
+          await T.call('surfaceStart', { surface: s.id, poly: polys[s.id], mesh: s.mesh || 0 });
         }
+        const r = await T.call('surfaceNext', { surface: s.id, holes: front });
+        states[s.id].push(r);
+        seen[s.id].push(r.seen);
+        front.push(polys[s.id].map((p) => surfacePoint(r, box[s.id], s.mesh, p)));
       }
-      const corners = q0.map((p) => applyH(H, p));
-      out.push([f.lt, corners.map(([x, y]) => [x / f.w, y / f.h])]);
-      // top up the features inside the surface when many were lost
-      if (pts.length < 60) {
-        const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1]);
-        const fresh = (await T.call('features', { box: { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }, max: 200, minDist: 6 })).filter((p) => insideQuad(corners, p));
-        const Hi = invertH(H);
-        if (Hi) {
-          pts = [...pts, ...fresh];
-          src0 = [...src0, ...fresh.map((p) => applyH(Hi, p))];
-        }
-      }
+      times.push(f.lt);
       onProgress?.((f.i + 1) / f.n);
     }
   } finally {
     T.dispose();
   }
-  return out;
+  const mesh = Object.fromEntries(shapes.map((s) => [s.id, s.mesh || 0]));
+  return {
+    times, seen,
+    at: (id, i, [u, v]) => {
+      const [x, y] = surfacePoint(states[id][i], box[id], mesh[id], [u * w, v * h]);
+      return [x / w, y / h];
+    },
+  };
 }
 
 // ---- Warp Stabilizer -----------------------------------------------------------------------
@@ -302,6 +309,46 @@ export async function analyzeStabilize(clip, { from, to, fps, smoothness = 50, o
   return { data, zoom: Math.min(1.5, need) };
 }
 
+/**
+ * How the picture moves from frame to frame, for steady.js: { w, h, lts, motion: [{ H, moves }] }.
+ * H is the camera's motion as a flat picture, moves are single points (their own motion included).
+ */
+export async function analyzeMotion(clip, { from, to, fps, onProgress, signal }) {
+  const T = await Tracker.create();
+  const motion = [], lts = [];
+  let feats = [], w = 0, h = 0;
+  try {
+    for await (const f of layerFrames(clip, from, to, fps, 480)) {
+      check(signal);
+      if (!f.canvas) continue;
+      (w = f.w), (h = f.h);
+      await T.frame(f.canvas);
+      let H = [1, 0, 0, 0, 1, 0, 0, 0, 1], moves = [];
+      if (feats.length) {
+        const moved = await T.call('track', { points: feats });
+        const keep = moved.map((r, i) => (r[2] ? i : -1)).filter((i) => i >= 0);
+        const src = keep.map((i) => feats[i]), dst = keep.map((i) => [moved[i][0], moved[i][1]]);
+        // (one flat picture fits most scenes; a similarity is steadier when there is little to see)
+        const fit = keep.length >= 24 ? await T.call('fit', { src, dst, kind: 'homography', tol: 2 }) : null;
+        const like = !fit && keep.length >= 8 ? await T.call('fit', { src, dst, kind: 'similarity', tol: 1.5 }) : null;
+        if (fit) H = fitHomography(fit.inliers.map((i) => src[i]), fit.inliers.map((i) => dst[i])) || fit.model;
+        else if (like) {
+          const m = like.model;
+          H = [m.a, -m.b, m.tx, m.b, m.a, m.ty, 0, 0, 1];
+        }
+        moves = src.map((p, i) => [p[0], p[1], dst[i][0] - p[0], dst[i][1] - p[1]]);
+      }
+      motion.push({ H, moves });
+      lts.push(f.lt);
+      feats = await T.call('features', { box: { x0: w * 0.03, y0: h * 0.03, x1: w * 0.97, y1: h * 0.97 }, max: 260, minDist: 11 });
+      onProgress?.((f.i + 1) / f.n);
+    }
+  } finally {
+    T.dispose();
+  }
+  return { w, h, lts, motion };
+}
+
 // ---- face tracking (MediaPipe Face Mesh) ---------------------------------------------------
 
 // the face outline (MediaPipe FACE_OVAL, in order) and a few feature points
@@ -337,7 +384,7 @@ export async function trackFace(clip, { from, to, fps, onProgress, signal }) {
 const ROTO_MODEL = 'https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite';
 let roto = null;
 let rotoPromise = null;
-async function loadRoto() {
+export async function loadRoto() {
   rotoPromise ||= (async () => {
     const mod = await import('@mediapipe/tasks-vision');
     const fileset = await mod.FilesetResolver.forVisionTasks('/mediapipe');
@@ -349,6 +396,17 @@ async function loadRoto() {
     throw e;
   });
   return rotoPromise;
+}
+
+/** The object under (u, v) in a picture: how sure the model is of each pixel, 0..1 (Float32Array, w * h). */
+export function likelyAt(canvas, u, v) {
+  let out = null;
+  roto?.segment(canvas, { keypoint: { x: u, y: v } }, (res) => {
+    const m = res.confidenceMasks?.[res.confidenceMasks.length - 1];
+    if (m && m.width === canvas.width && m.height === canvas.height) out = m.getAsFloat32Array().slice();
+    res.confidenceMasks?.forEach((x) => x.close());
+  });
+  return out;
 }
 
 /** The object under (u, v) in a picture, as its outline [[u, v]] (or null). */

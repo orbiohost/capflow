@@ -1,372 +1,24 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, Mic, PawPrint, Pizza, Plane, Play, Plus, Search, Smile, Square, Star, Trophy, Upload, Users, X } from 'lucide-react';
+import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, PawPrint, Pizza, Plane, Plus, Search, Smile, Star, Trophy, Upload, Users, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { clipEnd, makeClip, projectDuration } from '../../model';
+import { clipEnd, makeClip } from '../../model';
 import * as ops from '../../ops';
-import { addAudioBuffer, addClip, addClips, addMedia, importFiles } from '../../actions';
-import { EMOJIS, MUSIC, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
+import { addClip, addClips, addMedia, importFiles } from '../../actions';
+import { EMOJIS, SOCIAL, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
 import { STYLE_CATEGORIES, TEXT_STYLES } from '../../textStyles';
 import { EffectsLibrary } from '../effects/EffectsLibrary';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
-import { synthMusic, synthSfx } from '../../engine/audio';
 import { TITLE_TEMPLATES } from '../../templates';
 import { useT } from '../../i18n';
 import { LibrarySearch } from './LibraryHeader';
 import { TRANSITION_MIME } from '../Timeline';
-import { Btn, InfoTip, Section, Toggle, pickFiles } from '../ui';
+import { Btn, Section, pickFiles } from '../ui';
 
 const S = () => useStudio.getState();
-
-// one preview at a time: starting another (or the same one again) stops the last
-let previewCtx = null;
-let preview = null; // { key, src, timer }
-const previewListeners = new Set();
-const emitPreview = () => previewListeners.forEach((fn) => fn(preview?.key || null));
-
-function stopPreview() {
-  if (!preview) return;
-  clearTimeout(preview.timer);
-  try { preview.src.stop(); } catch {}
-  preview = null;
-  emitPreview();
-}
-
-async function togglePreview(key, buffer) {
-  const same = preview?.key === key;
-  stopPreview();
-  if (same) return;
-  previewCtx ||= new AudioContext();
-  await previewCtx.resume();
-  const src = previewCtx.createBufferSource();
-  src.buffer = buffer;
-  src.connect(previewCtx.destination);
-  src.start();
-  const mine = { key, src, timer: setTimeout(() => preview === mine && stopPreview(), Math.min(8, buffer.duration) * 1000) };
-  src.onended = () => preview === mine && stopPreview();
-  preview = mine;
-  emitPreview();
-}
-
-function usePreviewKey() {
-  const [key, setKey] = useState(preview?.key || null);
-  useEffect(() => {
-    previewListeners.add(setKey);
-    return () => previewListeners.delete(setKey);
-  }, []);
-  return key;
-}
-
-const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-
-// generated audio is cached per sound (and per length for music beds)
-const cache = new Map();
-async function cached(key, make) {
-  if (!cache.has(key)) cache.set(key, make());
-  try {
-    return await cache.get(key);
-  } catch (e) {
-    cache.delete(key);
-    throw e;
-  }
-}
-
-/** How many bars of a bed cover the project (at least 8, at most ~3 min). */
-function barsFor(bpm) {
-  const len = Math.max(projectDuration(S().doc) - S().time, 1);
-  const bar = (60 / bpm) * 4;
-  return Math.max(8, Math.min(Math.ceil(len / bar), Math.floor(180 / bar)));
-}
-
-async function placeAudio(buffer, name, role, start) {
-  const entry = await addAudioBuffer(buffer, name, { start });
-  if (role) S().commit((d) => {
-    const c = d.clips.find((x) => x.mediaId === entry.id);
-    if (c) c.audio.role = role;
-  });
-  return entry;
-}
-
-// ---- audio ---------------------------------------------------------------------------------
-
-export function AudioPanel() {
-  const t = useT();
-  useEffect(() => stopPreview, []);
-  const importAudio = async () => {
-    const files = await pickFiles({ accept: 'audio/*' });
-    if (!files.length) return;
-    const added = await importFiles(files, 'Audio');
-    let at = S().time;
-    for (const m of added) {
-      addMedia(m, { start: at });
-      at += m.duration || 0;
-    }
-  };
-  return (
-    <div className="st-scroll h-full">
-      <Section title={t('Voiceover')}>
-        <VoiceoverRecorder />
-      </Section>
-      <Section title={t('Your audio')} info="MP3, WAV, M4A… placed at the playhead.">
-        <Btn className="w-full" onClick={importAudio}><Upload className="w-3.5 h-3.5" />Import music or audio</Btn>
-      </Section>
-      <Section title={t('Music')} info="Royalty-free music. Added long enough to cover the rest of the video.">
-        <div className="flex flex-col gap-1">
-          {MUSIC.map(([id, name, bpm]) => (
-            <MusicRow key={id} id={id} name={name} bpm={bpm} />
-          ))}
-        </div>
-      </Section>
-      <Section title={t('Sound effects')} info="Click a sound to add it at the playhead.">
-        <div className="grid grid-cols-2 gap-1.5">
-          {SOUND_EFFECTS.map(([id, name]) => (
-            <SfxTile key={id} id={id} name={name} />
-          ))}
-        </div>
-      </Section>
-      <Section title={t('Audio ducking')} info="Music dips automatically while someone talks.">
-        <Btn size="sm" onClick={() => {
-          const n = S().commit((d) => {
-            let count = 0;
-            for (const c of d.clips) {
-              if (c.kind !== 'audio' || !(c.audio.role === 'music' || /music|lo-fi|beat|bed|pop|trap|ambient|cinematic|corporate/i.test(c.name))) continue;
-              c.audio.role = 'music';
-              c.audio.duck = true;
-              count++;
-            }
-            return count;
-          });
-          S().notify(n ? `Ducking enabled on ${n} music clip${n > 1 ? 's' : ''}` : 'No music clips found: set a clip’s Role to Music in the Audio tab');
-        }}>Duck all music under voice</Btn>
-      </Section>
-    </div>
-  );
-}
-
-function PlayButton({ playing, loading, onClick, title }) {
-  return (
-    <button
-      type="button"
-      title={playing ? 'Stop preview' : title || 'Preview'}
-      aria-pressed={playing}
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
-      className="w-7 h-7 shrink-0 rounded-full flex items-center justify-center transition-colors"
-      style={{ background: playing ? 'var(--s-accent)' : 'var(--s-bg)', color: playing ? '#fff' : 'var(--s-dim)', border: '1px solid var(--s-line)' }}
-    >
-      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : playing ? <Square className="w-3 h-3" fill="currentColor" /> : <Play className="w-3.5 h-3.5 ml-0.5" fill="currentColor" />}
-    </button>
-  );
-}
-
-function MusicRow({ id, name, bpm }) {
-  const playingKey = usePreviewKey();
-  const [busy, setBusy] = useState(null); // 'preview' | 'add'
-  const key = `music:${id}`;
-  const run = async (what, fn) => {
-    setBusy(what);
-    try {
-      await fn();
-    } catch (e) {
-      S().notify(`Could not make “${name}”: ${e.message}`, 'error');
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <div className="flex items-center gap-2 rounded-lg px-1.5 py-1 hover:bg-[var(--s-hover)]">
-      <PlayButton playing={playingKey === key} loading={busy === 'preview'} onClick={() => run('preview', async () => togglePreview(key, await cached(`${key}:8`, () => synthMusic(id, bpm, 8))))} />
-      <div className="flex-1 min-w-0">
-        <div className="text-[12px] font-medium truncate">{name}</div>
-        <div className="text-[11px]" style={{ color: 'var(--s-faint)' }}>{bpm} BPM</div>
-      </div>
-      <Btn size="sm" disabled={!!busy} onClick={() => run('add', async () => {
-        const bars = barsFor(bpm);
-        await placeAudio(await cached(`${key}:${bars}`, () => synthMusic(id, bpm, bars)), name, 'music');
-      })}>
-        {busy === 'add' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}Add
-      </Btn>
-    </div>
-  );
-}
-
-function SfxTile({ id, name }) {
-  const playingKey = usePreviewKey();
-  const key = `sfx:${id}`;
-  const [busy, setBusy] = useState(false);
-  const get = () => cached(key, () => synthSfx(id));
-  const add = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await placeAudio(await get(), name);
-    } catch (e) {
-      S().notify(`Could not add “${name}”: ${e.message}`, 'error');
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div className="st-tile !p-1.5 flex items-center gap-1.5 text-left" onClick={add} title={`Add “${name}” at the playhead`}>
-      <PlayButton playing={playingKey === key} onClick={async () => togglePreview(key, await get())} />
-      <span className="flex-1 min-w-0 truncate text-[12px]">{name}</span>
-      {busy && <Loader2 className="w-3 h-3 animate-spin shrink-0" style={{ color: 'var(--s-faint)' }} />}
-    </div>
-  );
-}
-
-/** A live input level bar for a mic stream while recording. */
-export function MicLevel({ stream }) {
-  const bar = useRef(null);
-  useEffect(() => {
-    if (!stream) return;
-    const ctx = new AudioContext();
-    const an = ctx.createAnalyser();
-    an.fftSize = 512;
-    ctx.createMediaStreamSource(stream).connect(an);
-    const data = new Uint8Array(an.fftSize);
-    let raf;
-    const tick = () => {
-      an.getByteTimeDomainData(data);
-      let peak = 0;
-      for (const v of data) peak = Math.max(peak, Math.abs(v - 128));
-      if (bar.current) bar.current.style.width = `${Math.min(100, (peak / 128) * 160)}%`;
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => {
-      cancelAnimationFrame(raf);
-      ctx.close();
-    };
-  }, [stream]);
-  return (
-    <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--s-bg)' }}>
-      <div ref={bar} className="h-full rounded-full" style={{ width: 0, background: 'linear-gradient(90deg, #30d158, #ffd60a 70%, #ff453a)', transition: 'width 60ms linear' }} />
-    </div>
-  );
-}
-
-function VoiceoverRecorder() {
-  const t = useT();
-  const [state, setState] = useState('idle'); // idle | countdown | recording | saving
-  const [secs, setSecs] = useState(0);
-  const [count, setCount] = useState(0);
-  const [stream, setStream] = useState(null);
-  const [withPicture, setWithPicture] = useState(true);
-  const [countIn, setCountIn] = useState(true);
-  const rec = useRef(null);
-  const timers = useRef([]);
-  const clearTimers = () => {
-    timers.current.forEach((x) => clearInterval(x));
-    timers.current = [];
-  };
-  useEffect(() => () => {
-    clearTimers();
-    rec.current?.stream.getTracks().forEach((x) => x.stop());
-  }, []);
-
-  const begin = (stream) => {
-    const mr = new MediaRecorder(stream);
-    const chunks = [];
-    const startTime = S().time;
-    mr.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-    mr.onstop = async () => {
-      clearTimers();
-      stream.getTracks().forEach((x) => x.stop());
-      setStream(null);
-      rec.current = null;
-      if (!chunks.length) return setState('idle');
-      setState('saving');
-      try {
-        const blob = new Blob(chunks, { type: mr.mimeType });
-        const ctx = new OfflineAudioContext(2, 1, 48000);
-        const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
-        await placeAudio(buffer, `Voiceover ${new Date().toLocaleTimeString()}`, 'voice', startTime);
-        S().notify('Voiceover added to the timeline');
-      } catch (e) {
-        S().notify(`Could not save the recording: ${e.message}`, 'error');
-      }
-      setState('idle');
-    };
-    // a mic that disappears (unplugged, permission revoked) ends the take
-    stream.getAudioTracks()[0]?.addEventListener('ended', () => mr.state !== 'inactive' && mr.stop());
-    rec.current = { mr, stream, t0: Date.now(), startTime };
-    mr.start(250);
-    setState('recording');
-    setSecs(0);
-    timers.current.push(setInterval(() => rec.current && setSecs((Date.now() - rec.current.t0) / 1000), 250));
-    if (withPicture) S().setPlaying(true);
-  };
-
-  const start = async () => {
-    stopPreview();
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-    } catch (e) {
-      return S().notify(e.name === 'NotAllowedError' ? 'Microphone permission denied' : `Microphone unavailable: ${e.message}`, 'error');
-    }
-    setStream(stream);
-    rec.current = { stream };
-    if (!countIn) return begin(stream);
-    setState('countdown');
-    setCount(3);
-    let n = 3;
-    const iv = setInterval(() => {
-      n -= 1;
-      if (n > 0) return setCount(n);
-      clearInterval(iv);
-      timers.current = timers.current.filter((x) => x !== iv);
-      begin(stream);
-    }, 1000);
-    timers.current.push(iv);
-  };
-
-  const stop = () => {
-    clearTimers();
-    if (withPicture) S().setPlaying(false);
-    const r = rec.current;
-    if (r?.mr && r.mr.state !== 'inactive') return r.mr.stop();
-    // cancelled during the count-in
-    r?.stream.getTracks().forEach((x) => x.stop());
-    rec.current = null;
-    setStream(null);
-    setState('idle');
-  };
-
-  const live = state === 'recording' || state === 'countdown';
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="rounded-xl p-3 flex items-center gap-3" style={{ background: live ? 'rgba(255, 69, 58, 0.08)' : 'var(--s-raised)', border: `1px solid ${live ? 'rgba(255, 69, 58, 0.35)' : 'var(--s-line)'}` }}>
-        <button
-          type="button"
-          className={`st-rec-btn ${live ? 'live' : ''}`}
-          disabled={state === 'saving'}
-          onClick={live ? stop : start}
-          title={live ? 'Stop recording' : 'Record a voiceover'}
-          aria-label={live ? 'Stop recording' : 'Record a voiceover'}
-        >
-          {state === 'saving' ? <Loader2 className="w-5 h-5 animate-spin" /> : live ? <Square className="w-4 h-4" fill="currentColor" /> : <Mic className="w-5 h-5" />}
-        </button>
-        <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 text-[12px] font-medium">
-            {state === 'recording' && <span className="st-rec-dot" />}
-            <span className="flex-1 truncate">
-              {state === 'countdown' ? `Starting in ${count}…` : state === 'recording' ? 'Recording' : state === 'saving' ? 'Saving…' : t('Start recording')}
-            </span>
-            {state === 'recording' && <span className="font-mono tabular-nums" style={{ color: 'var(--s-danger)' }}>{mmss(secs)}</span>}
-            {!live && <InfoTip>Placed at the playhead on a free audio track.</InfoTip>}
-          </div>
-          {live && <MicLevel stream={stream} />}
-        </div>
-      </div>
-      <Toggle label="Play the video while recording" checked={withPicture} onChange={setWithPicture} />
-      <Toggle label="3-second count-in" checked={countIn} onChange={setCountIn} />
-    </div>
-  );
-}
 
 // ---- text ----------------------------------------------------------------------------------
 
@@ -652,8 +304,7 @@ export function EffectsPanel() {
 const OPEN_KEY = 'capflow.studio.transitionGroups';
 const DURATIONS = [0.3, 0.5, 1, 1.5];
 
-/** embedded: inside the effects library (its Transitions chip), which has the search box. */
-export function TransitionsPanel({ embedded = false }) {
+export function TransitionsPanel() {
   const t = useT();
   const def = useStudio((s) => s.prefs.defaultTransition);
   const duration = def.duration;
@@ -717,15 +368,13 @@ export function TransitionsPanel({ embedded = false }) {
   };
 
   return (
-    <div className={embedded ? '' : 'st-scroll h-full'}>
-      <div className={embedded ? 'st-tr-embedded' : 'st-fx-bar'}>
-        {!embedded && (
-          <div className="st-sticker-search">
-            <Search className="w-3.5 h-3.5 shrink-0" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
-            {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
-          </div>
-        )}
+    <div className="st-scroll h-full">
+      <div className="st-fx-bar">
+        <div className="st-sticker-search">
+          <Search className="w-3.5 h-3.5 shrink-0" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
+          {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
+        </div>
         <div className="st-tr-defaults">
           <span className="st-label shrink-0">{t('Duration')}</span>
           <div className="flex gap-1 flex-1 min-w-0">

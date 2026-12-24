@@ -4,13 +4,14 @@
  * Ctrl+K command palette: every tool, panel and action in one searchable list, so the
  * editor stays clean and nothing is more than a few keystrokes away.
  */
+import { useTogether } from '../together/store';
 import { useBack } from '../mobile/back';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
   LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
   Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
- Bone, Orbit, Pencil, PersonStanding, Smartphone } from 'lucide-react';
+  Bone, MessageCircle, Mic, Music2, Orbit, Pencil, PersonStanding, Smartphone, UserPlus } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { ASPECTS, setAspect } from '../model';
 import { importFromFigma } from '../figmaImport';
@@ -22,24 +23,36 @@ import { CHARACTER_MOVES, addCharacter, pickPencil, pickRig } from '../drawing';
 import { pickFiles } from './ui';
 import { askConvertCaptions } from './captionConvert';
 import { MEDIA_ACCEPT } from '../formats';
-import { BASIC_PRESETS } from '../shell/layouts';
+import { ADVANCED_PRESETS, BASIC_PRESETS, presetLabel } from '../shell/layouts';
+import { TOOL_PANEL, WINDOW_PANELS, panelInMode, panelTitle } from '../shell/panels';
 import { applyPreset, switchEditorMode } from '../shell/workspaces';
+import { useSound } from '../audio/soundStore';
 
 const S = () => useStudio.getState();
 
-export function buildCommands({ setTool, openModal, startTour, router, docked }) {
+const SOUND_PAGES = [
+  ['voice', 'Text to voice (voiceover, text to speech)…', Mic], ['music', 'Background music…', Music2],
+  ['effects', 'Sound effects…', AudioLines], ['code', 'Sound from code…', AudioLines],
+];
+
+export function buildCommands({ setTool, openModal, startTour, router, docked, phone = false, editorMode = 'basic' }) {
   const tools = [
-    ['media', 'Media', Film], ['audio', 'Audio', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
-    ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['essentials', 'Essential Graphics', Layers], ['captions', 'Captions', Captions],
+    ['media', 'Media', Film], ['audio', 'Sound: voice, music, effects', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
+    ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
     ['record', 'Record screen / webcam', CircleDot], ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
   ];
   const showPanel = (key) => S().setPref(key, true);
   return [
     ...tools.map(([id, label, icon]) => ({ group: 'Open panel', label, icon, run: () => (setTool(id), showPanel('showLeft')) })),
+    // the docking workspace's other panels, as in the Window menu
+    ...(docked ? WINDOW_PANELS.filter((id) => panelInMode(id, editorMode) && !(Object.values(TOOL_PANEL).includes(id) && !['motion', 'brand', 'comments'].includes(id)))
+      .map((id) => ({ group: 'Open panel', label: panelTitle(id, editorMode), icon: LayoutPanelLeft, run: () => S().showPanel(id) })) : []),
+    { group: 'Open panel', label: 'Customize pre-comps', icon: Layers, run: () => (setTool('templates'), showPanel('showLeft')) },
     { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Import SVG as shape layers…', icon: Upload, run: importSvgShapes },
     { group: 'Add', label: 'Import from Figma…', icon: Upload, run: importFromFigma },
-    { group: 'Add', label: 'Text', icon: Type, run: () => addClip('text', {}) },
+    ...SOUND_PAGES.map(([tab, label, icon]) => ({ group: 'Add', label, icon, run: () => (useSound.setState({ tab }), setTool('audio'), showPanel('showLeft')) })),
+    { group: 'Add', label: 'New text layer', icon: Type, run: () => addClip('text', {}) },
     { group: 'Add', label: 'Draw freely (Pencil)', icon: Pencil, run: pickPencil },
     ...CHARACTER_MOVES.map(([id, label]) => ({ group: 'Add', label: `Character: ${label}`, icon: PersonStanding, run: () => addCharacter(id) })),
     { group: 'Edit', label: 'Rig a limb (select its parts first)', icon: Bone, run: pickRig },
@@ -55,7 +68,7 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     { group: 'Edit', label: 'Redo', icon: Redo2, keys: 'Ctrl+Y', run: edit.redo },
     { group: 'Edit', label: 'Select all clips', icon: Layers, keys: 'Ctrl+A', run: edit.selectAll },
     { group: 'Edit', label: 'Detach audio from video', icon: AudioLines, run: edit.detachAudio },
-    { group: 'Captions', label: 'Caption style & templates', icon: Captions, run: () => (S().select([CAPTIONS_ID]), S().setPref('showRight', true)) },
+    { group: 'Captions', label: 'Caption style & templates', icon: Captions, run: () => (S().select([CAPTIONS_ID]), S().showPanel('properties')) },
     { group: 'Captions', label: 'Auto captions / transcript', icon: Captions, run: () => (setTool('captions'), showPanel('showLeft')) },
     { group: 'Motion', label: 'Motion graphics & map animations', icon: Orbit, run: () => (setTool('motion'), showPanel('showLeft')) },
     { group: 'Playback', label: 'Play / pause', icon: Play, keys: 'Space', run: playback.toggle },
@@ -68,22 +81,32 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
     { group: 'Timeline', label: 'Snapping on / off', icon: Magnet, keys: 'N', run: () => S().setPref('snapping', !S().prefs.snapping) },
     { group: 'Timeline', label: 'Ripple editing on / off', icon: ArrowRightLeft, keys: 'R', run: () => S().setPref('ripple', !S().prefs.ripple) },
     { group: 'Timeline', label: 'CTI snap to frames on / off', icon: Film, run: () => S().setPref('ctiSnap', !S().prefs.ctiSnap) },
+    { group: 'Timeline', label: 'Sound while dragging the playhead on / off', icon: AudioLines, run: () => S().setPref('scrubAudio', !S().prefs.scrubAudio) },
     { group: 'Timeline', label: 'Show time as frames / timecode', icon: Film, run: () => S().setPref('timeUnit', S().prefs.timeUnit === 'frames' ? 'time' : 'frames') },
     ...Object.keys(ASPECTS).map((a) => ({ group: 'Canvas', label: `Aspect ratio ${a}`, icon: Ratio, run: () => S().commit((d) => setAspect(d.settings, a)) })),
     ...SOCIAL_GUIDES.map((g) => ({ group: 'Guides', label: `Social media guide: ${g.name}`, icon: Smartphone, run: () => setSocialGuide(g.id) })),
     { group: 'Guides', label: 'Social media guide: off', icon: Smartphone, run: () => setSocialGuide(null) },
     { group: 'Guides', label: 'Move text and captions into the safe area', icon: Smartphone, run: moveInsideGuide },
-    { group: 'Canvas', label: 'Project settings', icon: Settings2, run: () => (S().select([]), S().setPref('showRight', true)) },
+    { group: 'Canvas', label: 'Project settings', icon: Settings2, run: () => (S().select([]), S().showPanel('properties')) },
+    { group: 'Canvas', label: 'Composition settings: length, frame rate, colour depth…', icon: Settings2, run: () => openModal('compSettings') },
+    { group: 'Canvas', label: 'Composition flowchart', icon: Settings2, run: () => openModal('flowchart') },
+    ...(['edit', 'comment'].includes(useTogether.getState().role) ? [] : [{ group: 'Export', label: 'Share the project: work together, get comments…', icon: UserPlus, run: () => openModal('share') }]),
+    ...(docked ? [] : [{ group: 'Open panel', label: 'Comments', icon: MessageCircle, run: () => S().showPanel('comments') }]),
     { group: 'Export', label: 'Export video…', icon: Download, run: () => openModal('export') },
     { group: 'Export', label: 'Save project to device (.framity)…', icon: Download, keys: 'Ctrl+Shift+S', run: () => openModal('saveFile') },
     { group: 'Export', label: 'Save current frame as PNG', icon: Camera, run: () => saveFrame('image/png') },
-    { group: 'View', label: 'Show / hide media panel', icon: PanelLeft, run: () => S().setPref('showLeft', !S().prefs.showLeft) },
-    { group: 'View', label: 'Show / hide inspector', icon: PanelRight, run: () => S().setPref('showRight', !S().prefs.showRight) },
-    { group: 'View', label: 'Show / hide timeline', icon: PanelBottom, run: () => S().setPref('showTimeline', !S().prefs.showTimeline) },
+    { group: 'Export', label: 'Save current frame as EXR with layers', icon: Camera, run: () => saveFrame('image/x-exr') },
+    // (the docking workspace opens and closes its panels itself; phones use sheets)
+    ...(docked || phone ? [] : [
+      { group: 'View', label: 'Show / hide media panel', icon: PanelLeft, run: () => S().setPref('showLeft', !S().prefs.showLeft) },
+      { group: 'View', label: 'Show / hide Properties', icon: PanelRight, run: () => S().setPref('showRight', !S().prefs.showRight) },
+      { group: 'View', label: 'Show / hide timeline', icon: PanelBottom, run: () => S().setPref('showTimeline', !S().prefs.showTimeline) },
+    ]),
     { group: 'View', label: 'Light / dark theme', icon: Moon, run: () => S().setPref('theme', S().prefs.theme === 'dark' ? 'light' : 'dark') },
     ...LANGUAGES.map(([v, l]) => ({ group: 'View', label: `Language: ${l}`, icon: Languages, run: () => S().setPref('lang', v) })),
     // the docking workspace only exists on computers
-    ...(docked ? Object.keys(BASIC_PRESETS).map((name) => ({ group: 'Workspace', label: `Workspace: ${name}`, icon: LayoutPanelLeft, run: () => (switchEditorMode('basic'), applyPreset('basic', name)) })) : []),
+    ...(docked ? Object.keys(BASIC_PRESETS).map((name) => ({ group: 'Workspace', label: `Workspace: ${presetLabel('basic', name)}`, icon: LayoutPanelLeft, run: () => (switchEditorMode('basic'), applyPreset('basic', name)) })) : []),
+    ...(docked ? Object.keys(ADVANCED_PRESETS).map((name) => ({ group: 'Workspace', label: `Workspace: ${presetLabel('advanced', name)} (Advanced)`, icon: LayoutPanelLeft, run: () => (switchEditorMode('advanced'), applyPreset('advanced', name)) })) : []),
     { group: 'Help', label: 'Keyboard shortcuts', icon: Keyboard, keys: '?', run: () => openModal('shortcuts') },
     { group: 'Help', label: 'Take the tour', icon: HelpCircle, run: startTour },
     { group: 'Help', label: 'Back to home', icon: Clapperboard, run: () => router.push('/dashboard') },
@@ -92,8 +115,10 @@ export function buildCommands({ setTool, openModal, startTour, router, docked })
 
 /** Matches when every typed word is in the label or group ("aspect 9" -> "Aspect ratio 9:16"). */
 const matches = (cmd, q) => {
-  const hay = `${cmd.label} ${cmd.group}`.toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
+  // "color" finds "Colour" too
+  const one = (s) => s.toLowerCase().replace(/colour/g, 'color');
+  const hay = one(`${cmd.label} ${cmd.group}`);
+  return one(q).split(/\s+/).filter(Boolean).every((w) => hay.includes(w));
 };
 
 export function CommandPalette({ commands, onClose }) {

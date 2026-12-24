@@ -85,6 +85,42 @@ function problemsOf(doc, from, to) {
 }
 
 /** What the pictures and the sound add to the list. */
+/** What would make it livelier. Never a mistake: a plain video can be meant that way. */
+export function ideasFor(doc, from, to) {
+  const out = [];
+  const clips = doc.clips.filter((c) => !c.hidden && c.start < to && clipEnd(c) > from);
+  const seen = clips.filter((c) => !UNSEEN.has(c.kind));
+  const texts = clips.filter((c) => c.kind === 'text');
+  const length = to - from;
+  if (length > 5 && !clips.some((c) => c.kind === 'audio' || (c.kind === 'video' && !c.audio?.muted))) out.push({ idea: 'no_sound', detail: 'There is no sound at all. add_music covers the video in one call; add_sfx puts sounds on what happens; add_voiceover when a voice suits it' });
+  else if (length > 10 && seen.length > 4 && !clips.some((c) => c.kind === 'audio' && c.duration < 4)) out.push({ idea: 'no_sound_effects', detail: 'Nothing makes a sound when it appears. A few effects on cuts and titles (add_sfx) make it feel finished' });
+  // stretches in which nothing starts, ends or moves; footage moves by itself
+  const moving = (c) => c.kind === 'video' || c.kind === 'compound' || c.kind === 'motion' || c.kenBurns || c.expr || (c.text?.anim?.loop && c.text.anim.loop !== 'none') || (c.text?.advanced && c.text.animators?.length);
+  const times = [from, to];
+  for (const c of seen) {
+    times.push(c.start, clipEnd(c));
+    for (const frames of Object.values(c.keyframes || {})) for (const f of frames || []) times.push(c.start + f.t);
+  }
+  const marks = [...new Set(times.filter((t) => t >= from && t <= to))].sort((x, y) => x - y);
+  const still = [];
+  for (let i = 1; i < marks.length; i++) {
+    const [a, b] = [marks[i - 1], marks[i]];
+    if (b - a < 4) continue;
+    const on = seen.filter((c) => c.start <= a + 0.01 && clipEnd(c) >= b - 0.01);
+    if (on.length && !on.some(moving) && !on.some((c) => Object.values(c.keyframes || {}).some((k) => k?.some((f) => c.start + f.t <= a + 0.01) && k.some((f) => c.start + f.t >= b - 0.01)))) still.push({ start: round(a), end: round(b) });
+  }
+  if (still.length) out.push({ idea: 'standing_still', at: still.slice(0, 10), detail: 'Nothing moves here. A slow push-in (set_keyframes scale 1 to 1.06), a drifting background or a new element keeps the eye' });
+  const same = (list, of, least) => list.length >= least && new Set(list.map(of)).size === 1;
+  const entrance = (c) => (c.text.advanced && c.text.animators?.map((a) => a.name).join()) || c.text.anim?.in || 'none';
+  if (same(texts, entrance, 4)) out.push({ idea: 'same_entrance', detail: `All ${texts.length} texts come in the same way (${entrance(texts[0]).slice(0, 60)}). Let the important ones differ: list_catalog text_animators` });
+  const cuts = clips.map((c) => c.transitionIn?.type).filter(Boolean);
+  if (same(cuts, (t) => t, 5)) out.push({ idea: 'same_transition', detail: `Every transition is "${cuts[0]}". Keep it for most cuts and mark the change of topic with another one` });
+  const fonts = [...new Set(texts.map((c) => c.text.font))];
+  if (fonts.length > 3) out.push({ idea: 'many_fonts', detail: `${fonts.length} fonts: ${fonts.slice(0, 8).join(', ')}. Two that go together look more like one video` });
+  if (same(texts.filter((c) => !c.keyframes?.x?.length && !c.keyframes?.y?.length), (c) => `${c.transform.x},${c.transform.y}`, 5)) out.push({ idea: 'same_place', detail: 'Every text stands in the same place. Move some to a side, make one fill the frame' });
+  return out;
+}
+
 function problemsSeen({ frames, sound, missing, notShown, notDrawn }, list) {
   if (notDrawn.length) list.unshift({ problem: 'effects_not_drawn', names: notDrawn.slice(0, 20), detail: 'These effects need WebGPU, which the browser that made the pictures does not have, so the layers are shown without them. An export from a browser with WebGPU has them' });
   if (notShown.length) list.unshift({ problem: 'not_shown', names: notShown.slice(0, 20), detail: 'These videos could not be drawn here (often HEVC from an iPhone), so the pictures are incomplete and empty pictures may be wrong. The video itself is fine: for a full review the project has to be open in the user\'s editor' });
@@ -238,6 +274,7 @@ export const workTools = (asPicture) => [
         ...(a.from !== undefined || a.to !== undefined ? { reviewed: { from: round(from), to: round(to) } } : {}),
         problems: problemsSeen({ frames, sound, missing: info.missing_files || [], notShown: info.not_shown || [], notDrawn: info.effects_not_drawn || [] }, list).slice(0, 80),
         ...(overlapping.length ? { texts_on_top_of_each_other: overlapping } : {}),
+        ideas: ideasFor(doc, from, to),
         sound,
         captions: !hasAnyCaptions(doc.captions) ? 'none' : doc.captions.enabled === false ? 'made, but hidden' : 'on',
         canvas: info.canvas,

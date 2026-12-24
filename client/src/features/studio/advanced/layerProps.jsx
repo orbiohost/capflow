@@ -6,14 +6,16 @@
  * CompTimeline.jsx so the Basic editor can use them without loading the Advanced timeline.
  */
 import { useState } from 'react';
+import { shownName } from '../spelling';
 import { CAMERA_DEFAULTS, LIGHT_DEFAULTS, MATERIAL_DEFAULTS, EXTRUDE_DEFAULTS } from '../engine/three/scene3d';
 import { EFFECTS } from '../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, paramKeys, puppetPins } from '../engine/gfx/effects';
 import { PIN_TYPES } from '../engine/gfx/puppet';
 import { CLONER_NUMBERS, clonerNumbers, hasCloner } from '@framity/shared/studio/cloner';
 import { PROPS, SELECTOR_NUMBERS } from '../engine/textAnimator';
+import { MERGE_MODES, STROKE_CAPS, STROKE_JOINS, hasItems, itemLabel, itemNumbers, walkItems } from '@framity/shared/studio/shapeItems';
 import { SHAPE_OPERATORS, TEXT_NUMBERS, TEXT_PATH_KEYS, canGlass, canRound, hasGlass, scaleSplit } from '../model';
-import { LIGHT_TYPES } from './comp';
+import { LIGHT_TYPES, MESHES, STEREO_MODES, meshNumbers } from './comp';
 
 // the Transform group, with the After Effects shortcut that reveals each property
 export const TRANSFORM = [
@@ -49,6 +51,8 @@ export function cameraProps(clip) {
     POS3,
     ...ROT3,
     { id: 'cam.zoom', label: 'Zoom', keys: ['cam.zoom'] },
+    field('cam', 'stereo', 'Stereo (3D glasses)', 'select', CAMERA_DEFAULTS, { options: STEREO_MODES }),
+    ...(o.stereo !== 'off' ? [{ id: 'cam.stereoDepth', label: 'Eye Distance', keys: ['cam.stereoDepth'] }] : []),
     field('cam', 'dof', 'Depth of Field', 'checkbox', CAMERA_DEFAULTS),
     ...(o.dof ? [
       field('cam', 'dofMode', 'Blur Mode', 'select', CAMERA_DEFAULTS, { options: [['layers', 'Per layer'], ['lens', 'Lens (by depth, WebGPU)']] }),
@@ -75,7 +79,7 @@ export function lightProps(clip) {
       field('light', 'envRotation', 'Rotation (°)', 'value', LIGHT_DEFAULTS, { min: -360, max: 360, step: 0.5 }),
       field('light', 'envBackground', 'Show as Background', 'checkbox', LIGHT_DEFAULTS),
       ao,
-    ] : [field('light', 'color', 'Color', 'color', LIGHT_DEFAULTS)]),
+    ] : [field('light', 'color', 'Colour', 'color', LIGHT_DEFAULTS)]),
     ...(o.type === 'ambient' ? [ao] : []),
     ...(o.type === 'spot' ? [{ id: 'light.cone', label: 'Cone Angle', keys: ['light.cone'] }, { id: 'light.feather', label: 'Cone Feather', keys: ['light.feather'] }] : []),
     ...(placed ? [
@@ -86,15 +90,30 @@ export function lightProps(clip) {
   ];
 }
 
-export const materialProps = (clip) => [
+const MESH_LABELS = { w: 'Width', h: 'Height', d: 'Depth', tube: 'Ring Thickness' };
+/** A built-in 3D shape: what it is, its size and its surface. */
+const meshProps = (clip) => [
+  field('model', 'primitive', '3D Shape', 'select', { primitive: 'cube' }, { options: MESHES }),
+  field('model', 'color', 'Colour', 'color', { color: '#4f8cff' }),
+  ...meshNumbers(clip.model.primitive).map((k) => ({ id: `mesh.${k}`, label: MESH_LABELS[k], keys: [`mesh.${k}`], group: '3D' })),
+  field('model', 'shadowCatcher', 'Shadow Catcher (ground plane)', 'checkbox', { shadowCatcher: 0 }),
+  field('material', 'castsShadows', 'Casts Shadows', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'acceptsShadows', 'Accepts Shadows', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'acceptsLights', 'Accepts Lights', 'checkbox', MATERIAL_DEFAULTS),
+  field('material', 'reflection', 'Metal (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+  field('material', 'sharpness', 'Smoothness (%)', 'value', MATERIAL_DEFAULTS, { min: 0, max: 100, step: 0.5 }),
+];
+
+export const materialProps = (clip) => clip.model?.primitive ? meshProps(clip) : [
   ...(clip.kind !== 'model' ? [
+    ...(clip.kind === 'text' ? [field('extrude', 'letters', 'Letters On Their Own (real 3D)', 'checkbox', EXTRUDE_DEFAULTS)] : []),
     { id: 'ex.depth', label: 'Extrusion Depth', keys: ['ex.depth'], group: '3D' },
     field('extrude', 'bevel', 'Bevel Depth (px)', 'value', EXTRUDE_DEFAULTS, { min: 0, max: 100, step: 0.25 }),
     field('extrude', 'bevelSegments', 'Bevel Segments', 'value', EXTRUDE_DEFAULTS, { min: 1, max: 12, step: 0.05 }),
-    field('extrude', 'sideColor', 'Side Color', 'color', EXTRUDE_DEFAULTS),
-    field('extrude', 'bevelColor', 'Bevel Color', 'color', { bevelColor: clip.extrude?.sideColor || EXTRUDE_DEFAULTS.sideColor }),
-    field('extrude', 'backFace', 'Back', 'select', EXTRUDE_DEFAULTS, { options: [['picture', 'The layer'], ['color', 'A color']] }),
-    ...(clip.extrude?.backFace === 'color' ? [field('extrude', 'backColor', 'Back Color', 'color', EXTRUDE_DEFAULTS)] : []),
+    field('extrude', 'sideColor', 'Side Colour', 'color', EXTRUDE_DEFAULTS),
+    field('extrude', 'bevelColor', 'Bevel Colour', 'color', { bevelColor: clip.extrude?.sideColor || EXTRUDE_DEFAULTS.sideColor }),
+    field('extrude', 'backFace', 'Back', 'select', EXTRUDE_DEFAULTS, { options: [['picture', 'The layer'], ['color', 'A colour']] }),
+    ...(clip.extrude?.backFace === 'color' ? [field('extrude', 'backColor', 'Back Colour', 'color', EXTRUDE_DEFAULTS)] : []),
   ] : [field('model', 'shadowCatcher', 'Shadow Catcher (ground plane)', 'checkbox', { shadowCatcher: 0 })]),
   field('material', 'castsShadows', 'Casts Shadows', 'checkbox', MATERIAL_DEFAULTS),
   field('material', 'acceptsShadows', 'Accepts Shadows', 'checkbox', MATERIAL_DEFAULTS),
@@ -126,18 +145,18 @@ const animatorProps = (clip) => (clip.text.animators || []).flatMap((a, i) => {
     ...Object.keys(a.props || {}).filter((k) => PROPS[k] && !PROPS[k].color).map((k) => row(a.id, k, PROPS[k].label, PROPS[k])),
   ];
 });
-const TEXT_ROWS = TEXT_NUMBERS.map(([k, label, min, max, suffix]) => ({ id: `text.${k}`, label, keys: [`text.${k}`], group: 'Text', units: { to: (v) => v, from: (d) => Math.max(min, Math.min(max, d)), step: k === 'lineHeight' ? 0.01 : 0.5, suffix } }));
+const TEXT_ROWS = TEXT_NUMBERS.map(([k, label, min, max, suffix]) => ({ id: `text.${k}`, label, keys: [`text.${k}`], group: 'Text', units: { to: (v) => v, from: (d) => Math.max(min, Math.min(max, d)), step: k === 'lineHeight' ? 0.01 : k === 'weight' ? 5 : 0.5, suffix } }));
 export const REMAP = { id: 'remap', label: 'Time Remap', keys: ['remap'] };
 // colours and gradients: keyframed like any property, edited with the paint picker
 export const paintProp = (key, label) => ({ id: key, label, keys: [key], paint: true });
 export const PAINTS = {
   shape: (c) => [paintProp('shape.fill', 'Fill'), ...(c.shape?.strokeWidth > 0 ? [paintProp('shape.stroke', 'Stroke')] : [])],
-  text: (c) => [paintProp('text.color', 'Fill Color'), ...(c.text?.strokeWidth > 0 ? [paintProp('text.strokeColor', 'Stroke Color')] : []), ...(c.text?.background ? [paintProp('text.bgColor', 'Background')] : [])],
-  color: () => [paintProp('fill', 'Color')],
+  text: (c) => [paintProp('text.color', 'Fill Colour'), ...(c.text?.strokeWidth > 0 ? [paintProp('text.strokeColor', 'Stroke Colour')] : []), ...(c.text?.background ? [paintProp('text.bgColor', 'Background')] : [])],
+  color: () => [paintProp('fill', 'Colour')],
 };
 export const SHAPE_SIZE = { id: 'shape.size', label: 'Size', keys: ['shape.w', 'shape.h'] };
-// the text itself: not keyframed here, but it can take an expression (data, counters)
-export const SOURCE_TEXT = { id: 'text', label: 'Source Text', keys: [], sourceText: true };
+// the text itself: keyframes hold their words until the next one, and it can take an expression (data, counters)
+export const SOURCE_TEXT = { id: 'text', label: 'Source Text', keys: ['text.content'], sourceText: true, hold: true };
 export const TRIM = [
   { id: 'shape.trimStart', label: 'Trim · Start', keys: ['shape.trimStart'], group: 'Trim Paths' },
   { id: 'shape.trimEnd', label: 'Trim · End', keys: ['shape.trimEnd'], group: 'Trim Paths' },
@@ -163,7 +182,32 @@ export const SHAPE_OP_PROPS = {
   wiggle: op('Wiggle Paths', [['wiSize', 'Size', 'px'], ['wiDetail', 'Detail', 'num'], ['wiSpeed', 'Wiggles per second', 'num']]),
   offset: op('Offset Paths', [['ofAmount', 'Amount', 'px']]),
   dash: op('Dashes', [['daLength', 'Dash', 'px0'], ['daGap', 'Gap', 'px0'], ['daOffset', 'Offset', 'px']]),
+  wave: op('Wave', [['waAmount', 'Amount', 'unit'], ['waLength', 'Wavelength', 'px0'], ['waPhase', 'Phase', 'deg']]),
   taper: op('Taper', [['taStart', 'Start length', 'unit'], ['taEnd', 'End length', 'unit']]),
+};
+/** A shape's contents: a title row per item, its settings under it. `within`: the groups it is in. */
+const itemProps = (clip) => {
+  const list = [], within = [];
+  walkItems(clip.shape.items, (item, depth) => {
+    within.length = depth;
+    const at = { item, depth, within: [...within], group: 'Contents' };
+    list.push({ ...at, id: `item.${item.id}`, label: itemLabel(item), keys: [], itemHeader: true });
+    const row = (k, label, extra) => list.push({ ...at, id: `item.${item.id}.${k}`, label, keys: [`item.${item.id}.${k}`], indent: true, ...extra });
+    const pick = (key, label, options) => list.push({ ...at, id: `item.${item.id}.${key}`, label, keys: [], static: true, indent: true, param: { type: 'select', key, label, options } });
+    if (item.type === 'path') row('path', 'Path', { path: true });
+    if (item.color !== undefined) row('color', 'Colour', { paint: true });
+    if (item.type === 'merge') pick('mode', 'Mode', MERGE_MODES);
+    if (item.type === 'stroke') {
+      pick('cap', 'Ends', STROKE_CAPS);
+      pick('join', 'Corners', STROKE_JOINS);
+    }
+    for (const [k, d] of Object.entries(itemNumbers(item))) {
+      const s = d.scale || 1;
+      row(k, d.label, { units: { to: (v) => v * s, from: (v) => Math.max(d.min, Math.min(d.max, v / s)), step: d.max - d.min <= 1 && !d.scale ? 0.05 : 0.5, suffix: d.suffix || '' } });
+    }
+    within[depth] = item.id;
+  });
+  return list;
 };
 const OP_UNITS = new Map(Object.values(SHAPE_OP_PROPS).flat().filter((p) => p.unit).map((p) => [p.id, p.unit]));
 // text on a path: the settings of the curve it runs along
@@ -174,9 +218,11 @@ const pathProp = (key, label, unit) => (path) => {
 export const TEXT_PATH_PROPS = {
   pathBend: pathProp('pathBend', 'Bend', '°'),
   pathRadius: pathProp('pathRadius', 'Radius', ' px'),
-  pathOffset: pathProp('pathOffset', 'Offset', (path) => (path === 'wave' ? ' px' : '°')),
+  pathOffset: pathProp('pathOffset', 'Offset', (path) => (['wave', 'mask'].includes(path) ? ' px' : '°')),
   pathHeight: pathProp('pathHeight', 'Height', ' px'),
   pathLength: pathProp('pathLength', 'Length', ' px'),
+  pathStart: pathProp('pathStart', 'Start Gap', ' px'),
+  pathEnd: pathProp('pathEnd', 'End Gap', ' px'),
 };
 // properties that can be referenced from another expression with the pick whip
 export const EXPR_PATHS = { position: 'transform.position', anchor: 'transform.anchorPoint', scale: 'transform.scale', rotation: 'transform.rotation', opacity: 'transform.opacity' };
@@ -202,10 +248,10 @@ export function propsFor(clip, media) {
   if (gfx.length + basic.length) list.push({ id: 'fx.group', label: 'Effects', keys: [], groupHeader: true, count: gfx.length + basic.length, group: 'Effects' });
   gfx.forEach((e, n) => {
     const def = GFX_BY_TYPE[e.type];
-    list.push({ id: `gfx.${e.id}`, label: def.name, index: n + 1, keys: [], header: true, effect: e, def, group: 'Effects' });
+    list.push({ id: `gfx.${e.id}`, label: shownName(def.name), index: n + 1, keys: [], header: true, effect: e, def, group: 'Effects' });
     for (const p of effectParams(def, e)) {
       const keys = isAnimatable(p) ? paramKeys(p).map((k) => `gfx.${e.id}.${k}`) : [];
-      list.push({ id: `gfx.${e.id}.${p.key}`, label: p.label, keys, param: p, effect: e, def, static: !keys.length, group: 'Effects', indent: true });
+      list.push({ id: `gfx.${e.id}.${p.key}`, label: shownName(p.label), keys, param: p, effect: e, def, static: !keys.length, group: 'Effects', indent: true });
     }
     // Puppet pins, each a keyframed point
     if (def.puppet) {
@@ -234,24 +280,39 @@ export function propsFor(clip, media) {
   list.push(...(three ? TRANSFORM3 : TRANSFORM).map((p) => (p.id === 'scale' && scaleSplit(clip) ? SCALE_XY : p)));
   if (three) list.push(...materialProps(clip));
   // the outline itself: keyframes on it morph the shape
-  if (clip.kind === 'shape') list.push(SHAPE_SIZE, { id: 'shape.path', label: 'Path', keys: ['shape.path'], path: true });
+  if (clip.kind === 'shape' && hasItems(clip.shape)) list.push(SHAPE_SIZE, ...itemProps(clip));
+  else if (clip.kind === 'shape') list.push(SHAPE_SIZE, { id: 'shape.path', label: 'Path', keys: ['shape.path'], path: true });
   if (clip.corners && canRound(clip)) list.push(...CORNER_PROPS);
   if (hasGlass(clip) && canGlass(clip)) list.push(...GLASS_PROPS);
   if (hasCloner(clip)) list.push(...clonerProps(clip));
   if (clip.kind === 'text') list.push(...TEXT_ROWS, ...(clip.text?.advanced ? animatorProps(clip) : []));
   if (clip.kind === 'text') for (const k of TEXT_PATH_KEYS[clip.text?.path] || []) list.push(TEXT_PATH_PROPS[k](clip.text.path));
-  if (PAINTS[clip.kind]) list.push(...PAINTS[clip.kind](clip));
+  if (PAINTS[clip.kind] && !hasItems(clip.shape)) list.push(...PAINTS[clip.kind](clip));
   if (clip.kind === 'shape') for (const o of SHAPE_OPERATORS) if (clip.shape?.[o.id]) list.push(...SHAPE_OP_PROPS[o.id]);
   for (const c of clip.controls || []) {
-    list.push({ id: `ctrl.${c.id}`, label: c.name, keys: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : [`ctrl.${c.id}`], control: c });
+    const base = { id: `ctrl.${c.id}`, label: c.name, control: c };
+    if (c.type === 'layer') list.push({ ...base, keys: [], static: true, param: { type: 'layer', label: c.name } });
+    else if (c.type === 'color') list.push({ ...base, keys: [base.id], paint: true });
+    else if (c.type === 'dropdown') list.push({ ...base, keys: [base.id], hold: true });
+    else list.push({ id: `ctrl.${c.id}`, label: c.name, keys: c.type === 'point' ? [`ctrl.${c.id}.x`, `ctrl.${c.id}.y`] : [`ctrl.${c.id}`], control: c });
   }
   if (clip.kind === 'video' && media?.hasAudio !== false) list.push(VOLUME);
   return list;
 }
 
+const THREE_PATHS = { z: 'transform.zPosition', rx: 'transform.xRotation', ry: 'transform.yRotation' };
+const MASK_FIELDS = { path: 'maskPath', feather: 'maskFeather', opacity: 'maskOpacity', expansion: 'maskExpansion' };
+const maskRef = (prop) => `mask("${prop.mask.name}").${MASK_FIELDS[prop.id.split('.')[2]]}`;
+/** effect("Glow 2")("Radius"): the second of a kind on the layer has its number. */
+function effectRef(clip, prop) {
+  const same = clip.gfx.filter((e) => e.type === prop.effect.type);
+  const n = same.findIndex((e) => e.id === prop.effect.id) + 1;
+  return `effect("${prop.def.name}${n > 1 ? ` ${n}` : ''}")("${prop.param.label}")`;
+}
+
 /** How another expression refers to this property (pick whip), or null. */
 export function exprRef(clip, prop, sameLayer) {
-  const path = EXPR_PATHS[prop.id] || (prop.control ? `effect("${prop.control.name}")()` : null);
+  const path = EXPR_PATHS[prop.id] || THREE_PATHS[prop.id] || (prop.control ? `effect("${prop.control.name}")()` : prop.mask ? maskRef(prop) : prop.effect && prop.param && !prop.pin ? effectRef(clip, prop) : prop.id === 'shape.path' ? 'path' : null);
   if (!path) return null;
   return sameLayer ? path : `thisComp.layer("${clip.name || clip.kind}").${path}`;
 }
@@ -274,6 +335,9 @@ export function units(key, frame, prop) {
   if (key.startsWith('corner.')) return raw(0.5, ' px', 0);
   if (key.startsWith('glass.')) return key === 'glass.blur' ? raw(0.5, ' px', 0) : raw(0.5, '', -100, 100);
   if (key === 'shape.w' || key === 'shape.h') return raw(1, ' px', 0);
+  if (key === 'cam.stereoDepth') return raw(0.05, '%', -20, 20);
+  if (key === 'mesh.tube') return raw(0.5, '%', 1, 100);
+  if (key.startsWith('mesh.')) return raw(1, ' px', 0);
   if (key === 'z' || key === 'ex.depth' || key.startsWith('cam.poi') || key === 'cam.zoom' || key === 'cam.focus' || key === 'cam.aperture') return raw(1, '', key === 'cam.zoom' || key === 'cam.focus' || key === 'ex.depth' || key === 'cam.aperture' ? 0 : -Infinity);
   if (key === 'rx' || key === 'ry' || key === 'light.cone') return raw(0.5, '°', key === 'light.cone' ? 1 : -Infinity, key === 'light.cone' ? 179 : Infinity);
   if (key === 'cam.blur' || key === 'light.intensity' || key === 'light.feather') return raw(0.5, '%', 0, key === 'light.feather' ? 100 : Infinity);

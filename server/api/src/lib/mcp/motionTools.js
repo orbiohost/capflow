@@ -1,5 +1,6 @@
 // The editor's animated graphics for an AI assistant: counters, charts, callouts, lower thirds…
 // (add_motion) and animated maps (add_map): travel routes and highlighted countries or areas.
+import { MOTION_ABOUT } from './catalogAbout.js';
 import { badRequest } from '../errors.js';
 import { makeClip } from '@framity/shared/studio/model';
 import { FONT_FAMILIES } from '@framity/shared/studio/catalog';
@@ -212,4 +213,4 @@ export const mapCatalog = () => ({
   any_other_place: '{ name, lat, lon }',
   countries: MAP_COUNTRIES,
 });
-export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => MOTION_IDS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, settings: g.params.map((p) => p.key) }));
+export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => MOTION_IDS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, about: MOTION_ABOUT[g.id], settings: g.params.map((p) => p.key) }));

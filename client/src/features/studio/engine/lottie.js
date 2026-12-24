@@ -10,10 +10,12 @@
 import { EASINGS, SHAPE_OPERATORS, clipEnd, frameSize, hasGlass, isPhysicsEase, scaleSplit, valueAt } from '../model';
 import { drawShape, shapeParts } from './draw';
 import { alphaOf, isGradient, paintColor, renderStops } from './paint';
-import { exprText } from './expressions';
+import { textAt, textMoves } from './expressions';
 import { turnOf } from './layerMath';
 import { hasHandle } from '@framity/shared/studio/motionPath';
 import { shapeWithOutlines } from '@framity/shared/studio/morph';
+import { itemLabel, itemOutlines, itemsAt, movedItems, walkItems } from '@framity/shared/studio/shapeItems';
+import { itemDraws } from './shapeItems';
 
 const BLEND = { normal: 0, multiply: 1, screen: 2, overlay: 3, darken: 4, lighten: 5, 'color-dodge': 6, 'color-burn': 7, 'hard-light': 8, 'soft-light': 9, difference: 10, exclusion: 11, hue: 12, saturation: 13, color: 14, luminosity: 15, add: 16 };
 const MASK_MODE = { add: 'a', subtract: 's', intersect: 'i', lighten: 'l', darken: 'd', difference: 'f', none: 'n' };
@@ -241,15 +243,15 @@ class Exporter {
       fc: rgb(paintColor(tx.color)).slice(0, 3), ...(tx.strokeWidth > 0 ? { sc: rgb(paintColor(tx.strokeColor, '#000000')).slice(0, 3), sw: r3(tx.strokeWidth * unit), of: true } : {}),
     });
     let k = [{ s: doc(tx.content ?? ''), t: 0 }];
-    // Source Text expressions (counters, data): one text keyframe per change
-    if (c.expr?.text?.code && c.expr.text.on !== false) {
+    // Source Text keyframes and expressions (counters, data): one text keyframe per change
+    if (textMoves(c)) {
       k = [];
       let last = null;
       const n = Math.max(1, Math.round(c.duration * this.fps));
       // the frame at the out point isn't shown
       for (let i = 0; i < n; i++) {
         const lt = i / this.fps;
-        const v = exprText(c, lt) ?? tx.content ?? '';
+        const v = textAt(c, lt);
         if (v !== last) k.push({ s: doc(v), t: r3((c.start + lt - t0) * this.fps) });
         last = v;
       }
@@ -262,12 +264,13 @@ class Exporter {
   shapes(c, t0) {
     const { unit } = this;
     const sh = c.shape || {};
+    if (sh.items) return this.contents(c, t0);
     const size = (lt) => [Math.max(0, valueAt(c, 'shape.w', lt)) * unit, Math.max(0, valueAt(c, 'shape.h', lt)) * unit];
     const sized = c.keyframes?.['shape.w']?.length || c.keyframes?.['shape.h']?.length || c.expr?.['shape.size'];
     const s = sized ? this.bake(c, size, t0) : { a: 0, k: r3(size(0)) };
     const [w, h] = size(0);
     // a drawing is one group per part, the topmost first
-    const morph = c.keyframes?.['shape.path']?.length > 0;
+    const morph = c.keyframes?.['shape.path']?.length > 0 || (!!c.expr?.['shape.path']?.code && c.expr['shape.path'].on !== false);
     const drawn = { ...sh, strokeWidth: (sh.strokeWidth || 0) * unit };
     const out = shapeParts(morph ? { ...shapeWithOutlines(drawn, valueAt(c, 'shape.path', 0)), morph: true } : drawn, w, h).map((p) => this.shapeGroup(c, p, w, h, s, sized, t0)).reverse();
     if (sh.repeat) {
@@ -286,10 +289,85 @@ class Exporter {
     return out;
   }
 
+  /**
+   * A shape's contents. Lists, groups, trims and repeaters are the same in Lottie. Merge Paths and the
+   * operators players don't know are worked out here and exported as plain paths.
+   */
+  contents(c, t0) {
+    const { unit } = this, sh = c.shape, name = c.name || 'Shape';
+    const w = Math.max(0, valueAt(c, 'shape.w', 0)) * unit, h = Math.max(0, valueAt(c, 'shape.h', 0)) * unit;
+    if (sh.anim && sh.anim !== 'none') this.skip('Sticker animations', name);
+    const moved = movedItems(c);
+    if (c.keyframes?.['shape.w']?.length || c.keyframes?.['shape.h']?.length) this.skip('Animated size of custom shapes', name);
+    const num = (i, k, fn = (v) => v) => this.prop(c, `item.${i.id}.${k}`, fn, t0);
+    const pair = (i, kx, ky, f) => (moved.some((k) => k === `item.${i.id}.${kx}` || k === `item.${i.id}.${ky}`)
+      ? this.bake(c, (lt) => [f(valueAt(c, `item.${i.id}.${kx}`, lt)), f(valueAt(c, `item.${i.id}.${ky}`, lt))], t0)
+      : { a: 0, k: r3([f(valueAt(c, `item.${i.id}.${kx}`, 0)), f(valueAt(c, `item.${i.id}.${ky}`, 0))]) });
+    const px = (v) => v * unit, pct = (v) => v * 100;
+    const paint = (i, width, own) => {
+      const line = { lc: { butt: 1, round: 2, square: 3 }[i.cap] || 2, lj: { miter: 1, round: 2, bevel: 3 }[i.join] || 2, ml: 4 };
+      const o = own === undefined ? num(i, 'opacity', pct) : { a: 0, k: r3(own * 100) };
+      if (isGradient(i.color)) {
+        if (['angular', 'diamond'].includes(i.color.type)) this.skip('Angular / diamond gradients (exported as radial)', name);
+        const g = { ...gradientItem(i.color, w, h, i.type === 'stroke'), o };
+        return i.type === 'stroke' ? { ...g, w: width, ...line } : { ...g, r: i.rule === 'evenodd' ? 2 : 1 };
+      }
+      const key = `item.${i.id}.color`, colour = moved.includes(key) && !c.keyframes?.[key]?.some((f) => isGradient(f.v)) ? this.bake(c, (lt) => rgb(valueAt(c, key, lt)), t0) : { a: 0, k: rgb(i.color) };
+      if (i.type === 'fill') return { ty: 'fl', c: colour, o, r: i.rule === 'evenodd' ? 2 : 1 };
+      // our dashes are as long as they say, ends included; a player adds the ends to them
+      const ends = i.cap === 'butt' ? 0 : i.width ?? 6;
+      const dash = i.dash > 0 || i.gap > 0 ? { d: [{ n: 'd', nm: 'dash', v: num(i, 'dash', (v) => (ends ? Math.max(0.01, v - ends) : v) * unit) }, { n: 'g', nm: 'gap', v: num(i, 'gap', (v) => (v + ends) * unit) }, { n: 'o', nm: 'offset', v: num(i, 'dashOffset', (v) => -v * unit) }] } : {};
+      return { ty: 'st', c: colour, o, w: width, ...line, ...dash };
+    };
+    const still = { ty: 'tr', p: { a: 0, k: [0, 0] }, a: { a: 0, k: [0, 0] }, s: { a: 0, k: [100, 100] }, r: { a: 0, k: 0 }, o: { a: 0, k: 100 } };
+    const native = ['trim', 'repeat'];
+    let bake = false;
+    walkItems(sh.items, (i) => {
+      if (i.on === false) return;
+      if (i.type === 'merge' || (i.op && !native.includes(i.op))) bake = true;
+      if (i.type === 'stroke' && (i.taStart > 0 || i.taEnd > 0 || i.waAmount > 0)) this.skip('Taper and wave of strokes', name);
+    });
+    if (bake) {
+      if (moved.some((k) => !k.endsWith('.color'))) this.skip('Animated contents with Merge Paths or path operators (first frame kept)', name);
+      return itemDraws({ ...sh, items: itemsAt(sh.items, moved, (k) => valueAt(c, k, 0)) }, w, h, unit).map((d) => ({
+        ty: 'gr', nm: d.item.name || name, it: [
+          ...d.paths.map((p) => {
+            const v = p.closed ? p.pts.slice(0, -1) : p.pts, zero = v.map(() => [0, 0]);
+            return { ty: 'sh', d: 1, ks: { a: 0, k: { c: !!p.closed, v: v.map((q) => r3(q)), i: zero, o: zero } } };
+          }),
+          paint({ ...d.item, rule: d.rule }, { a: 0, k: r3((d.item.width ?? 6) * unit * d.scale) }, d.alpha), still,
+        ],
+      }));
+    }
+    const list = (items) => items.filter((i) => i.on !== false).flatMap((i) => {
+      if (i.type === 'group') {
+        const skew = valueAt(c, `item.${i.id}.skew`, 0);
+        return [{ ty: 'gr', nm: itemLabel(i), it: [...list(i.items), { ty: 'tr', p: pair(i, 'x', 'y', px), a: pair(i, 'ax', 'ay', px), s: pair(i, 'sx', 'sy', pct), r: num(i, 'rot'), o: num(i, 'opacity', pct), ...(skew ? { sk: { a: 0, k: r3(-skew) }, sa: { a: 0, k: 0 } } : {}) }] }];
+      }
+      if (i.type === 'path') {
+        const mine = moved.filter((k) => k.startsWith(`item.${i.id}.`));
+        const shapeAt = (lt) => itemOutlines({ w: w / unit, h: h / unit, items: itemsAt([i], mine, (k) => valueAt(c, k, lt)) });
+        const path = (o) => ({ c: o.closed !== false, v: o.points.map((p) => r3([p.x * w, p.y * h])), i: o.points.map((p) => r3([(p.ix || 0) * w, (p.iy || 0) * h])), o: o.points.map((p) => r3([(p.ox || 0) * w, (p.oy || 0) * h])) });
+        const first = shapeAt(0);
+        if (!mine.length) return first.map((o) => ({ ty: 'sh', d: 1, ks: { a: 0, k: path(o) } }));
+        const steps = Array.from({ length: Math.max(1, Math.round(c.duration * this.fps)) + 1 }, (_, n) => Math.min(c.duration, n / this.fps)).map((lt) => [r3((c.start + lt - t0) * this.fps), shapeAt(lt)]);
+        if (steps.some(([, s]) => s.length !== first.length || s.some((o, j) => o.points.length !== first[j].points.length))) {
+          this.skip('Paths that change their number of points (first frame kept)', name);
+          return first.map((o) => ({ ty: 'sh', d: 1, ks: { a: 0, k: path(o) } }));
+        }
+        return first.map((_, j) => ({ ty: 'sh', d: 1, ks: { a: 1, k: steps.map(([t, s]) => ({ t, s: [path(s[j])], h: 1 })) } }));
+      }
+      if (i.type === 'fill' || i.type === 'stroke') return [paint(i, i.type === 'stroke' ? num(i, 'width', px) : null)];
+      if (i.op === 'trim') return [{ ty: 'tm', m: 1, s: num(i, 'trimStart', pct), e: num(i, 'trimEnd', pct), o: num(i, 'trimOffset', (v) => v * 360) }];
+      return [{ ty: 'rp', m: 1, c: num(i, 'repCopies', Math.round), o: { a: 0, k: 0 }, tr: { ty: 'tr', p: pair(i, 'repX', 'repY', px), a: { a: 0, k: [0, 0] }, s: pair(i, 'repScale', 'repScale', pct), r: num(i, 'repRot'), so: { a: 0, k: 100 }, eo: num(i, 'repOpacity', pct) } }];
+    });
+    return list(sh.items);
+  }
+
   /** A plain colour, following its keyframes. A drawing's parts have their own, which don't change. */
   colour(c, key, value, t0) {
     const frames = c.keyframes?.[key];
-    if (!frames?.length || (c.shape.type === 'vector' && !c.shape.flat) || frames.some((f) => isGradient(f.v))) return { a: 0, k: rgb(value) };
+    if ((!frames?.length && !c.expr?.[key]) || (c.shape.type === 'vector' && !c.shape.flat) || frames?.some((f) => isGradient(f.v))) return { a: 0, k: rgb(value) };
     return this.bake(c, (lt) => rgb(valueAt(c, key, lt)), t0);
   }
 

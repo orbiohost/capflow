@@ -43,7 +43,14 @@ for _key in ("MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"):
 # tried first, and the Modal engines above are the fallback when it fails or is unreachable.
 CUEITO_API_KEY = os.environ.get("CUEITO_API_KEY", "").strip()
 CUEITO_BASE_URL = os.environ.get("CUEITO_BASE_URL", "https://api.cueito.com/v1").rstrip("/")
-CUEITO_MODEL = os.environ.get("CUEITO_MODEL", "wapi-v1")
+
+
+def current_cueito_model(name):
+    """Cueito renamed wapi-v1: a setting with the old name means the new one (API: lib/cueito.js)."""
+    return "wapi-core" if name == "wapi-v1" else name
+
+
+CUEITO_MODEL = current_cueito_model(os.environ.get("CUEITO_MODEL", "").strip() or "wapi-core")
 # Audio is sent in chunks of about this many seconds, each ending at a pause. Shorter chunks keep
 # Whisper from skipping speech in long-form decoding and stay well inside the 120 s request limit.
 CUEITO_CHUNK_SECONDS = float(os.environ.get("CUEITO_CHUNK_SECONDS", "300"))

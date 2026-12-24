@@ -11,6 +11,9 @@
 
 import { H, V, blur, box, color, one, warp } from './wgslKit';
 import { MORE_WGSL } from './effectsMoreWgsl';
+import { PRO_WGSL } from './effectsProWgsl';
+import { field } from './wgsl';
+import { twin } from '../gfx/dual';
 
 
 export const WGSL_EFFECTS = {
@@ -477,6 +480,8 @@ fn fx(uv: vec2f) -> vec4f {
 
   // phase 4 effects (gpu/effectsMoreWgsl.js)
   ...MORE_WGSL,
+  // docs/STUDIO-AFTER-EFFECTS-GAP-PLAN.md phase 3 (gpu/effectsProWgsl.js)
+  ...PRO_WGSL,
 };
 
 /** Give each effect definition its WGSL passes (and Puppet the WebGPU mesh path). */
@@ -484,6 +489,8 @@ export function attachWgsl(defs) {
   for (const def of defs) {
     const w = WGSL_EFFECTS[def.type];
     if (w && !def.wgsl) def.wgsl = typeof w === 'function' ? w(def) : w;
+    // written once for both engines (gfx/dual.js)
+    if (def.twin && !def.wgsl) def.wgsl = def.passes.map((p) => ({ fs: twin(p.body, field), ...(p.uniforms ? { uniforms: p.uniforms } : {}) }));
     if (def.mesh) def.wgslMesh = true;
   }
 }

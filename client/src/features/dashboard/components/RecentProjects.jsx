@@ -28,7 +28,7 @@ import { confirmDialog, toast } from '@/components/ui/dialogs';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { db, duplicateProject } from '@/features/studio/db';
 import { uid } from '@/features/studio/model';
-import { deleteRemote, projectSyncState, syncAll } from '@/features/studio/sync';
+import { deleteRemote, projectSyncState, sharedInfo, syncAll } from '@/features/studio/sync';
 import { useStudio } from '@/features/studio/store';
 import { PROJECT_ACCEPT, PROJECT_EXT, importProjectFile, isProjectFile } from '@/features/studio/projectFile';
 import { getLanguageLabel } from '@/lib/languages';
@@ -86,6 +86,7 @@ function toItems(projects, edits, account) {
     updated: new Date(p.updatedAt || p.createdAt).getTime(),
   }));
   const studio = edits.map((p) => ({
+    shared: sharedInfo(p.id),
     key: `s_${p.id}`,
     id: p.id,
     kind: 'studio',
@@ -275,7 +276,7 @@ function ItemMenu({ item, duplicate, remove, className }) {
         <DropdownMenuSeparator />
         <DropdownMenuItem destructive onSelect={() => remove(item)}>
           <Trash2 />
-          Delete
+          {item.shared ? 'Leave' : 'Delete'}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -330,7 +331,7 @@ function Card({ item, duplicate, remove }) {
           <div className="text-[14px] font-medium text-white/90 group-hover:text-white truncate">{item.title}</div>
           <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-white/45 min-w-0">
             <span className="truncate">
-              {KIND[item.kind].label} · Edited {ago(item.updated)}
+              {item.shared ? `Shared by ${item.shared.owner}` : KIND[item.kind].label} · Edited {ago(item.updated)}
               {item.clips ? ` · ${item.clips}` : ''}
             </span>
             <SyncBadge state={item.sync} className="shrink-0" />
@@ -355,7 +356,7 @@ function Row({ item, duplicate, remove }) {
             <span className="text-[14px] font-medium text-white/90 group-hover:text-white truncate">{item.title}</span>
             <SyncBadge state={item.sync} className="shrink-0" />
           </div>
-          <div className="text-[12px] text-white/45 truncate">{item.detail}</div>
+          <div className="text-[12px] text-white/45 truncate">{item.shared ? `Shared by ${item.shared.owner} · ` : ''}{item.detail}</div>
         </div>
       </Link>
       <span className="hidden sm:inline-flex items-center gap-1.5 w-24 shrink-0 text-[12.5px] text-white/55">
@@ -453,7 +454,7 @@ export function RecentProjects({ projects, loading, duplicate: duplicateCaption,
 
   const remove = async (item) => {
     if (item.kind === 'captions') return removeCaption(item.id);
-    const sure = await confirmDialog("Its media is removed from this device and from your account, on all your devices. This can't be undone.", {
+    const sure = item.shared ? await confirmDialog(`It stays in ${item.shared.owner}'s account. To open it again you need a new invite link.`, { title: `Leave "${item.title}"?`, confirmLabel: 'Leave', danger: true }) : await confirmDialog("Its media is removed from this device and from your account, on all your devices. This can't be undone.", {
       title: `Delete "${item.title}"?`,
       confirmLabel: 'Delete',
       danger: true,
@@ -461,7 +462,7 @@ export function RecentProjects({ projects, loading, duplicate: duplicateCaption,
     if (!sure) return;
     await db.deleteProject(item.id);
     setEdits((list) => (list || []).filter((p) => p.id !== item.id));
-    deleteRemote(item.id).catch((e) => toast.error(`Deleted here, but not from your account: ${e.message}`));
+    deleteRemote(item.id).catch((e) => toast.error(`${item.shared ? 'Removed here, but you are still in the project' : 'Deleted here, but not from your account'}: ${e.message}`));
   };
 
   // re-reads every card's sync state when a sync starts or ends

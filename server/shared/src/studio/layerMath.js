@@ -108,9 +108,9 @@ export function travelAngle(clip, lt, W, H) {
   return null;
 }
 
-/** The rotation of a layer that faces along its path (clip.orient), its own rotation added; null for other layers. */
+/** The rotation of a layer that faces along its path (clip.orient === true; 'camera' is the 3D scene's), its own rotation added; null for other layers. */
 export function orientTurn(clip, lt, W, H) {
-  if (!clip?.orient || sectionOff(clip, 'motion')) return null;
+  if (clip?.orient !== true || sectionOff(clip, 'motion')) return null;
   const a = travelAngle(clip, lt, W, H);
   return a == null ? null : a + valueAt(clip, 'rotation', lt);
 }

@@ -3,7 +3,7 @@
  * encodes in the browser (WebCodecs through mediabunny). Runs alongside editing: it works on
  * a snapshot of the project and its own WebGL context.
  */
-import {
+import { EncodedPacket, EncodedVideoPacketSource,
   AudioBufferSource, BufferTarget, CanvasSource, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, Output, WebMOutputFormat,
   canEncodeAudio, canEncodeVideo,
 } from 'mediabunny';
@@ -12,6 +12,7 @@ import { ensureAssets, registerFonts } from './assets';
 import { audibleClips, encodeWav, renderMix } from './audio';
 import { Compositor } from './compositor';
 import { ExportFrames } from './frames';
+import { exrFrame, exrLayers } from './exrOut';
 import { GifEncoder } from './gif';
 import { createFx } from './gl';
 import { createGfxEngine, effectDefsOf } from './gfx/engine';
@@ -20,15 +21,18 @@ import { GFX_BY_TYPE } from './gfx/effects';
 import { ensureModels, load3D, load3DGpu, needs3D } from './three/scene3d';
 import { needWebGPU, whenGpuReady } from './gpu/device';
 import { webgpuOnlyEffects } from './gpu/needs';
+import { tempFile } from '../media';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
 import { download, isApp, saveFile } from '../../platform';
 
 export const EXPORT_FORMATS = [
   { id: 'mp4', label: 'MP4 (H.264)', kind: 'video', ext: 'mp4' },
-  { id: 'webm', label: 'WebM (VP9)', kind: 'video', ext: 'webm' },
+  { id: 'webm', label: 'WebM (VP9)', kind: 'video', ext: 'webm', alpha: true },
   { id: 'mov', label: 'MOV (H.264)', kind: 'video', ext: 'mov' },
-  { id: 'gif', label: 'GIF', kind: 'gif', ext: 'gif' },
+  { id: 'prores4444', label: 'MOV (ProRes 4444)', kind: 'video', ext: 'mov', prores: 'ap4h', alpha: true },
+  { id: 'prores422', label: 'MOV (ProRes 422 HQ)', kind: 'video', ext: 'mov', prores: 'apch' },
+  { id: 'gif', label: 'GIF', kind: 'gif', ext: 'gif', alpha: true },
   { id: 'mp3', label: 'MP3 (audio only)', kind: 'audio', ext: 'mp3' },
   { id: 'wav', label: 'WAV (audio only)', kind: 'audio', ext: 'wav' },
 ];
@@ -63,6 +67,9 @@ export const AUDIO_RATES = [64, 128, 192, 320];
 export function suggestedBitrate(width, height, fps) {
   return Math.round(((width * height * fps) / (1920 * 1080 * 30)) * 10 * 10) / 10;
 }
+
+/** About what ProRes takes (Mbps): it is set by the size and rate, not chosen. */
+export const proresBitrate = (codec, width, height, fps) => Math.round(((width * height * fps) / (1920 * 1080 * 30)) * (codec === 'ap4h' ? 330 : 220));
 
 /** Video bitrate (Mbps) that lands the whole file near `mb` megabytes. */
 export function bitrateForSize(mb, seconds, audioKbps = 0) {
@@ -133,7 +140,8 @@ export async function prepare(doc) {
   }
 }
 
-/** Render a single frame at time t as a PNG / JPEG blob. */
+export const EXR_TYPE = 'image/x-exr';
+/** Render a single frame at time t as a PNG / JPEG blob, or as an EXR with every layer in it. */
 export async function exportFrame(docIn, t, opts) {
   const { width, height, type = 'image/png', quality = 0.92 } = opts;
   const doc = structuredClone(docIn);
@@ -148,9 +156,14 @@ export async function exportFrame(docIn, t, opts) {
   const fx = createFx();
   await fx?.prepare?.();
   const comp = new Compositor({ fx, frames, segment: (c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
-  comp.render(canvas.getContext('2d'), doc, t, width, height, { watermark: opts.watermark || null });
-  frames.destroy();
-  comp.dispose();
+  const draw = (d, more) => comp.renderWhole(canvas.getContext('2d'), d, t, width, height, { watermark: opts.watermark || null, ...more });
+  try {
+    if (type === EXR_TYPE) return await exrFrame(canvas, doc, exrLayers(doc, t, t), (d, more) => draw(d, { transparent: true, ...more }));
+    await draw(doc);
+  } finally {
+    frames.destroy();
+    comp.dispose();
+  }
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
@@ -199,7 +212,7 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   // or green background. Transparent keeps every pixel no clip covers (and AI cut-outs) clear.
   const captionsOnly = !!opts.captionsOnly;
   const alpha = opts.background === 'transparent';
-  if (alpha && fmt.id !== 'webm' && fmt.kind !== 'gif') throw new Error('Transparent video needs WebM or GIF: MP4 and MOV have no alpha channel here');
+  if (alpha && !fmt.alpha) throw new Error('Transparent video needs ProRes 4444, WebM or GIF: the other formats have no alpha channel');
   const renderOpts = {
     watermark: opts.watermark || null,
     captionsOnly,
@@ -216,7 +229,7 @@ export async function exportProject(docIn, opts, onProgress, signal) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d', { willReadFrequently: fmt.kind === 'gif' });
+  const ctx = canvas.getContext('2d', { willReadFrequently: fmt.kind === 'gif' || !!fmt.prores });
   const gfx = createGfxEngine();
   // WebGPU shaders built before the first frame, so the whole export draws on one engine
   await gfx()?.prepare(effectDefsOf(doc, GFX_BY_TYPE), doc.settings?.bitDepth || 8);
@@ -232,13 +245,15 @@ export async function exportProject(docIn, opts, onProgress, signal) {
       for (let i = 0; i < count; i++) {
         check();
         await frames.prepare(i);
-        comp.render(ctx, doc, frameTimes[i], width, height, renderOpts);
+        await comp.renderWhole(ctx, doc, frameTimes[i], width, height, renderOpts);
         gif.addFrame(ctx);
         onProgress?.((i + 1) / count, `Frame ${i + 1} / ${count}`);
         if (i % 4 === 0) await yieldTask();
       }
       return gif.finish();
     }
+
+    if (fmt.prores) return await exportProRes({ doc, opts, fmt, from, to, fps, count, frameTimes, width, height, alpha, captionsOnly, frames, comp, ctx, renderOpts, onProgress, check });
 
     const isWebm = fmt.id === 'webm';
     const format = isWebm ? new WebMOutputFormat() : fmt.id === 'mov' ? new MovOutputFormat({ fastStart: 'in-memory' }) : new Mp4OutputFormat({ fastStart: 'in-memory' });
@@ -288,7 +303,7 @@ export async function exportProject(docIn, opts, onProgress, signal) {
     for (let i = 0; i < count; i++) {
       check();
       await frames.prepare(i);
-      comp.render(ctx, doc, frameTimes[i], width, height, renderOpts);
+      await comp.renderWhole(ctx, doc, frameTimes[i], width, height, renderOpts);
       await video.add(i / fps, 1 / fps);
       if (i % 15 === 0) markActivity('export', encoderLabel, 3000);
       // keep audio about a second ahead of the video
@@ -311,6 +326,57 @@ export async function exportProject(docIn, opts, onProgress, signal) {
     frames.destroy();
     comp.dispose();
     gfx.dispose();
+  }
+}
+
+/** ProRes in a MOV with uncompressed sound. The files are large, so they are written to disk as they grow. */
+async function exportProRes({ doc, fmt, from, to, fps, count, frameTimes, width, height, alpha, captionsOnly, frames, comp, ctx, renderOpts, onProgress, check }) {
+  const { ProResEncoder } = await import('./prores');
+  const temp = await tempFile('mov', 'video/quicktime');
+  const target = temp?.target || new BufferTarget();
+  const output = new Output({ format: new MovOutputFormat({ fastStart: false }), target });
+  const encoder = new ProResEncoder(width, height, { codec: fmt.prores, alpha });
+  try {
+    const video = new EncodedVideoPacketSource('prores');
+    output.addVideoTrack(video, { frameRate: fps });
+    let mix = null, audio = null;
+    if (!captionsOnly && audibleClips(doc).length) {
+      onProgress?.(0.01, 'Mixing audio');
+      mix = await renderMix(doc, from, to);
+      check();
+      audio = new AudioBufferSource({ codec: 'pcm-s24' });
+      output.addAudioTrack(audio);
+    }
+    await output.start();
+    let meta = { decoderConfig: { codec: fmt.prores, codedWidth: width, codedHeight: height, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } } };
+    let audioPos = 0;
+    const second = mix ? mix.sampleRate : 0;
+    for (let i = 0; i < count; i++) {
+      check();
+      await frames.prepare(i);
+      await comp.renderWhole(ctx, doc, frameTimes[i], width, height, renderOpts);
+      const data = await encoder.encode(ctx.getImageData(0, 0, width, height));
+      await video.add(new EncodedPacket(data, 'key', i / fps, 1 / fps), meta);
+      meta = undefined;
+      while (audio && audioPos < mix.length && audioPos / second <= (i + 1) / fps + 1) {
+        await audio.add(sliceBuffer(mix, audioPos, second));
+        audioPos += second;
+      }
+      onProgress?.((i + 1) / count, `Frame ${i + 1} / ${count}`);
+    }
+    while (audio && audioPos < mix.length) {
+      await audio.add(sliceBuffer(mix, audioPos, second));
+      audioPos += second;
+    }
+    onProgress?.(1, 'Finishing');
+    await output.finalize();
+    return temp ? await temp.blob() : new Blob([target.buffer], { type: 'video/quicktime' });
+  } catch (e) {
+    if (output.state === 'started') await output.cancel().catch(() => {});
+    await temp?.remove();
+    throw e;
+  } finally {
+    encoder.close();
   }
 }
 

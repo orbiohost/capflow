@@ -1,6 +1,6 @@
 /*
  * Render Queue (After Effects): several renders lined up and run one after another, each with its
- * own composition, range, format and size. Formats: the video / GIF exports, PNG sequences (a zip)
+ * own composition, range, format and size. Formats: the video / GIF exports, PNG and EXR sequences (a zip)
  * and Lottie JSON. The plan's limits (resolution, watermark, transparency) apply as in Export.
  */
 import { create } from 'zustand';
@@ -14,6 +14,7 @@ import { createFx } from '../engine/gl';
 import { createGfxEngine, effectDefsOf } from '../engine/gfx/engine';
 import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { writeZip } from '../engine/zip';
+import { exrFrame, exrLayers } from '../engine/exrOut';
 import { exportLottie } from '../engine/lottie';
 import { WATERMARK_TEXT, exportLimits, maxShortSide } from '../plan';
 import { deviceCanvasMax } from '../engine/perf';
@@ -23,8 +24,11 @@ export const RQ_FORMATS = [
   ['mp4', 'MP4 (H.264)', 'mp4'],
   ['webm', 'WebM (VP9)', 'webm'],
   ['mov', 'MOV (H.264)', 'mov'],
+  ['prores4444', 'ProRes 4444', 'mov'],
+  ['prores422', 'ProRes 422 HQ', 'mov'],
   ['gif', 'GIF', 'gif'],
   ['png', 'PNG sequence (zip)', 'zip'],
+  ['exr', 'EXR sequence with layers (zip)', 'zip'],
   ['lottie', 'Lottie JSON', 'json'],
 ];
 export const RQ_SIZES = [480, 720, 1080, 1440, 2160];
@@ -69,7 +73,7 @@ function sizeFor(doc, short) {
   return aw >= ah ? { width: even((short * aw) / ah), height: even(short) } : { width: even(short), height: even((short * ah) / aw) };
 }
 
-async function renderPngSequence(doc, { from, to, width, height, fps, watermark }, onProgress, signal) {
+async function renderPictures(doc, { format, from, to, width, height, fps, watermark }, onProgress, signal) {
   await prepare(doc);
   const count = Math.max(1, Math.round((to - from) * fps));
   const times = Array.from({ length: count }, (_, i) => from + i / fps);
@@ -85,15 +89,21 @@ async function renderPngSequence(doc, { from, to, width, height, fps, watermark 
   await fx?.prepare?.();
   const comp = new Compositor({ fx, frames, luts: lutResolver(doc), gfx });
   const entries = [];
+  const layers = format === 'exr' ? exrLayers(doc, from, to) : null;
   const digits = String(count).length;
   try {
     for (let i = 0; i < count; i++) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
       await frames.prepare(i);
-      // PNG keeps transparency where nothing covers the frame
-      comp.render(canvas.getContext('2d'), doc, times[i], width, height, { transparent: true, watermark });
-      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
-      entries.push({ path: `frame_${String(i).padStart(digits, '0')}.png`, blob });
+      // transparent where nothing covers the frame
+      const draw = (d, opts) => comp.renderWhole(canvas.getContext('2d'), d, times[i], width, height, { transparent: true, watermark, ...opts });
+      let blob;
+      if (layers) blob = await exrFrame(canvas, doc, layers, draw);
+      else {
+        await draw(doc);
+        blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      }
+      entries.push({ path: `frame_${String(i).padStart(digits, '0')}.${format}`, blob });
       onProgress(((i + 1) / count) * 0.9, `Frame ${i + 1} / ${count}`);
     }
   } finally {
@@ -151,7 +161,7 @@ export async function runQueue() {
         const progress = (p, label) => up({ progress: p, note: label || null });
         let blob;
         let note = short < item.size ? `Limited to ${short}p by your plan or this device` : null;
-        if (item.format === 'png') blob = await renderPngSequence(doc, { from: item.from, to: item.to, width, height, fps: item.fps, watermark }, progress, signal);
+        if (item.format === 'png' || item.format === 'exr') blob = await renderPictures(doc, { format: item.format, from: item.from, to: item.to, width, height, fps: item.fps, watermark }, progress, signal);
         else if (item.format === 'lottie') {
           const r = renderLottie(doc, { from: item.from, to: item.to, watermark });
           blob = r.blob;
@@ -159,6 +169,7 @@ export async function runQueue() {
         } else {
           blob = await exportProject(doc, {
             format: item.format, width, height, fps: item.fps, from: item.from, to: item.to, watermark,
+            background: item.format === 'prores4444' && limits?.transparentExport ? 'transparent' : 'project',
           }, (p, label) => progress(p, label), signal);
         }
         const ext = RQ_FORMATS.find((f) => f[0] === item.format)?.[2] || 'bin';

@@ -5,6 +5,7 @@
  */
 import { isEmptyPaint } from './paint';
 import { drawShape, shapePaint, shapeParts } from './draw';
+import { drawItems } from './shapeItems';
 import { bendPaths, bendsPath, taperedStroke } from './shapePath';
 
 /** Records canvas path calls as polylines (curves flattened). */
@@ -86,9 +87,27 @@ class Flattener {
   stroke() {}
 }
 
+/** The same with true round corners. Shapes with operators keep the older, slightly different ones, so they don't change. */
+class ExactFlattener extends Flattener {
+  arcTo(x1, y1, x2, y2, r) {
+    const [x0, y0] = this.last();
+    const d1 = Math.hypot(x0 - x1, y0 - y1), d2 = Math.hypot(x2 - x1, y2 - y1);
+    if (!(d1 > 0) || !(d2 > 0) || !(r > 0)) return this.lineTo(x1, y1);
+    const u1 = [(x0 - x1) / d1, (y0 - y1) / d1], u2 = [(x2 - x1) / d2, (y2 - y1) / d2];
+    const half = Math.acos(Math.max(-1, Math.min(1, u1[0] * u2[0] + u1[1] * u2[1]))) / 2;
+    if (Math.sin(half) < 1e-6 || Math.cos(half) < 1e-6) return this.lineTo(x1, y1);
+    const dist = r / Math.tan(half), far = r / Math.sin(half), m = Math.hypot(u1[0] + u2[0], u1[1] + u2[1]);
+    const c = [x1 + ((u1[0] + u2[0]) / m) * far, y1 + ((u1[1] + u2[1]) / m) * far];
+    const from = Math.atan2(y1 + u1[1] * dist - c[1], x1 + u1[0] * dist - c[0]), to = Math.atan2(y1 + u2[1] * dist - c[1], x1 + u2[0] * dist - c[0]);
+    const turn = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+    for (let i = 0; i <= 24; i++) this.lineTo(c[0] + Math.cos(from + (turn * i) / 24) * r, c[1] + Math.sin(from + (turn * i) / 24) * r);
+    return undefined;
+  }
+}
+
 /** The outline of a shape as polylines: [{ pts, closed }]. */
-function outline(shape, w, h) {
-  const f = new Flattener();
+export function outline(shape, w, h, exact = false) {
+  const f = exact ? new ExactFlattener() : new Flattener();
   drawShape(f, { ...shape, fill: null, strokeWidth: 0 }, w, h);
   return f.paths
     .map((p) => (p.closed ? { pts: [...p.pts, p.pts[0]], closed: true } : p))
@@ -96,7 +115,7 @@ function outline(shape, w, h) {
 }
 
 /** The parts of the outline between fractions a..b of its whole length (b may pass 1: wraps). */
-function trimmed(paths, a, b) {
+export function trimmed(paths, a, b) {
   const segs = [];
   let total = 0;
   for (const p of paths) {
@@ -134,7 +153,7 @@ function trimmed(paths, a, b) {
   return out;
 }
 
-function tracePieces(ctx, pieces) {
+export function tracePieces(ctx, pieces) {
   ctx.beginPath();
   for (const piece of pieces) {
     ctx.moveTo(piece[0][0], piece[0][1]);
@@ -170,7 +189,7 @@ const trimOn = (s) => s.trim && (s.trimStart > 0.0005 || s.trimEnd < 0.9995);
 
 function drawOne(ctx, shape, w, h, unit, time) {
   const trim = trimOn(shape), bent = bendsPath(shape);
-  if (!trim && !bent && !shape.dash && !shape.taper) return drawShape(ctx, shape, w, h);
+  if (!trim && !bent && !shape.dash && !shape.taper && !shape.wave) return drawShape(ctx, shape, w, h);
   // the parts of a drawing are all drawn on at the same time
   if (shape.type === 'vector') {
     for (const part of shapeParts(shape, w, h)) drawOne(ctx, part, w, h, unit, time);
@@ -206,10 +225,11 @@ function paintPieces(ctx, shape, w, h, pieces, unit, fills) {
   }
   if (!(shape.strokeWidth > 0)) return undefined;
   const paint = shapePaint(ctx, shape, shape.stroke || '#fff', w, h);
-  if (shape.taper && (shape.taStart > 0 || shape.taEnd > 0)) {
+  const tapers = shape.taper && (shape.taStart > 0 || shape.taEnd > 0), waves = shape.wave && shape.waAmount > 0;
+  if (tapers || waves) {
     ctx.fillStyle = paint;
     for (const p of pieces) {
-      tracePieces(ctx, [taperedStroke(p, shape.strokeWidth, shape.taStart, shape.taEnd)].filter((x) => x.length));
+      tracePieces(ctx, [taperedStroke(p, shape.strokeWidth, tapers ? shape.taStart : 0, tapers ? shape.taEnd : 0, waves ? { amount: shape.waAmount, length: Math.max(2, shape.waLength * unit), phase: shape.waPhase || 0 } : null)].filter((x) => x.length));
       ctx.fill();
     }
     return undefined;
@@ -232,6 +252,7 @@ function paintPieces(ctx, shape, w, h, pieces, unit, fills) {
 
 /** Draw a shape layer's content with its operators. `unit`: one shape pixel in canvas pixels; `time`: seconds into the layer. */
 export function drawShapeLayer(ctx, shape, w, h, unit = 1, time = 0) {
+  if (shape.items) return drawItems(ctx, shape, w, h, unit, time);
   if (!shape.repeat) return drawOne(ctx, shape, w, h, unit, time);
   const copies = Math.max(1, Math.min(100, Math.round(shape.repCopies ?? 3)));
   const alpha = ctx.globalAlpha;

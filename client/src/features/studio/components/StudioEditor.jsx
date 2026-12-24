@@ -1,39 +1,47 @@
 'use client';
 
+import { CompSettingsDialog } from '../shell/CompSettings';
+import { FlowchartDialog } from '../advanced/Flowchart';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
-  Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, LayoutTemplate, Layers,
-  Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Snowflake, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  MessageCircle, Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, LayoutTemplate,
+  Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
 import { CAPTIONS_ID, upgradeCaptions } from '../captions';
 import { captionsFromProject, fetchFramityProject } from '../framity';
 import { startCaptionSync } from '../captionSync';
-import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, syncCurrent } from '../sync';
+import { SYNC_INTERVAL_MS, changedSinceSync, checkRemote, lastSyncedAt, prepareProject, pushIfChanged, pushOnUnload, sharedInfo, syncCurrent } from '../sync';
 import { listenToAgent, takeEdits } from '../agent/link';
 import { AgentChip, AgentCursor } from '../agent/AgentPresence';
+import { CLIENT, useTogether } from '../together/store';
+import { listenToPeople, setRole, withOthers } from '../together/live';
+import { OnScreen } from '../together/OnScreen';
+import { PeopleBar } from '../together/PeopleBar';
+import { ShareDialog } from '../together/ShareDialog';
+import { CommentsPanel } from '../together/CommentsPanel';
 import { syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { cycleKeyframeView, edit, ensureProxies, finishMedia } from '../actions';
 import { getPlayer } from '../engine/player';
+import { useViewerTools } from '../viewerTools';
 import { useStudioShortcuts } from '../shortcuts';
 import { LANGUAGES, useT } from '../i18n';
 import { ContextMenuHost, Resizer, Btn, askConfirm, askText, openMenu, pickFiles } from './ui';
 import { unusedMedia } from '../advanced/reduce';
 import { CommandPalette, buildCommands } from './CommandPalette';
 import { StudioLoading } from './StudioLoading';
-import { aspectLabel, isCustomCanvas, upgradeTracks } from '../model';
+import { aspectLabel, isCustomCanvas, upgradeTracks, fpsLabel } from '../model';
 import { AlignMenuButton } from './AlignTools';
 import { Preview } from './Preview';
 import { Timeline, setTimelineDensity, setTrackHeaderWidth } from './Timeline';
 import { CompTimeline } from '../advanced/LazyCompTimeline';
 import { Inspector } from './inspector/Inspector';
 import { MediaPanel } from './panels/MediaPanel';
-import { AudioPanel, EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from './panels/LibraryPanels';
-import { EssentialGraphicsPanel } from './panels/EssentialGraphicsPanel';
+import { EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from './panels/LibraryPanels';
 import { CaptionsPanel } from './panels/CaptionsPanel';
 import { MotionPanel } from './panels/MotionPanels';
 import { RecordPanel } from './panels/RecordPanel';
@@ -44,6 +52,7 @@ import { ExportDialog, SaveProjectDialog, ShortcutsDialog, Tour } from './dialog
 import { SaveReelTemplateDialog } from './SaveReelTemplate';
 import { useAuth } from '@/components/AuthProvider';
 import { PROJECT_ACCEPT, PROJECT_EXT, importProjectFile } from '../projectFile';
+import { SoundPanel } from './sound/SoundPanel';
 import '../studio.css';
 import '../advanced/advanced.css';
 import { AnchorAligner } from '../advanced/AnchorAligner';
@@ -53,7 +62,7 @@ import '../shell/shell.css';
 import { DockWorkspace } from '../shell/DockWorkspace';
 import { MenuBar } from '../shell/MenuBar';
 import { AeToolbar } from '../shell/AeToolbar';
-import { TOOL_PANEL } from '../shell/panels';
+import { TOOL_PANEL, openToolPanel } from '../shell/panels';
 import { PerfStatus } from './PerfStatus';
 import { PageBar } from '../shell/PageBar';
 import { RenderStatus } from './CacheSettings';
@@ -73,18 +82,18 @@ import { useNativeMenu } from '../shell/nativeMenu';
 
 const TOOLS = [
   ['media', 'Media', Film],
-  ['audio', 'Audio', AudioLines],
+  ['audio', 'Sound', AudioLines],
   ['text', 'Text', Type],
   ['stickers', 'Stickers', Smile],
   ['effects', 'Effects', Sparkles],
   ['transitions', 'Transitions', ArrowRightLeft],
-  ['essentials', 'Essential Graphics', Layers],
   ['captions', 'Captions', Captions],
   ['motion', 'Motion', Orbit],
   ['record', 'Record', CircleDot],
   ['ai', 'AI tools', Bot],
   ['templates', 'Templates', LayoutTemplate],
   ['brand', 'Brand', Palette],
+  ['comments', 'Comments', MessageCircle],
 ];
 
 export function StudioEditor({ id }) {
@@ -150,6 +159,9 @@ export function StudioEditor({ id }) {
         }
         if (!alive) return;
         useStudio.getState().load(p);
+        const shared = sharedInfo(id);
+        if (useTogether.getState().projectId !== id) useTogether.getState().reset(id);
+        if (shared) setRole(shared.role);
         useStudio.setState({ sync: { state: conflict ? 'conflict' : lastSyncedAt(id) ? 'synced' : 'idle', at: lastSyncedAt(id), message: conflict ? 'Changed on another device too. Click Sync to choose which version to keep.' : null, progress: null } });
         db.persist();
         ensureProxies();
@@ -198,7 +210,8 @@ function useAutosave() {
       if (!s.dirty || !s.doc) return;
       let thumb;
       if (Date.now() - lastThumb > 10000) {
-        const c = getPlayer()?.canvas;
+        // playing a region of interest, only that part of the canvas is up to date
+        const c = s.playing && useViewerTools.getState().roi ? null : getPlayer()?.canvas;
         if (c?.width) {
           try {
             const small = document.createElement('canvas');
@@ -312,6 +325,7 @@ async function saveThenReload() {
 }
 
 const PUSH_AFTER_MS = 20 * 1000;
+const PUSH_LIVE_MS = 700; // while others have the project open
 const CHECK_EVERY_MS = 60 * 1000;
 
 /**
@@ -328,7 +342,7 @@ function useLiveSync() {
     const unsub = useStudio.subscribe((st, prev) => {
       if (st.savedAt === prev.savedAt || !st.doc || st.sync?.state === 'signedOut') return;
       clearTimeout(pushTimer);
-      pushTimer = setTimeout(() => syncCurrent({ auto: true }), PUSH_AFTER_MS);
+      pushTimer = setTimeout(() => syncCurrent({ auto: true }), withOthers() ? PUSH_LIVE_MS : PUSH_AFTER_MS);
     });
     // a project opened for the first time (e.g. from a caption project) goes up right away,
     // so the other device opens this one instead of making its own
@@ -363,13 +377,23 @@ function useLiveSync() {
         return {};
       }
     };
+    let leave = null;
     const connect = (id) => {
       es?.close();
+      leave?.();
+      leave = null;
       es = null;
       feedId = id;
       if (!id || typeof EventSource === 'undefined') return;
-      es = new EventSource(`/api/studio/projects/${encodeURIComponent(id)}/events`, { withCredentials: true });
-      es.addEventListener('saved', (e) => (parse(e).source === 'mcp' ? takeEdits(id) : check()));
+      es = new EventSource(`/api/studio/projects/${encodeURIComponent(id)}/events?client=${CLIENT}`, { withCredentials: true });
+      es.addEventListener('saved', (e) => {
+        const { source, client } = parse(e);
+        if (client === CLIENT) return;
+        if (source === 'mcp') takeEdits(id);
+        else if (client) takeEdits(id, true);
+        else check();
+      });
+      leave = listenToPeople(es, id);
       es.addEventListener('export', (e) => window.dispatchEvent(new CustomEvent('studio:export-request', { detail: parse(e).options || {} })));
       listenToAgent(es, id);
       // signed out (401) or offline: EventSource retries by itself; the minute check covers the gap
@@ -378,9 +402,14 @@ function useLiveSync() {
     const unsubFeed = useStudio.subscribe((st) => {
       if (st.doc?.id !== feedId) connect(st.doc?.id);
     });
+    // a save from here met another one from the same version: take that one in, then save again
+    const take = (e) => e.detail === useStudio.getState().doc?.id && takeEdits(e.detail, true);
+    window.addEventListener('studio:take-edits', take);
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', check);
     return () => {
+      leave?.();
+      window.removeEventListener('studio:take-edits', take);
       unsub();
       clearTimeout(pushTimer);
       clearTimeout(first);
@@ -405,7 +434,7 @@ function useStorageSync() {
     if (!docId) return;
     const look = () => {
       const s = useStudio.getState();
-      if (document.visibilityState !== 'visible' || !s.doc || s.playing || s.leaving || s.sync?.state === 'signedOut') return;
+      if (document.visibilityState !== 'visible' || !s.doc || s.playing || s.leaving || s.sync?.state === 'signedOut' || sharedInfo(docId)) return; // (someone else's project: the folder is theirs)
       syncStorage();
     };
     const first = setTimeout(look, 1500);
@@ -674,7 +703,7 @@ function Workspace() {
   const clipSelected = selection.some((x) => x !== CAPTIONS_ID);
   const S = useStudio.getState;
   // landscape: picking a clip opens its settings on the right
-  // (Motion mode keeps its layer list up: a second tap on the layer opens its properties)
+  // (Advanced mode keeps its layer list up: a second tap on the layer opens its properties)
   const motionMode = prefs.editorMode === 'advanced';
   useEffect(() => { if (landscape && clipSelected && !motionMode) setSide('inspector'); }, [landscape, clipSelected, motionMode]);
   // landscape: something was added from a full-height panel (media, a sticker…): show it landing on the
@@ -748,12 +777,30 @@ function Workspace() {
   // a tool from the command palette or the AI panel: in the docking workspace, the panel that holds it;
   // on a tablet or a phone in landscape, that tool's panel, opened
   const openTool = useCallback((id) => {
-    if (S().dockActive) return S().showPanel(TOOL_PANEL[id] || 'project');
+    if (S().dockActive) return openToolPanel(id);
     setTool(id);
     if (mode === 'tablet') setTabLeft(true);
-    else if (landscape) setSide('tool');
-  }, [mode, landscape]); // eslint-disable-line react-hooks/exhaustive-deps
-  const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router, docked: pro }), [router, openTool, pro]);
+    // phones: MobileShell opens its sheet, landscape its column
+    else window.dispatchEvent(new CustomEvent('studio:phone-tool', { detail: id }));
+  }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the same for a panel asked for by a menu or a mark on the timeline (the docking workspace answers itself)
+  const panelReq = useStudio((s) => s.panelReq);
+  const answered = useRef(panelReq);
+  useEffect(() => {
+    if (pro || !panelReq || answered.current === panelReq) return;
+    answered.current = panelReq;
+    const { id } = panelReq;
+    if (id === 'properties') {
+      if (landscape) setSide('inspector');
+      else if (mode === 'tablet') S().setPref('showRight', true);
+      // (a selected clip or the captions open their own sheet)
+      else if (!S().selection.length) window.dispatchEvent(new Event('studio:phone-project'));
+      return;
+    }
+    const tool = Object.keys(TOOL_PANEL).find((k) => TOOL_PANEL[k] === id);
+    if (tool) openTool(tool);
+  }, [panelReq, pro, openTool]); // eslint-disable-line react-hooks/exhaustive-deps
+  const commands = useMemo(() => buildCommands({ setTool: openTool, openModal: setModal, startTour: () => setTour(true), router, docked: pro, phone: mode === 'mobile', editorMode: prefs.editorMode }), [router, openTool, pro, mode, prefs.editorMode]);
   // Ctrl + Shift + S (and the project menu) save the project as a .framity file
   // the "Export" command (a custom shortcut) opens the export screen
   useEffect(() => {
@@ -847,11 +894,12 @@ function Workspace() {
       if (name) S().commit((d) => { d.name = name; });
     } },
     { label: 'Project settings…', onClick: () => window.dispatchEvent(new Event('studio:phone-project')) },
-    { label: prefs.editorMode === 'advanced' ? '✓  Motion mode (layers & keyframes)' : '    Motion mode (layers & keyframes)', onClick: () => {
+    { label: prefs.editorMode === 'advanced' ? '✓  Advanced mode (layers & keyframes)' : '    Advanced mode (layers & keyframes)', onClick: () => {
       const adv = prefs.editorMode !== 'advanced';
       S().setPref('editorMode', adv ? 'advanced' : 'basic');
       if (!adv) S().setCompPath([]);
     } },
+    ...(['edit', 'comment'].includes(useTogether.getState().role) ? [] : [{ label: 'Share…', onClick: () => setModal('share') }]),
     { label: 'Search tools & actions…', onClick: () => setModal('palette') },
     '-',
     // keyboard-only on a computer (M, I, O, Alt+K, N): here as taps
@@ -874,18 +922,18 @@ function Workspace() {
 
   const panel = {
     media: <MediaPanel />,
-    audio: <AudioPanel />,
+    audio: <SoundPanel />,
     text: <TextPanel />,
     stickers: <StickersPanel />,
     effects: <EffectsPanel />,
     transitions: <TransitionsPanel />,
-    essentials: <EssentialGraphicsPanel />,
     captions: <CaptionsPanel />,
     motion: <MotionPanel />,
     record: <RecordPanel />,
     ai: <AiPanel openTab={setTool} />,
     templates: <TemplatesPanel />,
     brand: <BrandPanel />,
+    comments: <CommentsPanel />,
   }[tool];
 
   return (
@@ -898,9 +946,9 @@ function Workspace() {
             leaveEditor(router);
           }}
           onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')}
-          onOpenFile={() => openProjectFile(router)} onReduce={reduceProject}
+          onOpenFile={() => openProjectFile(router)} onReduce={reduceProject} onShare={() => setModal('share')}
           onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')}
-          right={<><SyncButton /><ModeSwitch /><FullscreenButton /></>} />
+          right={<><PeopleBar /><SyncButton /><ModeSwitch /><FullscreenButton /></>} />
       ) : (
         <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
       )}
@@ -926,13 +974,11 @@ function Workspace() {
                       <button type="button" className="st-lact" title="Done" aria-label="Done" onClick={() => { S().select([]); setSide('timeline'); }}><ChevronDown className="w-4 h-4" /></button>
                       <button type="button" className="st-lact" title="Split" aria-label="Split" onClick={edit.split}><Scissors className="w-4 h-4" /></button>
                       <button type="button" className="st-lact" title="Duplicate" aria-label="Duplicate" onClick={edit.duplicate}><Copy className="w-4 h-4" /></button>
-                      <button type="button" className="st-lact" title="Freeze frame" aria-label="Freeze frame" onClick={edit.freezeFrame}><Snowflake className="w-4 h-4" /></button>
-                      <button type="button" className="st-lact" title="Extract audio" aria-label="Extract audio" onClick={edit.detachAudio}><AudioLines className="w-4 h-4" /></button>
                       <button type="button" className="st-lact danger" title="Delete" aria-label="Delete" onClick={() => edit.delete()}><Trash2 className="w-4 h-4" /></button>
                       <button type="button" className="st-lact" title="More" aria-label="More" onClick={(e) => { const c = compAt(S().doc, S().compPath).clips.find((x) => x.id === S().selection.at(-1)); if (c) clipMenu(e, c); }}><MoreHorizontal className="w-4 h-4" /></button>
                     </div>
                   ) : (
-                    <span className="flex-1 truncate">{side === 'inspector' ? 'Edit' : t(TOOLS.find((x) => x[0] === tool)[1])}</span>
+                    <span className="flex-1 truncate">{side === 'inspector' ? (selection.length ? t('Captions') : t('Project settings')) : t(TOOLS.find((x) => x[0] === tool)[1])}</span>
                   )}
                   {prefs.showTimeline && (
                     <button type="button" className="st-btn ghost icon sm" title={landSplitOn ? 'Full-height panel (hide the timeline)' : 'Split: show the timeline under this panel'} aria-label={landSplitOn ? 'Full-height panel' : 'Show timeline below'} aria-pressed={landSplitOn} onClick={() => S().setPref('landSplitOn', !landSplitOn)}>
@@ -981,7 +1027,7 @@ function Workspace() {
         /* tablets: the tool rail, the tool panel as a drawer over the preview, Properties docked on the right */
         <div className="flex-1 min-h-0 flex flex-col p-0.5 gap-0" style={{ background: 'var(--bg-app)' }}>
           <div className="flex-1 min-h-0 flex">
-            <nav className="st-panel st-rail w-[66px] shrink-0 mr-0.5" role="tablist" aria-label="Tools" data-tour="rail">
+            <nav className="st-panel st-rail w-[70px] shrink-0 mr-0.5" role="tablist" aria-label="Tools" data-tour="rail">
               {TOOLS.map(([id, label, Icon]) => (
                 <button key={id} type="button" role="tab" aria-selected={tool === id && tabLeft} className="st-rail-btn" data-tool={id} onClick={() => pickTool(id)} title={t(label)}>
                   <span className="st-rail-icon"><Icon className="w-[18px] h-[18px]" strokeWidth={tool === id ? 2.2 : 1.8} /></span>
@@ -1024,6 +1070,7 @@ function Workspace() {
       )}
       {!phone && <StatusBar />}
       {(phone || landscape) && <AgentChip floating />}
+      <OnScreen />
       {viewSheet && mode === 'mobile' && <ViewSheet onClose={closeView} initial={landscape ? 'full' : 'half'} />}
       <AgentCursor />
       <Toast />
@@ -1033,8 +1080,11 @@ function Workspace() {
       <CurveWindowHost />
       <CaptionFontFaces />
       {modal === 'export' && <ExportDialog defaults={exportDefaults} onClose={() => (setModal(null), setExportDefaults(null))} />}
+      {modal === 'share' && <ShareDialog onClose={() => setModal(null)} />}
       {modal === 'saveFile' && <SaveProjectDialog onClose={() => setModal(null)} />}
       {modal === 'reelTemplate' && <SaveReelTemplateDialog onClose={() => setModal(null)} />}
+      {modal === 'compSettings' && <CompSettingsDialog onClose={() => setModal(null)} />}
+      {modal === 'flowchart' && <FlowchartDialog onClose={() => setModal(null)} />}
       {modal === 'shortcuts' && <ShortcutsDialog onClose={() => setModal(null)} />}
       {modal === 'palette' && <CommandPalette commands={commands} onClose={() => setModal(null)} />}
       {tour && mode !== 'mobile' && <Tour pro={pro} onDone={() => {
@@ -1163,7 +1213,7 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
           <div className="flex items-center gap-0.5 st-hide-sm" role="group" aria-label="Layout">
             <LayoutToggle on={prefs.showLeft} onClick={() => toggle('showLeft')} title="Media & tools panel"><PanelLeft className="w-3.5 h-3.5" /></LayoutToggle>
             <LayoutToggle on={prefs.showTimeline} onClick={() => toggle('showTimeline')} title="Timeline"><PanelBottom className="w-3.5 h-3.5" /></LayoutToggle>
-            <LayoutToggle on={prefs.showRight} onClick={() => toggle('showRight')} title="Inspector"><PanelRight className="w-3.5 h-3.5" /></LayoutToggle>
+            <LayoutToggle on={prefs.showRight} onClick={() => toggle('showRight')} title="Properties"><PanelRight className="w-3.5 h-3.5" /></LayoutToggle>
           </div>
         </div>
         <AlignMenuButton />
@@ -1171,6 +1221,7 @@ function Header({ mobile, onExport, onSaveFile, onSaveTemplate, onShortcuts, onT
 
       {/* right: cloud sync + settings + export */}
       <div className="flex items-center gap-2 justify-end">
+        <PeopleBar />
         <SyncButton />
         {mobile && prefs.layoutUnlocked && (
           <button type="button" className="st-hbtn" title="Reset the preview, panel and timeline sizes" aria-label="Reset layout sizes" onClick={resetLayout}>
@@ -1238,7 +1289,7 @@ function StatusBar() {
   return (
     // always shown (also on phones): the GPU status lives here
     <div data-busy={tasks.length ? '' : undefined} className="st-status h-7 shrink-0 flex items-center gap-3 px-3 text-[11px] border-t" style={{ borderColor: 'var(--s-line)', background: 'var(--s-panel)', color: 'var(--s-dim)' }}>
-      <span className="shrink-0">{aspectLabel(settings)}{isCustomCanvas(settings) ? '' : ` · ${settings.resolution}`} · {settings.fps} fps · {clips} clips</span>
+      <span className="shrink-0">{aspectLabel(settings)}{isCustomCanvas(settings) ? '' : ` · ${settings.resolution}`} · {fpsLabel(settings.fps)} fps · {clips} clips</span>
       <PerfStatus />
       <RenderStatus />
       <PageBar />

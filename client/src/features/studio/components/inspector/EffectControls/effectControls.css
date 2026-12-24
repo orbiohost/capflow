@@ -61,17 +61,6 @@
 .ec-sec[data-off] .ec-body, .ec-sec[data-off] .ec-title > span:last-child { opacity: .45; }
 .ec-body { padding-bottom: 2px; }
 
-/* motion presets */
-.ec-presets { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; padding-bottom: 4px; }
-.ec-presets-row .ec-left { display: flex; }
-.ec-chip {
-  height: 22px; padding: 0 8px; border-radius: 999px; font-size: var(--fs-sm, 11px);
-  background: var(--bg-raised, var(--s-raised)); color: var(--text, var(--s-text)); border: 1px solid var(--line-inner, var(--s-line));
-}
-.ec-chip:hover { background: var(--bg-hover, var(--s-hover)); }
-.ec-chip[aria-pressed='true'] { border-color: var(--accent); color: var(--accent-text, var(--s-accent-text)); }
-@media (pointer: coarse) { .ec-chip { height: 36px; padding: 0 12px; } }
-
 .ec-drop { height: 22px; min-width: 0; flex: 1; max-width: 180px; }
 .ec-pick { height: 20px; padding: 0 6px; border-radius: var(--radius, 3px); background: var(--bg-field, var(--s-bg)); color: var(--value-link, var(--s-accent-text)); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ec-check { display: inline-flex; align-items: center; gap: 4px; }
@@ -80,7 +69,13 @@
 .ec-sub { margin: 6px 0 2px; font-size: var(--fs-xs, 10.5px); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--text-faint, var(--s-dim)); }
 .ec-note { padding: 8px; color: var(--text-dim, var(--s-dim)); font-size: var(--fs-sm, 11px); }
 .ec-empty { text-align: center; padding: 18px 12px; }
-.ec-add { display: flex; justify-content: center; padding: 10px; }
+.ec-add { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 10px; padding: 10px; }
+.ec-none { color: var(--text-dim, var(--s-dim)); font-size: var(--fs-sm, 11px); }
+/* the closed group with every value that isn't animated */
+.ec-all { border-top: 1px solid var(--line-inner, var(--s-line)); }
+.studio .ec-all .ec-all-head .ec-left { grid-template-columns: minmax(0, 1fr); padding-left: 6px; }
+.ec-all-head .ec-title { color: var(--text-dim, var(--s-dim)); }
+.ec-all > .ec-sec > .ec-head { background: transparent; }
 
 /* mini timeline */
 .ec-rulerrow { position: sticky; top: 0; z-index: 2; background: var(--bg-panel, var(--s-panel)); border-bottom: 1px solid var(--line-inner, var(--s-line)); }
@@ -124,20 +119,5 @@
 .ec-applied-chip { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 7px; border-radius: 999px; color: var(--text, var(--s-text)); background: var(--accent-soft, var(--s-accent-soft)); }
 .ec-applied-chip svg { color: var(--accent-text, var(--s-accent)); }
 
-/* a pre-comp's hooks, above its sections */
-.ec-hooks { border-bottom: 1px solid var(--s-line); background: color-mix(in srgb, var(--s-accent) 5%, transparent); }
 
-/* Advanced mode: Controls | Effects tabs (the library in place of the popover over the controls) */
-.ec-tabs { display: flex; gap: 2px; padding: 4px 6px 0; border-bottom: 1px solid var(--line-inner, var(--s-line)); flex-shrink: 0; }
-.ec-tabs > button { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px 6px 0 0;
-  font-size: 12px; font-weight: 500; color: var(--text-dim, var(--s-dim)); }
-.ec-tabs > button:hover { color: var(--text, var(--s-text)); background: var(--bg-hover, var(--s-hover)); }
-.ec-tabs > button[aria-selected='true'] { color: var(--text, var(--s-text)); }
-.ec-tabs > button[aria-selected='true']::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent, var(--s-accent)); }
-.ec-tabs > button[aria-selected='true'] svg { color: var(--accent-text, var(--s-accent)); }
-.ec-tabs-count { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center;
-  color: var(--accent-text, var(--s-accent)); background: var(--accent-soft, var(--s-accent-soft)); }
-.ec-fxview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.ec-fxview > .fxl { flex: 1; min-height: 0; width: auto; height: auto; }
-button.ec-applied-chip { cursor: pointer; }
-button.ec-applied-chip:hover { box-shadow: inset 0 0 0 1px var(--accent, var(--s-accent)); }
+.ec-words { height: 22px; min-width: 0; flex: 1; max-width: 180px; padding: 0 6px; border: 1px solid var(--s-line); border-radius: 4px; background: var(--s-raised); color: var(--s-text); font-size: 11px; }

@@ -15,7 +15,6 @@
 .fxl-star.on { color: var(--warn, #ffd60a); }
 .fxl-del { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 3px; color: var(--text-faint, var(--s-faint)); }
 .fxl-del:hover { color: var(--danger, var(--s-danger)); }
-.st-tr-embedded { margin-bottom: 8px; }
 @media (pointer: coarse) {
   .fxl-star { opacity: 1; width: 32px; height: 32px; }
 }

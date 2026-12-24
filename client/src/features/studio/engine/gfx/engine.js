@@ -80,18 +80,25 @@ void main() { o = texture(u_tex, v_uv); }`;
 export const MESH_VS = `#version 300 es
 in vec3 a_p;
 in vec2 a_uv;
+in vec2 a_more; // how far away (1 = in the frame), light
 uniform vec2 u_res;
 out vec2 v_uv;
+out float v_light;
 void main() {
   v_uv = a_uv;
-  gl_Position = vec4(a_p.x / u_res.x * 2.0 - 1.0, 1.0 - a_p.y / u_res.y * 2.0, a_p.z, 1.0);
+  v_light = a_more.y;
+  gl_Position = vec4(a_p.x / u_res.x * 2.0 - 1.0, 1.0 - a_p.y / u_res.y * 2.0, a_p.z, 1.0) * a_more.x;
 }`;
 export const MESH_FS = `#version 300 es
 precision highp float;
 uniform sampler2D u_tex;
 in vec2 v_uv;
+in float v_light;
 out vec4 o;
-void main() { o = texture(u_tex, v_uv); }`;
+void main() {
+  vec4 c = texture(u_tex, v_uv);
+  o = v_light == 1.0 ? c : vec4(min(c.rgb * v_light, vec3(c.a)), c.a);
+}`;
 
 const hexToRgb = (hex) => {
   const h = String(hex || '#000000').replace('#', '');
@@ -249,6 +256,7 @@ class GfxEngine {
   run(source, items, { time = 0, unit = 1, depth = 8, lite = false, lazy = false } = {}) {
     const gl = this.gl;
     this.ran = true;
+    this.runs = (this.runs || 0) + 1; // `result` is this run's picture, in float when the depth is
     const w = source.width, h = source.height;
     // some effects keep values outside 0..1 between passes (Refine Edge): they need float buffers
     if (items.some((i) => i.def.float)) depth = Math.max(depth, 16);
@@ -285,7 +293,7 @@ class GfxEngine {
           // a bent mesh drawn with the effect's input as its texture
           const target = this.targets[flip];
           flip = 1 - flip;
-          this.drawMesh(def.mesh(item.values, { w, h, unit, entry: item.entry, k: item.k ?? 1 }), keep.tex, target.fb, w, h);
+          this.drawMesh(def.mesh(item.values, { w, h, unit, time, map: item.map, entry: item.entry, k: item.k ?? 1 }), keep.tex, target.fb, w, h, def.smooth);
           gl.bindVertexArray(this.vao);
           src = target.tex;
         } else def.passes.forEach((pass, i) => {
@@ -324,6 +332,7 @@ class GfxEngine {
       }
       cur = src;
     }
+    this.result = cur;
     // to the canvas (the default framebuffer), 8 bit
     const { prog, uniforms } = this.program(COPY);
     gl.useProgram(prog);
@@ -335,7 +344,8 @@ class GfxEngine {
     return this.canvas;
   }
 
-  drawMesh({ pos, uv, idx }, tex, fb, w, h) {
+  /** smooth: edges softened (4 samples a pixel), for pieces with edges inside the frame. */
+  drawMesh({ pos, uv, more, idx }, tex, fb, w, h, smooth = false) {
     const gl = this.gl;
     if (!this.mesh) {
       const sh = (type, src) => {
@@ -350,11 +360,14 @@ class GfxEngine {
       gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, MESH_FS));
       gl.bindAttribLocation(prog, 0, 'a_p');
       gl.bindAttribLocation(prog, 1, 'a_uv');
+      gl.bindAttribLocation(prog, 2, 'a_more');
       gl.linkProgram(prog);
       if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
-      const pb = gl.createBuffer(), ub = gl.createBuffer(), ib = gl.createBuffer();
+      const pb = gl.createBuffer(), ub = gl.createBuffer(), ib = gl.createBuffer(), mb = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, mb);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, pb);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
@@ -362,7 +375,7 @@ class GfxEngine {
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-      this.mesh = { prog, vao, pb, ub, ib, res: gl.getUniformLocation(prog, 'u_res'), tex: gl.getUniformLocation(prog, 'u_tex') };
+      this.mesh = { prog, vao, pb, ub, ib, mb, res: gl.getUniformLocation(prog, 'u_res'), tex: gl.getUniformLocation(prog, 'u_tex') };
     }
     const m = this.mesh;
     gl.useProgram(m.prog);
@@ -373,7 +386,16 @@ class GfxEngine {
     gl.bufferData(gl.ARRAY_BUFFER, uv, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ib);
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idx, gl.DYNAMIC_DRAW);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    if (more) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, m.mb);
+      gl.bufferData(gl.ARRAY_BUFFER, more, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(2);
+    } else {
+      gl.disableVertexAttribArray(2);
+      gl.vertexAttrib2f(2, 1, 1);
+    }
+    const soft = smooth ? this.softTarget(w, h) : null;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, soft || fb);
     gl.clearColor(0, 0, 0, 0);
     gl.clearDepth(1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
@@ -385,6 +407,36 @@ class GfxEngine {
     gl.uniform2f(m.res, w, h);
     gl.drawElements(gl.TRIANGLES, idx.length, gl.UNSIGNED_INT, 0);
     gl.disable(gl.DEPTH_TEST);
+    if (soft) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, soft);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    }
+  }
+
+  /** A framebuffer with 4 samples a pixel, as deep as the targets (32 bit can't be: null, no smoothing). */
+  softTarget(w, h) {
+    const gl = this.gl, { depth } = this.size;
+    const key = `${w}x${h}x${depth}`;
+    if (this.soft?.key === key) return this.soft.fb;
+    if (this.soft) {
+      gl.deleteFramebuffer(this.soft.fb);
+      gl.deleteRenderbuffer(this.soft.color);
+      gl.deleteRenderbuffer(this.soft.depth);
+      this.soft = null;
+    }
+    if (this.float && depth >= 32) return null;
+    const color = gl.createRenderbuffer(), z = gl.createRenderbuffer(), fb = gl.createFramebuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, color);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, this.float && depth > 8 ? gl.RGBA16F : gl.RGBA8, w, h);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, z);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, 4, gl.DEPTH_COMPONENT16, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, color);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, z);
+    this.soft = { key, fb, color, depth: z };
+    return fb;
   }
 
   bind(uniforms, name, unit, tex) {

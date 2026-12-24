@@ -3,9 +3,10 @@
  * operators, expressions, masks, new cameras and lights. Used by the editor (advanced/comp.js) and
  * by the API (the MCP connector), so both edit projects the same way.
  */
-import { SHAPE_OPERATORS, clipEnd, scaleSplit, shapeOperatorOf, splitScale, valueAt } from './model.js';
+import { MARKER_COLORS, SHAPE_OPERATORS, clipEnd, makeClip, scaleSplit, uid, shapeOperatorOf, splitScale, valueAt } from './model.js';
 import { IDENTITY, apply, decompose, invert, makesCycle, mul, parentMatrix } from './layerMath.js';
-import { fillOf, outlineOf } from './morph.js';
+import { fillOf, outlineOf, setOutline } from './morph.js';
+import { ITEM_OPS, addItem, hasItems, newItem, removeItem } from './shapeItems.js';
 import { hasHandle } from './motionPath.js';
 import * as ops from './ops.js';
 
@@ -83,6 +84,12 @@ export const morphTarget = (clip) => ({
 
 /** A drawing in several colours gets one, so its outline and its colour can be animated as a whole. */
 export function oneColour(shape) {
+  if (hasItems(shape)) {
+    const fill = fillOf(shape);
+    setOutline(shape, outlineOf(shape));
+    shape.fill = fill ?? 'transparent';
+    return;
+  }
   if (shape.type !== 'vector' || shape.flat) return;
   const fill = fillOf(shape);
   if (fill !== undefined) shape.fill = fill;
@@ -156,6 +163,54 @@ export function threeDefaults(kind, cd, W, H, lightType) {
 }
 const DEFAULT_T = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false, ax: 0, ay: 0, z: 0, rx: 0, ry: 0 };
 
+/** The 3D shapes a layer can be without a model file (`clip.model.primitive`). */
+export const MESHES = [['cube', 'Cube'], ['sphere', 'Sphere'], ['cylinder', 'Cylinder'], ['cone', 'Cone'], ['torus', 'Torus'], ['plane', 'Plane']];
+/** Its size numbers (`mesh.<key>`), in project pixels; tube: the ring's thickness, % of its radius. */
+export const meshNumbers = (shape) => (shape === 'torus' ? ['w', 'h', 'tube'] : shape === 'plane' ? ['w', 'h'] : ['w', 'h', 'd']);
+
+/** A new 3D shape layer: turned a little, so its depth shows. */
+export function meshDefaults(shape, cd, W, H) {
+  const size = Math.round(Math.min(W, H) * 0.4);
+  const [id, name] = MESHES.find(([k]) => k === shape) || MESHES[0];
+  const turned = id !== 'sphere' && id !== 'plane';
+  return {
+    name: `${name} ${cd.clips.filter((c) => c.model?.primitive === id).length + 1}`,
+    transform: { ...DEFAULT_T, ...(turned && { rx: 20, ry: 30 }) },
+    model: { primitive: id, color: '#4f8cff', w: size, h: size, d: size, tube: 35 },
+  };
+}
+
+/** Ways a camera can draw for 3D glasses and stereo screens (`cam.stereo`). */
+export const STEREO_MODES = [
+  ['off', 'Off'], ['anaglyph', 'Red / cyan glasses'], ['sideBySide', 'Side by side'], ['overUnder', 'Over / under'], ['left', 'Left eye only'], ['right', 'Right eye only'],
+];
+
+/** The camera a composition is seen through at time t, or undefined for the default view. */
+export const liveCamera = (clips, t) => clips.find((c) => c.kind === 'camera' && t >= c.start && t < clipEnd(c) && !c.hidden);
+
+/**
+ * An Orbit Null: a 3D null where the camera looks, with the camera linked to it. Turning the null
+ * (Y Rotation) swings the camera around that point. The view doesn't change when it is added.
+ * Returns { id } or { error }.
+ */
+export function orbitNull(cd, camId, t, W, H) {
+  const cam = byId(cd, camId);
+  if (cam?.kind !== 'camera') return { error: 'An orbit null needs a camera layer' };
+  if (cam.parentId) return { error: 'This camera already follows another layer. Unlink it first' };
+  const lt = Math.max(0, Math.min(cam.duration, t - cam.start));
+  const poi = (k, def) => (cam.cam?.[k] == null && !cam.keyframes?.[`cam.${k}`]?.length ? def : valueAt(cam, `cam.${k}`, lt));
+  const at = { x: poi('poiX', W / 2) / W - 0.5, y: poi('poiY', H / 2) / H - 0.5, z: poi('poiZ', 0) };
+  const clip = makeClip('null', { name: `${cam.name || 'Camera'} orbit`, threeD: true, start: cam.start, duration: cam.duration, transform: { ...DEFAULT_T, ...at } });
+  // the camera's position is now measured from the null
+  for (const k of ['x', 'y', 'z']) {
+    cam.transform[k] = (cam.transform[k] || 0) - at[k];
+    for (const f of cam.keyframes?.[k] || []) f.v -= at[k];
+  }
+  placeOnTop(cd, clip);
+  cam.parentId = clip.id;
+  return { id: clip.id };
+}
+
 /** Put a clip on top of the layer stack: a free top track, or a new one above it. Returns its id. */
 export function placeOnTop(cd, clip) {
   const videos = cd.tracks.filter((t) => t.type === 'video');
@@ -174,7 +229,25 @@ export const CONTROL_TYPES = [
   ['angle', 'Angle Control', 0],
   ['checkbox', 'Checkbox Control', 0],
   ['point', 'Point Control', [960, 540]],
+  ['color', 'Color Control', '#ff3b30'],
+  // the number of the chosen item, counted from 1 (as After Effects does)
+  ['dropdown', 'Dropdown Menu Control', 1],
+  // the id of another layer of the composition
+  ['layer', 'Layer Control', null],
 ];
+const DROPDOWN_ITEMS = ['Item 1', 'Item 2', 'Item 3'];
+
+/** The items of a dropdown control. The choice (and its keyframes) stays inside the list. */
+export function setDropdownItems(cd, id, ctlId, items) {
+  const c = byId(cd, id);
+  const ctl = c?.controls?.find((x) => x.id === ctlId);
+  const list = items.map((x) => String(x).trim()).filter(Boolean).slice(0, 100);
+  if (!ctl || !list.length) return false;
+  ctl.items = list;
+  ctl.value = Math.max(1, Math.min(ctl.value || 1, list.length));
+  for (const f of c.keyframes?.[`ctrl.${ctlId}`] || []) f.v = Math.min(f.v, list.length);
+  return true;
+}
 
 export function addControl(cd, id, type) {
   const c = byId(cd, id);
@@ -184,13 +257,48 @@ export function addControl(cd, id, type) {
   const base = def[1].replace(' Control', '');
   let name = base, n = 1;
   while (c.controls.some((x) => x.name === name)) name = `${base} ${++n}`;
-  c.controls.push({ id: Math.random().toString(36).slice(2, 8), type, name, value: structuredClone(def[2]) });
+  c.controls.push({ id: Math.random().toString(36).slice(2, 8), type, name, value: structuredClone(def[2]), ...(type === 'dropdown' ? { items: [...DROPDOWN_ITEMS] } : {}) });
+}
+
+// ---- layer markers ------------------------------------------------------------------------------
+// clip.markers = [{ id, t (seconds from the layer's start), label, color }]: they move with the layer
+
+/** Put a marker on a layer at local time t (one already there is returned instead). Returns its id. */
+export function addLayerMarker(cd, id, t, { label, color } = {}) {
+  const c = byId(cd, id);
+  if (!c) return null;
+  const at = Math.max(0, Math.min(c.duration, t));
+  const there = c.markers?.find((m) => Math.abs(m.t - at) < 1e-3);
+  if (there) return there.id;
+  const n = c.markers?.length || 0;
+  const m = { id: uid('mk_'), t: at, label: label || `Marker ${n + 1}`, color: color || MARKER_COLORS[n % MARKER_COLORS.length] };
+  c.markers = [...(c.markers || []), m].sort((a, b) => a.t - b.t);
+  return m.id;
+}
+
+/** Change a layer marker ({ t, label, color }), or remove it (changes: null). */
+export function setLayerMarker(cd, id, markerId, changes) {
+  const c = byId(cd, id);
+  if (!c?.markers?.some((m) => m.id === markerId)) return false;
+  if (!changes) c.markers = c.markers.filter((m) => m.id !== markerId);
+  else {
+    if (changes.t != null) changes = { ...changes, t: Math.max(0, Math.min(c.duration, changes.t)) };
+    c.markers = c.markers.map((m) => (m.id === markerId ? { ...m, ...changes } : m)).sort((a, b) => a.t - b.t);
+  }
+  if (!c.markers.length) delete c.markers;
+  return true;
 }
 
 /** Turn one of a shape layer's operators (SHAPE_OPERATORS: 'trim', 'repeat', 'zigzag'…) on or off. */
 export function setShapeOp(cd, id, op, on) {
   const c = byId(cd, id);
   if (!c?.shape) return;
+  if (hasItems(c.shape)) {
+    const same = c.shape.items.filter((i) => i.op === op);
+    if (!on) same.forEach((i) => removeItem(c, i.id));
+    else if (!same.length && ITEM_OPS.includes(op)) addItem(c, newItem(op));
+    return;
+  }
   c.shape[op] = on;
   if (!on) {
     for (const k of Object.keys(c.keyframes || {})) if (k.startsWith('shape.') && shapeOperatorOf(k)?.id === op) delete c.keyframes[k];

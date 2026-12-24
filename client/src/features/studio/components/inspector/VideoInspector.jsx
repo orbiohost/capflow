@@ -2,8 +2,9 @@
 
 /*
  * Video / image clip inspector, CapCut style:
- *   Basic  Transform (scale, position, rotate + quick rotate / flip), Opacity & blend,
- *          Fit & crop, Canvas background, Pan & zoom, Transition
+ *   Basic  Transform (align, scale, position, rotate + quick rotate / flip), Opacity & blend,
+ *          Fit & crop, In and out (fade, transitions), then Add for Rounded corners, Glass, Cloner,
+ *          Canvas background and Pan & zoom (shown once in use)
  *   Speed  Normal (big readout, log slider with marks, reverse, freeze) | Curve (presets + an After
  *          Effects style speed graph: Bezier segments, auto / ease / linear / hold points, draggable
  *          handles), plus a Smooth motion card (frame interpolation, one-click smooth slow-mo)
@@ -25,14 +26,19 @@ import { BLEND_MODES, OVERLAYS, TRANSITIONS, TRANSITION_DEFAULTS, TRANSITION_EAS
 import { fillPlaceholder } from '../../templates';
 import { setFade } from '../Timeline';
 import { Dropdown, InfoTip, NumberBox, transitionOptions } from '../ui';
+import { useT } from '../../i18n';
 import { upd, useLocal } from './common';
 import { perfProfile } from '../../engine/perf';
 import { AnchorGrid, toggleAnchorTool } from '../../advanced/AnchorAligner';
 import { anchorToSpot, hasAnchor } from '../../advanced/anchor';
-import { Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
+import { AddableCards, Card, CardAction, IconToggle, KRow, ResetIcon, Row, ScaleRows, Segmented, SubLabel, Swatches, Switch, TileGrid } from './controls';
 import { ClonerCard } from './ClonerCard';
+import { OpacityBlend } from './TextInspector';
+import { canClone, hasCloner, newCloner } from '@framity/shared/studio/cloner';
 import { findClip, localTime } from '../../scope';
 import { compFrame } from '@framity/shared/studio/comps';
+import { AlignButtons, useAlign } from '../AlignTools';
+import { MotionPresetsButton } from './MotionPresets';
 import { pairKeys, pathKeys, smoothPath, straightPath } from '@framity/shared/studio/motionPath';
 
 const S = () => useStudio.getState();
@@ -64,7 +70,7 @@ function BlurArt({ amount, thumb }) {
 const CORNER_NAMES = { tl: 'Top left', tr: 'Top right', br: 'Bottom right', bl: 'Bottom left' };
 
 /** Rounded corners: one radius for all four, or one each. */
-function CornersCard({ clip, local }) {
+function CornersCard({ clip, local, onToggle }) {
   const values = CORNERS.map((k) => valueAt(clip, `corner.${k}`, local));
   const same = values.every((v) => Math.abs(v - values[0]) < 0.01);
   const [each, setEach] = useState(false);
@@ -72,7 +78,7 @@ function CornersCard({ clip, local }) {
   // all four together, each with its own keyframe where it has any
   const setAll = (v) => S().commit((d) => CORNERS.forEach((k) => ops.setAnimated(d, clip.id, `corner.${k}`, Math.max(0, v), local)), `${clip.id}:corners`, { clips: [clip.id] });
   return (
-    <Card title="Rounded corners" enabled={!!clip.corners} onToggle={(on) => upd(clip, (c) => setCorners(c, on ? startRadius(c) : null))}>
+    <Card title="Rounded corners" enabled={!!clip.corners} onToggle={onToggle}>
       {clip.corners && (
         <>
           {apart
@@ -91,13 +97,13 @@ function CornersCard({ clip, local }) {
 }
 
 /** Frosted glass: blurs what is behind the layer. */
-function GlassCard({ clip, local }) {
+function GlassCard({ clip, local, onToggle }) {
   return (
     <Card
       title="Glass"
       info="Blurs what is behind this layer, like frosted glass. Make the layer's fill partly see-through to see it."
       enabled={hasGlass(clip)}
-      onToggle={(on) => upd(clip, (c) => (c.glass = { ...GLASS_DEFAULTS, ...c.glass, on }))}
+      onToggle={onToggle}
     >
       <KRow clip={clip} k="glass.blur" label="Blur" min={0} max={100} suffix="px" local={local} />
       <KRow clip={clip} k="glass.saturation" label="Saturation" min={-100} max={100} local={local} />
@@ -113,7 +119,7 @@ function PathCard({ clip }) {
   const keys = pathKeys(clip);
   const curved = keys.some((q) => q.x.so || q.x.si || q.y.so || q.y.si);
   const count = Math.max(clip.keyframes?.x?.length || 0, clip.keyframes?.y?.length || 0);
-  if (count < 2 && !clip.orient) return null;
+  if (count < 2 && clip.orient !== true) return null;
   return (
     <Card title="Motion path" summary={curved ? 'Curved' : 'Straight'}
       info="The line this layer moves along. On the preview: drag the squares (keyframes) and the round handles, double-click a square for curve / corner. The dots are frames: close together is slow.">
@@ -124,7 +130,7 @@ function PathCard({ clip }) {
       </div>
       <div className="flex items-center justify-between">
         <span className="text-[12px]" style={{ color: 'var(--s-dim)' }} title="Turns the layer to face the way it moves. Its own rotation is added: use it when the artwork doesn't point right">Face along the path</span>
-        <Switch checked={!!clip.orient} onChange={(on) => upd(clip, (c) => { if (on) c.orient = true; else delete c.orient; })} label="Face along the path" />
+        <Switch checked={clip.orient === true} onChange={(on) => upd(clip, (c) => { if (on) c.orient = true; else delete c.orient; })} label="Face along the path" />
       </div>
       <div className="flex items-center justify-between">
         <span className="text-[12px]" style={{ color: 'var(--s-dim)' }}>Show on the preview</span>
@@ -132,6 +138,13 @@ function PathCard({ clip }) {
       </div>
     </Card>
   );
+}
+
+/** Line the selected clips up with the frame, the safe area or each other. */
+function AlignRow() {
+  const { count } = useAlign();
+  if (!count) return null;
+  return <div className="st-align-row" role="toolbar" aria-label="Align"><AlignButtons /></div>;
 }
 
 export function VideoBasicTab({ clip, local }) {
@@ -145,10 +158,15 @@ export function VideoBasicTab({ clip, local }) {
   const bg = clip.bgFill || { type: 'none' };
   const rotation = valueAt(clip, 'rotation', local);
   const rotateBy = (d) => edit.setProp(clip, 'rotation', Math.round((rotation + d) * 10) / 10);
+  const turnCorners = (on) => upd(clip, (c) => setCorners(c, on ? startRadius(c) : null));
+  const turnGlass = (on) => upd(clip, (c) => (c.glass = { ...GLASS_DEFAULTS, ...c.glass, on }));
+  const turnCloner = (on) => upd(clip, (c) => (c.cloner = c.cloner ? { ...c.cloner, on } : newCloner('grid')));
+  const turnBg = (on) => upd(clip, (c) => (c.bgFill = { ...c.bgFill, type: on ? 'blur' : 'none', blur: c.bgFill?.blur ?? 30 }));
+  const turnPan = (on) => upd(clip, (c) => (c.kenBurns = on ? structuredClone(KB_PRESETS.zoomIn) : null));
   const cropped = ['l', 'r', 't', 'b'].some((e) => clip.crop?.[e] > 0) || Object.keys(clip.keyframes || {}).some((k) => k.startsWith('crop.'));
 
   return (
-    <div className="p-3 flex flex-col">
+    <div className="st-cards">
       {clip.kind === 'placeholder' && (
         <Card title="Placeholder" info="Drop a clip or photo on it in the timeline, or pick one here." defaultOpen>
           <Dropdown
@@ -178,15 +196,16 @@ export function VideoBasicTab({ clip, local }) {
       <Card
         title="Transform"
         defaultOpen
-        actions={<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
+        actions={<>{!['null', 'camera', 'light', 'model'].includes(clip.kind) && <MotionPresetsButton clip={clip} />}<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
           c.transform = { ...DEFAULT_TRANSFORM, opacity: c.transform.opacity };
           for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete c.keyframes[k];
-        })}><ResetIcon className="w-3.5 h-3.5" /></CardAction>}
+        })}><ResetIcon className="w-3.5 h-3.5" /></CardAction></>}
       >
+        <AlignRow />
         <ScaleRows clip={clip} local={local} />
         <KRow clip={clip} k="x" label="Position X" min={-100} max={100} step={0.1} scale={100} local={local} />
         <KRow clip={clip} k="y" label="Position Y" min={-100} max={100} step={0.1} scale={100} local={local} />
-        <KRow clip={clip} k="rotation" label="Rotate" min={-360} max={360} step={0.5} suffix="°" local={local} />
+        <KRow clip={clip} k="rotation" label="Rotation" min={-360} max={360} step={0.5} suffix="°" local={local} />
         <div className="flex gap-1 p-0.5 rounded-lg mt-0.5" style={{ background: 'var(--s-bg)' }}>
           <IconToggle title="Rotate 90° left" onClick={() => rotateBy(-90)}><RotateCcw className="w-4 h-4" /></IconToggle>
           <IconToggle title="Rotate 90° right" onClick={() => rotateBy(90)}><RotateCw className="w-4 h-4" /></IconToggle>
@@ -195,8 +214,8 @@ export function VideoBasicTab({ clip, local }) {
           <IconToggle title="Flip vertical" on={clip.transform.flipV} onClick={() => upd(clip, (c) => (c.transform.flipV = !c.transform.flipV))}><FlipVertical2 className="w-4 h-4" /></IconToggle>
         </div>
         {hasAnchor(clip) && (
-          <div className="flex items-center gap-2.5 mt-1">
-            <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }} title="The spot the clip turns and scales from">Anchor</span>
+          <div className="st-row mt-1">
+            <span className="st-name" title="The spot the clip turns and scales from">Anchor point</span>
             <AnchorGrid className="small" />
             <div className="flex flex-col gap-1 items-start">
               <button type="button" className="st-btn sm" title="Drag the anchor on the preview, or type it in pixels (Ctrl+Alt+A)" onClick={toggleAnchorTool}>Move on preview</button>
@@ -208,17 +227,13 @@ export function VideoBasicTab({ clip, local }) {
 
       <PathCard clip={clip} />
 
-      <Card title="Opacity & blend" defaultOpen>
+      {clip.kind === 'text' ? <OpacityBlend clip={clip} /> : <Card title="Opacity & blend" defaultOpen>
         <KRow clip={clip} k="opacity" label="Opacity" min={0} max={100} scale={100} suffix="%" local={local} />
-        <div className="flex items-center gap-2.5">
-          <span className="text-[12px] w-[70px] shrink-0" style={{ color: 'var(--s-dim)' }}>Blend</span>
+        <div className="st-row">
+          <span className="st-name">Blend</span>
           <Dropdown className="flex-1" value={clip.blend || 'normal'} onChange={(v) => upd(clip, (c) => (c.blend = v))} options={BLEND_MODES} ariaLabel="Blend mode" searchable={false} />
         </div>
-      </Card>
-
-      {canRound(clip) && <CornersCard key={`corners-${clip.id}`} clip={clip} local={local} />}
-      {canGlass(clip) && <GlassCard key={`glass-${clip.id}`} clip={clip} local={local} />}
-      <ClonerCard key={`cloner-${clip.id}`} clip={clip} local={local} />
+      </Card>}
 
       {isMedia && !['compound', 'placeholder', 'color', 'overlay'].includes(clip.kind) && (
         <Card title="Fit & crop" defaultOpen={cropped}>
@@ -233,43 +248,6 @@ export function VideoBasicTab({ clip, local }) {
         </Card>
       )}
 
-      {isMedia && clip.kind !== 'overlay' && (
-        <Card title="Canvas background" info="Fills the empty space around the clip, e.g. a vertical video in a 16:9 frame." enabled={bg.type !== 'none'} onToggle={(on) => upd(clip, (c) => (c.bgFill = { ...c.bgFill, type: on ? 'blur' : 'none', blur: c.bgFill?.blur ?? 30 }))}>
-          <Segmented value={bg.type} onChange={(v) => upd(clip, (c) => (c.bgFill = { ...c.bgFill, type: v }))} options={[['blur', 'Blur', Expand], ['color', 'Colour', Palette], ['image', 'Image', ImageIcon]]} />
-          {bg.type === 'blur' && (
-            <TileGrid
-              cols={4}
-              value={[12, 30, 55, 80].reduce((best, b) => (Math.abs(b - (bg.blur ?? 30)) < Math.abs(best - (bg.blur ?? 30)) ? b : best), 30)}
-              onChange={(v) => upd(clip, (c) => (c.bgFill.blur = v))}
-              items={[[12, 'Light'], [30, 'Medium'], [55, 'Strong'], [80, 'Max']].map(([v, label]) => ({ id: v, label, art: <BlurArt amount={v} thumb={thumb} /> }))}
-            />
-          )}
-          {bg.type === 'color' && <Swatches value={bg.color || '#000000'} onChange={(v) => upd(clip, (c) => (c.bgFill.color = v), 'bgcolor')} />}
-          {bg.type === 'image' && (
-            <Dropdown
-              className="!h-9"
-              value={bg.mediaId || ''}
-              placeholder="Choose an image from Media…"
-              ariaLabel="Background image"
-              options={media.filter((m) => m.type === 'image').map((m) => [m.id, m.name])}
-              onChange={(v) => upd(clip, (c) => (c.bgFill.mediaId = v || null))}
-            />
-          )}
-        </Card>
-      )}
-
-      {isMedia && (
-        <Card title="Pan & zoom" enabled={!!clip.kenBurns} onToggle={(on) => upd(clip, (c) => (c.kenBurns = on ? structuredClone(KB_PRESETS.zoomIn) : null))}>
-          <TileGrid cols={3} value={kbKey} onChange={(id) => upd(clip, (c) => (c.kenBurns = structuredClone(KB_PRESETS[id])))} items={KB_TILES} />
-          {clip.kenBurns && (
-            <>
-              <Row label="Start zoom" value={Math.round(clip.kenBurns.from.scale * 100)} min={100} max={200} suffix="%" onChange={(v) => upd(clip, (c) => (c.kenBurns.from.scale = v / 100), 'kb.fs')} />
-              <Row label="End zoom" value={Math.round(clip.kenBurns.to.scale * 100)} min={100} max={200} suffix="%" onChange={(v) => upd(clip, (c) => (c.kenBurns.to.scale = v / 100), 'kb.ts')} />
-            </>
-          )}
-        </Card>
-      )}
-
       {isMedia && !fullBox && (
         <Card title="Split-screen cell" defaultOpen>
           <p className="text-[11px]" style={{ color: 'var(--s-dim)' }}>Placed in a cell of {Math.round(clip.box.w * 100)}% × {Math.round(clip.box.h * 100)}% of the frame.</p>
@@ -277,8 +255,48 @@ export function VideoBasicTab({ clip, local }) {
         </Card>
       )}
 
-      <FadeCard clip={clip} />
-      <TransitionCard clip={clip} />
+      <InOutCard clip={clip} />
+
+      <AddableCards key={clip.id} label="Add" title="Rounded corners, glass, cloner, canvas background, pan & zoom" items={[
+        canRound(clip) && { id: 'corners', label: 'Rounded corners', used: !!clip.corners, add: () => turnCorners(true), card: <CornersCard clip={clip} local={local} onToggle={turnCorners} /> },
+        canGlass(clip) && { id: 'glass', label: 'Glass', used: hasGlass(clip), add: () => turnGlass(true), card: <GlassCard clip={clip} local={local} onToggle={turnGlass} /> },
+        canClone(clip) && { id: 'cloner', label: 'Cloner', used: hasCloner(clip), add: () => turnCloner(true), card: <ClonerCard clip={clip} local={local} onToggle={turnCloner} /> },
+        isMedia && clip.kind !== 'overlay' && { id: 'bg', label: 'Canvas background', used: bg.type !== 'none', add: () => turnBg(true), card: (
+          <Card title="Canvas background" info="Fills the empty space around the clip, e.g. a vertical video in a 16:9 frame." enabled={bg.type !== 'none'} onToggle={turnBg}>
+            <Segmented value={bg.type} onChange={(v) => upd(clip, (c) => (c.bgFill = { ...c.bgFill, type: v }))} options={[['blur', 'Blur', Expand], ['color', 'Colour', Palette], ['image', 'Image', ImageIcon]]} />
+            {bg.type === 'blur' && (
+              <TileGrid
+                cols={4}
+                value={[12, 30, 55, 80].reduce((best, b) => (Math.abs(b - (bg.blur ?? 30)) < Math.abs(best - (bg.blur ?? 30)) ? b : best), 30)}
+                onChange={(v) => upd(clip, (c) => (c.bgFill.blur = v))}
+                items={[[12, 'Light'], [30, 'Medium'], [55, 'Strong'], [80, 'Max']].map(([v, label]) => ({ id: v, label, art: <BlurArt amount={v} thumb={thumb} /> }))}
+              />
+            )}
+            {bg.type === 'color' && <Swatches value={bg.color || '#000000'} onChange={(v) => upd(clip, (c) => (c.bgFill.color = v), 'bgcolor')} />}
+            {bg.type === 'image' && (
+              <Dropdown
+                className="!h-9"
+                value={bg.mediaId || ''}
+                placeholder="Choose an image from Media…"
+                ariaLabel="Background image"
+                options={media.filter((m) => m.type === 'image').map((m) => [m.id, m.name])}
+                onChange={(v) => upd(clip, (c) => (c.bgFill.mediaId = v || null))}
+              />
+            )}
+          </Card>
+        ) },
+        isMedia && { id: 'pan', label: 'Pan & zoom', used: !!clip.kenBurns, add: () => turnPan(true), card: (
+          <Card title="Pan & zoom" enabled={!!clip.kenBurns} onToggle={turnPan}>
+            <TileGrid cols={3} value={kbKey} onChange={(id) => upd(clip, (c) => (c.kenBurns = structuredClone(KB_PRESETS[id])))} items={KB_TILES} />
+            {clip.kenBurns && (
+              <>
+                <Row label="Start zoom" value={Math.round(clip.kenBurns.from.scale * 100)} min={100} max={200} suffix="%" onChange={(v) => upd(clip, (c) => (c.kenBurns.from.scale = v / 100), 'kb.fs')} />
+                <Row label="End zoom" value={Math.round(clip.kenBurns.to.scale * 100)} min={100} max={200} suffix="%" onChange={(v) => upd(clip, (c) => (c.kenBurns.to.scale = v / 100), 'kb.ts')} />
+              </>
+            )}
+          </Card>
+        ) },
+      ].filter(Boolean)} />
     </div>
   );
 }
@@ -315,6 +333,7 @@ function TransitionEnd({ clip, side }) {
   };
   return (
     <Card
+      sub
       title={side === 'in' ? 'Transition in' : 'Transition out'}
       info={`${other ? `Blends with the ${side === 'in' ? 'clip before' : 'next clip'}.` : side === 'in' ? 'Starts from black / nothing.' : 'Ends to black / nothing.'}${meta?.cat === 'seamless' ? ' Seamless: the move carries through the cut, edges are filled with mirrored picture. Best at 0.4–0.8 s.' : ''}`}
       enabled={!!tr}
@@ -360,13 +379,21 @@ function TransitionEnd({ clip, side }) {
   );
 }
 
-function TransitionCard({ clip }) {
-  if (['audio', 'adjustment'].includes(clip.kind)) return null;
+/** How the clip starts and ends: fades, and a transition at each end. */
+function InOutCard({ clip }) {
+  const t = useT();
+  const doc = useStudio((s) => s.doc);
+  const cuts = !['audio', 'adjustment'].includes(clip.kind);
+  const { next } = ops.neighbours(doc, clip);
+  const trIn = cuts && clip.transitionIn, trOut = cuts && (next ? next.transitionIn : clip.transitionOut);
+  const name = (tr) => TRANSITIONS.find((x) => x.id === tr.type)?.name || tr.type;
+  const used = [(clip.fade?.in > 0 || clip.fade?.out > 0) && t('Fade'), trIn && `${t('In')}: ${name(trIn)}`, trOut && `${t('Out')}: ${name(trOut)}`].filter(Boolean);
   return (
-    <>
-      <TransitionEnd clip={clip} side="in" />
-      <TransitionEnd clip={clip} side="out" />
-    </>
+    <Card title={t('In and out')} active={used.length > 0} summary={used.join(' · ')}>
+      <FadeCard clip={clip} />
+      {cuts && <TransitionEnd clip={clip} side="in" />}
+      {cuts && <TransitionEnd clip={clip} side="out" />}
+    </Card>
   );
 }
 
@@ -375,7 +402,7 @@ function FadeCard({ clip }) {
   const set = (side, v) => upd(clip, (c) => setFade(c, side, v), `fade.${side}`);
   const max = Math.max(0.1, Math.min(10, clip.duration / 2));
   return (
-    <Card title="Fade" info="Or drag the white handles at the clip’s top corners on the timeline." enabled={get('in') > 0 || get('out') > 0} onToggle={(on) => upd(clip, (c) => (setFade(c, 'in', on ? Math.min(0.5, max) : 0), setFade(c, 'out', on ? Math.min(0.5, max) : 0)))}>
+    <Card sub title="Fade" info="Or drag the white handles at the clip’s top corners on the timeline." enabled={get('in') > 0 || get('out') > 0} onToggle={(on) => upd(clip, (c) => (setFade(c, 'in', on ? Math.min(0.5, max) : 0), setFade(c, 'out', on ? Math.min(0.5, max) : 0)))}>
       <Row label="Fade in" value={get('in')} min={0} max={max} step={0.05} suffix="s" onChange={(v) => set('in', v)} />
       <Row label="Fade out" value={get('out')} min={0} max={max} step={0.05} suffix="s" onChange={(v) => set('out', v)} />
     </Card>
@@ -881,7 +908,7 @@ export function VideoSpeedTab({ clip }) {
   });
 
   return (
-    <div className="p-3 flex flex-col gap-3">
+    <div className="st-cards">
       <Segmented value={tab} onChange={(v) => {
         setMode(v);
         setSelected(null);
@@ -890,7 +917,7 @@ export function VideoSpeedTab({ clip }) {
 
       {tab === 'normal' ? (
         <>
-          <div className="rounded-xl p-3 flex flex-col gap-3" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+          <div className="st-card pad">
             <div className="flex items-end justify-between">
               <span className="text-[28px] font-bold leading-none tabular-nums">{Math.round(clip.speed * 100) / 100}<span className="text-[13px] ml-0.5" style={{ color: 'var(--s-dim)' }}>x</span></span>
               <span className="text-[11px] tabular-nums" style={{ color: 'var(--s-dim)' }}>
@@ -910,7 +937,7 @@ export function VideoSpeedTab({ clip }) {
               <NumberBox value={Math.round(clip.speed * 100) / 100} suffix="x" width={64} onChange={(v) => setSpeed(Math.max(0.1, Math.min(100, v)))} />
             </div>
           </div>
-          <div className="rounded-xl" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+          <div className="st-card">
             <div className="flex items-center gap-2 px-3 h-10">
               <span className="flex-1 text-[12px] font-semibold">Reverse</span>
               <Switch label="Reverse" checked={clip.reverse} onChange={(v) => upd(clip, (c) => (c.reverse = v))} />
@@ -936,7 +963,7 @@ export function VideoSpeedTab({ clip }) {
             items={Object.keys(CURVE_PRESETS).map((id) => ({ id, label: PRESET_NAMES[id], art: <span className="w-12"><RampGraph points={CURVE_PRESETS[id]} height={20} /></span> }))}
           />
 
-          <div className="rounded-xl p-3 flex flex-col gap-2.5" style={{ background: 'var(--s-raised)', border: '1px solid var(--s-line)' }}>
+          <div className="st-card pad">
             <div className="flex items-center gap-2">
               <span className="flex-1 flex items-center gap-1 text-[12px] font-semibold min-w-0">
                 <span className="truncate">{title}</span>

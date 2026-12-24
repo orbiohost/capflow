@@ -23,6 +23,7 @@
     "make-admin": "node api/scripts/make-admin.js",
     "lint": "eslint .",
     "check:mcp": "node api/scripts/check-mcp.js",
+    "check:sharing": "node api/scripts/check-sharing.js",
     "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",
     "gpu:deploy": "node worker/start.js modal_cli.py deploy modal_app.py"
   },

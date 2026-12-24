@@ -9,8 +9,8 @@
 import { applyShaderSource } from '@framity/shared/studio/customShader';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { clipEnd, frameSize, keyOnPath, makeClip, setBaseValue, sourceLength, valueAt } from '../model';
-import { placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
+import { clipEnd, frameSize, keyOnPath, makeClip, newEase, setBaseValue, sourceLength, valueAt } from '../model';
+import { meshDefaults, placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
 import { compAt, compDraft, compFrame } from '@framity/shared/studio/comps';
 import { keepOrder } from './order';
@@ -82,6 +82,7 @@ function trimTo(cd, comp, c, edge, time) {
     const shift = start - c.start;
     if (shift) for (const frames of Object.values(c.keyframes || {})) for (const f of frames) f.t -= shift;
     if (shift) ops.shiftPaint(c, -shift);
+    if (shift && c.markers) c.markers = c.markers.map((m) => ({ ...m, t: m.t - shift }));
     c.duration = end - start;
     c.start = start;
   } else {
@@ -96,6 +97,7 @@ export const NEW_LAYERS = [
   ['shape', 'Shape'],
   ['null', 'Null object'],
   ['adjustment', 'Adjustment layer'],
+  ['model', '3D shape'],
   ['camera', 'Camera'],
   ['light', 'Light'],
 ];
@@ -110,6 +112,7 @@ export function newLayer(cd, comp, kind, workArea, opts = {}) {
     shape: { name: `Shape ${count('shape')}`, shape: { type: 'rect', fill: '#ff6b35', w: 400, h: 400 } },
     null: { name: `Null ${count('null')}` },
     adjustment: { name: 'Adjustment layer' },
+    model: kind === 'model' ? meshDefaults(opts.mesh || 'cube', cd, opts.W || 1920, opts.H || 1080) : null,
     camera: kind === 'camera' ? threeDefaults('camera', cd, opts.W || 1920, opts.H || 1080) : null,
     light: kind === 'light' ? threeDefaults('light', cd, opts.W || 1920, opts.H || 1080, opts.lightType) : null,
   }[kind];
@@ -117,7 +120,7 @@ export function newLayer(cd, comp, kind, workArea, opts = {}) {
   // a pre-comp smaller than the canvas (layer bounds) shows only its own area: a new text, shape or
   // null goes in the middle of that area, not of the canvas, where it could be out of sight
   const win = !comp.root && compFrame(comp.holder);
-  if (win && (kind === 'text' || kind === 'shape' || kind === 'null')) {
+  if (win && ['text', 'shape', 'null', 'model'].includes(kind)) {
     clip.transform.x = Math.round((win.x + win.w / 2 - 0.5) * 1e5) / 1e5;
     clip.transform.y = Math.round((win.y + win.h / 2 - 0.5) * 1e5) / 1e5;
   }
@@ -157,7 +160,7 @@ export function toggleStopwatch(cd, id, keys, lt) {
       setBaseValue(c, k, v);
     } else {
       c.keyframes ||= {};
-      c.keyframes[k] = [{ t: Math.max(0, Math.min(c.duration, lt)), v: copyV(valueAt(c, k, lt)), ease: 'linear' }];
+      c.keyframes[k] = [{ t: Math.max(0, Math.min(c.duration, lt)), v: copyV(valueAt(c, k, lt)), ease: newEase(c, k) }];
     }
   }
 }
@@ -179,7 +182,7 @@ export function toggleKeyAt(cd, id, keys, lt) {
       if (keyOnPath(c, k, lt, 'linear')) continue; // on a curved path both axes get theirs at once
       const list = (c.keyframes[k] ||= []);
       if (list.some((f) => Math.abs(f.t - lt) < 1 / 120)) continue;
-      list.push({ t: Math.max(0, Math.min(c.duration, lt)), v: copyV(valueAt(c, k, lt)), ease: 'linear' });
+      list.push({ t: Math.max(0, Math.min(c.duration, lt)), v: copyV(valueAt(c, k, lt)), ease: newEase(c, k) });
       list.sort((a, b) => a.t - b.t);
     }
   }
@@ -220,6 +223,8 @@ export function effectFits(clip, type) {
   const def = GFX_BY_TYPE[type];
   if (!def) return false;
   if (def.audio) return clip.kind === 'audio' || clip.kind === 'video';
+  // these look at one layer at other moments: an adjustment layer has none of its own
+  if (def.near && clip.kind === 'adjustment') return false;
   return clip.kind !== 'audio';
 }
 

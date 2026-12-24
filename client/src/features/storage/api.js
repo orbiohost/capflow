@@ -1,10 +1,10 @@
 import { api } from '@/lib/api';
 import { fileFingerprint, finishUpload, sendResumable } from '@/features/dashboard/api';
-import { MEDIA_ACCEPT_3D } from '@/features/studio/formats';
+import { STORAGE_ACCEPT_ALL } from '@/features/studio/formats';
 import { probeFile } from './probe';
 
 // What Storage takes: the files the editor can import (the server checks the same list)
-export const STORAGE_ACCEPT = MEDIA_ACCEPT_3D;
+export const STORAGE_ACCEPT = STORAGE_ACCEPT_ALL;
 
 export const storageApi = {
   /** { folders, storage: { used, limit, remaining }, accept } */

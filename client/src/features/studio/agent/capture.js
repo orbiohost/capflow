@@ -71,7 +71,7 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
     for (let i = 0; i < times.length; i++) {
       t = times[i];
       await frames.prepare(i);
-      const layout = comp.render(ctx, doc, t, full.width, full.height, {});
+      const layout = await comp.renderWhole(ctx, doc, t, full.width, full.height, {});
       const x = single ? 0 : (i % grid.cols) * (w + GAP);
       const y = single ? 0 : Math.floor(i / grid.cols) * (h + LABEL_H + GAP);
       out.imageSmoothingQuality = 'high';

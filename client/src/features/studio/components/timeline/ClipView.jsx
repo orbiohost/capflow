@@ -1,6 +1,7 @@
 'use client';
 
 import { boxAround } from '../../autoLayout';
+import { shownName } from '../../spelling';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
@@ -60,18 +61,21 @@ function showOnClipItems(clip) {
   ];
 }
 
-export function clipMenu(e, clip) {
+/** The clip's menu. Phones: `first` (entries on top) and `skip` (ids of what the bar has as buttons). */
+export function clipMenu(e, clip, { first = [], skip = [] } = {}) {
   const S = useStudio.getState;
   if (!S().selection.includes(clip.id)) S().select(ops.linkedOf(S().doc, clip.id));
   const sel = S().selection;
+  const shown = (id) => !skip.includes(id);
   openMenu(e, [
-    { label: 'Split at playhead', shortcut: 'S', onClick: edit.split },
+    ...first,
+    shown('split') && { label: 'Split at playhead', shortcut: 'S', onClick: edit.split },
     { label: 'Copy', shortcut: 'Ctrl+C', onClick: edit.copy },
     { label: 'Cut', shortcut: 'Ctrl+X', onClick: edit.cut },
     { label: 'Paste', shortcut: 'Ctrl+V', onClick: edit.paste, disabled: !S().clipboard },
-    { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: edit.duplicate },
+    shown('duplicate') && { label: 'Duplicate', shortcut: 'Ctrl+D', onClick: edit.duplicate },
     '-',
-    { label: 'Delete', shortcut: 'Del', onClick: () => edit.delete(false) },
+    shown('delete') && { label: 'Delete', shortcut: 'Del', onClick: () => edit.delete(false) },
     { label: 'Ripple delete', shortcut: 'Shift+Del', onClick: () => edit.delete(true) },
     '-',
     sel.length > 1 && { label: 'Group', shortcut: 'Ctrl+G', onClick: edit.group },
@@ -79,11 +83,11 @@ export function clipMenu(e, clip) {
     { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', onClick: edit.precompose },
     clip.kind !== 'audio' && { label: sel.length > 1 ? 'Put in a box (auto layout)' : 'Put in a box that fits', onClick: () => boxAround(S().selection) },
     sel.length <= 1 && ['video', 'image', 'gif', 'audio', 'placeholder'].includes(clip.kind) && { label: 'Replace media…', shortcut: 'Alt+drag', onClick: () => edit.replaceMediaPick(clip.id) },
-    clip.kind === 'compound' && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
+    clip.kind === 'compound' && shown('open') && { label: 'Open pre-comp', shortcut: 'Double-click', onClick: () => edit.openCompound(clip.id) },
     S().selection.length > 1 && clip.kind !== 'audio' && { label: 'Rig limb…', onClick: pickRig },
     ...(limbOf(S().doc, clip.id) ? [{ label: 'Limb', items: rigMenu(clip.id) }] : []),
     clip.kind === 'compound' && { label: 'Make independent (a separate copy)', disabled: compUses(S().doc, clip.compId) < 2, onClick: () => edit.duplicateComp(clip.compId, clip.id) },
-    clip.kind === 'compound' && { label: 'Show in Media', onClick: () => S().showPanel('media') },
+    clip.kind === 'compound' && { label: 'Show in Media', onClick: () => S().showPanel('project') },
     clip.kind === 'compound' && { label: 'Break apart pre-comp', onClick: edit.breakCompound },
     { label: clip.kind === 'compound' ? 'Rename pre-comp…' : 'Rename…', onClick: () => edit.renameClip(clip.id) },
     clip.hidden && { label: 'Show layer (hidden in Advanced mode)', onClick: () => edit.updateClip(clip.id, (c) => (c.hidden = false)) },
@@ -418,7 +422,7 @@ export function TransitionBlocks({ clips, zoom, selection, locked }) {
 function FxBadge({ clip }) {
   const list = [...(clip.effects || []).map((e) => ['fx', e]), ...(clip.gfx || []).map((e) => ['gfx', e])];
   const on = !clip.fxOff && list.some(([, e]) => e.enabled !== false);
-  const nameOf = (kind, e) => (kind === 'gfx' ? GFX_BY_TYPE[e.type]?.name : EFFECTS.find((x) => x.type === e.type)?.name) || e.type;
+  const nameOf = (kind, e) => (kind === 'gfx' ? shownName(GFX_BY_TYPE[e.type]?.name) : EFFECTS.find((x) => x.type === e.type)?.name) || e.type;
   const first = list[0];
   const menu = (e) => openMenu(e, [
     ...list.map(([kind, fx]) => ({ label: `${fx.enabled !== false ? '✓  ' : '    '}${nameOf(kind, fx)}`, onClick: () => setEffectOn(clip.id, kind, fx.id, fx.enabled === false) })),

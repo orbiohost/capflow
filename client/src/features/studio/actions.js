@@ -4,8 +4,8 @@
  */
 import { useOpenStudio as useStudio, useStudio as useProject, mediaResolver, whenNotPlaying, whenNotScrubbing, workRange } from './store';
 import * as ops from './ops';
-import { clipEnd, formatTime, frameSize, makeClip, MARKER_COLORS, projectDuration, sourceTimeAt, uid } from './model';
-import { importFile, inspectMedia, makeProxy, svgToKeep, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
+import { clipEnd, formatTime, fpsLabel, frameSize, makeClip, MARKER_COLORS, projectDuration, sourceTimeAt, uid } from './model';
+import { importFile, importSequence, inspectMedia, mediaTypeOf, makeProxy, svgToKeep, wantsProxy, primeAudioBuffer, setQuietWhile } from './media';
 import { isLowEnd } from './engine/device';
 import { deviceCanvasMax, onPerfChange, perfProfile } from './engine/perf';
 import { flattenVideoClips, onVideoLate } from './engine/frames';
@@ -23,6 +23,8 @@ import { resolveEssential } from './advanced/essentials';
 import { pickMedia } from './components/MediaPicker';
 import { askPrecompose } from './components/PrecomposeDialog';
 import { setParent } from '@framity/shared/studio/layers';
+import { findSequences } from '@framity/shared/studio/footage';
+import { isExrFile, isPdfFile, isPsdFile } from './formats';
 import { parseSvg } from '@framity/shared/studio/svg';
 import { MAX_SVG_LAYERS, drawingBox, svgLayers } from '@framity/shared/studio/svgLayers';
 import { compAt, compBox, compDuration, compFrame, compHolds, compOf, compUses, deleteComp, duplicateComp, freeCompName, newComp, renameComp } from '@framity/shared/studio/comps';
@@ -256,7 +258,7 @@ export const edit = {
         s.notify(`“${hooks.find((e) => e.id === id).label}” now plays “${media.name}”`);
         return true;
       }
-      s.notify('This pre-comp has no media hooks: add one in Effect Controls to replace media inside it', 'error');
+      s.notify('This pre-comp has no media hooks: in Advanced mode, add one in Properties > Customize to replace media inside it', 'error');
       return false;
     }
     if (!ops.canReplaceWith(clip, media)) {
@@ -558,8 +560,51 @@ export async function importFiles(files, folder = '') {
   const taskId = uid('task_');
   S().addTask({ id: taskId, label: `Importing ${files.length} file${files.length > 1 ? 's' : ''}`, progress: 0 });
   let i = 0;
-  for (const file of files) {
+  // numbered pictures can be one moving picture
+  const { sequences, rest } = findSequences([...files], (f) => mediaTypeOf(f) === 'image' && !isPsdFile(f) && !isPdfFile(f));
+  for (const s of sequences) {
+    const real = s.files.filter(Boolean);
     try {
+      const gone = s.files.length - real.length;
+      const how = await askChoice({
+        title: 'Numbered pictures', message: `${real.length} pictures are numbered in a row (${real[0].name} to ${real.at(-1).name})${gone ? `, with ${gone} missing in between` : ''}.`,
+        options: [
+          { value: 'one', label: 'One image sequence', description: `Plays them as a film at the project's ${fpsLabel(S().doc.settings.fps)} fps`, primary: true },
+          { value: 'each', label: 'Separate pictures' },
+        ],
+      });
+      if (how === 'each') rest.push(...real);
+      else if (how) {
+        const entry = await importSequence(s, folder, S().doc.settings.fps);
+        S().commit((d) => d.media.push(entry));
+        added.push(entry);
+      }
+    } catch (e) {
+      S().notify(e.message, 'error');
+    }
+    if (!rest.includes(real[0])) S().updateTask(taskId, { progress: (i += real.length) / files.length });
+  }
+  for (const file of rest) {
+    try {
+      // files with layers become compositions (undefined: not such a file, null: cancelled)
+      const at = i, during = (f) => S().updateTask(taskId, { progress: (at + f) / files.length });
+      let items;
+      if (isPsdFile(file)) {
+        const { importPsd } = await import('./psdImport');
+        const got = await importPsd(file, folder, { onProgress: during });
+        items = got ? [got.item] : null;
+      } else if (isPdfFile(file)) items = await (await import('./layeredImport')).importPdf(file, folder, during);
+      else if (isExrFile(file)) items = await (await import('./layeredImport')).importExr(file, folder, during);
+      if (items !== undefined) {
+        for (const item of items || []) {
+          added.push(item);
+          const { name, layers, notes } = item;
+          if (!notes.length) S().notify(`“${name}” is in the project as a composition with ${layers} layer${layers === 1 ? '' : 's'}`);
+          else askConfirm({ title: `“${name}” opened with ${layers} layer${layers === 1 ? '' : 's'}`, message: `Not everything could be kept:\n${notes.map((n) => `• ${n[0].toUpperCase()}${n.slice(1)}`).join('\n')}`, confirmLabel: 'OK', cancelLabel: null });
+        }
+        S().updateTask(taskId, { progress: ++i / files.length });
+        continue;
+      }
       const entry = await importFile(file, folder);
       S().commit((d) => d.media.push(entry));
       added.push(entry);
@@ -843,6 +888,7 @@ function intoOpenArea(c) {
 
 /** Put media on the timeline at the playhead (or at `start` on `trackId`). */
 export function addMedia(media, opts = {}) {
+  if (media.type === 'comp') return edit.addComp(media.id, { start: opts.start, trackId: opts.trackId });
   const start = opts.start ?? S().time;
   const id = S().commit((d) => {
     const add = (trackId) => {
@@ -965,15 +1011,61 @@ export async function addMediaShapes(media) {
   await addSvgShapes(svg, media.name.replace(/\.\w+$/, ''));
 }
 
-/** Store an AudioBuffer (generated music, SFX, voiceover) as media and add it to the timeline. */
-export async function addAudioBuffer(buffer, name, { place = true, start } = {}) {
+/**
+ * Put sounds that were made here on the timeline, all as one undo step.
+ * list: [{ buffer, name, role, start (default: the playhead), made (how, to make it again), duck, fadeIn, fadeOut }].
+ * A start before 0 begins inside the sound. Resolves to the clip ids.
+ */
+export async function addSounds(list) {
+  const project = S().doc?.id;
+  const entries = [];
+  for (const one of list) entries.push(await storeSound(one));
+  if (S().doc?.id !== project) return []; // another project was opened meanwhile
+  const now = S().time;
+  const ids = S().commit((d) => {
+    let prefer;
+    return entries.map((entry, i) => {
+      const { role, start = now, duck, fadeIn, fadeOut } = list[i];
+      d.media.push(entry);
+      const clip = ops.clipFromMedia(entry);
+      if (start < 0) {
+        clip.in = Math.min(-start, clip.duration - 0.05);
+        clip.duration -= clip.in;
+      }
+      Object.assign(clip.audio, { role: role || 'auto' }, duck && { duck: true }, fadeIn && { fadeIn }, fadeOut && { fadeOut });
+      ops.placeClip(d, clip, { trackId: prefer, start: Math.max(0, start) });
+      prefer ??= clip.trackId;
+      return clip.id;
+    });
+  });
+  S().select(ids);
+  return ids;
+}
+
+/** Give a clip a sound that was made again: its place, volume, fades and effects stay. False: the clip is gone. */
+export async function remakeSound(clipId, one) {
+  const project = S().doc?.id;
+  const entry = await storeSound(one);
+  if (S().doc?.id !== project || !findClip(S().doc, clipId)) return false;
+  return S().commit((d) => {
+    d.media.push(entry);
+    const clip = findClip(d, clipId);
+    if (d.clips.includes(clip)) return ops.remakeSound(d, clipId, entry);
+    // inside a composition its layers may overlap, so it can stay on its track
+    clip.mediaId = entry.id;
+    clip.name = entry.name;
+    clip.in = 0;
+    clip.duration = entry.duration / (clip.speed || 1);
+    return true;
+  });
+}
+
+async function storeSound({ buffer, name, made }) {
   const blob = encodeWav(buffer);
-  const entry = { id: uid('m_'), name, type: 'audio', mime: 'audio/wav', size: blob.size, duration: buffer.duration, hasAudio: true, folder: 'Audio', createdAt: Date.now(), proxy: 'none' };
+  const entry = { id: uid('m_'), name, type: 'audio', mime: 'audio/wav', size: blob.size, duration: buffer.duration, hasAudio: true, folder: 'Audio', createdAt: Date.now(), proxy: 'none', ...(made ? { made } : {}) };
   const saved = await db.putBlob(entry.id, blob);
   if (saved?.content) entry.content = saved.content;
   primeAudioBuffer(entry.id, buffer);
-  S().commit((d) => d.media.push(entry));
-  if (place) addMedia(entry, { start });
   return entry;
 }
 
@@ -986,7 +1078,7 @@ export async function saveFrame(type = 'image/png') {
   width = Math.round(width * k);
   height = Math.round(height * k);
   const blob = await exportFrame(doc, time, { width, height, type, watermark: limits.watermark ? WATERMARK_TEXT : null });
-  downloadBlob(blob, `${doc.name.replace(/[^\w-]+/g, '_')}_${time.toFixed(2)}s.${type === 'image/png' ? 'png' : 'jpg'}`);
+  downloadBlob(blob, `${doc.name.replace(/[^\w-]+/g, '_')}_${time.toFixed(2)}s.${{ 'image/png': 'png', 'image/x-exr': 'exr' }[type] || 'jpg'}`);
 }
 
 /** Run a long job as a background task with progress (and an error toast if it fails). */
@@ -1010,7 +1102,7 @@ export { mediaResolver };
 
 // dev-only handle for the browser console and smoke tests
 if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
-  window.__studioActions = { edit, playback, importFiles, addMedia, addAudioBuffer, addClip, addClips, saveFrame, runTask, store: useProject };
+  window.__studioActions = { interpretVideo: (...a) => import('./components/FootageDialog').then((m) => m.interpretVideo(...a)), edit, playback, importFiles, addMedia, addSounds, addClip, addClips, saveFrame, runTask, store: useProject };
   import('./ops').then((m) => (window.__studioOps = m));
   import('./engine/export').then((m) => (window.__studioExport = m));
   import('./engine/ai').then((m) => (window.__studioAi = m));
@@ -1020,7 +1112,10 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/gpu/scopes').then((m) => (window.__studioScopes = m));
   import('./engine/gfx/effects').then((m) => (window.__studioFx = m));
   import('./engine/gpu/customShader').then((m) => (window.__studioShader = m));
+  import('@framity/shared/studio/shapeItems').then((m) => (window.__studioItems = m));
+  import('./engine/lottie').then((m) => (window.__studioLottie = m));
   import('./engine/three/scene3d').then((m) => (window.__studio3d = m));
+  import('./engine/audio').then((m) => (window.__studioAudio = m));
   import('./advanced/assistants').then((m) => (window.__studioAssist = m));
   import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
   import('./engine/gpu/device').then((m) => (window.__studioGpu = m));
@@ -1029,6 +1124,10 @@ if (typeof window !== 'undefined' && process.env.NODE_ENV !== 'production') {
   import('./engine/loudness').then((m) => (window.__studioLoudness = m));
   import('./media').then((m) => (window.__studioMedia = m));
   import('./engine/captionRender').then((m) => (window.__studioCaptions = m));
+  import('./advanced/comp').then((m) => (window.__studioComp = m));
+  import('./advanced/roto').then((m) => (window.__studioRoto = m));
+  import('./advanced/tracking').then((m) => (window.__studioTracking = m));
+  import('./advanced/aiVideo').then((m) => (window.__studioAiVideo = m));
   import('@/features/captions/editor/store').then((m) => (window.__captionEditorStore = m.useEditorStore));
 }
 

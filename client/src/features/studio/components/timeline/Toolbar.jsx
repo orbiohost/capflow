@@ -16,8 +16,7 @@ const S = useStudio.getState;
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
 
 /**
- * Basic timeline toolbar, Resolve style: tools and snapping / linking on the left, the timecode in
- * the centre, keyframes and zoom on the right; everything else is in the ⋯ menu.
+ * Basic timeline toolbar, Resolve style: tools and snapping / linking on the left, keyframes and zoom on the right; everything else is in the ⋯ menu.
  */
 export function TimelineToolbar({ fit, mobile }) {
   const t = useT();
@@ -25,6 +24,8 @@ export function TimelineToolbar({ fit, mobile }) {
   const snapping = useStudio((s) => !!s.prefs.snapping);
   const linked = useStudio((s) => s.doc.settings.linkedSelection !== false);
   const tool = useStudio((s) => s.tlTool);
+  // the Tools strip beside the timeline has these two: they show here only without it
+  const strip = useStudio((s) => s.toolsShown > 0);
   const pickTool = (id) => {
     S().setTlTool(id);
     if (['pen', 'pencil'].includes(S().canvasTool?.type)) S().setCanvasTool(null);
@@ -33,7 +34,7 @@ export function TimelineToolbar({ fit, mobile }) {
   return (
     <div className="st-tbar">
       <div className="st-tbar-zone">
-        {!mobile && (
+        {!mobile && !strip && (
           <div className="st-tgroup" role="group" aria-label={t('Tools')}>
             <button type="button" className="st-tmode" aria-label={t('Selection tool')} aria-pressed={tool === 'select'} title={`${t('Selection tool')} (V)`} onClick={() => pickTool('select')}>
               <MousePointer2 className="w-3.5 h-3.5" />
@@ -55,7 +56,8 @@ export function TimelineToolbar({ fit, mobile }) {
         </div>
       </div>
 
-      <TimelineTimecode />
+      {/* on a computer the time is in the track header (and under the viewer) */}
+      {mobile ? <TimelineTimecode /> : <span />}
 
       <div className="st-tbar-zone end">
         <div className="st-tgroup" role="group" aria-label={t('Keyframes')}><KeyframeViewButton /></div>
@@ -147,6 +149,7 @@ function moreItems(t) {
       if (d.settings.magnetic) d.tracks.filter((x) => x.main).forEach((x) => ops.settleClips(d, d.clips.filter((c) => c.trackId === x.id).map((c) => c.id)));
     }) },
     { label: check(!!prefs.ctiSnap, 'Playhead snaps to frames'), onClick: () => S().setPref('ctiSnap', !prefs.ctiSnap) },
+    { label: check(!!prefs.scrubAudio, 'Hear sound while dragging the playhead'), onClick: () => S().setPref('scrubAudio', !prefs.scrubAudio) },
     '-',
     { label: t('Add track'), items: [
       { label: 'Video track', onClick: () => addTrack('video') },

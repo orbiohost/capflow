@@ -6,12 +6,15 @@
  */
 import { useState } from 'react';
 import { useStudio } from '../store';
-import { compAt, compFrame, setCompFrame } from '@framity/shared/studio/comps';
-import { ASPECTS, FRAME_RATES, RESOLUTIONS, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../model';
+import { compAt, compDuration, compFrame, setCompFrame } from '@framity/shared/studio/comps';
+import { FrameRatePicker } from '../components/FrameRatePicker';
+import { ASPECTS, RESOLUTIONS, contentEnd, formatTime, frameSize, isCustomCanvas, projectDuration, setAspect, setCanvasSize } from '../model';
 import { CanvasSizeFields } from '../components/inspector/CanvasSizeFields';
 import { Btn, Modal } from '../components/ui';
 import { selectionBounds } from '../precompose';
+import { VIEWS } from '@framity/shared/studio/footage';
 import { PaintButton, Dropdown, ScrubbyNumber, SegmentedControl } from '../ui-kit';
+import { Switch } from '../components/inspector/controls';
 
 const S = useStudio.getState;
 const ASPECT_NAMES = { '16:9': 'Landscape 16:9', '9:16': 'Vertical 9:16', '1:1': 'Square 1:1', '4:5': 'Portrait 4:5', '4:3': 'Classic 4:3', '21:9': 'Cinema 21:9' };
@@ -19,14 +22,16 @@ const ASPECT_NAMES = { '16:9': 'Landscape 16:9', '9:16': 'Vertical 9:16', '1:1':
 export function CompSettingsDialog({ onClose }) {
   const doc = useStudio((s) => s.doc);
   const nested = useStudio((s) => s.compPath.length > 0);
+  const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const st = doc.settings;
   const { width, height } = frameSize(st);
   const custom = isCustomCanvas(st);
   const set = (fn, key) => S().commit(fn, key);
   return (
-    <Modal title="Composition Settings" onClose={onClose} width={460} footer={<><span className="flex-1" /><Btn variant="primary" onClick={onClose}>Done</Btn></>}>
+    <Modal title={advanced ? 'Composition settings' : 'Sequence settings'} onClose={onClose} width={460} footer={<><span className="flex-1" /><Btn variant="primary" onClick={onClose}>Done</Btn></>}>
       <div className="cs-form">
         {nested && <PrecompSize width={width} height={height} />}
+        <CompTiming nested={nested} fps={st.fps} />
         {nested && <p className="cs-note">The settings below are the project composition's. A pre-comp works on the project's canvas; its size above is the part of it that shows.</p>}
         <label className="cs-row">
           <span>Name</span>
@@ -56,13 +61,7 @@ export function CompSettingsDialog({ onClose }) {
         </div>
         <div className="cs-row">
           <span>Frame rate</span>
-          <SegmentedControl size="sm" value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))}
-            options={FRAME_RATES.map((f) => ({ value: f, label: `${f}` }))} />
-          <span className="cs-unit">fps</span>
-        </div>
-        <div className="cs-row">
-          <span>Duration</span>
-          <b className="cs-val">{formatTime(projectDuration(doc), st.fps)} <span className="cs-unit">(follows the last layer)</span></b>
+          <FrameRatePicker value={st.fps} onChange={(v) => set((d) => (d.settings.fps = v))} />
         </div>
         <div className="cs-row">
           <span>Background</span>
@@ -76,11 +75,85 @@ export function CompSettingsDialog({ onClose }) {
         </div>
         <div className="cs-row">
           <span>Colour depth</span>
-          <SegmentedControl size="sm" value={st.bitDepth || 8} onChange={(v) => set((d) => (d.settings.bitDepth = v))}
+          <SegmentedControl size="sm" value={st.bitDepth || 8} onChange={(v) => set((d) => { d.settings.bitDepth = v; d.settings.floatLayers = v > 8; })}
             options={[8, 16, 32].map((b) => ({ value: b, label: `${b} bpc` }))} />
+          <span className="cs-unit">{st.floatLayers ? 'light brighter than white is kept' : ''}</span>
+        </div>
+        <div className="cs-row">
+          <span>Blend in linear light</span>
+          <Switch checked={!!st.linearBlend} onChange={(v) => set((d) => (d.settings.linearBlend = v))} label="Blend in linear light" />
+          <span className="cs-unit">glows, blurs and see-through edges mix like real light</span>
+        </div>
+        <div className="cs-row">
+          <span>Film look</span>
+          <SegmentedControl size="sm" value={st.view || ''} onChange={(v) => set((d) => { if (v) d.settings.view = v; else delete d.settings.view; })}
+            options={VIEWS.map(([value, label]) => ({ value, label }))} />
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** The length of the open composition, and for a pre-comp its own frame rate and protected parts. */
+function CompTiming({ nested, fps }) {
+  const doc = useStudio((s) => s.doc);
+  const path = useStudio((s) => s.compPath);
+  const comp = compAt(doc, path), h = comp.holder;
+  const fixed = nested ? !!h.fixed : doc.settings.length > 0;
+  const length = nested ? compDuration(h) : projectDuration(doc);
+  const rate = h.fps || fps;
+  const change = (fn, key) => S().commit((d) => fn(nested ? compAt(d, path).holder : d), key);
+  const setLength = (v, key) => change((x) => {
+    if (nested) {
+      x.fixed = v != null || undefined;
+      x.duration = v ?? Math.max(contentEnd(x), 0.1);
+    } else if (v == null) delete x.settings.length;
+    else x.settings.length = v;
+  }, key);
+  const parts = (nested && h.protect) || [];
+  const setParts = (list, key) => change((x) => { x.protect = list.length ? list : undefined; }, key);
+  const work = h.workArea;
+  return (
+    <>
+      <div className="cs-row">
+        <span>{nested ? 'Pre-comp length' : 'Duration'}</span>
+        <SegmentedControl size="sm" value={fixed ? 'fixed' : 'auto'} ariaLabel="Length"
+          onChange={(v) => setLength(v === 'fixed' ? Math.round(length * rate) / rate || 5 : null)}
+          options={[{ value: 'auto', label: 'Last layer', title: 'As long as its layers' }, { value: 'fixed', label: 'Fixed' }]} />
+        {fixed
+          ? <ScrubbyNumber value={length} min={1 / rate} max={36000} step={0.1} precision={2} suffix=" s" ariaLabel="Length in seconds" onChange={(v) => setLength(Math.max(1, Math.round(v * rate)) / rate, 'complen')} />
+          : <b className="cs-val">{formatTime(length, rate)}</b>}
+      </div>
+      {nested && (
+        <div className="cs-row">
+          <span>Pre-comp frame rate</span>
+          <SegmentedControl size="sm" value={h.fps ? 'own' : 'same'} ariaLabel="Pre-comp frame rate" onChange={(v) => change((x) => { x.fps = v === 'own' ? 12 : undefined; })}
+            options={[{ value: 'same', label: 'As the project' }, { value: 'own', label: 'Its own' }]} />
+          {!!h.fps && <FrameRatePicker value={h.fps} onChange={(v) => change((x) => { x.fps = v; })} />}
+        </div>
+      )}
+      {nested && (
+        <div className="cs-row" style={{ alignItems: 'flex-start' }}>
+          <span>Protected parts</span>
+          <div className="cs-parts">
+            {parts.map((p, i) => (
+              <div key={i} className="cs-part">
+                <ScrubbyNumber value={p.start} min={0} max={p.end - 0.05} step={0.05} precision={2} suffix=" s" ariaLabel="Protected from" onChange={(v) => setParts(parts.map((q, j) => (j === i ? { ...q, start: v } : q)), `prot${i}`)} />
+                <span className="cs-unit">to</span>
+                <ScrubbyNumber value={p.end} min={p.start + 0.05} max={length} step={0.05} precision={2} suffix=" s" ariaLabel="Protected until" onChange={(v) => setParts(parts.map((q, j) => (j === i ? { ...q, end: v } : q)), `prot${i}`)} />
+                <Btn size="sm" variant="ghost" onClick={() => setParts(parts.filter((_, j) => j !== i))}>Remove</Btn>
+              </div>
+            ))}
+            <div className="cs-part">
+              <Btn size="sm" onClick={() => setParts([...parts, { start: 0, end: Math.min(1, length / 3) }])}>+ Intro</Btn>
+              <Btn size="sm" onClick={() => setParts([...parts, { start: length - Math.min(1, length / 3), end: length }])}>+ Outro</Btn>
+              {work && <Btn size="sm" onClick={() => setParts([...parts, { start: work.start, end: work.end }])}>+ Work area</Btn>}
+            </div>
+            <span className="cs-unit">These keep their speed when a clip of this pre-comp is made longer or shorter; the rest stretches to fit. Sound inside is not stretched.</span>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 

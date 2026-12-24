@@ -226,3 +226,77 @@ export function framesFromContour(contour, { from, duration, asp, easing, cut })
   }
   return { x, y, length: total };
 }
+
+// ---- roving keyframes ----------------------------------------------------------------------
+/*
+ * A roving keyframe (`rove: true` on its x and y) keeps its place on the path but not its time: the
+ * motion between the fixed keyframes around it runs as one move, with the first one's easing, at an
+ * even speed along the line. Its `t` is only where that brings it, for the timeline.
+ */
+
+/** Keyframes i0..i1 of `list` around segment i-1..i when some of them rove, or null. */
+function rovingSpan(clip, key, i) {
+  const list = clip.keyframes[key], other = clip.keyframes[key === 'x' ? 'y' : 'x'];
+  let i0 = i - 1, i1 = i;
+  while (i0 > 0 && list[i0].rove) i0--;
+  while (i1 < list.length - 1 && list[i1].rove) i1++;
+  if (i1 - i0 < 2) return null;
+  const parts = [];
+  let total = 0;
+  for (let n = i0 + 1; n <= i1; n++) {
+    const a = list[n - 1], b = list[n], oa = at(other, a.t), ob = at(other, b.t);
+    if (!oa || !ob) return null;
+    const curve = curveBetween(clip, key, a, b);
+    const asp = a.asp || b.asp || 16 / 9;
+    const [ax, ay, bx, by] = key === 'x' ? [a.v, oa.v, b.v, ob.v] : [oa.v, a.v, ob.v, b.v];
+    const long = curve ? curve.total : hypot((bx - ax) * asp, by - ay);
+    parts.push({ a, b, curve, from: total, long });
+    total += long;
+  }
+  return total > 1e-9 ? { a: list[i0], b: list[i1], parts, total } : null;
+}
+
+/** `key` at time t inside segment i when that is part of a roving move, else undefined. ease: model.js. */
+export function rovingValue(clip, key, i, t, ease) {
+  const span = rovingSpan(clip, key, i);
+  if (!span) return undefined;
+  const { a, b, parts, total } = span, long = max(1e-6, b.t - a.t);
+  const d = ease(a.ease, (t - a.t) / long, long) * total;
+  const p = parts.find((q) => d <= q.from + q.long) || parts[parts.length - 1];
+  const u = p.long > 1e-9 ? (d - p.from) / p.long : 1;
+  return p.curve ? valueOnCurve(p.curve, key, u) : p.a.v + (p.b.v - p.a.v) * u;
+}
+
+/** Put the roving keyframes of a layer where the motion passes them. */
+export function settleRoving(clip, ease) {
+  const xs = clip.keyframes?.x, ys = clip.keyframes?.y;
+  if (!xs?.some((f) => f.rove)) return;
+  for (const list of [xs, ys || []]) for (const f of [list[0], list[list.length - 1]]) if (f) delete f.rove;
+  const moves = [];
+  for (let i = 1; i < xs.length; i++) {
+    if (!xs[i].rove) continue;
+    const span = rovingSpan(clip, 'x', i);
+    if (!span) continue;
+    const { a, b, parts, total } = span, long = b.t - a.t;
+    const want = parts.find((p) => p.b === xs[i]);
+    // the first moment the motion gets this far
+    let lo = 0, hi = 1;
+    const goal = (want.from + want.long) / total;
+    for (let n = 1; n <= 200; n++) {
+      if (ease(a.ease, n / 200, long) >= goal) {
+        lo = (n - 1) / 200;
+        hi = n / 200;
+        break;
+      }
+    }
+    for (let n = 0; n < 20; n++) {
+      const mid = (lo + hi) / 2;
+      if (ease(a.ease, mid, long) < goal) lo = mid;
+      else hi = mid;
+    }
+    moves.push([xs[i], at(ys, xs[i].t), a.t + hi * long]);
+  }
+  for (const [x, y, t] of moves) x.t = y.t = t;
+  // two at the same spot must not end up at the same moment
+  for (const list of [xs, ys]) for (let i = 1; i < list.length - 1; i++) if (list[i].rove && list[i].t <= list[i - 1].t + 2 * SAME) list[i].t = list[i - 1].t + 3 * SAME;
+}

@@ -19,7 +19,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import cueito, db
-from .config import CUEITO_MODEL, ENGINE_NOVA, ENGINE_STUDIO, ENGINES, MODAL_APP_NAME, engine_id
+from .config import CUEITO_MODEL, ENGINE_NOVA, ENGINE_STUDIO, ENGINES, MODAL_APP_NAME, current_cueito_model, engine_id
 from .hinglish import devanagari_to_hinglish
 
 # file names that are placeholders for a title (see generate_title)
@@ -55,7 +55,7 @@ def load_settings():
         s["parallel"] = max(1, min(8, int(s["parallel"])))
     except (TypeError, ValueError):
         s["parallel"] = DEFAULT_SETTINGS["parallel"]
-    s["wapiModel"] = str(s["wapiModel"] or "").strip()[:64] or CUEITO_MODEL
+    s["wapiModel"] = current_cueito_model(str(s["wapiModel"] or "").strip()[:64]) or CUEITO_MODEL
     return s
 
 

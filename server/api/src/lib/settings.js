@@ -1,5 +1,6 @@
 import { withCostDefaults } from '@framity/shared';
 import { prisma } from '../db.js';
+import { currentModel } from './cueito.js';
 import { badRequest } from './errors.js';
 
 // Seller details printed on invoices. Fill them in from Admin -> Settings.
@@ -66,7 +67,7 @@ export async function saveCosts(values) {
 export const DEFAULT_TRANSCRIPTION = {
   provider: 'wapi', // 'wapi' (Cueito hosted API) | 'modal' (our GPU engines): which one runs first
   fallback: true, // when it fails, the other one takes over
-  wapiModel: '', // Cueito model id; empty = CUEITO_MODEL from server/.env (wapi-v1)
+  wapiModel: '', // Cueito model id; empty = CUEITO_MODEL from server/.env (wapi-core)
   modalEngine: 'user', // 'user' = the engine the uploader picked | 'studio' | 'nova' for everyone
   parallel: 4, // WAPI pieces sent at once (1-8); 1 = one by one, each with the previous text as context
 };
@@ -81,7 +82,7 @@ function cleanTranscription(values = {}) {
   return {
     provider: oneOf(v.provider, ['wapi', 'modal'], DEFAULT_TRANSCRIPTION.provider),
     fallback: v.fallback !== false,
-    wapiModel: String(v.wapiModel ?? '').trim().replace(/[^\w.:-]/g, '').slice(0, 64),
+    wapiModel: currentModel(String(v.wapiModel ?? '').trim().replace(/[^\w.:-]/g, '').slice(0, 64)),
     modalEngine: oneOf(v.modalEngine, ['user', 'studio', 'nova'], 'user'),
     parallel: Number.isFinite(parallel) ? Math.min(8, Math.max(1, parallel)) : DEFAULT_TRANSCRIPTION.parallel,
   };

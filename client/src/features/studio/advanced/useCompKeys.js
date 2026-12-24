@@ -10,7 +10,7 @@ import { S } from './compShared';
 let lastU = 0;
 
 /** The Advanced timeline's After Effects keyboard shortcuts (Space, arrows, undo... stay with Basic mode's handler). */
-export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap }) {
+export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap, markLayers }) {
   useEffect(() => {
     const onKey = (e) => {
       const tg = e.target;
@@ -58,6 +58,8 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
       };
       else if (e.code === 'F3' && e.shiftKey) fn = () => setGraph((g) => !g);
       else if (e.code === 'Numpad0') fn = ramPreview;
+      // numpad *: a marker on the selected layers, as in After Effects
+      else if (!mod && e.code === 'NumpadMultiply' && ids.length) fn = () => markLayers(ids);
       else if (mod && !e.shiftKey && e.code === 'KeyM') fn = () => {
         // Ctrl+M: add this composition to the Render Queue
         useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath));

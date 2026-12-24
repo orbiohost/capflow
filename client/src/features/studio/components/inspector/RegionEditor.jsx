@@ -9,7 +9,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Building2, Flag, Maximize2, Minus, PenTool, Plus, Trash2, Undo2, X } from 'lucide-react';
 import { PLACES, countryNames, findCountry, findPlace, mapData, mercLat, mercX, mercY, onMapData } from '../../engine/mapData';
-import { Btn, ColorInput, Dropdown, NumberBox, Section, Slider } from '../ui';
+import { Btn, ColorInput, Dropdown, NumberBox, Slider } from '../ui';
+import { Card } from './controls';
 import { upd } from './common';
 
 const KINDS = [['country', 'Country', Flag], ['city', 'City', Building2], ['custom', 'Custom', PenTool]];
@@ -50,7 +51,7 @@ export function RegionEditor({ clip }) {
   });
 
   return (
-    <Section title="Highlights" info="Each highlight lights up in order (see First reveal and Gap between below). Mix countries, city areas and regions you draw yourself.">
+    <Card defaultOpen title="Highlights" info="Each highlight lights up in order (see First reveal and Gap between below). Mix countries, city areas and regions you draw yourself.">
       <div className="flex flex-col gap-2">
         {list.map((h, i) => {
           const set = (k, v, key) => change((hs) => (hs[i][k] = v), key);
@@ -83,7 +84,7 @@ export function RegionEditor({ clip }) {
 
               {h.kind === 'country' && (
                 <div className="st-row mt-1.5">
-                  <span className="st-label w-[64px] shrink-0">Country</span>
+                  <span className="st-name">Country</span>
                   {ready ? (
                     <Dropdown className="flex-1 min-w-0" value={findCountry(h.name)?.name || h.name} options={countries} searchable ariaLabel="Country" onChange={(v) => change((hs) => {
                       const prevAuto = !hs[i].label || hs[i].label.toUpperCase() === String(hs[i].name).toUpperCase();
@@ -98,14 +99,14 @@ export function RegionEditor({ clip }) {
               {h.kind === 'city' && (
                 <>
                   <div className="st-row mt-1.5">
-                    <span className="st-label w-[64px] shrink-0">City</span>
+                    <span className="st-name">City</span>
                     <Dropdown className="flex-1 min-w-0" value={findPlace(h.name) ? h.name : ''} placeholder="Custom location" options={placeOptions} searchable ariaLabel="City" onChange={(v) => {
                       const p = findPlace(String(v));
                       if (p) change((hs) => Object.assign(hs[i], { name: p[0], label: p[0], lat: p[2], lon: p[3] }));
                     }} />
                   </div>
                   <div className="st-row">
-                    <span className="st-label w-[64px] shrink-0">Lat, lon</span>
+                    <span className="st-name">Lat, lon</span>
                     <NumberBox value={h.lat} width={70} onChange={(v) => set('lat', Math.max(-85, Math.min(85, v)))} />
                     <NumberBox value={h.lon} width={70} onChange={(v) => set('lon', ((((v + 180) % 360) + 360) % 360) - 180)} />
                   </div>
@@ -118,7 +119,7 @@ export function RegionEditor({ clip }) {
               )}
 
               <div className="st-row mt-1">
-                <span className="st-label w-[64px] shrink-0">Label</span>
+                <span className="st-name">Label</span>
                 <input className="st-input" value={h.label ?? ''} placeholder="Shown on the map" onChange={(e) => set('label', e.target.value, `hl.${i}.label`)} />
               </div>
               <ColorInput label="Colour" value={h.color || '#ff6b35'} onChange={(v) => set('color', v, `hl.${i}.color`)} />
@@ -127,12 +128,12 @@ export function RegionEditor({ clip }) {
         })}
         {!list.length && <p className="st-label text-center py-2">Nothing highlighted yet. Add one below.</p>}
       </div>
-      <div className="grid grid-cols-3 gap-1 mt-2">
+      <div className="grid grid-cols-3 gap-1">
         {KINDS.map(([id, label, Icon]) => (
           <Btn key={id} size="sm" disabled={list.length >= 12} onClick={() => add(id)}><Icon className="w-3.5 h-3.5" />{label}</Btn>
         ))}
       </div>
-    </Section>
+    </Card>
   );
 }
 

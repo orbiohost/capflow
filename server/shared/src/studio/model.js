@@ -1,9 +1,12 @@
+import { FRAME_RATES, exactFps, fpsLabel, frameToParts, measuredFps, partsToTime } from './frameRate.js';
 import { DEFAULT_STYLE as DEFAULT_CAPTION_STYLE } from '../presets.js';
 import { springAt, springOf } from './easing.js';
 import { isOutlines, lerpOutlines, outlineOf, setOutline } from './morph.js';
-import { curveBetween, keyOnCurve, valueOnCurve } from './motionPath.js';
+import { curveBetween, keyOnCurve, rovingValue, settleRoving, valueOnCurve } from './motionPath.js';
+import { smartPath } from './maskShape.js';
 import { CLONER_DEFAULTS } from './cloner.js';
 import { animatorField } from './textAnimator.js';
+import { itemBase, setItemBase } from './shapeItems.js';
 /*
  * Studio project model. A project is one plain JSON document (no blobs), so it can be cloned
  * for undo, saved to IndexedDB and turned into a template. Media bytes live in IndexedDB
@@ -22,8 +25,8 @@ export const ASPECTS = {
   '4:5': [4, 5],
   '21:9': [21, 9],
 };
+export { FRAME_RATES, exactFps, fpsLabel, measuredFps, partsToTime };
 export const RESOLUTIONS = { '720p': 720, '1080p': 1080, '4K': 2160 };
-export const FRAME_RATES = [24, 25, 30, 60];
 
 /**
  * A custom canvas: settings.aspect 'custom' with settings.width / settings.height in pixels.
@@ -139,11 +142,39 @@ export const DEFAULT_TEXT = {
  * missing: straight), and these are its settings, each can be keyframed. pathBend: degrees the arc
  * goes round (below 0: a smile); pathRadius: px, below 0 reads along the bottom of the circle;
  * pathOffset: degrees along the arc / circle, px along the wave; pathHeight / pathLength: the wave.
+ *
+ * 'mask' runs along one of the layer's own masks (text.pathMask: its id), which then no longer cuts
+ * the text. pathStart / pathEnd: px left free at each end; pathReverse: from the other end, on the
+ * other side; pathUpright: letters stay upright; pathOpen: the side that closes the mask is left out.
+ * The layer keeps the size it had when the path was picked (text.pathBox), so typing doesn't stretch it.
  */
-export const TEXT_PATH = { pathBend: 120, pathRadius: 300, pathOffset: 0, pathHeight: 40, pathLength: 600 };
-export const TEXT_PATHS = [['none', 'Straight'], ['arc', 'Arc'], ['circle', 'Circle'], ['wave', 'Wave']];
+/**
+ * text.align: a justified text fills the width on every line that wraps (the words move apart); the
+ * name says where the last line of a paragraph goes. In vertical text (path 'vertical': letters under
+ * each other, columns from right to left) left / right mean top / bottom, and text.pathSide lays
+ * Latin letters on their side.
+ */
+export const TEXT_ALIGNS = [['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['justify', 'Justify, last line left'], ['justifyCenter', 'Justify, last line centred'], ['justifyRight', 'Justify, last line right'], ['justifyAll', 'Justify every line']];
+/** The side lines that aren't stretched stand on. */
+export const alignSide = (align) => ({ left: 'left', right: 'right', justify: 'left', justifyAll: 'left', justifyRight: 'right' }[align] || 'center');
+export const TEXT_PATH = { pathBend: 120, pathRadius: 300, pathOffset: 0, pathHeight: 40, pathLength: 600, pathStart: 0, pathEnd: 0 };
+export const TEXT_PATHS = [['none', 'Straight'], ['arc', 'Arc'], ['circle', 'Circle'], ['wave', 'Wave'], ['mask', 'Mask'], ['vertical', 'Vertical']];
 /** The settings each kind of path uses. */
-export const TEXT_PATH_KEYS = { arc: ['pathBend', 'pathOffset'], circle: ['pathRadius', 'pathOffset'], wave: ['pathHeight', 'pathLength', 'pathOffset'] };
+export const TEXT_PATH_KEYS = { arc: ['pathBend', 'pathOffset'], circle: ['pathRadius', 'pathOffset'], wave: ['pathHeight', 'pathLength', 'pathOffset'], mask: ['pathStart', 'pathEnd', 'pathOffset'], vertical: [] };
+/** Put a text on one of its masks (`box`: the text's size now, px of a 1080-high frame). */
+export function textOnMask(clip, maskId, box) {
+  const m = clip.masks?.find((x) => x.id === maskId) || clip.masks?.find((x) => x.points?.length > 1);
+  if (!m) return false;
+  m.mode = 'none';
+  Object.assign(clip.text, { path: 'mask', pathMask: m.id, pathBox: clip.text.pathBox || { w: box.w, h: box.h } });
+  return true;
+}
+/** A text's settings with the path it runs along at local time t, for whatever draws or measures it. */
+export function textWithPath(clip, t = 0) {
+  if (clip.text?.path !== 'mask') return clip.text;
+  const keys = Object.fromEntries(TEXT_PATH_KEYS.mask.map((k) => [k, valueAt(clip, `text.${k}`, t)]));
+  return { ...clip.text, ...keys, pathPoints: valueAt(clip, `mask.${clip.text.pathMask}.path`, t) };
+}
 export const DEFAULT_MASK = { type: 'none', x: 0, y: 0, w: 0.6, h: 0.6, rotation: 0, feather: 0.02, invert: false, strokes: [] };
 export const DEFAULT_CHROMA = { enabled: false, color: '#00ff00', tolerance: 0.3, softness: 0.1, spill: 0.5 };
 export const DEFAULT_BG_FILL = { type: 'none', color: '#000000', blur: 30, mediaId: null };
@@ -206,6 +237,8 @@ export function makeClip(kind, fields = {}) {
     gfx: null, // [{ id, type, enabled, params }] GPU effect stack (engine/gfx), keys gfx.<id>.<param>
     threeD: false, // 3D layer switch (engine/three): z position, x / y rotation, cameras and lights
     material: null, // 3D material options (casts / accepts shadows and lights, specular…)
+    // orient: true = turns along its path, 'camera' = a 3D layer that keeps facing the camera
+    // model: { primitive, color, w, h, d, tube } a built-in 3D shape (kind 'model' without a file), keys mesh.<…>
     extrude: null, // { depth, bevel, bevelSegments, sideColor, bevelColor, backFace, backColor }: extruded 3D layer (traced from its outline)
   };
   const clip = { ...base, ...fields };
@@ -216,13 +249,19 @@ export function makeClip(kind, fields = {}) {
 /** Timeline end of a clip. */
 export const clipEnd = (c) => c.start + c.duration;
 
+/** settings.length: a length of its own, which doesn't follow the last layer. */
 export function projectDuration(doc) {
+  return doc.settings?.length > 0 ? doc.settings.length : contentEnd(doc);
+}
+
+/** Where the last clip ends. */
+export function contentEnd(doc) {
   return doc.clips.reduce((max, c) => Math.max(max, clipEnd(c)), 0);
 }
 
 /** How far the timeline goes: room after the last clip, as in Resolve. The playhead can go anywhere up to here. */
 export function timelineEnd(doc) {
-  return Math.max(projectDuration(doc) + 30, 60);
+  return Math.max(projectDuration(doc), contentEnd(doc)) + 30 > 60 ? Math.max(projectDuration(doc), contentEnd(doc)) + 30 : 60;
 }
 
 export function newProject({ name = 'Untitled project', aspect = '16:9', resolution = '1080p', fps = 30 } = {}) {
@@ -459,8 +498,48 @@ export function durationForSource(clip, srcLen) {
   return srcLen / (clip.speed * (sum / N));
 }
 
+/**
+ * A pre-comp with protected parts (nested.protect: [{ start, end }] in its own time) fits the length of
+ * its clip: those parts keep their speed and only the rest is stretched. clip.whole: the length the comp
+ * was fitted to, once the clip is cut up. x: time in that length, T: the comp's own length.
+ */
+export function protectedTime(regions, T, whole, x) {
+  const list = [];
+  for (const r of [...regions].sort((a, b) => a.start - b.start)) {
+    const a = Math.max(0, r.start, list.length ? list[list.length - 1][1] : 0), b = Math.min(T, r.end);
+    if (b > a) list.push([a, b]);
+  }
+  const kept = list.reduce((s, [a, b]) => s + b - a, 0), free = T - kept;
+  // no room for the protected parts, or nothing else to stretch: all of it, evenly
+  if (whole <= kept + 1e-6 || free < 1e-6) return (x / Math.max(1e-6, whole)) * T;
+  const k = (whole - kept) / free;
+  let at = 0, src = 0;
+  for (const [a, b] of [...list, [T, T]]) {
+    const gap = (a - src) * k;
+    if (x <= at + gap) return src + (x - at) / k;
+    at += gap;
+    if (x <= at + b - a) return a + x - at;
+    at += b - a;
+    src = b;
+  }
+  return T;
+}
+
+/** Whether a clip fits its pre-comp to its length (see protectedTime). */
+export const fitsComp = (clip) => clip.kind === 'compound' && !!clip.nested?.protect?.length && clip.fit !== false && clip.nested.duration > 0
+  && (clip.speed || 1) === 1 && !clip.reverse && !clip.freeze && !clip.ramp && !clip.keyframes?.remap?.length;
+
+/** The moment of its pre-comp a clip shows: a comp with a frame rate of its own only moves on its frames. */
+function compMoment(clip, local) {
+  const n = clip.nested;
+  const t = fitsComp(clip) ? protectedTime(n.protect, n.fixed ? n.duration : Math.max(n.duration, contentEnd(n)), clip.whole || clip.duration, (clip.whole ? clip.in || 0 : 0) + local) : plainSourceTime(clip, local);
+  return n.fps > 0 ? Math.floor(t * n.fps + 1e-4) / n.fps : t;
+}
+
 /** Source media time shown at clip-local time `local` (0..duration). */
-export function sourceTimeAt(clip, local) {
+export const sourceTimeAt = (clip, local) => (clip.kind === 'compound' && clip.nested ? compMoment(clip, local) : plainSourceTime(clip, local));
+
+function plainSourceTime(clip, local) {
   if (clip.freeze) return clip.in;
   // time remapping (Advanced mode): keyframes say which source second shows when
   if (clip.keyframes?.remap?.length) return Math.max(0, valueAt(clip, 'remap', local));
@@ -536,6 +615,7 @@ export const SHAPE_OPS = {
   ofAmount: 30,
   daLength: 40, daGap: 30, daOffset: 0,
   taStart: 0.5, taEnd: 0.5,
+  waAmount: 0.6, waLength: 80, waPhase: 0,
 };
 
 /**
@@ -552,6 +632,7 @@ export const SHAPE_OPERATORS = [
   { id: 'trim', label: 'Trim Paths', prefix: 'trim', stroke: true },
   { id: 'dash', label: 'Dashes', prefix: 'da', stroke: true },
   { id: 'taper', label: 'Taper', prefix: 'ta', stroke: true },
+  { id: 'wave', label: 'Wave', prefix: 'wa', stroke: true },
   { id: 'repeat', label: 'Repeater', prefix: 'rep' },
 ];
 /** The operator a setting like "zzSize" or "shape.zzSize" belongs to, or null. */
@@ -564,7 +645,7 @@ export const shapeOperatorOf = (key) => {
 export const GLASS_DEFAULTS = { blur: 24, saturation: 0, brightness: 0 };
 export const CORNERS = ['tl', 'tr', 'br', 'bl'];
 /** Numbers of a text that can be keyframed besides its colours and path: [text.<key>, label, min, max, unit]. */
-export const TEXT_NUMBERS = [['size', 'Size', 4, 1000, ' px'], ['letterSpacing', 'Letter Spacing', -200, 500, ' px'], ['wordSpacing', 'Word Spacing', -200, 500, ' px'], ['lineHeight', 'Line Height', 0.2, 5, ''], ['strokeWidth', 'Stroke Width', 0, 200, ' px']];
+export const TEXT_NUMBERS = [['size', 'Size', 4, 1000, ' px'], ['weight', 'Weight', 1, 1000, ''], ['letterSpacing', 'Letter Spacing', -200, 500, ' px'], ['wordSpacing', 'Word Spacing', -200, 500, ' px'], ['lineHeight', 'Line Height', 0.2, 5, ''], ['strokeWidth', 'Stroke Width', 0, 200, ' px']];
 /** Is the layer's glass on? */
 export const hasGlass = (clip) => !!clip.glass && clip.glass.on !== false;
 /** Can the layer have glass? */
@@ -582,9 +663,10 @@ export function setCorners(clip, radius) {
 // numeric settings kept in an object of their own (3D, glass, corners) that can be keyframed, and
 // where they live on the clip
 const THREE_GROUPS = {
-  cam: { field: 'cam', defaults: { poiZ: 0, aperture: 25, blur: 100 } },
+  cam: { field: 'cam', defaults: { poiZ: 0, aperture: 25, blur: 100, stereoDepth: 3 } },
   light: { field: 'light', defaults: { intensity: 100, cone: 90, feather: 50 } },
   ex: { field: 'extrude', defaults: { depth: 0 } },
+  mesh: { field: 'model', defaults: { w: 400, h: 400, d: 400, tube: 35 } },
   glass: { field: 'glass', defaults: GLASS_DEFAULTS },
   clone: { field: 'cloner', defaults: CLONER_DEFAULTS },
   corner: { field: 'corners', defaults: { tl: 0, tr: 0, br: 0, bl: 0 } },
@@ -599,6 +681,7 @@ export function baseValue(clip, key) {
     return at ? at.of[at.field] ?? at.def : 0;
   }
   if (key === 'fill') return clip.fill ?? '#222222';
+  if (key.startsWith('item.')) return itemBase(clip.shape, key);
   if (key === 'shape.path') return outlineOf(clip.shape, clip.corners);
   if (key.startsWith('shape.')) return clip.shape?.[key.slice(6)] ?? SHAPE_OPS[key.slice(6)] ?? (key === 'shape.w' || key === 'shape.h' ? 300 : 0);
   if (key.startsWith('ctrl.')) {
@@ -643,6 +726,7 @@ export function setBaseValue(clip, key, value) {
     if (fx) fx.intensity = value;
     return;
   }
+  if (key.startsWith('item.')) return setItemBase(clip.shape, key, value);
   if (key === 'shape.path') {
     if (clip.shape && value?.length) setOutline(clip.shape, value);
     return;
@@ -813,6 +897,32 @@ export function writeScaleFrames(clip, frames) {
   clip.keyframes.scaleY = frames.map((f) => ({ ...f, v: f.v * ratio }));
 }
 
+/**
+ * Values that can't be blended keep the one of the last keyframe until the next (the words of a text
+ * layer, a Dropdown Menu control), whatever their easing says.
+ */
+export function holdsValue(clip, key) {
+  if (key === 'text.content') return true;
+  if (!key.startsWith('ctrl.')) return false;
+  return clip.controls?.find((c) => c.id === key.split('.')[1])?.type === 'dropdown';
+}
+
+/** The easing a new keyframe on `key` gets. */
+export const newEase = (clip, key, ease = 'linear') => (holdsValue(clip, key) ? 'hold' : ease);
+
+/** The words of a text layer at clip-local time t: its Source Text keyframes, or its text (no expression). */
+export const wordsAt = (clip, t) => (clip.keyframes?.['text.content']?.length ? rawValueAt(clip, 'text.content', t) : clip.text?.content) ?? '';
+
+/** Every text a layer shows over time, for choosing fonts that have its letters. */
+export const allWords = (clip) => [clip.text?.content || '', ...(clip.keyframes?.['text.content'] || []).map((f) => f.v)].join(' ');
+
+/** A text layer that says one thing: what it shows at clip-local time t, without Source Text keyframes. */
+export function withWordsAt(clip, t) {
+  if (!clip?.keyframes?.['text.content']?.length) return clip;
+  const { 'text.content': _, ...keyframes } = clip.keyframes;
+  return { ...clip, text: { ...clip.text, content: wordsAt(clip, t) }, keyframes };
+}
+
 /** Keyframed value of `key` at clip-local time `t` (no expression). */
 export function rawValueAt(clip, key, t) {
   if (key === 'scaleY' && !scaleSplit(clip)) key = 'scale';
@@ -825,11 +935,18 @@ export function rawValueAt(clip, key, t) {
     const b = frames[i];
     if (t <= b.t) {
       const a = frames[i - 1];
+      if (holdsValue(clip, key)) return t >= b.t - 1e-6 ? b.v : a.v;
       const k = (t - a.t) / Math.max(1e-6, b.t - a.t);
       const u = ease(a.ease, k, b.t - a.t);
       if (typeof a.v !== 'number') {
         if (isPaint(a.v) && isPaint(b.v)) return lerpPaint(a.v, b.v, u);
-        return isOutlines(a.v) && isOutlines(b.v) ? lerpOutlines(a.v, b.v, u) : lerpPath(a.v, b.v, u);
+        if (isOutlines(a.v) && isOutlines(b.v)) return lerpOutlines(a.v, b.v, u);
+        if (a.ease !== 'hold' && smartMask(clip, key)) return smartPath(a.v, b.v, u);
+        return lerpPath(a.v, b.v, u);
+      }
+      if ((a.rove || b.rove) && (key === 'x' || key === 'y')) {
+        const v = rovingValue(clip, key, i, t, ease);
+        if (v !== undefined) return v;
       }
       // position keyframes with handles: along their curve
       const curve = (key === 'x' || key === 'y') && curveBetween(clip, key, a, b);
@@ -849,7 +966,8 @@ export const keyOnPath = (clip, key, t, easing) =>
 // ---- paints (colours and gradients, see client engine/paint.js) as keyframe values ----------
 const isGrad = (p) => !!p && typeof p === 'object' && Array.isArray(p.stops);
 const isPaint = (p) => typeof p === 'string' || isGrad(p);
-function rgbaOf(c) {
+/** A CSS colour as [r, g, b (0..255), a (0..1)]. */
+export function rgbaOf(c) {
   if (typeof c !== 'string') return [0, 0, 0, 0];
   if (c === 'transparent') return [0, 0, 0, 0];
   if (c[0] === '#') {
@@ -917,11 +1035,18 @@ export function lerpPaint(a, b, k) {
   };
 }
 
+const smartMask = (clip, key) => key.startsWith('mask.') && !!clip.masks?.find((m) => key === `mask.${m.id}.path`)?.smart;
+
+/** Roving keyframes everywhere in these clips go where the motion passes them. */
+export function settleRovers(clips) {
+  for (const c of clips) if (c.keyframes?.x?.some((f) => f.rove)) settleRoving(c, ease);
+}
+
 /** Mask paths morph point by point (same number of points), otherwise they hold. */
 function lerpPath(a, b, k) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return k < 1 ? a : b;
   const m = (p, q, f) => (p[f] || 0) + ((q[f] || 0) - (p[f] || 0)) * k;
-  return a.map((p, i) => ({ x: m(p, b[i], 'x'), y: m(p, b[i], 'y'), ix: m(p, b[i], 'ix'), iy: m(p, b[i], 'iy'), ox: m(p, b[i], 'ox'), oy: m(p, b[i], 'oy') }));
+  return a.map((p, i) => ({ x: m(p, b[i], 'x'), y: m(p, b[i], 'y'), ix: m(p, b[i], 'ix'), iy: m(p, b[i], 'iy'), ox: m(p, b[i], 'ox'), oy: m(p, b[i], 'oy'), ...(p.f || b[i].f ? { f: m(p, b[i], 'f') } : {}) }));
 }
 
 /**
@@ -1035,6 +1160,10 @@ export const formatUnit = (t, fps, unit, withFrames = true) => (unit === 'frames
 
 export function formatTime(seconds, fps = 30, withFrames = true) {
   const s = Math.max(0, seconds || 0);
+  if (withFrames && !Number.isInteger(fps)) {
+    const p = frameToParts(frameAt(s, fps), fps);
+    return `${String(p.h * 60 + p.m).padStart(2, '0')}:${String(p.s).padStart(2, '0')}${p.sep}${String(p.f).padStart(2, '0')}`;
+  }
   const m = Math.floor(s / 60);
   const sec = Math.floor(s % 60);
   const f = Math.floor((s - Math.floor(s)) * fps + 1e-6);

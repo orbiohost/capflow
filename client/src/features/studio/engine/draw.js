@@ -3,12 +3,15 @@
 import { canvasPaint, isEmptyPaint, isGradient, paintColor } from './paint';
 import { morphFrame } from './morph';
 import { drawCutoutTransition, isCutoutTransition } from './subjectCutout';
-import { evaluateAnimators } from './textAnimator';
+import { evaluateAnimators, otherLetter } from './textAnimator';
 import { cutRuns, runsFor, visualOrder } from '@framity/shared/studio/textRuns';
 import { clusters, fontEpoch, fusedOutlines, hasDevanagari, traceRounded } from './textLayout';
 import { layTextPath, onPath } from './textPath';
+import { alignSide } from '../model';
+import { familyFor, runFont, variantKey } from './fontVariants';
 import { drawListMarker, listKey, listMarkers, listOn, markerWidth } from './textList';
 import { TEXT_UNIT_ANIMS } from './catalog';
+import { drawItems, itemPaths } from './shapeItems';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
 import { drawShakeTransition, isShakeTransition } from './transitionsShake';
 
@@ -61,10 +64,11 @@ export function cornerRect(ctx, x, y, w, h, radii) {
 }
 
 export function fontString(s, px) {
-  const family = /\s/.test(s.font) ? `"${s.font}"` : s.font;
+  const name = familyFor(s);
+  const family = /[^\w-]/.test(name) ? `"${name}"` : name;
   // hiFont: the Devanagari font picked for a font without Hindi letters (older text: Noto only)
   const hi = s.hiFont && s.hiFont !== s.font ? `"${s.hiFont}", ` : '';
-  return `${s.italic ? 'italic ' : ''}${s.weight || 700} ${Math.max(1, px)}px ${family}, ${hi}"Noto Sans Devanagari", sans-serif`;
+  return `${s.italic ? 'italic ' : ''}${s.caps === 'small' ? 'small-caps ' : ''}${s.weight || 700} ${Math.max(1, px)}px ${family}, ${hi}"Noto Sans Devanagari", sans-serif`;
 }
 
 /**
@@ -153,10 +157,12 @@ const wordSpacingOf = (s) => s.wordSpacing || 0;
 function setSpacing(ctx, s, dev, px) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = `${spacingOf(s, dev) * px}px`;
   if ('wordSpacing' in ctx) ctx.wordSpacing = `${wordSpacingOf(s) * px}px`;
+  if (s.kerning === false && 'fontKerning' in ctx) ctx.fontKerning = 'none';
 }
 function resetSpacing(ctx) {
   if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
   if ('wordSpacing' in ctx) ctx.wordSpacing = '0px';
+  if ('fontKerning' in ctx && ctx.fontKerning === 'none') ctx.fontKerning = 'auto';
 }
 
 // ---- several styles in one text (text.runs, see @framity/shared/studio/textRuns) --------------
@@ -172,8 +178,17 @@ function withRuns(s, content) {
   }
   return { ...s, rr: list };
 }
-const runStyle = (s, r) => (r ? { ...s, font: r.font ?? s.font, weight: r.weight ?? s.weight, italic: r.italic ?? s.italic } : s);
-const runsKey = (s) => (s.rr ? s.rr.map((r) => [r.from, r.to, r.font, r.weight, r.italic, r.size].join(',')).join(';') : '');
+const runStyle = runFont;
+/** Draw or measure a piece whose run has letters further apart or closer (run.track, thousandths of its size). */
+function tracked(ctx, c, size, fn) {
+  if (!c.run?.track || !('letterSpacing' in ctx) || hasDevanagari(c.text)) return fn();
+  const keep = ctx.letterSpacing;
+  ctx.letterSpacing = `${(parseFloat(keep) || 0) + (c.run.track / 1000) * size * (c.run.size || 1)}px`;
+  const r = fn();
+  ctx.letterSpacing = keep || '0px'; // (unset, it reads as '')
+  return r;
+}
+const runsKey = (s) => (s.rr ? s.rr.map((r) => [r.from, r.to, r.font, r.weight, r.italic, r.size, r.track].join(',')).join(';') : '');
 
 /** Width of `text`, which starts at character `at` of the content. The layout's font is set on ctx. */
 function wide(ctx, s, text, at, size) {
@@ -182,7 +197,7 @@ function wide(ctx, s, text, at, size) {
   let w = 0;
   for (const c of cutRuns(s.rr, text, at)) {
     ctx.font = c.run ? fontString(runStyle(s, c.run), size * (c.run.size || 1)) : keep;
-    w += ctx.measureText(c.text).width;
+    w += tracked(ctx, c, size, () => ctx.measureText(c.text).width);
   }
   ctx.font = keep;
   return w;
@@ -220,15 +235,15 @@ function paintText(ctx, s, text, at, size, x, y, px, area, mode = 'all', plain =
     const font = c.run ? fontString(runStyle(s, c.run), size * (c.run.size || 1)) : keep;
     ctx.font = font;
     const at0 = x;
-    if (ctx.textAlign !== 'center') x += ctx.measureText(c.text).width;
+    if (ctx.textAlign !== 'center') x += tracked(ctx, c, size, () => ctx.measureText(c.text).width);
     // every piece stands on the same baseline, whatever its font and size
-    return { text: c.text, font, x: at0, y: y + base - baselineDrop(ctx, font), s: c.run?.color !== undefined && !plain ? { ...s, color: c.run.color } : s };
+    return { text: c.text, run: c.run, font, x: at0, y: y + base - baselineDrop(ctx, font) - (c.run?.shift || 0) * size, s: c.run?.color !== undefined && !plain ? { ...s, color: c.run.color } : s };
   });
   // all outlines first, so no word's outline covers the word before it
   for (const m of mode === 'all' && s.strokeWidth > 0 ? ['stroke', 'fill'] : [mode]) {
     for (const c of cuts) {
       ctx.font = c.font;
-      paintGlyphs(ctx, c.s, c.text, c.x, c.y, px, area, m);
+      tracked(ctx, c, size, () => paintGlyphs(ctx, c.s, c.text, c.x, c.y, px, area, m));
     }
   }
   ctx.font = keep;
@@ -236,7 +251,7 @@ function paintText(ctx, s, text, at, size, x, y, px, area, mode = 'all', plain =
 }
 
 /** Everything besides the text, font and size that changes a layout, as part of a cache key. */
-const spacingKey = (s, dev) => [spacingOf(s, dev), wordSpacingOf(s), s.paraSpacing || 0, s.indent || 0, listKey(s)].join(',');
+const spacingKey = (s, dev) => [spacingOf(s, dev), wordSpacingOf(s), s.paraSpacing || 0, s.indent || 0, listKey(s), s.caps || '', s.kerning === false ? 0 : 1, variantKey(s)].join(',');
 const lineHeightOf = (s, dev) => {
   const lh = s.lineHeight || 1.15;
   return dev && s.background ? Math.max(lh, 1.3) : lh;
@@ -316,7 +331,7 @@ function wrapText(ctx, s, content, size, maxW, breakWords, info) {
  * Lines from rows: their text, widths, the room before each (leads), list markers, and where
  * each line's top is (ys: paragraph spacing goes between paragraphs).
  */
-function placeRows(ctx, s, rows, info, size, px, dev) {
+function placeRows(ctx, s, rows, info, size, px, dev, room = 0) {
   const lineH = size * lineHeightOf(s, dev);
   const gap = Math.max(0, s.paraSpacing || 0) * px;
   const lines = rows.map((r) => r.text);
@@ -324,6 +339,7 @@ function placeRows(ctx, s, rows, info, size, px, dev) {
   const widths = lines.map((l, i) => wide(ctx, s, l, ats[i], size));
   const leads = rows.map((r) => (r.first ? info[r.pi].first : info[r.pi].rest));
   const markers = rows.map((r) => (r.first ? info[r.pi].marker : null));
+  const just = justifyRows(ctx, s, rows, widths, leads, room);
   const ys = [];
   // room over a line for bigger words in it
   const above = rows.map((r) => lineH * (tallOf(s, r.text, r.at) - 1));
@@ -334,7 +350,34 @@ function placeRows(ctx, s, rows, info, size, px, dev) {
     ys.push(y);
     y += lineH;
   });
-  return { lines, ats, widths, leads, markers, ys, above, lineH, blockH: y };
+  return { lines, ats, widths, leads, markers, just, ys, above, lineH, blockH: y };
+}
+
+/**
+ * Justified text: how much wider (px) each space of a line gets so the line fills the room, null when
+ * none does. The widths are made to match. room 0: the longest line (text without a box).
+ */
+function justifyRows(ctx, s, rows, widths, leads, room) {
+  if (!String(s.align).startsWith('justify') || onPath(s) || !('wordSpacing' in ctx)) return null;
+  const full = room || Math.max(...widths.map((w, i) => w + leads[i]));
+  return rows.map((r, i) => {
+    const last = !rows[i + 1] || rows[i + 1].first;
+    const gaps = r.text.trim().split(/[ \u00a0]/).length - 1;
+    const free = full - leads[i] - widths[i];
+    if ((last && s.align !== 'justifyAll') || !gaps || free <= 0) return 0;
+    widths[i] += free;
+    return free / gaps;
+  });
+}
+/** Draw or measure on line li with its spaces as wide as justified text makes them. */
+function spaced(ctx, L, li, fn) {
+  const extra = L.just?.[li];
+  if (!extra) return fn();
+  const keep = ctx.wordSpacing;
+  ctx.wordSpacing = `${(parseFloat(keep) || 0) + extra}px`;
+  const r = fn();
+  ctx.wordSpacing = keep || '0px';
+  return r;
 }
 
 // shrink-to-fit runs a small search every frame otherwise; the answer only changes when the text does
@@ -400,7 +443,7 @@ function boxLayout(ctx, s, content, px, dev) {
   const size = fit === 'shrink' ? fitSize(ctx, s, content, s.size * px, innerW, innerH, px, dev) : s.size * px;
   ctx.font = fontString(s, size);
   const info = paraInfo(ctx, s, content.split('\n'), size, px);
-  const P = placeRows(ctx, s, wrapText(ctx, s, content, size, innerW, true, info), info, size, px, dev);
+  const P = placeRows(ctx, s, wrapText(ctx, s, content, size, innerW, true, info), info, size, px, dev, innerW);
   const { blockH } = P;
   let boxH = bh * px;
   if (fit === 'height') {
@@ -418,7 +461,7 @@ const layoutCache = new Map();
 function layoutText(ctx, s, content, px, dev) {
   const key = [
     content, runsKey(s), s.font, s.weight, s.italic, s.size, spacingKey(s, dev), s.lineHeight, s.background ? 1 : 0, s.bgPadding,
-    s.bgPad ? `${s.bgPad.top},${s.bgPad.right},${s.bgPad.bottom},${s.bgPad.left}` : '', s.box ? 1 : 0, s.boxW, s.boxH, s.boxFit, px, fontEpoch(),
+    s.bgPad ? `${s.bgPad.top},${s.bgPad.right},${s.bgPad.bottom},${s.bgPad.left}` : '', s.box ? 1 : 0, s.boxW, s.boxH, s.boxFit, px, fontEpoch(), String(s.align).startsWith('justify') && !onPath(s) ? s.align : '',
   ].join('|');
   let L = layoutCache.get(key);
   if (!L) {
@@ -439,7 +482,7 @@ function layoutText(ctx, s, content, px, dev) {
 function lineUnits(ctx, L) {
   if (L.units) return L.units;
   let word = -1;
-  L.units = L.lines.map((line, li) => {
+  L.units = L.lines.map((line, li) => spaced(ctx, L, li, () => {
     const cl = clusters(line);
     const xs = [], wd = [], off = [];
     let prefix = '', before = 0, inWord = false;
@@ -455,7 +498,7 @@ function lineUnits(ctx, L) {
       wd.push(Math.max(0, word));
     }
     return { cl, xs, wd, off };
-  });
+  }));
   L.clusterTotal = L.units.reduce((n, u) => n + u.cl.length, 0);
   L.wordTotal = word + 1;
   return L.units;
@@ -506,7 +549,7 @@ export function textPieces(s, unit = 'words') {
   const h = L.blockH, w = L.areaW;
   const pieces = [];
   if (onPath(s)) {
-    const along = layTextPath(s, { units, widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, px: 1 });
+    const along = layTextPath(s, { units, widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, size, px: 1, drop: baselineDrop(ctx, ctx.font) });
     const shiftX = (L.pad.left - L.pad.right) / 2, shiftY = (L.pad.top - L.pad.bottom) / 2;
     for (const l of along.letters) {
       if (!l.text.trim()) continue;
@@ -520,7 +563,8 @@ export function textPieces(s, unit = 'words') {
   const vAlign = s.box ? s.vAlign || 'middle' : 'middle';
   const top = vAlign === 'top' ? -L.areaH / 2 : vAlign === 'bottom' ? L.areaH / 2 - h : -h / 2;
   const dy = capShift(ctx, s, content);
-  const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
+  const side = alignSide(s.align);
+  const lineXOf = (lw, extra) => (side === 'left' ? -w / 2 : side === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
   const X = (li) => lineXOf(L.widths[li] + L.leads[li], 0) + L.leads[li];
   const shiftX = (L.pad.left - L.pad.right) / 2, shiftY = (L.pad.top - L.pad.bottom) / 2;
   units.forEach((u, li) => {
@@ -546,11 +590,11 @@ export function textPieces(s, unit = 'words') {
       const text = u.cl.slice(a, b + 1).join('');
       // drawn on its own the piece is centred on its full width (letter spacing included)
       const at = L.ats[li] + u.off[a];
-      const pw = wide(ctx, s, text, at, size);
+      const pw = spaced(ctx, L, li, () => wide(ctx, s, text, at, size));
       // (bigger words make room above them, in the piece as in the whole)
       const lift = (lineH * (tallOf(s, text, at) - 1)) / 2;
       const x = X(li) + u.xs[a].x + pw / 2, mid = top + L.ys[li] + lineH / 2 + dy;
-      pieces.push({ text, x, y: mid - capShift(ctx, s, text) - lift, a: 0, line: li, gx: x + shiftX, gy: mid + shiftY, pw, ...runsOf(text, at) });
+      pieces.push({ text, x, y: mid - capShift(ctx, s, text) - lift, a: 0, line: li, gx: x + shiftX, gy: mid + shiftY, pw, ...(unit === 'lines' && L.just?.[li] ? { ws: L.just[li] } : {}), ...runsOf(text, at) });
     }
   });
   resetSpacing(ctx);
@@ -576,6 +620,7 @@ export function capShift(ctx, s, content) {
  * Draw a text clip centred at (0, 0) of the current transform. `px` = pixels per design unit
  * (frame height / 1080). Returns its { w, h } in those pixels.
  * opts.fast: a cheaper look for slow devices in preview (no per-letter blur).
+ * opts.letters: a list to put the letters in instead of drawing them, for real 3D (three/letters.js).
  */
 export function drawText(ctx, s, t, dur, px, opts = {}) {
   const content = s.uppercase ? s.content.toUpperCase() : s.content;
@@ -588,8 +633,8 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   ctx.font = fontString(s, size); // the fit search may have left another size set
   const w = L.areaW;
   const h = L.blockH;
-  const along = onPath(s) ? layTextPath(s, { units: lineUnits(ctx, L), widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, px }) : null;
-  const box = along ? { w: along.box.w + (pad.left + pad.right) * px, h: along.box.h + (pad.top + pad.bottom) * px } : L.box;
+  const along = onPath(s) ? layTextPath(s, { units: lineUnits(ctx, L), widths: L.widths, ys: L.ys.map((y) => y + lineH / 2 - h / 2), lineH, size, px, drop: baselineDrop(ctx, ctx.font) }) : null;
+  const box = along?.fixed ? { w: along.box.w, h: along.box.h } : along ? { w: along.box.w + (pad.left + pad.right) * px, h: along.box.h + (pad.top + pad.bottom) * px } : L.box;
   if (st.alpha <= 0.001) {
     resetSpacing(ctx);
     return box;
@@ -646,7 +691,8 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   // a gradient fill / stroke spans the whole block of lines, not each glyph
   const dy = (L.capDy ??= {})[s.capCenter ? 1 : 0] ??= capShift(ctx, s, content);
   const area = { x: -w / 2, y: top - dy, w, h };
-  const lineXOf = (lw, extra) => (s.align === 'left' ? -w / 2 : s.align === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
+  const side = alignSide(s.align);
+  const lineXOf = (lw, extra) => (side === 'left' ? -w / 2 : side === 'right' ? w / 2 - lw - extra : -(lw + extra) / 2);
   // where line li's text starts (after its indent / list marker), and where the line's top is
   const X = (li, extra = 0) => lineXOf(L.widths[li] + L.leads[li], extra) + L.leads[li];
   const Y = (li) => top + L.ys[li];
@@ -658,14 +704,14 @@ export function drawText(ctx, s, t, dur, px, opts = {}) {
   if (dy) ctx.translate(0, dy);
 
   // After Effects style text animators (Animation tab > Advanced): a transform per letter
-  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color)) : null;
+  const per = s.advanced ? evaluateAnimators(s.animators, lines, t, dur, paintColor(s.color), paintColor(s.strokeColor, '#000000')) : null;
   const revealing = st.reveal < 1 || st.erase < 1;
-  if (!st.perChar && !per && !revealing) {
+  if (!st.perChar && !per && !revealing && !opts.letters) {
     ctx.textAlign = 'left';
     drawMarkers(ctx, s, L, { X, Y, px, area, image: opts.markerImage });
-    lines.forEach((line, li) => paintText(ctx, s, line, L.ats[li], size, X(li), Y(li) + lineH / 2, px, area));
+    lines.forEach((line, li) => spaced(ctx, L, li, () => paintText(ctx, s, line, L.ats[li], size, X(li), Y(li) + lineH / 2, px, area)));
   } else {
-    drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast: !!opts.fast, image: opts.markerImage });
+    drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast: !!opts.fast, image: opts.markerImage, letters: opts.letters });
   }
   ctx.restore();
   resetSpacing(ctx);
@@ -741,7 +787,7 @@ function bgPieces(ctx, s, L, { px, X, Y, grow, visible }) {
     if (k >= u.cl.length) return L.widths[li] + lead;
     return lead + u.xs[k - 1].x + u.xs[k - 1].w;
   };
-  const anchor = (x, w, k) => (s.align === 'left' ? x : s.align === 'right' ? x + w * (1 - k) : x + (w * (1 - k)) / 2);
+  const anchor = (x, w, k) => (alignSide(s.align) === 'left' ? x : alignSide(s.align) === 'right' ? x + w * (1 - k) : x + (w * (1 - k)) / 2);
   const lines = L.lines.map((_, li) => {
     const x = X(li) - L.leads[li];
     // typed text is drawn from the start of its full line, so the shown part starts there too
@@ -833,7 +879,7 @@ function drawTextBackground(ctx, s, L, { px, top, X, Y, t, st, blockRect }) {
     if ((s.bgMode || 'block') === 'block') {
       // block: the one box opens from the aligned side
       const k = grow(0);
-      const w = blockRect.w * k, x = s.align === 'left' ? blockRect.x : s.align === 'right' ? blockRect.x + blockRect.w - w : blockRect.x + (blockRect.w - w) / 2;
+      const w = blockRect.w * k, x = alignSide(s.align) === 'left' ? blockRect.x : alignSide(s.align) === 'right' ? blockRect.x + blockRect.w - w : blockRect.x + (blockRect.w - w) / 2;
       shape = { path: new Path2D(), bounds: { ...blockRect, x, w } };
       addRound(shape.path, x, blockRect.y, w, blockRect.h, s.bgRadius * px);
     } else shape = bgShape(ctx, s, L, { px, X, Y, grow });
@@ -886,7 +932,7 @@ function drawTextBackground(ctx, s, L, { px, top, X, Y, t, st, blockRect }) {
  * Text that moves or appears letter by letter (or word by word). Every index here counts
  * grapheme clusters, the same units the animators use, so per[i] is always the letter drawn.
  */
-function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image }) {
+function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image, letters }) {
   const units = lineUnits(ctx, L);
   const { lines, lineH, size } = L;
   const anim = s.anim || {};
@@ -900,7 +946,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
   ctx.textAlign = 'left';
 
   // typewriter alone: the visible part of each line is ONE string, so the font shapes it
-  if (!st.perChar && !per) {
+  if (!st.perChar && !per && !letters) {
     let ci = 0;
     const counts = lines.map((line, li) => {
       const u = units[li];
@@ -913,7 +959,7 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
     drawMarkers(ctx, s, L, { X, Y, px, area, image, look: (li) => (counts[li] > 0 || !units[li].cl.length ? { alpha: 1 } : null) });
     lines.forEach((line, li) => {
       const n = counts[li];
-      if (n > 0) paintText(ctx, s, n === units[li].cl.length ? line : units[li].cl.slice(0, n).join(''), L.ats[li], size, X(li), Y(li) + lineH / 2, px, area);
+      if (n > 0) spaced(ctx, L, li, () => paintText(ctx, s, n === units[li].cl.length ? line : units[li].cl.slice(0, n).join(''), L.ats[li], size, X(li), Y(li) + lineH / 2, px, area));
     });
     return;
   }
@@ -934,9 +980,11 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
   const baseFilter = ctx.filter;
   const pieces = [];
   let ci = 0;
+  let lower = 0; // how far the animators' line spacing has pushed this line down
   lines.forEach((line, li) => {
     const u = units[li];
-    const y = Y(li) + lineH / 2;
+    if (per && li > 0) lower += (per[ci]?.lineSpacing || 0) * px;
+    const y = Y(li) + lineH / 2 + lower;
     const linePieces = [];
     let tracked = 0;
     for (let g = 0; g < u.cl.length; g++) {
@@ -949,8 +997,11 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
         if (u.cl[g].trim()) last.ink = last.w; // width without trailing spaces
         continue;
       }
-      linePieces.push({ at: L.ats[li] + u.off[g], text: u.cl[g], x: u.xs[g].x + tracked, x0: u.xs[g].x, w: u.xs[g].w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
-      if (per) tracked += (per[c]?.tracking || 0) * px;
+      // a letter turned into another one (Character Offset / Value) takes that one's width
+      const text = per ? otherLetter(u.cl[g], per[c]) : u.cl[g];
+      const w = text === u.cl[g] ? u.xs[g].w : wide(ctx, s, text, L.ats[li] + u.off[g], size);
+      linePieces.push({ at: L.ats[li] + u.off[g], text, x: u.xs[g].x + tracked, x0: u.xs[g].x, w, ink: u.cl[g].trim() ? u.xs[g].w : 0, ci: c, wi, li, y });
+      if (per) tracked += (per[c]?.tracking || 0) * px + w - u.xs[g].w;
     }
     const x0 = X(li, tracked);
     for (const p of linePieces) {
@@ -998,22 +1049,28 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
         blur = 0;
       }
     }
-    return { p, a, dy, dx, alpha, scale, blur, wipe, mark, ss: fill ? { ...s, color: fill } : s };
+    const line = a && (a.strokeWidth || a.strokeColor);
+    const ss = fill || line ? { ...s, ...(fill ? { color: fill } : {}), ...(line ? { strokeWidth: Math.max(0, (s.strokeWidth || 0) + a.strokeWidth), strokeColor: a.strokeColor || s.strokeColor } : {}) } : s;
+    return { p, a, dy, dx, alpha, scale, blur, wipe, mark, plain: !!fill, ss };
   });
 
   const paintPiece = (L2, mode) => {
-    const { p, a, dy, dx, alpha, blur, wipe, mark, ss } = L2;
+    const { p, a, dy, dx, alpha, blur, wipe, mark, ss, plain } = L2;
     let { scale } = L2;
     if (alpha <= 0.001 || scale <= 0.001 || wipe <= 0.001) return;
     ctx.save();
+    if (L.just?.[p.li]) ctx.wordSpacing = `${(parseFloat(ctx.wordSpacing) || 0) + L.just[p.li]}px`;
     ctx.globalAlpha *= alpha;
     if (a) {
       // transform around the letter's own centre, like AE's per-character anchor
       let ox = p.x + p.w / 2 + a.dx * px, oy = p.y + dy + a.dy * px;
+      // the point the letter turns and grows about, moved off its middle
+      const ax = a.ax * px, ay = a.ay * px;
       if (a.rx || a.ry) {
         paintInDepth(ctx, p, a, { ox, oy, scale, blur: blur * px, px, size, area, stroke: ss.strokeWidth || 0, shadow: ss.shadow ? ss.shadowBlur || 0 : 0 }, (c, cx, cy) => {
           const local = gradText ? { x: area.x - cx, y: area.y - cy, w: area.w, h: area.h } : area;
-          paintText(c, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
+          if (a.sx !== 1 || a.sy !== 1) c.scale(a.sx, a.sy);
+          paintText(c, ss, p.text, p.at, size, -p.w / 2 - ax, -ay, px, local, mode, plain);
         });
         ctx.restore();
         return;
@@ -1029,11 +1086,11 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       ctx.translate(ox, oy);
       if (a.rotation) ctx.rotate((a.rotation * Math.PI) / 180);
       if (a.skew) ctx.transform(1, 0, Math.tan((-a.skew * Math.PI) / 180), 1, 0, 0);
-      if (scale !== 1) ctx.scale(scale, scale);
+      if (scale !== 1 || a.sx !== 1 || a.sy !== 1) ctx.scale(scale * a.sx, scale * a.sy);
       if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur * px}px)`;
       // the gradient stays put in the block while the letter moves through it
       const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
-      paintText(ctx, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
+      paintText(ctx, ss, p.text, p.at, size, -p.w / 2 - ax, -ay, px, local, mode, plain);
     } else if (dx || scale !== 1 || blur > 0.3 || wipe < 1 || mark > 0) {
       // a piece-by-piece animation: move / grow it around its own centre
       const ox = p.x + p.w / 2 + dx, oy = p.y + dy;
@@ -1053,8 +1110,8 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       }
       if (blur > 0.3) ctx.filter = `${baseFilter && baseFilter !== 'none' ? `${baseFilter} ` : ''}blur(${blur}px)`;
       const local = gradText ? { x: area.x - ox, y: area.y - oy, w: area.w, h: area.h } : area;
-      paintText(ctx, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, ss !== s);
-    } else paintText(ctx, ss, p.text, p.at, size, p.x, p.y + dy, px, area, mode, ss !== s);
+      paintText(ctx, ss, p.text, p.at, size, -p.w / 2, 0, px, local, mode, plain);
+    } else paintText(ctx, ss, p.text, p.at, size, p.x, p.y + dy, px, area, mode, plain);
     ctx.restore();
   };
   // a line's marker moves and fades with the first piece of its line
@@ -1065,10 +1122,36 @@ function drawAnimatedLines(ctx, s, L, st, per, { t, px, area, X, Y, fast, image 
       return l ? { alpha: l.alpha, dx: l.dx, dy: l.dy } : null;
     },
   });
+  if (letters) {
+    const m = ctx.getTransform(), { font, textBaseline, letterSpacing } = ctx;
+    for (const { p, a, dy, dx, alpha, scale, blur, ss, plain } of looks) {
+      if (!p.text.trim() || alpha <= 0.001 || scale <= 0.001) continue;
+      const pad = size * 0.35 + ((ss.strokeWidth || 0) * 2 + (ss.shadow ? (ss.shadowBlur || 0) * 2 + 3 : 0) + blur * 3 + 4) * px;
+      const cx = p.x + p.w / 2, cy = p.y;
+      const local = gradText ? { x: area.x - cx, y: area.y - cy, w: area.w, h: area.h } : area;
+      const at = m.transformPoint({ x: cx + dx + (a?.dx || 0) * px, y: cy + dy + (a?.dy || 0) * px });
+      letters.push({
+        x: at.x, y: at.y, w: p.w + pad * 2, h: size * 1.5 + pad * 2, alpha: alpha * ctx.globalAlpha,
+        // the point it turns about, from its middle, and how it stands (degrees, px of the canvas)
+        ax: (a?.ax || 0) * px, ay: (a?.ay || 0) * px, z: (a?.dz || 0) * px, rx: a?.rx || 0, ry: a?.ry || 0,
+        rotation: (a?.rotation || 0) + (Math.atan2(m.b, m.a) * 180) / Math.PI, skew: a?.skew || 0,
+        sx: scale * (a?.sx ?? 1) * Math.hypot(m.a, m.b), sy: scale * (a?.sy ?? 1) * Math.hypot(m.c, m.d),
+        // letters with the same key look the same
+        key: JSON.stringify([p.text, font, letterSpacing, Math.round(p.w * 4), ss.color, ss.strokeWidth, ss.strokeColor, ss.shadow && [ss.shadowColor, ss.shadowBlur], Math.round(blur * 4), px, ss.rr && [p.at, ss.rr], gradText && [Math.round(local.x), Math.round(local.y), area.w, area.h]]),
+        paint: (c) => {
+          Object.assign(c, { font, textBaseline, textAlign: 'left', lineJoin: 'round' });
+          if ('letterSpacing' in c) c.letterSpacing = letterSpacing;
+          if (blur > 0.3) c.filter = `blur(${blur * px * Math.abs(c.getTransform().a)}px)`;
+          paintText(c, ss, p.text, p.at, size, -p.w / 2, 0, px, local, 'all', plain);
+        },
+      });
+    }
+    return;
+  }
   // letters at different depths: the far ones first
   if (per && looks.some((l) => l.a?.dz)) looks.sort((x, y) => (y.a?.dz || 0) - (x.a?.dz || 0));
   // with an outline: every outline first, then every fill, so no outline covers its neighbour
-  if (s.strokeWidth > 0) {
+  if (looks.some((l) => l.ss.strokeWidth > 0)) {
     for (const l of looks) paintPiece(l, 'stroke');
     for (const l of looks) paintPiece(l, 'fill');
   } else for (const l of looks) paintPiece(l, 'all');
@@ -1111,7 +1194,8 @@ function paintInDepth(ctx, p, a, { ox, oy, scale, blur, px, size, area, stroke, 
     return [vx + (ox + x1 - vx) * f, vy + (oy + y2 - vy) * f, f];
   };
   const pad = size * 0.35 + (stroke * 2 + shadow * 2 + 4) * px;
-  const hw = p.w / 2 + pad, hh = size * 0.75 + pad;
+  // room for a letter stretched on its own, or standing off the point it turns about
+  const hw = (p.w / 2 + pad + Math.abs(a.ax) * px) * Math.max(1, a.sx), hh = (size * 0.75 + pad + Math.abs(a.ay) * px) * Math.max(1, a.sy);
   const corners = [land(-hw, -hh), land(hw, -hh), land(-hw, hh), land(hw, hh)];
   const m = ctx.getTransform();
   const zoom = Math.max(0.05, Math.hypot(m.a, m.b));
@@ -1247,6 +1331,17 @@ export function shapePaint(ctx, shape, paint, w, h) {
 
 /** Shape centred on (0, 0) inside w x h. */
 export function drawShape(ctx, shape, w, h) {
+  if (shape.items) {
+    // fill: null asks for the outline only (tracing)
+    if (shape.fill !== null) return drawItems(ctx, shape, w, h);
+    ctx.beginPath();
+    for (const { pts, closed } of itemPaths(shape, w, h)) {
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length - (closed ? 1 : 0); i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      if (closed) ctx.closePath();
+    }
+    return undefined;
+  }
   if (shape.type === 'vector') {
     for (const part of shapeParts(shape, w, h)) drawShape(ctx, part, w, h);
     return;

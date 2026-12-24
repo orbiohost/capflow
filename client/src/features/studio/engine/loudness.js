@@ -2,33 +2,15 @@
  * Loudness (ITU-R BS.1770 / EBU R128): K-weighting, 400 ms blocks with 75% overlap, an absolute
  * gate at -70 LUFS and a relative gate 10 LU under the ungated level. Gives integrated LUFS.
  *
- * Used by Essential Sound ("Auto-match": bring a clip to the loudness its type should have) and the
+ * Used by Properties > Audio ("Auto-match": bring a clip to the loudness its type should have) and the
  * mixer ("Normalize": bring the whole mix to -14 LUFS, the level YouTube / Instagram / TikTok play at).
  */
 import { getAudioBuffer } from '../media';
 import { renderMix } from './audio';
 import { projectDuration } from '../model';
+import { LOUDNESS_TARGETS, kWeighting } from '@framity/shared/studio/loudnessMeter';
 
-/** Target loudness per Essential Sound type (social-media friendly levels). */
-export const LOUDNESS_TARGETS = { voice: -16, music: -22, sfx: -20, ambience: -28, mix: -14 };
-
-/** BS.1770 K-weighting biquads for sample rate `sr`: [[b, a] shelf, [b, a] high-pass]. */
-function kWeighting(sr) {
-  let f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
-  let K = Math.tan((Math.PI * f0) / sr);
-  const Vh = Math.pow(10, G / 20), Vb = Math.pow(Vh, 0.4996667741545416);
-  let a0 = 1 + K / Q + K * K;
-  const shelf = [
-    [(Vh + (Vb * K) / Q + K * K) / a0, (2 * (K * K - Vh)) / a0, (Vh - (Vb * K) / Q + K * K) / a0],
-    [1, (2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0],
-  ];
-  f0 = 38.13547087602444;
-  Q = 0.5003270373238773;
-  K = Math.tan((Math.PI * f0) / sr);
-  a0 = 1 + K / Q + K * K;
-  const hp = [[1, -2, 1], [1, (2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0]];
-  return [shelf, hp];
-}
+export { LOUDNESS_TARGETS };
 
 /** Integrated loudness of `buffer` between `from` and `to` seconds. -Infinity for silence. */
 export async function measureLufs(buffer, from = 0, to = buffer.duration) {

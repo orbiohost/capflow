@@ -8,13 +8,15 @@
  *
  * A 3D layer is a plane carrying the layer's own picture (drawn untransformed, masks and effects
  * included) as its texture; extruded layers get real geometry traced from that picture's
- * outline; model layers load glTF / OBJ. Three.js is loaded only when a project uses 3D.
+ * outline; model layers load glTF, OBJ, FBX, USD, STL and PLY. Three.js is loaded only when a project uses 3D.
  */
 import { clipEnd, valueAt } from '../../model';
+import { liveCamera } from '@framity/shared/studio/layers';
 import { turnOf } from '../layerMath';
 import { getBlob } from '../../media';
 import { glPowerPreference } from '../perf';
 import { gpuStatus, whenGpuReady } from '../gpu/device';
+import { Swarm } from './swarm';
 
 let THREE = null;
 let loaders = null;
@@ -27,10 +29,10 @@ export const on3DReady = (fn) => (readyListeners.add(fn), () => readyListeners.d
 
 export function load3D() {
   if (!loading) {
-    loading = Promise.all([import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js')])
-      .then(([t, g, o]) => {
+    loading = Promise.all([import('three'), import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/OBJLoader.js'), import('three/addons/utils/SkeletonUtils.js')])
+      .then(([t, g, o, skeleton]) => {
         THREE = t;
-        loaders = { GLTFLoader: g.GLTFLoader, OBJLoader: o.OBJLoader };
+        loaders = { GLTFLoader: g.GLTFLoader, OBJLoader: o.OBJLoader, clone: skeleton.clone };
         ready();
         // the WebGPU renderer comes along when the effects run on WebGPU (WebGL draws meanwhile)
         load3DGpu();
@@ -98,7 +100,7 @@ export const needs3D = (clips) => clips.some((c) => is3D(c) || c.kind === 'camer
 
 // dofMode: 'layers' blurs each layer's picture by its distance (any renderer); 'lens' blurs the
 // rendered scene by its depth, models and extrusions included (WebGPU; 'layers' elsewhere)
-export const CAMERA_DEFAULTS = { zoom: null, poiX: null, poiY: null, poiZ: 0, twoNode: 1, dof: 0, dofMode: 'layers', focus: null, aperture: 25, blur: 100 };
+export const CAMERA_DEFAULTS = { zoom: null, poiX: null, poiY: null, poiZ: 0, twoNode: 1, dof: 0, dofMode: 'layers', focus: null, aperture: 25, blur: 100, stereo: 'off', stereoDepth: 3 };
 // environment lights light the scene from a layer's picture (an equirectangular panorama):
 // source = that layer's id; ao = ambient occlusion amount (environment and ambient lights, WebGPU)
 export const LIGHT_DEFAULTS = { type: 'point', color: '#ffffff', intensity: 100, cone: 90, feather: 50, shadows: 0, darkness: 100, diffusion: 0, source: null, envRotation: 0, envBackground: 0, ao: 0 };
@@ -106,7 +108,9 @@ export const LIGHT_DEFAULTS = { type: 'point', color: '#ffffff', intensity: 100,
 // Intensity and Sharpness)
 export const MATERIAL_DEFAULTS = { castsShadows: 0, acceptsShadows: 1, acceptsLights: 1, ambient: 100, diffuse: 50, specular: 50, shininess: 5, metal: 100, reflection: 0, sharpness: 50 };
 // bevelColor '' = the side colour; backFace 'picture' = the layer's picture on the back too
-export const EXTRUDE_DEFAULTS = { depth: 0, bevel: 0, sideColor: '#7a7a7a', bevelSegments: 2, bevelColor: '', backFace: 'picture', backColor: '#ffffff' };
+export const EXTRUDE_DEFAULTS = { depth: 0, bevel: 0, sideColor: '#7a7a7a', bevelSegments: 2, bevelColor: '', backFace: 'picture', backColor: '#ffffff', letters: 0 };
+/** Does each letter of this title stand on its own in the scene (its animators move it for real)? */
+export const freeLetters = (c) => c.kind === 'text' && !!c.threeD && !!c.extrude?.letters && !(c.text?.path && c.text.path !== 'none') && !c.glass?.on;
 
 /** AE's default comp camera: a 50 mm lens, which for a 1920 wide comp is a zoom of 2666.7 px. */
 export const defaultZoom = (W) => W * 1.38889;
@@ -114,6 +118,66 @@ export const defaultZoom = (W) => W * 1.38889;
 // ---- 3D model files ------------------------------------------------------------------------
 
 const models = new Map(); // mediaId -> { scene, animations } | 'loading' | 'failed'
+
+/** Which format a model file is, from what is in it (names get lost on the way): gltf, obj, fbx, stl, ply or usd. */
+export async function modelFormat(blob) {
+  const b = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+  const text = new TextDecoder('latin1').decode(b);
+  if (text.startsWith('glTF') || text.trimStart().startsWith('{')) return 'gltf';
+  if (text.startsWith('Kaydara FBX') || /^\s*;.*FBX/.test(text) || /FBXHeaderExtension/.test(text)) return 'fbx';
+  if (/^ply[\r\n]/.test(text)) return 'ply';
+  if (text.startsWith('PXR-USDC') || text.startsWith('#usda') || text.startsWith('PK\x03\x04')) return 'usd';
+  // (some binary STL files start with "solid" too: their size gives them away)
+  const tris = blob.size >= 84 ? new DataView(b.buffer).getUint32(80, true) : 0;
+  if (blob.size === 84 + tris * 50 || /^\s*solid[\s\S]*facet/.test(text)) return 'stl';
+  return 'obj';
+}
+
+/** The older kind of material (OBJ, FBX) as one that an environment can light. */
+function physicalOf(m) {
+  if (!m.isMeshPhongMaterial && !m.isMeshLambertMaterial) return m;
+  const std = new THREE.MeshStandardMaterial({ name: m.name, color: m.color, map: m.map, normalMap: m.normalMap, normalScale: m.normalScale, bumpMap: m.bumpMap, bumpScale: m.bumpScale, aoMap: m.aoMap, alphaMap: m.alphaMap, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity, opacity: m.opacity, transparent: m.transparent, alphaTest: m.alphaTest, side: m.side, vertexColors: m.vertexColors, flatShading: m.flatShading });
+  std.roughness = m.shininess ? Math.sqrt(2 / (m.shininess + 2)) : 0.8;
+  std.metalness = 0;
+  return std;
+}
+const physicalScene = (scene) => scene.traverse((o) => {
+  if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(physicalOf) : physicalOf(o.material);
+});
+
+/** One plain part (STL, PLY) as a scene: upright (those formats have z up), grey unless it has colours. */
+function plainPart(geometry) {
+  // (many STL writers leave the normals at zero)
+  if (!geometry.attributes.normal?.array.some((v) => v)) {
+    geometry.deleteAttribute('normal');
+    geometry.computeVertexNormals();
+  }
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: geometry.attributes.color ? '#ffffff' : '#b8bcc4', vertexColors: !!geometry.attributes.color, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }));
+  mesh.rotation.x = -Math.PI / 2;
+  const scene = new THREE.Group();
+  scene.add(mesh);
+  return { scene, animations: [] };
+}
+// loaded when a file needs them; pictures these files only point to (not inside them) stay out
+const OTHER_MODELS = {
+  fbx: async (buf) => {
+    const { FBXLoader } = await import('three/addons/loaders/FBXLoader.js');
+    const scene = new FBXLoader().parse(buf, '');
+    // the file's own lights and cameras don't belong in this scene
+    const extra = [];
+    scene.traverse((o) => (o.isLight || o.isCamera) && extra.push(o));
+    for (const o of extra) o.removeFromParent();
+    physicalScene(scene);
+    return { scene, animations: scene.animations || [] };
+  },
+  usd: async (buf) => {
+    const { USDLoader } = await import('three/addons/loaders/USDLoader.js');
+    const scene = await new Promise((done, failed) => new USDLoader().parse(buf, '', done, failed));
+    return { scene, animations: scene.animations || [] };
+  },
+  stl: async (buf) => plainPart(new (await import('three/addons/loaders/STLLoader.js')).STLLoader().parse(buf)),
+  ply: async (buf) => plainPart(new (await import('three/addons/loaders/PLYLoader.js')).PLYLoader().parse(buf)),
+};
 
 export async function loadModel(mediaId) {
   if (models.has(mediaId) && models.get(mediaId) !== 'failed') return models.get(mediaId);
@@ -123,15 +187,12 @@ export async function loadModel(mediaId) {
     const blob = await getBlob(mediaId);
     if (!blob) throw new Error('model file missing');
     let result;
-    const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
-    const isGlb = head[0] === 0x67 && head[1] === 0x6c && head[2] === 0x54 && head[3] === 0x46; // "glTF"
-    const text = isGlb ? null : await blob.text();
-    if (isGlb || (text && text.trim().startsWith('{'))) {
-      const gltf = await new loaders.GLTFLoader().parseAsync(isGlb ? await blob.arrayBuffer() : text, '');
+    const kind = await modelFormat(blob);
+    if (kind === 'gltf') {
+      const gltf = await new loaders.GLTFLoader().parseAsync(await blob.arrayBuffer(), '');
       result = { scene: gltf.scene, animations: gltf.animations || [] };
-    } else {
-      result = { scene: new loaders.OBJLoader().parse(text), animations: [] };
-    }
+    } else if (kind === 'obj') result = { scene: new loaders.OBJLoader().parse(await blob.text()), animations: [] };
+    else result = await OTHER_MODELS[kind](await blob.arrayBuffer());
     // fit the model to about half the comp height, standing on its base, centred
     const box = new THREE.Box3().setFromObject(result.scene);
     const size = box.getSize(new THREE.Vector3());
@@ -147,6 +208,25 @@ export async function loadModel(mediaId) {
     console.error(`[3d] model ${mediaId} failed`, e);
     models.set(mediaId, 'failed');
     return null;
+  }
+}
+
+/** Is this layer a built-in 3D shape (no model file)? */
+const isMesh = (c) => c.kind === 'model' && !!c.model?.primitive;
+// built-in shapes are made one unit big and scaled to the layer's size
+const MESH_FIT = { fit: { scale: 1, centre: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 } }, animations: [] };
+function meshGeometry(shape, tube) {
+  switch (shape) {
+    case 'sphere': return new THREE.SphereGeometry(0.5, 64, 40);
+    case 'cylinder': return new THREE.CylinderGeometry(0.5, 0.5, 1, 72);
+    case 'cone': return new THREE.ConeGeometry(0.5, 1, 72);
+    case 'plane': return new THREE.PlaneGeometry(1, 1);
+    case 'torus': {
+      // tube: how thick the ring is, % of the whole radius
+      const r = (0.5 * tube) / 100 / 2;
+      return new THREE.TorusGeometry(0.5 - r, r, 32, 96);
+    }
+    default: return new THREE.BoxGeometry(1, 1, 1);
   }
 }
 
@@ -261,8 +341,11 @@ export function flatLayer(clip) {
   const kf = {};
   for (const [k, v] of Object.entries(clip.keyframes || {})) if (!TRANSFORM_KEYS.includes(k)) kf[k] = v;
   const expr = clip.expr ? Object.fromEntries(Object.entries(clip.expr).filter(([k]) => !['position', 'anchor', 'scale', 'rotation', 'opacity', 'z', 'rx', 'ry'].includes(k))) : null;
+  // particles that fly through the scene are drawn there (three/swarm.js)
+  const swarm = clip.gfx?.some(inScene);
   return {
     ...clip,
+    ...(swarm ? { gfx: clip.gfx.filter((e) => !inScene(e)) } : {}),
     transform: { ...clip.transform, x: 0, y: 0, scale: 1, scaleY: undefined, rotation: 0, opacity: 1, ax: 0, ay: 0, flipH: false, flipV: false },
     keyframes: kf,
     expr,
@@ -273,6 +356,9 @@ export function flatLayer(clip) {
     kenBurns: null,
   };
 }
+
+/** A Particle World effect whose particles fly through the 3D scene. */
+export const inScene = (e) => e.type === 'particles' && !!e.params?.in3d && e.enabled !== false;
 
 export class Renderer3D {
   constructor() {
@@ -398,6 +484,7 @@ export class Renderer3D {
     // one node per layer, parented as in the comp: node = T(position) R S, then an inner node
     // that undoes the anchor (and the rest position), where the content and children hang
     const nodes = new Map();
+    let eye = null; // where the camera is, once known: layers that face it need it
     const nodeOf = (c, depth = 0) => {
       if (nodes.has(c.id)) return nodes.get(c.id);
       const lt = local(c);
@@ -417,17 +504,32 @@ export class Renderer3D {
       const parent = c.parentId && depth < 16 && all.find((x) => x.id === c.parentId);
       if (parent) nodeOf(parent, depth + 1).inner.add(outer);
       else scene.add(outer);
+      if (eye && c.orient === 'camera' && is3) {
+        // faces the camera, its own rotation on top
+        outer.updateWorldMatrix(true, false);
+        const look = new THREE.Matrix4().lookAt(eye, outer.getWorldPosition(new THREE.Vector3()), new THREE.Vector3(0, 1, 0));
+        const own = outer.quaternion.clone();
+        outer.quaternion.copy(outer.parent.getWorldQuaternion(new THREE.Quaternion()).invert()).multiply(new THREE.Quaternion().setFromRotationMatrix(look)).multiply(own);
+      }
       const n = { outer, inner };
       nodes.set(c.id, n);
       return n;
     };
 
     // ---- camera: the top live camera layer, or AE's default one ----
-    const camLayer = all.find((c) => c.kind === 'camera' && live(c) && !c.hidden);
+    const camLayer = liveCamera(all, t);
     let camera;
     let camInfo;
     const view = spec.view && spec.view.kind !== 'active' ? spec.view : null;
-    if (view) camera = this.viewCamera(view, PW, PH);
+    if (view) {
+      camera = this.viewCamera(view, PW, PH);
+      // seen from the side, layers still face the composition's own camera
+      if (camLayer) {
+        const n = nodeOf(camLayer);
+        scene.updateMatrixWorld(true);
+        eye = n.inner.getWorldPosition(new THREE.Vector3());
+      }
+    }
     else if (camLayer) {
       const lt = local(camLayer);
       const zoom = Math.max(1, camValue(camLayer, 'zoom', lt) ?? defaultZoom(PW));
@@ -449,6 +551,17 @@ export class Renderer3D {
         // a one-node camera looks down its own +z (AE) = -z (three): its rotations already turned it
         camera.rotation.set(0, 0, 0);
       }
+      camera.updateWorldMatrix(true, false);
+      eye = camera.getWorldPosition(new THREE.Vector3());
+      if (spec.eye) {
+        // one eye of a stereo picture: a step to the side, with the window slid back so that what
+        // the camera looks at lies on the screen (nearer things come out, farther ones go in)
+        const poi = P(camValue(camLayer, 'poiX', lt) ?? PW / 2, camValue(camLayer, 'poiY', lt) ?? PH / 2, camValue(camLayer, 'poiZ', lt) ?? 0);
+        const dist = Math.max(1, (camLayer.cam?.twoNode ?? 1) !== 0 ? eye.distanceTo(poi) : zoom);
+        const step = (spec.eye * PW * valueAt(camLayer, 'cam.stereoDepth', lt)) / 200;
+        camera.translateX(step);
+        camera.setViewOffset(PW, PH, (-step * zoom) / dist, 0, PW, PH);
+      }
       camInfo = { layer: camLayer, lt, zoom };
     } else {
       const zoom = defaultZoom(PW);
@@ -457,6 +570,7 @@ export class Renderer3D {
       scene.add(camera);
       camInfo = { zoom };
     }
+    eye ||= new THREE.Vector3(0, 0, defaultZoom(PW));
     scene.updateMatrixWorld(true);
     camera.updateMatrixWorld(true);
 
@@ -508,18 +622,17 @@ export class Renderer3D {
             const ext = Math.max(PW, PH) * 1.2;
             Object.assign(l.shadow.camera, { left: -ext, right: ext, top: ext, bottom: -ext, near: 1, far: 50000 });
             l.shadow.camera.updateProjectionMatrix();
-          } else if (l.isSpotLight) {
-            // a spot's shadow map holds perspective depth: with the near plane at 1 px a bias of
+          } else {
+            // these shadow maps hold perspective depth: with the near plane at 1 px a bias of
             // -0.0005 is worth hundreds of pixels at a normal distance and no shadow ever lands.
-            // A near plane at 1/50 of the distance to the target keeps the bias about 0.5% of it.
+            // A near plane at 1/50 of the distance to the target (a point light: the middle of the
+            // frame) keeps the bias about 0.5% of it.
             scene.updateMatrixWorld(true);
-            const d = l.getWorldPosition(new THREE.Vector3()).distanceTo(l.target.position);
+            const d = l.getWorldPosition(new THREE.Vector3()).distanceTo(l.target?.position || new THREE.Vector3());
             l.shadow.camera.near = Math.max(1, d / 50);
             l.shadow.camera.far = 50000;
+            l.shadow.camera.updateProjectionMatrix();
             l.shadow.bias = -0.0001;
-          } else {
-            l.shadow.camera.near = 1;
-            l.shadow.camera.far = 50000;
           }
         }
       } else scene.add(l);
@@ -534,7 +647,8 @@ export class Renderer3D {
     scene.environment = null;
     scene.background = null;
     const envSrc = env && env.o.source && all.find((c) => c.id === env.o.source);
-    const envTex = envSrc && spec.envTexture ? this.envTexture(spec.envTexture(envSrc)) : null;
+    const light = envSrc && spec.envLight?.(envSrc);
+    const envTex = light ? this.envLight(light) : envSrc && spec.envTexture ? this.envTexture(spec.envTexture(envSrc)) : null;
     if (envTex) {
       scene.environment = envTex;
       scene.environmentIntensity = env.intensity;
@@ -573,17 +687,20 @@ export class Renderer3D {
       const lt = local(c);
       const n = nodeOf(c);
       const mat = { ...MATERIAL_DEFAULTS, ...(c.material || {}) };
-      const opacity = Math.max(0, Math.min(1, valueAt(c, 'opacity', lt)));
+      const opacity = Math.max(0, Math.min(1, valueAt(c, 'opacity', lt))) * (c.dim ?? 1);
       if (c.kind === 'model') {
-        const m = models.get(c.mediaId);
+        const m = isMesh(c) ? MESH_FIT : models.get(c.mediaId);
         if (!m || typeof m === 'string') {
           if (!m) loadModel(c.mediaId);
           continue;
         }
-        const it = this.modelItem(c, m);
+        const it = isMesh(c) ? this.meshItem(c, lt, mat) : this.modelItem(c, m, pbr && !this.lights.size);
         // embedded animation, at the layer's own time
         if (it.mixer) it.mixer.setTime(lt * (c.speed || 1));
-        it.root.scale.setScalar((PH * 0.5) * m.fit.scale);
+        if (isMesh(c)) {
+          const [w, h, d] = ['w', 'h', 'd'].map((k) => Math.max(0.01, valueAt(c, `mesh.${k}`, lt)));
+          it.root.scale.set(w, h, c.model.primitive === 'torus' ? (w + h) / 2 : d);
+        } else it.root.scale.setScalar((PH * 0.5) * m.fit.scale);
         it.root.position.set(-m.fit.centre.x * it.root.scale.x, -m.fit.centre.y * it.root.scale.y, -m.fit.centre.z * it.root.scale.z);
         n.inner.add(it.group);
         it.group.traverse((o) => {
@@ -602,6 +719,32 @@ export class Renderer3D {
           it.catcher.position.y = -m.fit.size.y * 0.5 * it.root.scale.y - 1;
         } else it.catcher.visible = false;
         entries.push({ c, obj: it.group, box: it.root });
+        layout.push({ id: c.id, node: n.outer, box: it.root });
+        continue;
+      }
+      for (const e of c.gfx || []) if (inScene(e)) {
+        // (its place in the order of slices is the layer's; what it passes behind hides it by depth)
+        const key = `${c.id}/${e.id}`;
+        seen.add(key);
+        const values = Object.fromEntries(Object.entries(e.params).map(([k, v]) => [k, typeof v === 'number' ? valueAt(c, `gfx.${e.id}.${k}`, lt) : v]));
+        const it = this.items.get(key) || new Swarm(THREE);
+        this.items.set(key, it);
+        scene.updateMatrixWorld(true);
+        it.update(values, lt, { camera, inner: n.inner, opacity, PW, PH, cap: spec.lite ? 2500 : 20000 });
+        n.inner.add(it.mesh);
+        entries.push({ c, obj: it.mesh, box: it.mesh });
+      }
+      if (c.gfx?.some((e) => inScene(e) && !e.params.composite)) {
+        layout.push({ id: c.id, node: n.outer, inner: n.inner });
+        continue;
+      }
+      if (freeLetters(c)) {
+        const { canvas, list } = spec.letters(c);
+        seen.add(`${c.id}/back`);
+        const it = this.lettersItem(c, canvas, list, { lit: lit && mat.acceptsLights, mat, pbr, opacity, t, PW, PH, k: PW / W });
+        n.inner.add(it.group);
+        entries.push({ c, obj: it.group, box: it.group });
+        layout.push({ id: c.id, node: n.outer, inner: n.inner });
         continue;
       }
       const tex = spec.texture(c);
@@ -662,12 +805,17 @@ export class Renderer3D {
       const q = v.clone().project(camera);
       return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H, q.z];
     };
-    this.lastLayout = layout.map(({ id, node, inner }) => {
+    this.lastLayout = layout.map(({ id, node, inner, box: solid }) => {
       // the content's own rectangle on the plane (canvas px -> plane units); the whole plane if unknown
       const r = this.rects.get(id);
       const k = PW / W;
       const box = r ? [r.x0 * k - PW / 2, PH / 2 - r.y0 * k, r.x1 * k - PW / 2, PH / 2 - r.y1 * k] : [-PW / 2, PH / 2, PW / 2, -PH / 2];
-      const corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(([x, y]) => project(new THREE.Vector3(x, y, 0).applyMatrix4(inner.matrixWorld)));
+      let corners;
+      if (solid) {
+        // a model or 3D shape: the eight corners of the box around it
+        const b = new THREE.Box3().setFromObject(solid);
+        corners = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => project(new THREE.Vector3(n & 1 ? b.max.x : b.min.x, n & 2 ? b.max.y : b.min.y, n & 4 ? b.max.z : b.min.z)));
+      } else corners = [[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]].map(([x, y]) => project(new THREE.Vector3(x, y, 0).applyMatrix4(inner.matrixWorld)));
       const origin = new THREE.Vector3();
       node.getWorldPosition(origin);
       const o = project(origin);
@@ -676,8 +824,14 @@ export class Renderer3D {
       const front = corners.filter((p) => p[2] < 1);
       const xs = front.map((p) => p[0]), ys = front.map((p) => p[1]);
       const bounds = front.length ? { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) } : null;
-      return { id, bounds, quad: front.length === 4 ? corners.map((p) => [p[0], p[1]]) : null, origin: o, axes: { x: axis(150, 0, 0), y: axis(0, 150, 0), z: axis(0, 0, 150) } };
+      return { id, bounds, quad: !solid && front.length === 4 ? corners.map((p) => [p[0], p[1]]) : null, origin: o, axes: { x: axis(150, 0, 0), y: axis(0, 150, 0), z: axis(0, 0, 150) } };
     });
+    // the camera and the lights, for the views that look at the scene from outside
+    this.marks = view ? all.filter((c) => (c.kind === 'camera' || (c.kind === 'light' && !['ambient', 'environment'].includes(c.light?.type))) && !c.hidden && live(c)).map((c) => {
+      const at = nodeOf(c).inner.getWorldPosition(new THREE.Vector3()), lt = local(c);
+      const aimed = c.kind === 'camera' ? (c.cam?.twoNode ?? 1) !== 0 : ['spot', 'parallel'].includes(c.light?.type);
+      return { id: c.id, kind: c.kind, at: project(at), aim: aimed ? project(P(camValue(c, 'poiX', lt) ?? PW / 2, camValue(c, 'poiY', lt) ?? PH / 2, camValue(c, 'poiZ', lt) ?? 0)) : null };
+    }) : [];
     this.projection = { project: (x, y, z) => project(P(x, y, z)), W, H };
     return panes ? null : r.domElement;
   }
@@ -866,6 +1020,21 @@ export class Renderer3D {
     return canvas;
   }
 
+  /** The environment from an HDR file's real light values (engine/hdr.js). */
+  envLight(light) {
+    if (this.env?.print === light) return this.env.texture;
+    this.env?.texture.dispose();
+    const { w, h, half } = light, row = w * 4, flipped = new Uint16Array(half.length);
+    for (let y = 0; y < h; y++) flipped.set(half.subarray(y * row, (y + 1) * row), (h - 1 - y) * row);
+    const texture = new THREE.DataTexture(flipped, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+    texture.mapping = THREE.EquirectangularReflectionMapping;
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.needsUpdate = true;
+    this.env = { print: light, texture };
+    return texture;
+  }
+
   /**
    * The environment texture from the source layer's picture. A new texture only when the
    * picture changed (a cheap fingerprint), since its prefiltered (PMREM) copy is made per texture.
@@ -965,6 +1134,7 @@ export class Renderer3D {
     if (camera.isPerspectiveCamera) {
       cam.fov = camera.fov;
       cam.aspect = camera.aspect;
+      cam.view = camera.view ? { ...camera.view } : null; // a stereo eye's window
     }
     cam.near = camera.near;
     cam.far = camera.far;
@@ -1028,36 +1198,7 @@ export class Renderer3D {
       it = null;
     }
     if (!it) {
-      const texture = new THREE.CanvasTexture(tex);
-      texture.colorSpace = THREE.SRGBColorSpace;
-      texture.anisotropy = 4;
-      const common = { map: texture, transparent: true, alphaTest: 0.02, side: THREE.DoubleSide };
-      const physical = (extra) => new THREE.MeshStandardMaterial({ ...extra, roughness: 1 - Math.max(0, Math.min(100, mat.sharpness)) / 100, metalness: Math.max(0, Math.min(100, mat.reflection)) / 100 });
-      const plain = (color) => (kind === 'pbr' ? physical({ color, transparent: true }) : kind === 'lit' ? new THREE.MeshPhongMaterial({ color, shininess: Math.max(1, mat.shininess * 1.28), transparent: true }) : new THREE.MeshBasicMaterial({ color, transparent: true }));
-      const tint = new THREE.Color().setScalar(Math.min(1, 0.5 + mat.diffuse / 100));
-      const material = kind === 'pbr'
-        ? physical({ ...common, color: tint })
-        : kind === 'lit'
-          ? new THREE.MeshPhongMaterial({ ...common, color: tint, specular: new THREE.Color().setScalar(mat.specular / 200), shininess: Math.max(1, mat.shininess * 1.28) })
-          : new THREE.MeshBasicMaterial(common);
-      let geometry;
-      let extraMaterials = [];
-      let materials = material;
-      if (geoKey === 'plane') geometry = new THREE.PlaneGeometry(PW, PH);
-      else {
-        geometry = extrudeFromAlpha(outline, PW, PH, depth, ex.bevel, segs);
-        // per face: front (the picture), sides, bevel, back
-        const side = plain(ex.sideColor);
-        const bevel = ex.bevelColor ? plain(ex.bevelColor) : side;
-        const back = ex.backColor ? plain(ex.backColor) : material;
-        extraMaterials = [...new Set([side, bevel, back])].filter((m) => m !== material);
-        materials = [material, side, bevel, back];
-      }
-      const mesh = new THREE.Mesh(geometry, materials);
-      // shadows follow the picture's alpha, not the whole rectangle
-      mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ map: texture, alphaTest: 0.5, depthPacking: THREE.RGBADepthPacking });
-      mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial({ map: texture, alphaTest: 0.5 });
-      it = { kind: 'plane', mesh, material, texture, extraMaterials, geoKey, matKey };
+      it = { kind: 'plane', ...layerMesh(tex, outline, PW, PH, { flat: geoKey === 'plane', depth, ex, segs, kind, mat }), geoKey, matKey };
       this.items.set(c.id, it);
     }
     if (it.texture.image !== tex) it.texture.image = tex;
@@ -1065,15 +1206,109 @@ export class Renderer3D {
     return it;
   }
 
-  modelItem(c, m) {
+  /**
+   * A title whose letters each stand in the scene: one mesh per letter (its picture is kept while it
+   * looks the same), and the title's background behind them.
+   */
+  lettersItem(c, back, list, { lit, mat, pbr, opacity, t, PW, PH, k }) {
     let it = this.items.get(c.id);
-    if (it && (it.kind !== 'model' || it.mediaId !== c.mediaId || it.animIndex !== (c.model?.anim ?? 0))) {
+    if (it && it.kind !== 'letters') {
+      disposeItem(it);
+      it = null;
+    }
+    if (!it) this.items.set(c.id, (it = { kind: 'letters', group: new THREE.Group(), slots: [] }));
+    const { group, slots } = it;
+    group.clear();
+    if (c.text?.background || c.text?.list) {
+      const plate = this.planeItem({ ...c, id: `${c.id}/back`, extrude: null, keyframes: {} }, back, back, lit, mat, { t }, PW, PH, pbr);
+      plate.material.opacity = opacity;
+      plate.mesh.position.z = -1;
+      group.add(plate.mesh);
+    }
+    const ex = { ...EXTRUDE_DEFAULTS, ...(c.extrude || {}) };
+    if (ex.backFace !== 'color') ex.backColor = '';
+    const depth = Math.round(Math.max(0, valueAt(c, 'ex.depth', Math.max(0, Math.min(c.duration, t - c.start))))) || 0;
+    const segs = Math.max(1, Math.min(12, Math.round(ex.bevelSegments || 2)));
+    const kind = lit ? (pbr ? 'pbr' : 'lit') : 'flat';
+    const matKey = [kind, mat.shininess, mat.specular, mat.diffuse, mat.reflection, mat.sharpness, ex.sideColor, ex.bevelColor, ex.backColor, depth, ex.bevel, segs].join();
+    const rad = Math.PI / 180;
+    list.forEach((l, i) => {
+      let s = slots[i];
+      if (!s || s.key !== l.key || s.matKey !== matKey) {
+        if (s) disposeItem(s);
+        // twice as sharp as on the screen: letters come nearer, too
+        const res = Math.min(2, 1024 / Math.max(l.w, l.h));
+        const pic = document.createElement('canvas');
+        pic.width = Math.max(2, Math.ceil(l.w * res));
+        pic.height = Math.max(2, Math.ceil(l.h * res));
+        const x = pic.getContext('2d');
+        x.setTransform(res, 0, 0, res, pic.width / 2, pic.height / 2);
+        l.paint(x);
+        s = slots[i] = { kind: 'plane', ...layerMesh(pic, pic, (pic.width / res) * k, (pic.height / res) * k, { flat: depth < 1, depth, ex, segs, kind, mat }), key: l.key, matKey, turn: new THREE.Group() };
+        // thick letters are their own outline: their shadow needs no picture
+        if (depth >= 1) {
+          s.mesh.customDepthMaterial.dispose();
+          s.mesh.customDistanceMaterial.dispose();
+          s.mesh.customDepthMaterial = s.mesh.customDistanceMaterial = undefined;
+        }
+        s.turn.add(s.mesh);
+      }
+      s.turn.position.set(l.x * k - PW / 2, PH / 2 - l.y * k, -l.z * k);
+      s.turn.rotation.set(l.rx * rad, -l.ry * rad, -l.rotation * rad, 'XYZ');
+      s.mesh.matrixAutoUpdate = false;
+      // about its anchor, slanted, then sized
+      s.mesh.matrix.makeTranslation(-l.ax * k, l.ay * k, 0);
+      if (l.skew) s.mesh.matrix.premultiply(new THREE.Matrix4().set(1, Math.tan(l.skew * rad), 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1));
+      s.mesh.matrix.premultiply(new THREE.Matrix4().makeScale(l.sx, l.sy, Math.max(0.01, (l.sx + l.sy) / 2)));
+      for (const m of [s.material, ...s.extraMaterials]) m.opacity = opacity * l.alpha;
+      s.mesh.castShadow = !!mat.castsShadows;
+      s.mesh.receiveShadow = !!mat.acceptsShadows;
+      group.add(s.turn);
+    });
+    for (const s of slots.splice(list.length)) disposeItem(s);
+    return it;
+  }
+
+  /** A built-in 3D shape: remade when its shape changes, the rest is set on the way. */
+  meshItem(c, lt, mat) {
+    const shape = c.model.primitive;
+    const tube = shape === 'torus' ? Math.max(1, Math.min(100, Math.round(valueAt(c, 'mesh.tube', lt) * 4) / 4)) : 0;
+    const key = `${shape}:${tube}:${mat.acceptsLights ? 1 : 0}`;
+    let it = this.items.get(c.id);
+    if (it && it.meshKey !== key) {
+      disposeItem(it);
+      it = null;
+    }
+    if (!it) {
+      const material = mat.acceptsLights ? new THREE.MeshStandardMaterial() : new THREE.MeshBasicMaterial();
+      if (shape === 'plane') material.side = THREE.DoubleSide;
+      const root = new THREE.Mesh(meshGeometry(shape, tube), material);
+      const group = new THREE.Group();
+      const catcher = shadowGround();
+      group.add(root, catcher);
+      it = { kind: 'model', own: true, meshKey: key, group, root, catcher, mixer: null };
+      this.items.set(c.id, it);
+    }
+    const m = it.root.material;
+    m.color.set(c.model.color || '#4f8cff');
+    if (m.isMeshStandardMaterial) {
+      m.roughness = 1 - Math.max(0, Math.min(100, mat.sharpness)) / 100;
+      m.metalness = Math.max(0, Math.min(100, mat.reflection)) / 100;
+    }
+    return it;
+  }
+
+  /** envOnly: nothing but an environment lights the scene, which plain materials (OBJ) don't see. */
+  modelItem(c, m, envOnly = false) {
+    let it = this.items.get(c.id);
+    if (it && (it.kind !== 'model' || it.mediaId !== c.mediaId || it.animIndex !== (c.model?.anim ?? 0) || it.envOnly !== envOnly)) {
       disposeItem(it);
       it = null;
     }
     if (!it) {
       const group = new THREE.Group();
-      const root = m.scene.clone(true);
+      const root = loaders.clone(m.scene); // (keeps characters on their own bones)
+      if (envOnly) physicalScene(root);
       root.traverse((o) => {
         if (!o.isMesh) return;
         o.material = Array.isArray(o.material) ? o.material.map((x) => x.clone()) : o.material.clone();
@@ -1084,10 +1319,7 @@ export class Renderer3D {
       });
       group.add(root);
       // a ground plane that only shows shadows (the shadow catcher)
-      const catcher = new THREE.Mesh(new THREE.PlaneGeometry(1e4, 1e4), new THREE.ShadowMaterial({ opacity: 0.45 }));
-      catcher.rotation.x = -Math.PI / 2;
-      catcher.receiveShadow = true;
-      catcher.visible = false;
+      const catcher = shadowGround();
       group.add(catcher);
       let mixer = null;
       const anim = m.animations[c.model?.anim ?? 0];
@@ -1095,7 +1327,7 @@ export class Renderer3D {
         mixer = new THREE.AnimationMixer(root);
         mixer.clipAction(anim).play();
       }
-      it = { kind: 'model', group, root, catcher, mixer, mediaId: c.mediaId, animIndex: c.model?.anim ?? 0 };
+      it = { kind: 'model', group, root, catcher, mixer, mediaId: c.mediaId, animIndex: c.model?.anim ?? 0, envOnly };
       this.items.set(c.id, it);
     }
     return it;
@@ -1108,6 +1340,49 @@ const camValue = (c, key, lt) => {
   return valueAt(c, `cam.${key}`, lt);
 };
 
+/** A picture as a mesh PW x PH big: a plane, or extruded along its outline. kind: 'flat' | 'lit' | 'pbr'. */
+function layerMesh(tex, outline, PW, PH, { flat, depth, ex, segs, kind, mat }) {
+  const texture = new THREE.CanvasTexture(tex);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  const common = { map: texture, transparent: true, alphaTest: 0.02, side: THREE.DoubleSide };
+  const physical = (extra) => new THREE.MeshStandardMaterial({ ...extra, roughness: 1 - Math.max(0, Math.min(100, mat.sharpness)) / 100, metalness: Math.max(0, Math.min(100, mat.reflection)) / 100 });
+  const plain = (color) => (kind === 'pbr' ? physical({ color, transparent: true }) : kind === 'lit' ? new THREE.MeshPhongMaterial({ color, shininess: Math.max(1, mat.shininess * 1.28), transparent: true }) : new THREE.MeshBasicMaterial({ color, transparent: true }));
+  const tint = new THREE.Color().setScalar(Math.min(1, 0.5 + mat.diffuse / 100));
+  const material = kind === 'pbr'
+    ? physical({ ...common, color: tint })
+    : kind === 'lit'
+      ? new THREE.MeshPhongMaterial({ ...common, color: tint, specular: new THREE.Color().setScalar(mat.specular / 200), shininess: Math.max(1, mat.shininess * 1.28) })
+      : new THREE.MeshBasicMaterial(common);
+  let geometry;
+  let extraMaterials = [];
+  let materials = material;
+  if (flat) geometry = new THREE.PlaneGeometry(PW, PH);
+  else {
+    geometry = extrudeFromAlpha(outline, PW, PH, depth, ex.bevel, segs);
+    // per face: front (the picture), sides, bevel, back
+    const side = plain(ex.sideColor);
+    const bevel = ex.bevelColor ? plain(ex.bevelColor) : side;
+    const back = ex.backColor ? plain(ex.backColor) : material;
+    extraMaterials = [...new Set([side, bevel, back])].filter((m) => m !== material);
+    materials = [material, side, bevel, back];
+  }
+  const mesh = new THREE.Mesh(geometry, materials);
+  // shadows follow the picture's alpha, not the whole rectangle
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ map: texture, alphaTest: 0.5, depthPacking: THREE.RGBADepthPacking });
+  mesh.customDistanceMaterial = new THREE.MeshDistanceMaterial({ map: texture, alphaTest: 0.5 });
+  return { mesh, material, texture, extraMaterials };
+}
+
+/** A ground plane that shows nothing but shadows. */
+function shadowGround() {
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1e4, 1e4), new THREE.ShadowMaterial({ opacity: 0.45 }));
+  ground.rotation.x = -Math.PI / 2;
+  ground.receiveShadow = true;
+  ground.visible = false;
+  return ground;
+}
+
 function disposePane(p) {
   p.texture.dispose();
   p.material.dispose();
@@ -1115,7 +1390,9 @@ function disposePane(p) {
 }
 
 function disposeItem(it) {
-  if (it.kind === 'plane') {
+  if (it.kind === 'letters') it.slots.forEach(disposeItem);
+  else if (it.kind === 'swarm') it.dispose();
+  else if (it.kind === 'plane') {
     it.mesh.geometry.dispose();
     it.material.dispose();
     it.texture.dispose();
@@ -1126,7 +1403,8 @@ function disposeItem(it) {
     it.group.traverse((o) => {
       if (o.isMesh) {
         for (const x of Array.isArray(o.material) ? o.material : [o.material]) x.dispose();
-        if (o === it.catcher) o.geometry.dispose();
+        // a model file's geometry is shared by every layer that shows it
+        if (o === it.catcher || it.own) o.geometry.dispose();
       }
     });
   }

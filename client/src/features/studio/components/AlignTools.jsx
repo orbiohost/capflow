@@ -91,11 +91,16 @@ export function AlignButtons() {
 }
 
 /** The same choices as a menu, for places with room for one button only. */
-export function openAlignMenu(e, { count, target, choices }, extra = []) {
+export function openAlignMenu(e, state, extra = []) {
+  openMenu(e, [...alignItems(state), ...extra]);
+}
+
+/** The Align menu's entries (phones have them as a submenu of More). */
+export function alignItems({ count, target, choices }) {
   const toLabel = TO_LABEL[target];
   const centreIn = target === 'safe' ? 'safe' : 'frame';
   const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
-  openMenu(e, [
+  return [
     ...ALIGNS.map(([mode, label]) => ({ label: `${label} ${toLabel}`, onClick: () => align(mode, target) })),
     { label: centreIn === 'safe' ? 'Centre in the safe area' : 'Centre in frame', onClick: () => align('center', centreIn) },
     ...(choices.length > 1 ? ['-', ...choices.map((c) => ({ label: check(target === c, `Align ${TO_LABEL[c]}`), onClick: () => setTo(c) }))] : []),
@@ -103,8 +108,7 @@ export function openAlignMenu(e, { count, target, choices }, extra = []) {
       { label: 'Distribute horizontally', onClick: () => distribute('h') },
       { label: 'Distribute vertically', onClick: () => distribute('v') },
     ] : []),
-    ...extra,
-  ]);
+  ];
 }
 
 /** Header (tablets): one button that opens the menu, while visual clips are selected. */

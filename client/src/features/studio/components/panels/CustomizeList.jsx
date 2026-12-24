@@ -1,16 +1,16 @@
 'use client';
 
 /*
- * Essential Graphics (Basic editor's left rail, and a dockable panel): every pre-comp in the
- * timeline that has something to customize, with its replace cards first and its texts and colours
- * below. The selected pre-comp comes first. What shows here is made in Advanced mode with Assign
- * (Effect Controls of a pre-comp layer).
+ * Top of Templates: every pre-comp in the timeline that has something to customize, with its replace
+ * cards first and its texts and colours below. The selected pre-comp comes first. The same controls
+ * as the Customize tab in Properties, for the whole project at once; nothing shows without any.
  */
 import { Layers } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { EssentialControls } from '../../advanced/EssentialControls';
+import { Section } from '../ui';
 
-export function EssentialGraphicsPanel() {
+export function CustomizeList() {
   const clips = useStudio((s) => s.doc.clips);
   const selection = useStudio((s) => s.selection);
   const picked = clips.find((c) => c.id === selection[selection.length - 1]) || null;
@@ -18,20 +18,10 @@ export function EssentialGraphicsPanel() {
     .filter((c) => c.kind === 'compound' && c.nested?.essentials?.length)
     .sort((a, b) => (b.id === picked?.id) - (a.id === picked?.id) || a.start - b.start);
 
-  if (!list.length) {
-    return (
-      <div className="st-scroll h-full">
-        <div className="eg-empty">
-          {picked?.kind === 'compound'
-            ? 'This pre-comp has nothing to customize yet. In Advanced mode, select it and use Assign in Effect Controls to make its slots, texts and colours editable here.'
-            : 'Pre-comps with replaceable slots, texts or colours show here. Build one in Advanced mode: select a pre-comp and use Assign in Effect Controls.'}
-        </div>
-      </div>
-    );
-  }
+  if (!list.length) return null;
   return (
-    <div className="st-scroll h-full">
-      <div className="eg-panel">
+    <Section title={`Customize in this project (${list.length})`} info="Pre-comps with slots, texts or colours made to be changed. Set here, or in Properties > Customize with the pre-comp selected.">
+      <div className="eg-panel !p-0">
         {list.map((clip) => (
           <section key={clip.id} className="eg-group">
             <button
@@ -52,6 +42,6 @@ export function EssentialGraphicsPanel() {
           </section>
         ))}
       </div>
-    </div>
+    </Section>
   );
 }

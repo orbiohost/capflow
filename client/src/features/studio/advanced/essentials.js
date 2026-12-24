@@ -72,7 +72,7 @@ export function exposable(c) {
   const out = [];
   if (isReplaceable(c)) out.push({ type: 'media', label: 'Media (replaceable)' });
   if (c.kind === 'text') out.push({ type: 'text', label: 'Source Text' });
-  if (['text', 'shape', 'color'].includes(c.kind)) out.push({ type: 'color', label: 'Color' });
+  if (['text', 'shape', 'color'].includes(c.kind)) out.push({ type: 'color', label: 'Colour' });
   out.push({ type: 'toggle', label: 'Visible' });
   return out;
 }
@@ -254,7 +254,10 @@ export function withEssentials(clip) {
     if (!src) continue;
     const c = changed.get(e.layerId) || { ...src, transform: { ...src.transform }, keyframes: { ...(src.keyframes || {}) } };
     const v = values[e.id];
-    if (e.type === 'text') c.text = { ...c.text, content: String(v) };
+    if (e.type === 'text') {
+      c.text = { ...c.text, content: String(v) };
+      delete c.keyframes['text.content'];
+    }
     else if (e.type === 'color') setColor(c, v);
     else if (e.type === 'toggle') c.hidden = !v;
     else if (e.type === 'media') {
@@ -296,6 +299,7 @@ export function remapIds(nested) {
     if (c.matte) n.matte = { ...c.matte, id: swap(c.matte.id) };
     if (c.ik) n.ik = { ...c.ik, target: swap(c.ik.target) };
     if (c.gfx) n.gfx = c.gfx.map((e) => ({ ...e, params: Object.fromEntries(Object.entries(e.params || {}).map(([k, v]) => [k, typeof v === 'string' ? swap(v) : v])) }));
+    if (c.controls) n.controls = c.controls.map((x) => (x.type === 'layer' ? { ...x, value: swap(x.value) } : x));
     if (c.nested) {
       n.nested = remapIds(c.nested);
       delete n.compId; // its layers have new ids, so it is a composition of its own

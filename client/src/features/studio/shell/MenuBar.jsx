@@ -1,16 +1,16 @@
 'use client';
 /*
  * The pro layout's top bar (Premiere style, 32px):
- *   [home] File Edit Clip Sequence Markers Graphics View Window Help | Import · Edit · Export | project, sync, mode, workspace, Export
+ *   [home] File Edit Clip Sequence Markers Graphics View Window Help | project, sync, mode, workspace, Export
  * Menu items run the same actions as the shortcuts and the command palette.
  */
 import Link from 'next/link';
 import { useState } from 'react';
+import { useTogether } from '../together/store';
 import { ArrowLeft, CheckCircle2, ChevronDown, Download, Loader2, Search } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { importFromFigma } from '../figmaImport';
 import { addClip, edit, importFiles, importSvgShapes, playback, saveFrame, setProxies } from '../actions';
-import { align, distribute } from '../align';
 import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
 import { MEDIA_ACCEPT } from '../formats';
@@ -23,6 +23,7 @@ import { WINDOW_PANELS, panelInMode, panelTitle } from './panels';
 import { characterItems, pickPencil, pickRig } from '../drawing';
 import { CompSettingsDialog } from './CompSettings';
 import { currentLayout } from './workspaces';
+import { presetLabel } from './layouts';
 import { workspaceMenu, workspacePicker } from './WorkspacePicker';
 import { askExplodeText, explodableText } from '../advanced/ExplodeText';
 import { textToMasks, textToShapes } from '../advanced/textToOutlines';
@@ -51,7 +52,7 @@ function engineItems() {
   ];
 }
 
-function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, onReduce, onShortcuts, onPalette, onTour, onSaveTemplate, isAdmin, router, t }) {
+function buildMenus({ mode, onShare, onCompSettings, onExport, onSaveFile, onOpenFile, onReduce, onShortcuts, onPalette, onTour, onSaveTemplate, isAdmin, router, t }) {
   const prefs = S().prefs;
   const hasSel = S().selection.some((id) => id !== CAPTIONS_ID);
   const open = allPanels(currentLayout(mode).tree);
@@ -64,6 +65,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       '-',
       { label: 'Save project to device…', shortcut: 'Ctrl+Shift+S', onClick: onSaveFile },
       { label: 'Sync to account', shortcut: 'Ctrl+S', onClick: () => import('../sync').then((m) => m.syncCurrent()) },
+      ...(['edit', 'comment'].includes(useTogether.getState().role) ? [] : [{ label: 'Share…', onClick: onShare }]),
       { label: 'Reduce project (remove unused media)…', onClick: onReduce },
       ...(isAdmin ? [{ label: S().doc?.templateSource?.id ? 'Update reel template…' : 'Save as reel template…', onClick: onSaveTemplate }] : []),
       '-',
@@ -71,6 +73,7 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
         { label: 'Media (video)…', onClick: onExport },
         { label: 'Frame as PNG', onClick: () => saveFrame('image/png') },
         { label: 'Frame as JPEG', onClick: () => saveFrame('image/jpeg') },
+        { label: 'Frame as EXR with layers', onClick: () => saveFrame('image/x-exr') },
       ] },
       '-',
       { label: 'Back to home', onClick: () => router.push('/dashboard') },
@@ -126,8 +129,6 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'Zoom in', shortcut: '=', onClick: () => S().setZoom(S().zoom * 1.25) },
       { label: 'Zoom out', shortcut: '-', onClick: () => S().setZoom(S().zoom / 1.25) },
       { label: 'Fit sequence in timeline', shortcut: 'Shift+Z', onClick: () => window.dispatchEvent(new Event('studio:fit-timeline')) },
-      '-',
-      { label: 'Sequence settings…', onClick: () => (S().select([]), S().showPanel('properties')) },
     ]],
     ['Markers', [
       { label: 'Mark In', shortcut: 'I', onClick: () => edit.markIn() },
@@ -153,17 +154,6 @@ function buildMenus({ mode, onCompSettings, onExport, onSaveFile, onOpenFile, on
       { label: 'Draw freely (Pencil)', onClick: pickPencil },
       { label: 'Add character', items: characterItems() },
       { label: 'Rig a limb…', disabled: S().selection.length < 2, onClick: pickRig },
-      '-',
-      { label: 'Align to frame', items: [
-        ['left', 'Left'], ['hcenter', 'Horizontal centre'], ['right', 'Right'], ['top', 'Top'], ['vcenter', 'Vertical centre'], ['bottom', 'Bottom'],
-      ].map(([m, l]) => ({ label: l, onClick: () => align(m, 'frame') })).concat([{ label: 'Centre in frame', onClick: () => align('center', 'frame') }]) },
-      { label: 'Align to each other', disabled: S().selection.length < 2, items: [
-        ['left', 'Left'], ['hcenter', 'Horizontal centre'], ['right', 'Right'], ['top', 'Top'], ['vcenter', 'Vertical centre'], ['bottom', 'Bottom'],
-      ].map(([m, l]) => ({ label: l, onClick: () => align(m, 'selection') })) },
-      { label: 'Distribute', disabled: S().selection.length < 3, items: [
-        { label: 'Horizontally', onClick: () => distribute('h') },
-        { label: 'Vertically', onClick: () => distribute('v') },
-      ] },
       '-',
       { label: 'Captions & transcript', onClick: () => S().showPanel('text') },
       { label: 'Caption style', onClick: () => (S().select([CAPTIONS_ID]), S().showPanel('properties')) },
@@ -209,20 +199,13 @@ export function MenuBar(props) {
   const saving = useStudio((s) => s.saving);
   // re-render on workspace changes so the dropdown shows the current one
   useStudio((s) => s.prefs.dock?.[mode]?.name);
-  const ws = currentLayout(mode).name;
+  const ws = presetLabel(mode, currentLayout(mode).name);
   const openAt = (e, items) => {
     const r = e.currentTarget.getBoundingClientRect();
     openMenu({ clientX: r.left, clientY: r.bottom + 1, preventDefault() {}, stopPropagation() {} }, items);
   };
   const [compSettings, setCompSettings] = useState(false);
   const menus = () => buildMenus({ ...props, mode, t, onCompSettings: () => setCompSettings(true) });
-  const projectMaximized = () => {
-    S().showPanel('project');
-    setTimeout(() => {
-      const el = document.querySelector('.dk-group[data-panel="project"]');
-      if (el) window.dispatchEvent(new CustomEvent('studio:set-maximized', { detail: el.dataset.groupId }));
-    }, 30);
-  };
   return (
     <header className="dk-menubar" role="menubar" aria-label="Menu bar">
       <Link href="/dashboard" onClick={onHome} className="dk-home" title="Back to home" aria-label="Back to home"><ArrowLeft className="w-4 h-4" /></Link>
@@ -231,11 +214,6 @@ export function MenuBar(props) {
           <button key={label} type="button" role="menuitem" className="dk-menu" onClick={(e) => openAt(e, menus().find((m) => m[0] === label)[1])}>{label}</button>
         ))}
       </nav>
-      <div className="dk-headtabs" role="tablist" aria-label="Workflow">
-        <button type="button" role="tab" aria-selected={false} onClick={projectMaximized} title="Bring in media: the Project panel, full size">Import</button>
-        <button type="button" role="tab" aria-selected onClick={() => window.dispatchEvent(new CustomEvent('studio:set-maximized', { detail: null }))}>Edit</button>
-        <button type="button" role="tab" aria-selected={false} onClick={onExport}>Export</button>
-      </div>
       <div className="dk-right">
         <input className="dk-name" size={Math.max(6, Math.min(28, name.length + 1))} value={name} aria-label={t('Project name')} title="Rename project"
           onChange={(e) => S().commit((d) => (d.name = e.target.value), 'name')} />

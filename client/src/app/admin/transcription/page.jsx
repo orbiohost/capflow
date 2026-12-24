@@ -40,7 +40,7 @@ export default function AdminTranscriptionPage() {
 
   const set = (key) => (v) => setForm((f) => ({ ...f, [key]: v?.target ? v.target.value : v }));
   const other = form.provider === 'wapi' ? 'Modal' : 'WAPI';
-  const { status, wapiKeySet } = data;
+  const { status, wapi, wapiKeySet } = data;
 
   const save = async () => {
     setError('');
@@ -109,6 +109,11 @@ export default function AdminTranscriptionPage() {
                 CUEITO_API_KEY is not set in server/.env, so jobs will use Modal until it is.
               </p>
             )}
+            {wapiKeySet && wapi && !wapi.ok && (
+              <p className="text-xs text-amber-400" role="alert">
+                Cueito does not accept the model “{wapi.model}” or the key right now, so WAPI jobs fail{form.fallback ? ' and Modal does the work' : ''}: {wapi.error}
+              </p>
+            )}
             <Toggle
               checked={form.fallback}
               onChange={set('fallback')}
@@ -120,8 +125,8 @@ export default function AdminTranscriptionPage() {
 
         <Card title="Models">
           <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Field label="WAPI model" hint={`Empty = ${status?.wapi?.defaultModel || 'CUEITO_MODEL from .env (wapi-v1)'}`}>
-              <Input value={form.wapiModel} onChange={set('wapiModel')} placeholder={status?.wapi?.defaultModel || 'wapi-v1'} maxLength={64} spellCheck={false} />
+            <Field label="WAPI model" hint={`Empty = ${wapi?.defaultModel || 'wapi-core'}`}>
+              <Input value={form.wapiModel} onChange={set('wapiModel')} placeholder={wapi?.defaultModel || 'wapi-core'} maxLength={64} spellCheck={false} />
             </Field>
             <Field label="Modal engine" hint="Which GPU engine runs when Modal is used">
               <Select value={form.modalEngine} onChange={set('modalEngine')}>
@@ -146,6 +151,7 @@ export default function AdminTranscriptionPage() {
 
         <Card title="Status" description="What the worker found when it last started. Restart the worker after changing keys in server/.env.">
           <div className="p-5 space-y-2 text-sm">
+            {wapi && <Status ok={wapi.ok} label={wapi.ok ? `Checked just now: Cueito accepts the key and the model ${wapi.model}` : `Checked just now: ${wapi.error}`} />}
             {!status ? (
               <p className="text-white/50 text-[13px]">No worker has reported yet. Start one (server/worker) and reload this page.</p>
             ) : (

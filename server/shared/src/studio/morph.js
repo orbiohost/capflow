@@ -10,6 +10,8 @@
  * fall along the line (which doesn't change how either looks), starting from the spot that makes the
  * points travel least. An outline without a partner grows from, or shrinks to, its own middle.
  */
+import { hasItems, itemFill, itemOutlines } from './shapeItems.js';
+
 const { abs, cos, hypot, max, min, PI, sin, tan } = Math;
 const P = (x, y, ix = 0, iy = 0, ox = 0, oy = 0) => ({ x, y, ix, iy, ox, oy });
 const num = (v) => v || 0;
@@ -123,6 +125,7 @@ function wound(list, evenodd) {
  */
 export function outlineOf(shape, corners = null) {
   if (!shape) return [];
+  if (hasItems(shape)) return wound(itemOutlines(shape));
   if (shape.type === 'path') return wound([{ points: shape.points || [], closed: shape.closed !== false }]);
   if (shape.type === 'contours') return wound(shape.contours || [], shape.rule === 'evenodd');
   if (shape.type === 'vector') return (shape.parts || []).flatMap((p) => wound(p.contours || [], p.rule === 'evenodd'));
@@ -133,7 +136,7 @@ export function outlineOf(shape, corners = null) {
 
 /** Make a shape BE these outlines (its animation was switched off). */
 export function setOutline(shape, list) {
-  for (const k of ['points', 'closed', 'contours', 'parts', 'rule']) delete shape[k];
+  for (const k of ['points', 'closed', 'contours', 'parts', 'rule', 'items']) delete shape[k];
   if (list.length === 1) Object.assign(shape, { type: 'path', points: structuredClone(list[0].points), closed: list[0].closed });
   else Object.assign(shape, { type: 'contours', contours: structuredClone(list), rule: 'nonzero' });
   shape.cap ||= 'round';
@@ -187,8 +190,11 @@ function resample(m, fractions, closed) {
   });
   const count = closed ? fractions.length : fractions.length - 1;
   const out = fractions.map((f, i) => {
-    const [x, y] = bez(m.parts[at[i].i].a, m.parts[at[i].i].b, at[i].s);
-    return P(x, y);
+    const { a, b } = m.parts[at[i].i], s = at[i].s;
+    const [x, y] = bez(a, b, s), p = P(x, y);
+    // a mask's soft edge, point by point
+    if (a.f || b.f) p.f = num(a.f) + (num(b.f) - num(a.f)) * s;
+    return p;
   });
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % fractions.length;
@@ -263,6 +269,13 @@ function match(a, b) {
   if (closed && turned.some((y, i) => i && y < turned[i - 1] - 1e-9)) return plain(ma, mb, off);
   return [resample(ma, pairs.map((p) => p[0]), closed), resample(mb, pairs.map((p) => p[1]), closed)];
 }
+const lines = new WeakMap(); // points -> { to, pair }
+/** Two closed point lists with their points matched up: [points of a, points of b], or null. */
+export function matchLines(a, b) {
+  let hit = lines.get(a);
+  if (!hit || hit.to !== b) lines.set(a, (hit = { to: b, pair: match({ closed: true, points: a }, { closed: true, points: b }) }));
+  return hit.pair;
+}
 function plain(ma, mb, off) {
   const f = [...new Set([...ma.frac.slice(0, -1), ...mb.frac.slice(0, -1).map((y) => (((y - off) % 1) + 1) % 1)].map((v) => Math.round(v * 1e6) / 1e6))].sort((x, y) => x - y);
   return [resample(ma, f, true), resample(mb, f.map((v) => (v + off) % 1), true)];
@@ -321,7 +334,7 @@ export function lerpOutlines(a, b, k) {
 
 const ownFill = (parts) => parts?.find((p) => p.fill !== undefined && p.fill !== 'transparent')?.fill;
 /** The one colour a shape is filled with (a drawing: its first part's). */
-export const fillOf = (shape) => (shape?.type === 'vector' && !shape.flat ? ownFill(shape.parts) : undefined) ?? shape?.fill;
+export const fillOf = (shape) => (hasItems(shape) ? itemFill(shape) : shape?.type === 'vector' && !shape.flat ? ownFill(shape.parts) : undefined) ?? shape?.fill;
 
 /** The shape as it is drawn with its path animated: its colours and outline, these lines. */
 export function shapeWithOutlines(shape, list) {

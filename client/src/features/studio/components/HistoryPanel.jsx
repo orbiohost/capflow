@@ -15,7 +15,7 @@ const S = useStudio.getState;
 const names = new WeakMap(); // snapshot -> its step name
 
 const FIELD_NAMES = [
-  ['color', 'Color'], ['audio', 'Audio'], ['text', 'Text'], ['transform', 'Transform'], ['keyframes', 'Keyframes'],
+  ['color', 'Colour'], ['audio', 'Audio'], ['text', 'Text'], ['transform', 'Transform'], ['keyframes', 'Keyframes'],
   ['effects', 'Effects'], ['gfx', 'Effects'], ['mask', 'Mask'], ['masks', 'Mask'], ['crop', 'Crop'], ['speed', 'Speed'],
   ['shape', 'Shape'], ['fill', 'Fill'], ['chroma', 'Chroma key'], ['transitionIn', 'Transition'], ['transitionOut', 'Transition'],
   ['label', 'Label'], ['name', 'Rename'], ['hidden', 'Visibility'], ['locked', 'Lock'],

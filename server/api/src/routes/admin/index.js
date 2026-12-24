@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { fixedMonthlyCost, minuteCost, planEconomics } from '@framity/shared';
 import { prisma } from '../../db.js';
+import { checkCueito, cueitoKey, defaultSpeechModel } from '../../lib/cueito.js';
 import { badRequest } from '../../lib/errors.js';
 import {
   DEFAULT_DOWNLOADER,
@@ -105,7 +106,9 @@ router.put('/customization', async (req, res) => res.json({ site: await saveSite
 // Transcription: provider order, fallback, models, speed. The worker reads it on every job.
 const transcriptionInfo = async () => {
   const [settings, status] = await Promise.all([getTranscription(), getTranscriptionStatus()]);
-  return { settings, defaults: DEFAULT_TRANSCRIPTION, status, wapiKeySet: Boolean(process.env.CUEITO_API_KEY?.trim()) };
+  // asked now, not when the worker started: a wrong model name shows right after Save
+  const wapi = await checkCueito(settings.wapiModel || defaultSpeechModel());
+  return { settings, defaults: DEFAULT_TRANSCRIPTION, status, wapi: { ...wapi, defaultModel: defaultSpeechModel() }, wapiKeySet: Boolean(cueitoKey()) };
 };
 router.get('/transcription', async (_req, res) => res.json(await transcriptionInfo()));
 router.put('/transcription', async (req, res) => {

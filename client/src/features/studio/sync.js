@@ -22,6 +22,7 @@ import { askForStorage } from '@/features/billing/UpgradeDialog';
 import { db } from './db';
 import { useStudio } from './store';
 import { askChoice } from './components/ui';
+import { CLIENT } from './together/store';
 
 export const SYNC_INTERVAL_MS = 15 * 60 * 1000;
 
@@ -41,6 +42,39 @@ function writeState(id, value) {
     else localStorage.removeItem(stateKey(id));
   } catch {}
 }
+
+// Projects of other people, shared with this account: { role: 'comment' | 'edit', owner: their name }.
+// Their files belong to the owner's account, so which of them it has is asked per project, not
+// remembered with this account's own files.
+const sharedKey = (id) => `capflow:studio:shared:${id}`;
+const ownerHas = new Map(); // project id -> the media ids its owner's account has
+export function sharedInfo(id) {
+  try {
+    return JSON.parse(localStorage.getItem(sharedKey(id)) || 'null');
+  } catch {
+    return null;
+  }
+}
+function writeShared(id, info) {
+  try {
+    if (info) localStorage.setItem(sharedKey(id), JSON.stringify(info));
+    else localStorage.removeItem(sharedKey(id));
+  } catch {}
+}
+/** The owner changed what this account may do in the open project. */
+export function setSharedRole(id, role) {
+  const info = sharedInfo(id);
+  if (info && info.role !== role) writeShared(id, { ...info, role });
+}
+/** May this account change the project? (A commenter's copy only ever follows.) */
+const mayEdit = (id) => sharedInfo(id)?.role !== 'comment';
+/** Note whose files these are: `media` { mediaId: key } from the server. */
+function learnMedia(id, media) {
+  if (sharedInfo(id)) ownerHas.set(id, new Set([...(ownerHas.get(id) || []), ...Object.keys(media || {})]));
+  else for (const [mediaId, key] of Object.entries(media || {})) rememberUploaded(mediaId, key);
+}
+const isUp = (id, mediaId) => (sharedInfo(id) ? !!ownerHas.get(id)?.has(mediaId) : !!uploadedKey(mediaId));
+
 const uploadedKey = (mediaId) => {
   try {
     return localStorage.getItem(mediaKey(mediaId));
@@ -106,6 +140,7 @@ export const isSignedOut = (e) => e?.status === 401;
 
 /** True when this device changed the project since it last synced it. */
 export function changedSinceSync(doc) {
+  if (!mayEdit(doc.id)) return false;
   const st = readState(doc.id);
   return !st || (doc.updatedAt || 0) > (st.localAt || 0);
 }
@@ -194,7 +229,7 @@ const storageRoom = () =>
  * Any other failure throws.
  */
 async function uploadMedia(doc, onProgress) {
-  const pending = [...filesOf(doc)].filter(([id]) => !uploadedKey(id));
+  const pending = [...filesOf(doc)].filter(([mediaId]) => !isUp(doc.id, mediaId));
   const result = { waiting: [], details: null };
   if (!pending.length) return result;
   // read sizes up front so progress follows bytes, not file count
@@ -211,7 +246,8 @@ async function uploadMedia(doc, onProgress) {
     result.waiting.push({ mediaId: job.mediaId, name: job.info.name, size: job.file.size });
     result.details = details || result.details;
   };
-  const room = await storageRoom();
+  // (a shared project's files go to its owner's storage: only the server knows what is left there)
+  const room = sharedInfo(doc.id) ? null : await storageRoom();
   if (room && jobs.reduce((n, j) => n + j.file.size, 0) > room.remaining) {
     // not everything fits: send what does, smallest first, and keep the rest waiting
     let left = room.remaining;
@@ -250,7 +286,7 @@ async function uploadMedia(doc, onProgress) {
           sent[i] = bytes;
           report();
         });
-        rememberUploaded(job.mediaId, key);
+        learnMedia(doc.id, { [job.mediaId]: key });
         sent[i] = job.file.size;
       } catch (e) {
         // no room for this one: it waits, the others carry on
@@ -275,7 +311,7 @@ async function uploadMedia(doc, onProgress) {
  */
 export async function pushProject(id, { force = false, onProgress } = {}) {
   const doc = await db.getProject(id);
-  if (!doc) return null;
+  if (!doc || !mayEdit(id)) return null;
   const { waiting, details } = await uploadMedia(doc, onProgress);
   onProgress?.('Saving to your account', 1);
   const st = readState(id);
@@ -283,7 +319,7 @@ export async function pushProject(id, { force = false, onProgress } = {}) {
   try {
     res = await api(`/api/studio/projects/${encodeURIComponent(id)}`, {
       method: 'PUT',
-      body: { doc, baseVersion: st?.version ?? null, force },
+      body: { doc, baseVersion: st?.version ?? null, force, client: CLIENT },
     });
   } catch (e) {
     if (e.status === 409) throw new ConflictError(e);
@@ -309,7 +345,7 @@ async function pushWithRoom(id, { auto, ...opts }) {
     } catch (e) {
       if (!(e instanceof StorageFullError)) throw e;
       setStatus({ state: 'storageFull', at: Date.now(), message: e.message, progress: null });
-      if (auto || !(await askForStorage(e))) throw e;
+      if (auto || sharedInfo(id) || !(await askForStorage(e))) throw e;
       setStatus({ state: 'syncing', message: 'Uploading the files that were waiting…', progress: null });
     }
   }
@@ -321,9 +357,9 @@ async function pushWithRoom(id, { auto, ...opts }) {
 const KEEPALIVE_MAX = 63 * 1024;
 export function pushOnUnload(doc) {
   const st = readState(doc.id);
-  if (!st || [...filesOf(doc).keys()].some((id) => !uploadedKey(id))) return null;
+  if (!st || !mayEdit(doc.id) || [...filesOf(doc).keys()].some((mediaId) => !isUp(doc.id, mediaId))) return null;
   const { thumb, ...rest } = doc;
-  const body = JSON.stringify({ doc: rest, baseVersion: st.version ?? null, force: false });
+  const body = JSON.stringify({ doc: rest, baseVersion: st.version ?? null, force: false, client: CLIENT });
   if (body.length > KEEPALIVE_MAX) return null;
   return fetch(`/api/studio/projects/${encodeURIComponent(doc.id)}`, {
     method: 'PUT',
@@ -378,10 +414,11 @@ async function fetchRemote(id) {
   }
 }
 
-async function storeRemote({ project, doc, media }) {
+async function storeRemote({ project, doc, media, shared }) {
+  writeShared(doc.id, shared);
   const saved = { ...doc, thumb: project.thumb || doc.thumb, updatedAt: project.updatedAt || doc.updatedAt || Date.now() };
   await db.saveProject(saved);
-  for (const [mediaId, key] of Object.entries(media || {})) rememberUploaded(mediaId, key);
+  learnMedia(doc.id, media);
   writeState(doc.id, { version: project.version, localAt: saved.updatedAt, syncedAt: Date.now() });
   return saved;
 }
@@ -550,7 +587,7 @@ async function downloadMissingMedia(doc, media, onProgress) {
 /** Get the files of `doc` this device doesn't have. Returns the names of those that can't be had. */
 export async function fetchMissing(doc, media) {
   const r = await downloadMissingMedia(doc, media || {});
-  for (const [mediaId, key] of Object.entries(media || {})) rememberUploaded(mediaId, key);
+  learnMedia(doc.id, media);
   return [...r.failed, ...r.unavailable];
 }
 
@@ -584,6 +621,8 @@ export async function prepareProject(id, onProgress) {
     return {};
   }
   if (!remote) return {};
+  writeShared(id, remote.shared);
+  learnMedia(id, remote.media);
   onProgress?.('Checking for changes', null, { project: { name: remote.project.name, thumb: remote.project.thumb } });
   const local = await db.getProject(id);
   adoptOwnPush(local, remote.project);
@@ -611,12 +650,13 @@ export async function takeRemote(id, onProgress) {
 }
 
 /**
- * An AI assistant saved this project (MCP): bring its version into the open editor without
+ * An AI assistant saved this project (MCP), or somebody else who has it open (person): bring its version into the open editor without
  * reopening it. Edits the user made meanwhile are merged in (setting by setting; theirs win where
  * both changed the same one), never dropped. ready() resolves when the user isn't in the middle of
- * a drag; onApply(before, after) is told about the change. Resolves to true when something changed.
+ * a drag; onApply(before, after) is told about the change. A person's changes are not a step of this
+ * user's undo: undoing goes on taking back only what they did themselves. Resolves to true when something changed.
  */
-export async function takeAssistantEdit(id, { ready, onApply } = {}) {
+export async function takeAssistantEdit(id, { ready, onApply, person = false } = {}) {
   if (current) await current.catch(() => {});
   const remote = await fetchRemote(id);
   if (!remote || remote.project.version <= syncedVersion(id)) return false;
@@ -633,8 +673,11 @@ export async function takeAssistantEdit(id, { ready, onApply } = {}) {
   s.flushEdits();
   const mine = useStudio.getState().doc;
   const theirs = { ...remote.doc, thumb: mine.thumb || remote.project.thumb, updatedAt: remote.project.updatedAt || Date.now() };
+  // each earlier state of this user's undo gets the other person's changes too
+  const base = synced?.id === id ? synced.doc : mine;
+  const rebase = person ? (doc) => mergeDocs(base, doc, theirs) : null;
   if (!hasUnsynced()) {
-    s.applyRemote(theirs);
+    s.applyRemote(theirs, { rebase });
     synced = { id, doc: theirs };
     onApply?.(mine, theirs);
     await storeRemote(remote);
@@ -642,17 +685,17 @@ export async function takeAssistantEdit(id, { ready, onApply } = {}) {
   }
   if (synced?.id !== id) {
     // no common version to compare with (edited offline before this session): the user chooses
-    setStatus({ state: 'conflict', message: 'Your AI assistant changed this project too. Click Sync to choose which version to keep.', progress: null });
+    setStatus({ state: 'conflict', message: `${person ? 'Someone else' : 'Your AI assistant'} changed this project too. Click Sync to choose which version to keep.`, progress: null });
     return false;
   }
   const merged = { ...mergeDocs(synced.doc, mine, theirs), thumb: mine.thumb };
   merged.updatedAt = Math.max(Date.now(), theirs.updatedAt + 1, (s.savedAt || 0) + 1);
   // the server has `theirs`; what is in the editor is newer and still has to go up
   writeState(id, { version: remote.project.version, localAt: theirs.updatedAt, syncedAt: Date.now() });
-  for (const [mediaId, key] of Object.entries(remote.media || {})) rememberUploaded(mediaId, key);
+  learnMedia(id, remote.media);
   synced = { id, doc: theirs };
   conflictIds.delete(id);
-  s.applyRemote(merged, { unsaved: true });
+  s.applyRemote(merged, { unsaved: true, rebase });
   onApply?.(mine, merged);
   syncCurrent({ auto: true });
   return true;
@@ -660,6 +703,7 @@ export async function takeAssistantEdit(id, { ready, onApply } = {}) {
 
 export async function deleteRemote(id) {
   writeState(id, null);
+  writeShared(id, null);
   try {
     await api(`/api/studio/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
   } catch (e) {
@@ -687,6 +731,7 @@ export function syncAll({ onProgress } = {}) {
       const { projects: remote } = await api('/api/studio/projects');
       const remoteIds = new Set(remote.map((p) => p.id));
       for (const r of remote) {
+        writeShared(r.id, r.shared);
         const local = await db.getProject(r.id);
         adoptOwnPush(local, r);
         const st = readState(r.id);
@@ -703,10 +748,11 @@ export function syncAll({ onProgress } = {}) {
         if (!local) continue;
         const st = readState(p.id);
         if (st && !remoteIds.has(p.id)) {
-          // gone from the account: deleted on another device
-          if (!changedSinceSync(local)) {
+          // gone from the account: deleted on another device, or no longer shared with it
+          if (sharedInfo(p.id) || !changedSinceSync(local)) {
             await db.deleteProject(p.id);
             writeState(p.id, null);
+            writeShared(p.id, null);
             changed = true;
             continue;
           }
@@ -769,7 +815,9 @@ export async function checkRemote(id) {
   }
   const remote = list.find((p) => p.id === id);
   const local = await db.getProject(id);
-  if (!remote || !local || adoptOwnPush(local, remote)) return null;
+  if (!remote || !local) return null;
+  writeShared(id, remote.shared);
+  if (adoptOwnPush(local, remote)) return null;
   if (remote.version <= (readState(id)?.version || 0)) return null;
   if (changedSinceSync(local)) {
     setStatus({ state: 'conflict', message: 'Changed on another device too. Click Sync to choose which version to keep.', progress: null });
@@ -792,13 +840,19 @@ export function syncCurrent({ auto = false } = {}) {
     try {
       if (s.dirty) await s.save();
       const doc = await db.getProject(id);
-      if (!doc || (auto && !needsPush(doc))) return true;
+      if (!doc || !mayEdit(id) || (auto && !needsPush(doc))) return true;
       setStatus({ state: 'syncing', message: 'Syncing…', progress: null });
       const onProgress = (message, progress) => setStatus({ message, progress });
       try {
         await pushWithRoom(id, { onProgress, auto });
       } catch (e) {
         if (!(e instanceof ConflictError)) throw e;
+        // somebody saved a moment ago, from the same version: both changes are kept (then it goes up again)
+        if (synced?.id === id) {
+          setTimeout(() => window.dispatchEvent(new CustomEvent('studio:take-edits', { detail: id })), 0);
+          setStatus({ state: 'syncing', message: 'Bringing in changes made elsewhere…', progress: null });
+          return false;
+        }
         conflictIds.add(id);
         if (auto) {
           setStatus({ state: 'conflict', message: 'Changed on another device too. Click Sync to choose which version to keep.', progress: null });
@@ -808,7 +862,8 @@ export function syncCurrent({ auto = false } = {}) {
           title: 'Changed on two devices',
           message: 'This project was also changed on another device since this one last synced. Which version do you want to keep?',
           options: [
-            { value: 'local', label: 'Keep this device’s version', description: 'The version on the other device is replaced.', primary: true },
+            // (in someone else's project nobody puts their version over the owner's)
+            ...(sharedInfo(id) ? [] : [{ value: 'local', label: 'Keep this device’s version', description: 'The version on the other device is replaced.', primary: true }]),
             { value: 'remote', label: 'Use the other device’s version', description: 'This project reloads with the other version.' },
           ],
         });

@@ -4,7 +4,7 @@
  * the Advanced timeline's Effects & Presets button all use it.
  *
  *   search · a category dropdown (All, Favourites, Recent, Trending, categories, Filters,
- *   Overlays, Transitions) · a grid of thumbnails
+ *   Overlays) · a grid of thumbnails
  *
  * Click a tile: add it to the selected clip (or the top clip under the playhead). Hover a tile for a
  * moment: try it on the preview without changing the project. Drag a tile onto a clip in the
@@ -18,11 +18,10 @@ import { useT } from '../../i18n';
 import { getPlayer } from '../../engine/player';
 import { perfProfile } from '../../engine/perf';
 import { askText } from '../ui';
-import { presetFrom } from '../../advanced/presets';
+import { animationFrom, hasAnimation, presetFrom } from '../../advanced/presets';
 import { compAt } from '../../advanced/comp';
 import { THUMB_H, THUMB_W, captureBase, onBaseChange, renderThumb, requestThumb } from '../FxPreview';
 import { EFFECT_MIME } from '../Timeline';
-import { TransitionsPanel } from '../panels/LibraryPanels';
 import './effectsLibrary.css';
 import { CategorySelect, LibrarySearch } from '../panels/LibraryHeader';
 import { applyItem, applyToAdjustment, itemsFor, libraryChips, libraryItems, targetsFor, toggleFavourite, withItem } from './library';
@@ -32,7 +31,7 @@ const HOVER_TRY_MS = 250;
 const NONE = [];
 
 /**
- * popover: shown for one clip (`ids`), closed after a pick (`onClose`); no overlays or transitions.
+ * popover: shown for one clip (`ids`), closed after a pick (`onClose`); no overlays.
  * path: Advanced, the composition the clips are in. onGfx(type): the Advanced timeline adds its
  * own way (it opens the new effect's rows).
  */
@@ -43,14 +42,14 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
   const recent = useStudio((s) => s.prefs.fxRecent) || NONE;
   const presets = useStudio((s) => s.prefs.fxPresets) || NONE;
   const items = useMemo(() => libraryItems(advanced, { withOverlays: !popover, presets }), [advanced, popover, presets]);
-  const chips = useMemo(() => libraryChips(advanced, { withOverlays: !popover, withTransitions: !popover }), [advanced, popover]);
+  const chips = useMemo(() => libraryChips(advanced, { withOverlays: !popover }), [advanced, popover]);
   const [chip, setChip] = useState('all');
   const [query, setQuery] = useState('');
   const [needClip, setNeedClip] = useState(null); // an item clicked with no clip to put it on
   const openPath = useStudio((s) => s.compPath);
   const path = fixedPath || openPath;
   const [hovered, setHovered] = useState(null);
-  const shown = chip === 'Transitions' && !query.trim() ? null : itemsFor(items, chip, query, { favs, recent });
+  const shown = itemsFor(items, chip, query, { favs, recent });
   // what the item already on the selected clip (a tick on its tile)
   const appliedKey = useStudio((s) => {
     const id = ids?.[0] || s.selection[s.selection.length - 1];
@@ -109,14 +108,14 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
     if (focus) openEffectControls(focus[0], focus[1]);
   };
 
-  const savePreset = async () => {
+  const savePreset = async (whole = false) => {
     const id = ids?.[0] || S().selection[S().selection.length - 1];
-    const src = id && compAt(S().doc, path).clips.find((c) => c.id === id && c.gfx?.length);
-    if (!src) return S().notify('Select a layer that has effects to save them as a preset');
+    const src = id && compAt(S().doc, path).clips.find((c) => c.id === id && (whole ? hasAnimation(c) || c.gfx?.length : c.gfx?.length));
+    if (!src) return S().notify(whole ? 'Select a layer that is animated to save its animation as a preset' : 'Select a layer that has effects to save them as a preset');
     onClose?.();
-    const name = await askText({ title: 'Save effect preset', label: 'Preset name', value: `${src.name || 'Layer'} look` });
+    const name = await askText({ title: whole ? 'Save animation preset' : 'Save effect preset', label: 'Preset name', value: `${src.name || 'Layer'} ${whole ? 'animation' : 'look'}` });
     if (!name) return;
-    S().setPref('fxPresets', [...presets.filter((p) => p.name !== name), presetFrom(src, name)]);
+    S().setPref('fxPresets', [...presets.filter((p) => p.name !== name), (whole ? animationFrom : presetFrom)(src, name)]);
     S().notify(`Saved “${name}”`);
   };
 
@@ -131,7 +130,7 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
             autoFocus: popover,
             onKeyDown: (e) => {
               if (e.key === 'Escape') (query ? setQuery('') : onClose?.());
-              if (e.key === 'Enter' && shown?.[0]) pick(shown[0]);
+              if (e.key === 'Enter' && shown[0]) pick(shown[0]);
             },
           }}
           right={<CategorySelect label={t('Category')} items={chips.map(([id, label]) => [id, t(label)])} value={chip} onPick={setChip} />}
@@ -151,9 +150,7 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
       </div>
 
       <div className="fxl-body">
-        {shown === null ? (
-          <TransitionsPanel embedded />
-        ) : !shown.length ? (
+        {!shown.length ? (
           <p className="fxl-empty">
             {query.trim() ? `${t('Nothing matches')} “${query.trim()}”.` : chip === 'fav' ? t('Star an effect (☆) to keep it here.') : chip === 'recent' ? t('Effects you use show up here.') : t('Nothing here.')}
           </p>
@@ -171,10 +168,16 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
           </div>
         )}
         {advanced && chip === 'Presets' && !query.trim() && (
-          <button type="button" className="st-fx-adjust" onClick={savePreset}>
-            <Sparkles className="w-4 h-4 shrink-0" />
-            <span className="flex-1 text-left">{t('Save the selected layer’s effects as a preset')}</span>
-          </button>
+          <>
+            <button type="button" className="st-fx-adjust" onClick={() => savePreset()}>
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span className="flex-1 text-left">{t('Save the selected layer’s effects as a preset')}</span>
+            </button>
+            <button type="button" className="st-fx-adjust" onClick={() => savePreset(true)}>
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span className="flex-1 text-left">{t('Save its whole animation as a preset')}</span>
+            </button>
+          </>
         )}
       </div>
     </div>

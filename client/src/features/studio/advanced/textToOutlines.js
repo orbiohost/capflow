@@ -10,7 +10,7 @@
  * The text layer is hidden, as After Effects does, so the outlines show in its place.
  */
 import { useStudio } from '../store';
-import { frameSize } from '../model';
+import { frameSize, textWithPath, withWordsAt } from '../model';
 import { getPlayer } from '../engine/player';
 import { toFrame, toLocal } from '../layoutSpace';
 import { contourArea, contourBounds, textOutlines } from '../engine/textOutlines';
@@ -26,7 +26,7 @@ export const MASKABLE = (c) => !['audio', 'camera', 'light', 'null'].includes(c.
  * The text layer `id` of the open composition (or of `path`). agent: the AI assistant asked, so
  * what goes wrong is thrown for it to read, and the user's selection and messages are left alone.
  */
-function textLayer(id, { path, agent } = {}) {
+function textLayer(id, { path, agent, time } = {}) {
   const st = S();
   const at = path || st.compPath;
   const comp = compAt(st.doc, at);
@@ -35,13 +35,15 @@ function textLayer(id, { path, agent } = {}) {
     if (agent) throw new Error('That layer is not a text layer');
     return null;
   }
-  return { st, comp, clip, path: at, agent: !!agent };
+  // animated Source Text: the words it shows at the playhead
+  const lt = (agent ? time ?? clip.start : toCompTime(comp, st.time)) - clip.start;
+  return { st, comp, clip: withWordsAt(clip, lt), path: at, agent: !!agent };
 }
 
 /** The outlines, or null with a message saying why there are none. */
 async function outlinesOf(st, clip, agent = false) {
   if (!agent) st.notify(`Reading the outlines of ${clip.text.font || 'the font'}…`);
-  const r = await textOutlines(clip.text, st.doc);
+  const r = await textOutlines(textWithPath(clip), st.doc);
   if (!r.glyphs.length) {
     const msg = `Couldn't read the letters of "${clip.text.font}". Fonts from Google Fonts and fonts uploaded to the project work; fonts only on this computer don't.`;
     if (agent) throw new Error(msg);

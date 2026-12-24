@@ -9,6 +9,7 @@ import { setShapeOp } from '@framity/shared/studio/layers';
 import { SHAPES, STICKER_ANIMS } from '@framity/shared/studio/catalog';
 import { SvgError, boundsOf, parsePath, parseSvg } from '@framity/shared/studio/svg';
 import { MAX_SVG_LAYERS, drawing, drawingBox, svgLayers } from '@framity/shared/studio/svgLayers';
+import { hasItems, paintItems } from '@framity/shared/studio/shapeItems';
 import { LOOK_ARGS, applyLook } from './look.js';
 import { BASE, CLIP_CHANGES, EASE_HELP, P, PAINT, applyClipChanges, brief, easeArg, easeOf, editableClip, num, obj, oneOf, paint, paintArg, placeLayer, round, str } from './helpers.js';
 
@@ -79,11 +80,21 @@ const OPERATORS = {
   offset: { amount: ['ofAmount', -1000, 1000] },
   dash: { length: ['daLength', 0, 2000], gap: ['daGap', 0, 2000], offset: ['daOffset', -10000, 10000] },
   taper: { start: ['taStart', 0, 1], end: ['taEnd', 0, 1] },
+  wave: { amount: ['waAmount', 0, 1], length: ['waLength', 2, 5000], phase: ['waPhase', -36000, 36000] },
 };
 
 /** Colours, outline, animation, draw-on and repeat, for a new shape or one that changes. */
 function styleShape(doc, clip, a) {
   const s = clip.shape;
+  if (hasItems(s)) {
+    for (const k of ['draw_on', 'repeat', 'operators']) if (a[k] !== undefined) throw badRequest(`This shape has a list of contents: use edit_shape_contents for ${k}`);
+    if (a.animation !== undefined) s.anim = oneOf(a.animation, STICKER_ANIMS.map(([id]) => id), 'animation');
+    paintItems(s, {
+      ...(a.fill !== undefined ? { fill: paint(a.fill, 'fill') } : {}), ...(a.stroke !== undefined ? { stroke: paint(a.stroke, 'stroke') } : {}),
+      ...(a.stroke_width !== undefined ? { strokeWidth: num(a.stroke_width, 'stroke_width', { min: 0, max: 500 }) } : {}),
+    });
+    return;
+  }
   const recolour = (key, value) => {
     s[key] = value;
     delete clip.keyframes[`shape.${key}`];
@@ -170,7 +181,7 @@ const SHAPE_ARGS = {
   stroke_width: { type: 'number', description: 'Outline width in px of a 1080 px tall frame; 0 = none' },
   draw_on: { type: ['object', 'null'], description: `The outline draws itself, then the fill fades in. null = off. ease: ${EASE_HELP}`, properties: { duration: { type: 'number', description: 'Seconds, default 1' }, delay: { type: 'number' }, ease: easeArg(), out_duration: { type: 'number', description: 'Also wipe the line away over the last seconds of the clip' } } },
   repeat: { type: ['object', 'null'], description: 'Copies, each offset from the one before: copies, x / y (fractions of the frame), rotation (degrees), scale, opacity (of the last copy). null = off. E.g. 12 copies turned 30° make a flower or a clock face', properties: { copies: { type: 'integer' }, x: { type: 'number' }, y: { type: 'number' }, rotation: { type: 'number' }, scale: { type: 'number' }, opacity: { type: 'number' } } },
-  operators: { type: 'object', description: 'After Effects style shape operators, by name; null switches one off, true switches it on with its defaults. round { radius }, zigzag { size, ridges (per side), smooth }, pucker { amount -2..2: below 0 puckers, above 0 bloats }, twist { angle }, wiggle { size, detail, speed (per second) } = a hand-drawn wobble, offset { amount } grows (or shrinks) the outline, dash { length, gap, offset } (length 0 = dots), taper { start, end: 0..1 of the line }. Sizes in px of a 1080 px tall frame. Each setting can be keyframed with set_keyframes: ' + Object.values(OPERATORS).flatMap((o) => Object.values(o).map(([k]) => `shape.${k}`)).join(', '), properties: Object.fromEntries(Object.keys(OPERATORS).map((id) => [id, { type: ['object', 'boolean', 'null'] }])) },
+  operators: { type: 'object', description: 'After Effects style shape operators, by name; null switches one off, true switches it on with its defaults. round { radius }, zigzag { size, ridges (per side), smooth }, pucker { amount -2..2: below 0 puckers, above 0 bloats }, twist { angle }, wiggle { size, detail, speed (per second) } = a hand-drawn wobble, offset { amount } grows (or shrinks) the outline, dash { length, gap, offset } (length 0 = dots), taper { start, end: 0..1 of the line }, wave { amount 0..1, length, phase } makes the line thicker and thinner along the way. Sizes in px of a 1080 px tall frame. Each setting can be keyframed with set_keyframes: ' + Object.values(OPERATORS).flatMap((o) => Object.values(o).map(([k]) => `shape.${k}`)).join(', '), properties: Object.fromEntries(Object.keys(OPERATORS).map((id) => [id, { type: ['object', 'boolean', 'null'] }])) },
   animation: { type: 'string', enum: STICKER_ANIMS.map(([id]) => id), description: 'A simple looping motion' },
   name: { type: 'string' },
   transform: CLIP_CHANGES.transform,
@@ -212,7 +223,7 @@ export const SHAPE_TOOLS = [
         const g = geometry(doc, a, clip.shape);
         const { type, points, closed, parts, w, h } = g.shape;
         const keep = { ...clip.shape };
-        for (const k of ['points', 'closed', 'parts', 'cap']) delete keep[k];
+        for (const k of ['points', 'closed', 'parts', 'items', 'cap']) delete keep[k];
         // the old colours stay, unless the new drawing brings its own
         clip.shape = { ...keep, ...(a.svg !== undefined ? g.shape : { type, points, closed, parts, w, h, ...(g.shape.cap ? { cap: g.shape.cap } : {}) }) };
         if (!(clip.shape.strokeWidth > 0) && closed === false) Object.assign(clip.shape, { stroke: g.shape.stroke, strokeWidth: g.shape.strokeWidth || 8 });

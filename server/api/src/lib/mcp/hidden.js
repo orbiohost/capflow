@@ -26,6 +26,7 @@ const ROUTES = [
   ['GET', /^\/api\/studio\/projects\/([\w-]+)\/events$/],
   ['POST', /^\/api\/studio\/projects\/([\w-]+)\/agent\/(?:replies|previews)\/[\w-]+$/],
   ['PUT', /^\/api\/studio\/projects\/([\w-]+)\/agent\/previews\/[\w-]+$/],
+  ['PUT', /^\/api\/studio\/projects\/([\w-]+)\/agent\/sounds\/[\w-]+$/],
   ['POST', /^\/api\/studio\/projects\/([\w-]+)\/agent\/hidden$/],
   ['GET', /^\/api\/media\/[\w./-]+$/], // the route itself checks that the file is the user's
 ];

@@ -6,6 +6,7 @@
  * Units: `scale` turns the stored value into the shown one (0.25 -> 25 with scale 100).
  */
 import { GLASS_DEFAULTS, baseValue, canGlass, canRound, hasAudio, hasGlass, scaleSplit, valueAt } from '../../../model';
+import { shownName } from '../../../spelling';
 import { CLONER_NUMBERS, clonerNumbers, hasCloner } from '@framity/shared/studio/cloner';
 import { EFFECTS, effectDefaults } from '../../../engine/catalog';
 import { GFX_BY_TYPE, effectParams, isAnimatable, makeEffect, paramKeys } from '../../../engine/gfx/effects';
@@ -87,12 +88,13 @@ function gfxSection(clip, e) {
   const rows = effectParams(def, e).map((p) => {
     if (isAnimatable(p)) {
       const keys = paramKeys(p);
-      return { id: `gfx.${e.id}.${p.key}`, label: p.label, keys: keys.map((k) => `gfx.${e.id}.${k}`), axes: keys.length > 1 ? ['X', 'Y'] : null, unit: GFX_UNIT(p), def: keys.map((k, j) => Number(Array.isArray(p.def) ? p.def[j] : p.def) || 0) };
+      return { id: `gfx.${e.id}.${p.key}`, label: shownName(p.label), keys: keys.map((k) => `gfx.${e.id}.${k}`), axes: keys.length > 1 ? ['X', 'Y'] : null, unit: GFX_UNIT(p), def: keys.map((k, j) => Number(Array.isArray(p.def) ? p.def[j] : p.def) || 0) };
     }
-    return { id: `gfx.${e.id}.${p.key}`, label: p.label, static: true, param: p };
+    return { id: `gfx.${e.id}.${p.key}`, label: shownName(p.label), static: true, param: p };
   });
+  if (def.handles || e.type === 'cornerPin') rows.unshift({ id: `gfx.${e.id}.handles`, label: 'Handles in the viewer', static: true, param: { key: 'handles', type: 'warpHandles' } });
   // compute-only effects (Pixel Sort) pass the layer through without WebGPU: say so
-  const title = def.needsWebGPU && def.type !== 'customShader' && !gpuStatus().on ? `${def.name} (needs WebGPU)` : def.name;
+  const title = def.needsWebGPU && def.type !== 'customShader' && !gpuStatus().on ? `${shownName(def.name)} (needs WebGPU)` : shownName(def.name);
   return { id: `gfx:${e.id}`, kind: 'gfx', title, effect: e, rows, on: e.enabled !== false };
 }
 
@@ -108,7 +110,7 @@ export function sectionsFor(clip, media) {
   if (k === 'text') out.push({ id: 'text', kind: 'fixed', title: 'Text', rows: textRows(clip) });
   if (k === 'shape') out.push({ id: 'shape', kind: 'fixed', title: 'Shape', rows: shapeRows(clip) });
   if (visual) {
-    out.push({ id: 'motion', kind: 'fixed', title: 'Motion', rows: motionRows(clip), switch: true, on: !off.has('motion'), presets: true });
+    out.push({ id: 'motion', kind: 'fixed', title: 'Motion', rows: motionRows(clip), switch: true, on: !off.has('motion') });
     out.push({
       id: 'opacity', kind: 'fixed', title: 'Opacity & blend', switch: true, on: !off.has('opacity'),
       rows: [{ id: 'opacity', label: 'Opacity', keys: ['opacity'], unit: pct(0, 100), def: [1] }, { id: 'blend', label: 'Blend mode', static: true, blend: true }],
@@ -160,7 +162,7 @@ export function rowEdited(clip, row) {
     if (row.param) {
       const id = row.id.split('.')[1];
       const e = clip.gfx?.find((x) => x.id === id);
-      if (row.param.type === 'code') return false; // a shader's source is never "edited away from" a default
+      if (row.param.type === 'code' || row.param.type === 'warpHandles') return false; // a shader's source is never "edited away from" a default
       const fresh = e && makeEffect(e.type)?.params;
       const was = e?.type === 'customShader' ? row.param.def : fresh?.[row.param.key];
       return !!e && JSON.stringify(e.params[row.param.key]) !== JSON.stringify(was);

@@ -2,13 +2,18 @@
  * Several styles in one text layer: "Ship **faster**" with one word in another colour, weight, font
  * or size.
  *
- * text.runs = { of, list: [{ from, to, color?, font?, weight?, italic?, size? }] }, from / to counted
- * in characters of `of`, the words the styles were set on; size is a multiple of the layer's size.
+ * text.runs = { of, list: [{ from, to, color?, font?, weight?, italic?, size?, shift?, track? }] },
+ * from / to counted in characters of `of`, the words the styles were set on; size is a multiple of the
+ * layer's size, shift how far the words stand above the baseline (a fraction of the layer's size), track
+ * extra room after each letter (thousandths of the letters' size: kerning by hand).
  * When the words are changed later (typing, a template, an expression), the ranges move with them:
  * they are worked out from what the two texts have in common, so nobody who changes the content
  * needs to know about runs.
  */
-export const RUN_KEYS = ['color', 'font', 'weight', 'italic', 'size'];
+export const RUN_KEYS = ['color', 'font', 'weight', 'italic', 'size', 'shift', 'track'];
+/** Superscript and subscript: smaller, and off the baseline. */
+export const SUPER = { size: 0.6, shift: 0.33 };
+export const SUB = { size: 0.6, shift: -0.14 };
 
 /** The ranges for `content`, in order and not overlapping. */
 export function runsFor(runs, content) {

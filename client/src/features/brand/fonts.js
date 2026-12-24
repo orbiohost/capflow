@@ -41,8 +41,16 @@ function addStylesheet(id, href, fallback) {
   link.id = id;
   link.rel = 'stylesheet';
   link.href = href;
-  if (fallback && fallback !== href) link.onerror = () => (link.onerror = null, (link.href = fallback));
-  document.head.appendChild(link);
+  // resolves when the fonts in it are known: before that, asking for one gives nothing
+  return new Promise((resolve) => {
+    link.onload = () => resolve();
+    link.onerror = () => {
+      if (!fallback || link.href === fallback || fallback === href) return resolve();
+      link.onerror = () => resolve();
+      link.href = fallback;
+    };
+    document.head.appendChild(link);
+  });
 }
 
 /** Make a Google font usable by name. Only its stylesheet loads; the browser fetches the files it draws. */
@@ -55,10 +63,10 @@ export function loadGoogleFont(family) {
     : googleFontCatalog()
         .catch(() => null)
         .then((c) => {
-          if (document.getElementById(id)) return;
+          if (document.getElementById(id)) return undefined;
           const known = c?.byFamily.get(family.toLowerCase());
           // a family outside the catalogue (newer than it) still gets its default style
-          addStylesheet(id, googleFontUrl(known?.family || family, known?.variants), googleFontUrl(family));
+          return addStylesheet(id, googleFontUrl(known?.family || family, known?.variants), googleFontUrl(family));
         });
   loaded.set(family, p);
   return p;

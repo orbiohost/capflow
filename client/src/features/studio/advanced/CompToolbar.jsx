@@ -1,5 +1,6 @@
 'use client';
 
+import { PAINT_BLENDS } from '../engine/paintStroke';
 import {
   ChevronDown, ChevronRight, Layers2, Plus, Search, Sparkles, X, ZoomIn, ZoomOut, LineChart, Orbit, Move, ArrowUpDown, Camera, Brush, Eraser, Stamp, Gauge, TrendingUp, ArrowLeft, Wrench,
 } from 'lucide-react';
@@ -9,15 +10,16 @@ import { essentialsOf } from './essentials';
 import { queueItemFor, useRenderQueue } from './renderQueue';
 import { useStudio } from '../store';
 import { openMenu } from '../components/ui';
+import { VIEWS } from '../components/SideViews';
 import { RenderButton } from '../components/CacheSettings';
-import { NEW_LAYERS, commitComp, setWorkArea, LIGHT_TYPES } from './comp';
+import { NEW_LAYERS, commitComp, setWorkArea, LIGHT_TYPES, MESHES } from './comp';
 import { characterItems } from '../drawing';
 import { PIN_TYPES } from '../engine/gfx/puppet';
+import { LIQUIFY_TOOLS } from '../engine/gfx/warps';
 import { Scrub } from './layerProps';
 import { S } from './compShared';
 import { CompTimecode } from './CompRuler';
 
-const VIEWS = [['active', 'Active Camera'], ['front', 'Front'], ['back', 'Back'], ['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom'], ['custom', 'Custom View']];
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
 
 /**
@@ -25,10 +27,12 @@ const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
  * Tools menu (Tracker & AI, data, scripts, precompose, render queue, cache and the comp switches).
  * Paint, puppet and 3D tools add their own bars while they're in use.
  */
-export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, zoomTo, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setRqOpen, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
+const SHARE = { to: (v) => v * 100, from: (d) => Math.max(0, Math.min(1, d / 100)), step: 0.5, suffix: '%' };
+
+export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fps, hideShy, setHideShy, query, setQuery, view, zoomTo, graph, setGraph, graphMode, setGraphMode, setScriptsOpen, setDialog, setRqOpen, compSel, selLayers, compTime, addLayer, doPrecompose, effectBrowser, ramPreview, trackMenu, owner, essentialsMenu, insertTemplate, sources, dataMenu, brush, setBrush, ram, wa }) {
   const openRenderQueue = () => (S().dockActive ? S().showPanel('renderQueue') : setRqOpen(true));
   const layerMenu = (e) => openMenu(e, [
-    ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : { label, onClick: () => addLayer(k) })),
+    ...NEW_LAYERS.map(([k, label]) => (k === 'light' ? { label, items: LIGHT_TYPES.map(([lt, ll]) => ({ label: ll, onClick: () => addLayer('light', lt) })) } : k === 'model' ? { label, items: MESHES.map(([m, ml]) => ({ label: ml, onClick: () => addLayer('model', m) })) } : { label, onClick: () => addLayer(k) })),
     '-',
     { label: 'Character', items: characterItems() },
     { label: 'From template', items: (S().prefs.mogrts || []).length ? S().prefs.mogrts.map((t) => ({ label: t.name, onClick: () => insertTemplate(t) })) : [{ label: 'No templates yet: right-click a pre-comp → Save as Motion Graphics template', disabled: true }] },
@@ -39,8 +43,10 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
     openMenu(e, [
       { label: 'Tracker & AI', items: trackMenu(selLayers()) },
       { label: `Data files${sources.length ? ` (${sources.length})` : ''}`, items: dataMenu() },
-      owner && { label: `Essential Graphics (${essentialsOf(owner).length})`, items: essentialsMenu() },
+      owner && { label: `Customize controls (${essentialsOf(owner).length})`, items: essentialsMenu() },
       { label: 'Scripts…', onClick: () => setScriptsOpen(true) },
+      { label: 'Composition settings…', onClick: () => setDialog('settings') },
+      { label: 'Composition flowchart…', onClick: () => setDialog('flow') },
       { label: 'Pre-compose…', shortcut: 'Ctrl+Shift+C', disabled: !compSel.length, onClick: doPrecompose },
       '-',
       { label: 'Add to Render Queue', shortcut: 'Ctrl+M', onClick: () => (useRenderQueue.getState().add(queueItemFor(S().doc, S().compPath)), openRenderQueue()) },
@@ -53,6 +59,7 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       { label: check(!!doc.settings.motionBlur, 'Motion blur (layers with the switch on)'), onClick: () => S().commit((d) => (d.settings.motionBlur = !d.settings.motionBlur)) },
       { label: `Shutter angle: ${shutter}°`, items: [90, 180, 270, 360].map((a) => ({ label: check(shutter === a, `${a}°`), onClick: () => S().commit((d) => (d.settings.shutterAngle = a)) })) },
       { label: `Colour depth: ${bpc} bits`, items: [[8, '8 bits per channel'], [16, '16 bits per channel'], [32, '32 bits (float, for glows past white)']].map(([v, l]) => ({ label: check(bpc === v, l), onClick: () => S().commit((d) => (d.settings.bitDepth = v)) })) },
+      { label: check(!!S().prefs.scrubAudio, 'Hear sound while dragging the playhead'), onClick: () => S().setPref('scrubAudio', !S().prefs.scrubAudio) },
       { label: check(hideShy, 'Hide shy layers'), onClick: () => setHideShy((v) => !v) },
       comp.root && { label: check(!!doc.settings.magnetic, 'Magnetic main track'), onClick: () => S().commit((d) => (d.settings.magnetic = !d.settings.magnetic)) },
       wa && { label: 'Clear work area', onClick: () => commitComp(path, (d) => setWorkArea(d, null)) },
@@ -121,16 +128,41 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
           <button type="button" className="ae-tbtn" onClick={() => S().setCanvasTool(null)}>Done</button>
         </span>
       )}
+      {canvasTool?.type === 'liquify' && (() => {
+        const b = canvasTool.brush, set = (changes) => S().setCanvasTool({ ...S().canvasTool, brush: { ...b, ...changes } });
+        return (
+          <span className="ae-brushbar" role="toolbar" aria-label="Liquify">
+            <button type="button" className="ae-pick" onClick={(e) => openMenu(e, LIQUIFY_TOOLS.map(([t, l]) => ({ label: `${b.tool === t ? '✓  ' : '    '}${l}`, onClick: () => set({ tool: t }) })))}>{LIQUIFY_TOOLS.find(([t]) => t === b.tool)?.[1]}</button>
+            <span className="ae-brush-lbl">Size</span>
+            <Scrub value={b.size} units={{ to: (v) => v, from: (d) => Math.max(5, Math.min(1500, d)), step: 1, suffix: ' px' }} onChange={(v) => set({ size: v })} />
+            <span className="ae-brush-lbl">Pressure</span>
+            <Scrub value={b.pressure} units={{ to: (v) => v * 100, from: (d) => Math.max(0.01, Math.min(1, d / 100)), step: 0.5, suffix: '%' }} onChange={(v) => set({ pressure: v })} />
+            <button type="button" className="ae-tbtn" onClick={() => S().setCanvasTool(null)}>Done</button>
+          </span>
+        );
+      })()}
       {brush && (
         <span className="ae-brushbar" role="toolbar" aria-label="Paint">
           {[['brush', Brush, 'Brush'], ['eraser', Eraser, 'Eraser'], ['clone', Stamp, 'Clone stamp (Alt+click sets the source)']].map(([id, Icon, title]) => (
             <button key={id} type="button" className="ae-ticon" aria-pressed={brush.tool === id} title={title} onClick={() => setBrush({ tool: id })}><Icon className="w-3.5 h-3.5" /></button>
           ))}
-          {brush.tool === 'brush' && <input type="color" className="ae-color" value={brush.color} onChange={(e) => setBrush({ color: e.target.value })} aria-label="Brush color" />}
+          {brush.tool === 'brush' && <input type="color" className="ae-color" value={brush.color} onChange={(e) => setBrush({ color: e.target.value })} aria-label="Brush colour" />}
           <span className="ae-brush-lbl">Size</span>
           <Scrub value={brush.size} units={{ to: (v) => v, from: (d) => Math.max(1, Math.min(600, d)), step: 0.5, suffix: ' px' }} onChange={(v) => setBrush({ size: v })} />
           <span className="ae-brush-lbl">Opacity</span>
           <Scrub value={brush.opacity} units={{ to: (v) => v * 100, from: (d) => Math.max(0.05, Math.min(1, d / 100)), step: 0.5, suffix: '%' }} onChange={(v) => setBrush({ opacity: v })} />
+          <span className="ae-brush-lbl">Hardness</span>
+          <Scrub value={brush.hardness ?? 1} units={SHARE} onChange={(v) => setBrush({ hardness: v })} />
+          <button type="button" className="ae-tbtn" title="Shape, flow, blend mode and pen pressure" onClick={(e) => {
+            const pct = (key, list) => list.map((v) => ({ label: check((brush[key] ?? 1) === v, `${Math.round(v * 100)}%`), onClick: () => setBrush({ [key]: v }) }));
+            openMenu(e, [
+              { label: `Roundness: ${Math.round((brush.roundness ?? 1) * 100)}%`, items: pct('roundness', [1, 0.75, 0.5, 0.25, 0.1]) },
+              { label: `Angle: ${brush.angle || 0}°`, disabled: (brush.roundness ?? 1) >= 1, items: [0, 30, 45, 60, 90, 120, 135, 150].map((v) => ({ label: check((brush.angle || 0) === v, `${v}°`), onClick: () => setBrush({ angle: v }) })) },
+              { label: `Flow: ${Math.round((brush.flow ?? 1) * 100)}%`, items: pct('flow', [1, 0.5, 0.25, 0.1, 0.05]) },
+              brush.tool !== 'eraser' && { label: `Blend: ${PAINT_BLENDS.find(([v]) => v === (brush.blend || 'source-over'))[1]}`, items: PAINT_BLENDS.map(([v, l]) => ({ label: check((brush.blend || 'source-over') === v, l), onClick: () => setBrush({ blend: v }) })) },
+              { label: 'Pen pressure', items: [[undefined, 'Off'], ['size', 'Changes the size'], ['flow', 'Changes the flow'], ['both', 'Changes both']].map(([v, l]) => ({ label: check(brush.press === v, l), onClick: () => setBrush({ press: v }) })) },
+            ]);
+          }}>Brush…</button>
           <button type="button" className="ae-pick" onClick={(e) => openMenu(e, [
             { label: `${!brush.single ? '✓  ' : '    '}Constant (from the playhead on)`, onClick: () => setBrush({ single: false }) },
             { label: `${brush.single ? '✓  ' : '    '}Single frame (frame-by-frame paint)`, onClick: () => setBrush({ single: true }) },
@@ -142,7 +174,11 @@ export function CompToolbar({ doc, view3d, canvasTool, trackPick, comp, path, fp
       )}
       {comp.clips.some((c) => c.threeD || ['camera', 'light', 'model'].includes(c.kind)) && (
         <div className="ae-tgroup" role="group" aria-label="3D camera">
-          <button type="button" className="ae-ticon" data-menu aria-label="3D view" title={`3D view: ${VIEWS.find(([k]) => k === view3d.kind)?.[1] || 'Active Camera'} (the export always uses the active camera)`} onClick={(e) => openMenu(e, VIEWS.map(([k, l]) => ({ label: `${view3d.kind === k ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('view3d', { ...view3d, kind: k }) })))}>
+          <button type="button" className="ae-ticon" data-menu aria-label="3D view" title={`3D view: ${VIEWS.find(([k]) => k === view3d.kind)?.[1] || 'Active Camera'} (the export always uses the active camera)`} onClick={(e) => openMenu(e, [
+            ...VIEWS.map(([k, l]) => ({ label: `${view3d.kind === k ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('view3d', { ...view3d, kind: k }) })),
+            '-',
+            ...[[1, '1 view'], [2, '2 views'], [4, '4 views']].map(([n, l]) => ({ label: `${(S().prefs.viewCount || 1) === n ? '✓  ' : '    '}${l}`, onClick: () => S().setPref('viewCount', n) })),
+          ])}>
             <Camera className="w-3.5 h-3.5" />
           </button>
           {[['orbit', Orbit, 'Orbit camera (drag in the viewer)'], ['track', Move, 'Track XY camera (drag in the viewer)'], ['dolly', ArrowUpDown, 'Track Z camera: dolly in and out (drag up / down in the viewer)']].map(([mode, Icon, title]) => (

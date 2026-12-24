@@ -22,6 +22,8 @@ import { sortLine } from '@/features/studio/engine/gpu/pixelSort';
 const TEST_SOUND = testSound();
 import { SHADER_TEMPLATES, compileShader } from '@/features/studio/engine/gpu/customShader';
 import { DEFAULT_COLOR } from '@/features/studio/model';
+import { Mix, needsMixer } from '@/features/studio/engine/mixer';
+import { BLEND_MODES, compositeOp } from '@/features/studio/engine/catalog';
 
 const W = 640, H = 360;
 const PASS_DB = 45;
@@ -73,7 +75,11 @@ function paramSets(def) {
     } else if (p.type === 'angle') strong[p.key] = (Number(base[p.key]) || 0) + 37;
     else if (p.type === 'checkbox') strong[p.key] = base[p.key] ? 0 : 1;
     else if (p.type === 'select' && p.options?.length > 1) strong[p.key] = p.options[1][0];
+    // warp handles: moved, or the warp does nothing
+    else if (p.at) [strong[`${p.key}X`], strong[`${p.key}Y`]] = [(p.at[0] - 0.4) * 260, (0.55 - p.at[1]) * 170];
+    else if (p.type === 'strokes') strong[p.key] = [{ tool: 'push', size: 0.3, pressure: 0.8, pts: [[-0.2, -0.1], [-0.1, 0], [0.05, 0.1]] }, { tool: 'twirl', size: 0.4, pressure: 1, pts: Array(12).fill([0.2, 0.1]) }];
   }
+  if (def.type === 'meshWarp') Object.assign(strong, { g1_1X: 140, g1_1Y: 60, g2_3X: -90, g2_3Y: -120 });
   return [['default', base], ['strong', strong]];
 }
 
@@ -238,7 +244,10 @@ export function GpuParityLab() {
         for (const [set, values] of paramSets(def)) {
           // effects that look at the frame (Auto Levels, Audio Spectrum): the test picture and a test sound
           const frame = def.frame?.({ source: src, values, sound: TEST_SOUND, soundTime: 1.25 }) || undefined;
-          const items = [{ def, values, frame }];
+          // effects with a map (another layer, or the frames before and after side by side)
+          const map = set === 'strong' && (def.nearPair || def.params.some((p) => p.type === 'layer')) ? src : undefined;
+          if (map) for (const p of def.params) if (p.type === 'layer') values[p.key] = 'lab';
+          const items = [{ def, values, map, frame: map && def.nearPair ? { pair: true } : frame }];
           const opts = { time: 1.25, unit: H / 1080, depth };
           let row;
           try {
@@ -264,11 +273,13 @@ export function GpuParityLab() {
             // unpremultiplied colour means little), the 2D canvas rounding its edges its own way
             // thresholded effects (def.parity === 'block'): a last-bit difference flips a pixel a whole step,
             // so they are compared by 8x8 averages, as the noisy grade effects
-            const { db, max } = def.draw ? psnr(premul(gl.data), premul(gpu.data)) : def.parity === 'block' ? blockPsnr(gl.data, gpu.data) : psnr(gl.data, gpu.data);
+            // pieces with softened edges (def.smooth): the two APIs place their 4 samples a pixel mirrored
+            const byBlocks = def.smooth || def.parity === 'block';
+            const { db, max } = def.draw ? psnr(premul(gl.data), premul(gpu.data)) : def.smooth ? blockPsnr(premul(gl.data), premul(gpu.data)) : def.parity === 'block' ? blockPsnr(gl.data, gpu.data) : psnr(gl.data, gpu.data);
             // timings include reading the result back, so both engines finish their work
             const msGl = time(() => pixels(glRun()));
             const msGpu = time(() => pixels(router.run(src, items, { ...opts, force: 'webgpu' })));
-            row = { name: def.name, set: compute ? `${set} · compute blur` : def.parity === 'block' ? `${set} (8×8 average)` : set, bar: compute ? COMPUTE_DB : PASS_DB, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
+            row = { name: def.name, set: compute ? `${set} · compute blur` : byBlocks ? `${set} (8×8 average)` : set, bar: compute ? COMPUTE_DB : PASS_DB, db, max, msGl, msGpu, gl: gl.canvas.toDataURL(), gpu: gpu.canvas.toDataURL(), diff: diffImage(gl.data, gpu.data) };
           } catch (e) {
             row = { name: def.name, set, error: e.message };
           }
@@ -276,6 +287,45 @@ export function GpuParityLab() {
           if (failed) row = { name: def.name, set, error: `WGSL failed: ${failed}` };
           setRows((r) => [...r, row]);
           await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+      // the GPU mixer against the 2D canvas, for the blend modes both have
+      if (!only || only.includes('mixer')) {
+        const make = (fn) => {
+          const c = document.createElement('canvas');
+          c.width = W;
+          c.height = H;
+          fn(c.getContext('2d'));
+          return c;
+        };
+        const over = make((x) => {
+          x.translate(W, 0);
+          x.scale(-1, 1);
+          x.globalAlpha = 0.8;
+          x.drawImage(src, 0, 0);
+        });
+        for (const [mode, name] of BLEND_MODES.filter(([m]) => !needsMixer(m))) {
+          const plain = () => make((x) => {
+            x.drawImage(src, 0, 0);
+            x.globalCompositeOperation = compositeOp(mode);
+            x.drawImage(over, 0, 0);
+          });
+          const mixed = () => make((x) => {
+            x.drawImage(src, 0, 0);
+            const mix = Mix.open(router, x, W, H, { pool: {}, key: 0, settings: { bitDepth: depth, floatLayers: true }, seed: 0 });
+            mix.blend(over, mode);
+            mix.sync(true);
+          });
+          let row;
+          try {
+            const a = pixels(plain()), b = pixels(mixed());
+            // (premultiplied: the canvas rounds thin colours its own way)
+            const { db, max } = psnr(premul(a.data), premul(b.data));
+            row = { name: `Blend: ${name}`, set: 'canvas vs GPU mixer', db, max: Math.round(max), msGl: time(() => pixels(plain()), 5), msGpu: time(() => pixels(mixed()), 5), gl: a.canvas.toDataURL(), gpu: b.canvas.toDataURL(), diff: diffImage(a.data, b.data) };
+          } catch (e) {
+            row = { name: `Blend: ${name}`, set: '', error: e.message };
+          }
+          setRows((rs) => [...rs, row]);
         }
       }
       // the compute blur against an exact Gaussian on the CPU (three running-sum boxes ~ a Gaussian)

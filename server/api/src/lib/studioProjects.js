@@ -52,10 +52,17 @@ function capflowIdsOf(doc) {
 const feed = new EventEmitter();
 feed.setMaxListeners(0);
 const channel = (userId, clientId) => `${userId}:${clientId}`;
+// what people a project was shared with hear about: never the owner's assistant or its requests
+const FOR_GUESTS = new Set(['saved', 'people', 'moved', 'comments', 'sharing']);
 const hidden = new Map(); // channel -> editors opened on the server for an AI assistant (lib/mcp/hidden.js)
 
 /** fn(event) for changes to one project: { type: 'saved', version, source } | { type: 'export', options }. */
-export function onProjectEvent(userId, clientId, fn, { isHidden = false } = {}) {
+export function onProjectEvent(userId, clientId, fn, { isHidden = false, isGuest = false } = {}) {
+  if (isGuest) {
+    const guests = `${channel(userId, clientId)}:guests`;
+    feed.on(guests, fn);
+    return () => feed.off(guests, fn);
+  }
   const key = channel(userId, clientId);
   feed.on(key, fn);
   if (isHidden) hidden.set(key, (hidden.get(key) || 0) + 1);
@@ -76,6 +83,7 @@ export function onHiddenGone(userId, clientId, fn) {
 }
 export function emitProjectEvent(userId, clientId, event) {
   feed.emit(channel(userId, clientId), event);
+  if (FOR_GUESTS.has(event.type)) feed.emit(`${channel(userId, clientId)}:guests`, event);
 }
 /** How many editors the user has this project open in, on this API instance. */
 export const openEditors = (userId, clientId) => feed.listenerCount(channel(userId, clientId)) - hiddenEditors(userId, clientId);
@@ -111,7 +119,7 @@ export function saveProject(userId, clientId, doc, options) {
   return inTurn(`${userId}:${clientId}`, () => save(userId, clientId, doc, options));
 }
 
-async function save(userId, clientId, doc, { baseVersion, force = false, source = 'editor' } = {}) {
+async function save(userId, clientId, doc, { baseVersion, force = false, source = 'editor', client = null } = {}) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc) || doc.id !== clientId) throw badRequest('Invalid project');
   if (!Array.isArray(doc.clips) || !Array.isArray(doc.media) || !Array.isArray(doc.tracks)) throw badRequest('Invalid project');
 
@@ -144,6 +152,6 @@ async function save(userId, clientId, doc, { baseVersion, force = false, source 
     : await prisma.studioProject.create({ data: { ...data, userId, clientId, version: 1 } });
   // the project is saved either way: a Storage hiccup is fixed by the next save
   await reconcileStudioFolder(userId, clientId, doc).catch((err) => console.warn('studio: storage folder update failed', clientId, err.message));
-  emitProjectEvent(userId, clientId, { type: 'saved', version: saved.version, source });
+  emitProjectEvent(userId, clientId, { type: 'saved', version: saved.version, source, ...(client ? { client } : {}) });
   return { version: saved.version, updatedAt: saved.docUpdatedAt };
 }

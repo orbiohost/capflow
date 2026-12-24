@@ -22,7 +22,7 @@ import { checkUrl, downloadTo, limitBytes } from '../safe-fetch.js';
 import { deleteKeys, putFile, userKey } from '../s3.js';
 import { cleanFileName } from '../storage.js';
 import { loadProject } from '../studioProjects.js';
-import { projectDuration, uid } from '@framity/shared/studio/model';
+import { contentEnd, uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { edit } from './edit.js';
 import { isPaused } from './editorLink.js';
@@ -37,6 +37,7 @@ const DOWNLOAD_MS = 10 * 60_000;
 const MAX_PER_USER = 4;
 const MAX_AT_ONCE = 10;
 const PER_HOUR = 200;
+const UPLOADS_AT_ONCE = 4;
 const LINK_MINUTES = 30;
 const AUDIENCE = 'mcp-upload';
 
@@ -61,7 +62,7 @@ function placeMedia(doc, media, a) {
   else if (Number.isFinite(room)) clip.duration = Math.min(clip.duration, room);
   applyClipChanges(doc, clip, pick(a, ['transform', 'audio']));
   if (a.on_top && media.type !== 'audio') return placeLayer(doc, clip, a);
-  const start = a.start !== undefined ? num(a.start, 'start', { min: 0 }) : projectDuration(doc);
+  const start = a.start !== undefined ? num(a.start, 'start', { min: 0 }) : contentEnd(doc);
   ops.placeClip(doc, clip, { trackId: a.track_id, start });
   return { clip_id: clip.id, track_id: clip.trackId, start: round(clip.start), duration: round(clip.duration) };
 }
@@ -90,7 +91,7 @@ function track(userId, id, mediaId, name) {
 }
 
 /** Run `work(folder)` with a temporary folder of its own, a few at a time. */
-async function withRoom(userId, work) {
+export async function withRoom(userId, work) {
   if (!hit(`mcp-media:${userId}`, PER_HOUR, 3600_000)) throw new HttpError(429, 'That is a lot of files in one hour. Try again later.');
   if ((running.get(userId) || 0) >= MAX_PER_USER || atOnce >= MAX_AT_ONCE) throw new HttpError(429, `Other files are still uploading (at most ${MAX_PER_USER} at once). Wait for them, then try this one again.`);
   running.set(userId, (running.get(userId) || 0) + 1);
@@ -118,51 +119,76 @@ function nameFor(asked, found, ext) {
   return `${base || 'media'}${ext}`;
 }
 
-/** A file on this server's disk becomes media of the project. */
-async function store(user, { id, mediaId, file, name, found, origin, place }) {
-  const info = await probeMedia(file);
+/**
+ * Files on this server's disk become media of the project, all in one edit: one undo for the user,
+ * and if anything fails, nothing of it stays. files: [{ mediaId, file, name?, found?, origin?, extra? }]
+ * (extra: more fields for the media entry). place(doc, media[]) may put them on the timeline, each as
+ * often as it likes; what it returns goes to the assistant.
+ */
+export async function storeMany(user, { id, files, place }) {
+  if (!files.length) throw badRequest('There is nothing to save');
+  const infos = [];
+  for (const f of files) infos.push(await probeMedia(f.file));
   const { plan } = await currentUsage(user.id);
-  await assertStorageFor(user.id, plan, info.size);
+  await assertStorageFor(user.id, plan, infos.reduce((sum, i) => sum + i.size, 0));
   assertRunning(user.id, id);
 
-  const key = userKey(user.id, 'uploads', `studio_${crypto.randomUUID()}${info.ext}`);
-  await putFile(key, file, info.size);
-  let row = null;
+  const keys = infos.map((i) => userKey(user.id, 'uploads', `studio_${crypto.randomUUID()}${i.ext}`));
+  const rows = [];
   try {
-    row = await prisma.studioMedia.create({ data: { userId: user.id, projectId: id, mediaId, key, size: info.size } }).catch((err) => {
-      if (err.code === 'P2002') throw new HttpError(409, 'This upload link was already used. Ask for a new one with get_upload_link.');
-      throw err;
+    for (let i = 0; i < files.length; i += UPLOADS_AT_ONCE) {
+      // all of a group end before a failure is passed on, so the clean-up below misses nothing
+      const group = await Promise.allSettled(files.slice(i, i + UPLOADS_AT_ONCE).map((f, k) => putFile(keys[i + k], f.file, infos[i + k].size)));
+      const bad = group.find((r) => r.status === 'rejected');
+      if (bad) throw bad.reason;
+    }
+    for (const [i, f] of files.entries()) {
+      rows.push(await prisma.studioMedia.create({ data: { userId: user.id, projectId: id, mediaId: f.mediaId, key: keys[i], size: infos[i].size } }).catch((err) => {
+        if (err.code === 'P2002') throw new HttpError(409, 'This upload link was already used. Ask for a new one with get_upload_link.');
+        throw err;
+      }));
+    }
+    const media = files.map((f, i) => {
+      const info = infos[i];
+      return {
+        id: f.mediaId,
+        name: nameFor(f.name, f.found, info.ext),
+        type: info.type,
+        mime: info.mime,
+        size: info.size,
+        folder: '',
+        createdAt: Date.now(),
+        proxy: 'none',
+        hasAudio: info.hasAudio,
+        duration: info.duration,
+        ...(info.width ? { width: info.width, height: info.height } : {}),
+        ...(info.fps ? { fps: info.fps } : {}),
+        ...(f.origin ? { origin: f.origin } : {}),
+        ...f.extra,
+        // the first editor that has the file adds what only a browser can: its thumbnail, and
+        // whether this browser can play it (client actions.js finishMedia)
+        unseen: true,
+      };
     });
-    const media = {
-      id: mediaId,
-      name: nameFor(name, found, info.ext),
-      type: info.type,
-      mime: info.mime,
-      size: info.size,
-      folder: '',
-      createdAt: Date.now(),
-      proxy: 'none',
-      hasAudio: info.hasAudio,
-      duration: info.duration,
-      ...(info.width ? { width: info.width, height: info.height } : {}),
-      ...(info.fps ? { fps: info.fps } : {}),
-      ...(origin ? { origin } : {}),
-      // the first editor that has the file adds what only a browser can: its thumbnail, and
-      // whether this browser can play it (client actions.js finishMedia)
-      unseen: true,
-    };
     assertRunning(user.id, id);
     const out = await edit(user, { project_id: id }, (doc) => {
-      doc.media.push(media);
-      return place ? placeMedia(doc, media, place) : {};
+      const added = media.map((m) => structuredClone(m)); // a save that is tried again starts clean
+      doc.media.push(...added);
+      return place?.(doc, added) || {};
     }, { attempts: 8 });
-    const facts = { media_id: mediaId, name: media.name, type: info.type, size_mb: round(info.size / MB), ...(info.width ? { width: info.width, height: info.height } : {}), ...(info.type === 'image' || info.type === 'model' ? {} : { file_duration: round(info.duration) }) };
-    return { status: 'added', ...facts, ...out, ...(place ? {} : { next: 'It is in the project\'s media. Put it on the timeline with add_media_clip.' }) };
+    return { media, infos, out };
   } catch (err) {
-    if (row) await prisma.studioMedia.delete({ where: { id: row.id } }).catch(() => {});
-    await deleteKeys([key]).catch((e) => console.warn('mcp: could not delete a file that was not used', key, e.message));
+    for (const row of rows) await prisma.studioMedia.delete({ where: { id: row.id } }).catch(() => {});
+    await deleteKeys(keys).catch((e) => console.warn('mcp: could not delete files that were not used', keys.join(', '), e.message));
     throw err;
   }
+}
+
+/** One file, with the answer the assistant gets for it. */
+async function store(user, { id, mediaId, file, name, found, origin, place }) {
+  const { media: [media], infos: [info], out } = await storeMany(user, { id, files: [{ mediaId, file, name, found, origin }], place: (doc, [m]) => (place ? placeMedia(doc, m, place) : {}) });
+  const facts = { media_id: mediaId, name: media.name, type: info.type, size_mb: round(info.size / MB), ...(info.width ? { width: info.width, height: info.height } : {}), ...(info.type === 'image' || info.type === 'model' ? {} : { file_duration: round(info.duration) }) };
+  return { status: 'added', ...facts, ...out, ...(place ? {} : { next: 'It is in the project\'s media. Put it on the timeline with add_media_clip.' }) };
 }
 
 // ---- checking the arguments before any work ---

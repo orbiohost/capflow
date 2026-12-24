@@ -9,12 +9,13 @@
  *                  diamond to retime it; tap one for its easing (linear, easy ease, hold…).
  */
 import { setSwitch, soloTest, switchOn } from '../engine/visibility';
+import { shownName } from '../spelling';
 import { useMemo, useRef } from 'react';
 import { ChevronLeft, Eye, EyeOff, Layers, Link2, Lock, MoreHorizontal, Plus, Unlock } from 'lucide-react';
 import { useShownTime, useStudio } from '../store';
 import { ANIMATABLE, formatTime } from '../model';
 import * as ops from '../ops';
-import { commitComp, compAt, compSize, duplicateLayers, layersOf, mutateComp, newLayer, NEW_LAYERS, stepInOrder, setParent, toCompTime, toProjectTime } from '../advanced/comp';
+import { commitComp, compAt, compSize, duplicateLayers, layersOf, mutateComp, newLayer, MESHES, NEW_LAYERS, stepInOrder, setParent, toCompTime, toProjectTime } from '../advanced/comp';
 import { GFX_BY_TYPE } from '../engine/gfx/effects';
 import { applyAssist, assistOf } from '../components/inspector/keyframes/ease';
 import { KeyframeIcon } from '../components/inspector/keyframes/KeyframeIcon';
@@ -77,13 +78,13 @@ export function MotionLayers({ openInspector }) {
     { label: 'Duplicate', onClick: () => S().select(commitComp(path, (cd) => duplicateLayers(cd, [clip.id]))) },
     { label: 'Delete', danger: true, onClick: () => (commitComp(path, (cd) => ops.deleteClips(cd, [clip.id])), S().select([])) },
   ]);
-  const addMenu = (e) => openMenu(e, NEW_LAYERS.map(([kind, label]) => ({
-    label,
-    onClick: () => {
-      const id = commitComp(path, (cd, c) => newLayer(cd, c, kind, S().doc.workArea, { W, H }));
-      if (id) S().select([id]);
-    },
-  })));
+  const add = (kind, mesh) => {
+    const id = commitComp(path, (cd, c) => newLayer(cd, c, kind, S().doc.workArea, { W, H, mesh }));
+    if (id) S().select([id]);
+  };
+  const addMenu = (e) => openMenu(e, NEW_LAYERS.map(([kind, label]) => (kind === 'model'
+    ? { label, items: MESHES.map(([m, l]) => ({ label: l, onClick: () => add(kind, m) })) }
+    : { label, onClick: () => add(kind) })));
 
   return (
     <div className="m-layers">
@@ -142,7 +143,7 @@ function labelOf(clip, key) {
     const e = clip.gfx?.find((x) => x.id === id);
     const def = e && GFX_BY_TYPE[e.type];
     const p = def?.params.find((x) => param === x.key || param === `${x.key}X` || param === `${x.key}Y`);
-    return `${def?.name || 'Effect'} · ${p?.label || param}${param.endsWith('X') && p?.type === 'point' ? ' X' : param.endsWith('Y') && p?.type === 'point' ? ' Y' : ''}`;
+    return `${shownName(def?.name) || 'Effect'} · ${shownName(p?.label) || param}${param.endsWith('X') && p?.type === 'point' ? ' X' : param.endsWith('Y') && p?.type === 'point' ? ' Y' : ''}`;
   }
   const names = { 'shape.fill': 'Fill', 'shape.stroke': 'Stroke', 'text.color': 'Text colour', 'text.strokeColor': 'Stroke colour', 'text.bgColor': 'Background', fill: 'Colour', 'shape.w': 'Width', 'shape.h': 'Height' };
   return names[key] || key.split('.').pop();

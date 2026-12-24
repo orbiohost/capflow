@@ -15,6 +15,7 @@
  */
 import { googleFontCatalog } from '@/features/brand/fonts';
 import { getBlob } from '../media';
+import { googleSheet, runFont, variantKey } from './fontVariants';
 import { fontString, textPieces } from './draw';
 
 let fontkit = null;
@@ -52,10 +53,11 @@ function parseRanges(text) {
 }
 
 /** The @font-face rules of a css2 stylesheet: [{ url, ranges }] */
-function parseFaces(css) {
+function parseFaces(css, italic) {
   const out = [];
   for (const m of css.matchAll(/@font-face\s*{([^}]*)}/g)) {
     const body = m[1];
+    if (italic !== undefined && /font-style:\s*italic/.test(body) !== italic) continue;
     const url = body.match(/src:\s*url\(([^)]+)\)/)?.[1]?.replace(/["']/g, '');
     if (url) out.push({ url, ranges: parseRanges(body.match(/unicode-range:\s*([^;]+);/)?.[1]) });
   }
@@ -74,13 +76,13 @@ async function nearestStyle(family, weight, italic) {
   return { family: known.family, ...list[0] };
 }
 
-async function googleFaces(family, weight, italic) {
+async function googleFaces(family, weight, italic, axes) {
   const st = await nearestStyle(family, weight, italic);
   if (!st) return [];
   const name = encodeURIComponent(st.family).replace(/%20/g, '+');
-  const url = `https://fonts.googleapis.com/css2?family=${name}:${st.italic ? `ital,wght@1,${st.weight}` : `wght@${st.weight}`}&display=swap`;
+  const url = axes ? await googleSheet(st.family, Object.entries(axes)) : `https://fonts.googleapis.com/css2?family=${name}:${st.italic ? `ital,wght@1,${st.weight}` : `wght@${st.weight}`}&display=swap`;
   if (!sheets.has(url)) {
-    sheets.set(url, fetch(url).then((r) => (r.ok ? r.text() : '')).then(parseFaces).catch(() => []));
+    sheets.set(url, fetch(url).then((r) => (r.ok ? r.text() : '')).then((css) => parseFaces(css, axes && /ital/.test(url) ? !!st.italic : undefined)).catch(() => []));
   }
   return (await sheets.get(url)).map((f) => ({
     key: f.url,
@@ -100,29 +102,78 @@ const IGNORABLE = (cp) => cp === 0x200c || cp === 0x200d || (cp >= 0xfe00 && cp 
 async function fontChain(s, doc) {
   const families = [...new Set([s.font, s.hiFont, 'Noto Sans Devanagari'].filter(Boolean))];
   const weight = s.weight || 700;
+  const vary = variantKey(s) ? s.axes || {} : null;
   const chain = [];
   for (const family of families) {
     const custom = (doc?.fonts || []).find((f) => f.kind === 'custom' && f.mediaId && f.family === family);
     if (custom) {
-      chain.push({ ranges: [[0, 0x10ffff]], weight, load: () => openFont(`custom:${custom.mediaId}`, async () => (await getBlob(custom.mediaId)).arrayBuffer()) });
+      chain.push({ ranges: [[0, 0x10ffff]], weight, axes: vary, load: () => openFont(`custom:${custom.mediaId}`, async () => (await getBlob(custom.mediaId)).arrayBuffer()) });
       continue;
     }
-    for (const f of await googleFaces(family, weight, s.italic)) chain.push({ ranges: f.ranges, weight, load: () => openFont(f.key, f.bytes) });
+    for (const f of await googleFaces(family, weight, s.italic, family === s.font ? vary : null)) chain.push({ ranges: f.ranges, weight, axes: family === s.font ? vary : null, load: () => openFont(f.key, f.bytes) });
   }
   return chain;
 }
 
 const covers = (ranges, cp) => ranges.some(([a, b]) => cp >= a && cp <= b);
 
-/** A variable font set to the text's weight (Google serves some families as variable fonts). */
-function atWeight(font, weight) {
-  if (!font?.variationAxes?.wght) return font;
+/** The OpenType features (tags) in a font's own file, or null when the file can't be read. */
+export async function fontFeatures(family, doc) {
+  const file = (await fontChain({ font: family, weight: 400 }, doc)).find((f) => covers(f.ranges, 65));
+  const font = await file?.load();
+  if (!font) return null;
+  const tags = new Set(font.availableFeatures);
+  if (font.directory?.tables?.kern) tags.add('kern');
+  return tags;
+}
+
+/**
+ * font.getVariation() reads a compressed file (WOFF2, what Google serves) as if it were a plain one
+ * and finds no tables in it, and fontkit never bends such a file's glyphs. Here the new font shares
+ * the tables already read, and each glyph's points are moved as the file says for these settings.
+ */
+function variation(font, settings) {
+  if (font.type !== 'WOFF2') return font.getVariation(settings);
+  // read once the way it is, so its glyphs are unpacked before anything varies
+  void font.getGlyph(1)?.path;
+  const proto = Object.getPrototypeOf(font);
+  // (what the font worked out for its own shapes is kept on it under the names of the class's getters)
+  const out = Object.create(proto, Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(font)).filter(([k]) => !(k in proto))));
+  out.variationCoords = font.fvar.axis.map((a) => settings[a.axisTag.trim()] ?? a.defaultValue);
+  out._glyphs = {};
+  const point = (x, y, onCurve = true, endContour = true) => ({ x, y, onCurve, endContour, copy() { return point(this.x, this.y, this.onCurve, this.endContour); } });
+  // (four more points stand for a glyph's margins: they only have to be there)
+  const move = (id, pts) => {
+    const all = [...pts, ...Array.from({ length: 4 }, () => point(0, 0))];
+    out._variationProcessor.transformPoints(id, all);
+    return all.slice(0, -4);
+  };
+  out._getBaseGlyph = function base(id, characters = []) {
+    if (this._glyphs[id]) return this._glyphs[id];
+    const g = proto._getBaseGlyph.call(this, id, characters);
+    const raw = font._transformedGlyphs?.[id];
+    if (g && raw) {
+      let done = null;
+      g._decode = () => (done ||= raw.numberOfContours > 0
+        ? { ...raw, points: move(id, raw.points.map((p) => point(p.x, p.y, p.onCurve, p.endContour))) }
+        : raw.components
+          ? { ...raw, components: move(id, raw.components.map((c) => point(c.dx, c.dy))).map((p, i) => ({ ...raw.components[i], dx: p.x, dy: p.y })) }
+          : raw);
+    }
+    return g;
+  };
+  return out;
+}
+
+/** A variable font set to the text's weight and axes (Google serves some families as variable fonts). */
+function atWeight(font, weight, axes) {
+  const has = font?.variationAxes || {};
+  const want = Object.entries({ ...axes, wght: weight }).filter(([k]) => has[k]).map(([k, v]) => [k, Math.max(has[k].min, Math.min(has[k].max, Number(v)))]);
+  if (!want.length) return font;
+  const key = JSON.stringify(want);
   font._atWeight ||= new Map();
-  if (!font._atWeight.has(weight)) {
-    const { min, max } = font.variationAxes.wght;
-    font._atWeight.set(weight, font.getVariation({ wght: Math.max(min, Math.min(max, weight)) }));
-  }
-  return font._atWeight.get(weight);
+  if (!font._atWeight.has(key)) font._atWeight.set(key, variation(font, Object.fromEntries(want)));
+  return font._atWeight.get(key);
 }
 
 async function fontFor(chain, text) {
@@ -130,7 +181,7 @@ async function fontFor(chain, text) {
   for (const link of chain) {
     if (!cps.every((cp) => covers(link.ranges, cp))) continue;
     const font = await link.load();
-    if (font && cps.every((cp) => font.hasGlyphForCodePoint(cp))) return atWeight(font, link.weight);
+    if (font && cps.every((cp) => font.hasGlyphForCodePoint(cp))) return atWeight(font, link.weight, link.axes);
   }
   return null;
 }
@@ -211,17 +262,20 @@ export async function textOutlines(s, doc) {
   for (const p of pieces) {
     // a word with a style of its own: its font and size, on the same baseline
     const run = p.runs?.list[0];
-    const { font: family = s.font, weight = s.weight, italic = s.italic, size: times = 1 } = run || {};
+    const { font: family = s.font, weight = s.weight, italic = s.italic, size: times = 1, shift = 0 } = run || {};
     const key = [family, weight, italic].join('|');
-    if (!chains.has(key)) chains.set(key, await fontChain({ ...s, font: family, weight, italic }, doc));
+    if (!chains.has(key)) chains.set(key, await fontChain(runFont(s, run), doc));
     const font = await fontFor(chains.get(key), p.text);
     if (!font) {
       missing.push(p.text);
       continue;
     }
-    const k = (size * times) / font.unitsPerEm;
+    // small capitals: the font's own, or its capitals at 70% as the browser makes them
+    const own = s.caps === 'small' && font.availableFeatures?.includes('smcp');
+    const made = s.caps === 'small' && !own && p.text !== p.text.toUpperCase();
+    const k = ((size * times) / font.unitsPerEm) * (made ? 0.7 : 1);
     // shaped as the browser shapes it (Devanagari conjuncts and matras join up)
-    const shaped = font.layout(p.text);
+    const shaped = font.layout(made ? p.text.toUpperCase() : p.text, { ...Object.fromEntries(Object.entries(s.features || {}).map(([t, v]) => [t, !!v])), ...(own ? { smcp: true } : {}) });
     const rad = (p.a * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     // in the letter's own frame: x from its left edge, y down from the middle line
     const place = (lx, ly) => {
@@ -232,7 +286,7 @@ export async function textOutlines(s, doc) {
     const contours = [];
     shaped.glyphs.forEach((g, i) => {
       const pos = shaped.positions[i];
-      const gx = pen + pos.xOffset * k, gy = drop - pos.yOffset * k;
+      const gx = pen + pos.xOffset * k, gy = drop - shift * size - pos.yOffset * k;
       contours.push(...toContours(g.path.commands, (x, y) => place(gx + x * k, gy - y * k)));
       pen += pos.xAdvance * k;
     });

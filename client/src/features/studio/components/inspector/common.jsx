@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useOpenStudio as useStudio } from '../../store';
-import { valueAt } from '../../model';
 import { edit } from '../../actions';
-import { Slider } from '../ui';
 import { findClip, localTime, projectTimeOf } from '../../scope';
 
 // while playing, the inspector follows the playhead this often at most (paused: at once)
@@ -63,23 +61,6 @@ export function keyframeNav(clip, k, local) {
     onPrev: prev ? go(prev) : null,
     onNext: next ? go(next) : null,
   };
-}
-
-/** Slider for an animatable property, with the keyframe controls (◀ ◆ ▶). */
-export function Prop({ clip, k, label, min, max, step = 0.01, format, suffix, local }) {
-  return (
-    <Slider
-      label={label}
-      value={valueAt(clip, k, local)}
-      min={min}
-      max={max}
-      step={step}
-      format={format}
-      suffix={suffix}
-      onChange={(v) => edit.setProp(clip, k, v)}
-      keyframe={keyframeNav(clip, k, local)}
-    />
-  );
 }
 
 /** Change a clip as one (coalesced) undo step. */

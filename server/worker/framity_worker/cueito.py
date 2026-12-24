@@ -71,10 +71,10 @@ def enabled():
     return bool(CUEITO_API_KEY)
 
 
-def check():
-    """Authenticated reachability check used at worker start. Raises CueitoError."""
+def check(model=None):
+    """Does Cueito take the key and the model? Used at worker start. Raises CueitoError."""
     try:
-        response = requests.get(f"{CUEITO_BASE_URL}/models/{CUEITO_MODEL}", headers=_headers(), timeout=10)
+        response = requests.get(f"{CUEITO_BASE_URL}/models/{model or CUEITO_MODEL}", headers=_headers(), timeout=10)
     except requests.RequestException as e:
         raise CueitoError(f"Cueito is not reachable ({e})") from e
     if response.status_code != 200:
@@ -109,7 +109,7 @@ def transcribe(audio_path, language, on_progress=None, model=None, parallel=1):
     two 5 min pieces one after the other). The price is the carried-over prompt (below): side
     by side, a piece can't see the text before it. parallel = 1 keeps the old, sequential way.
 
-    Whisper-family models (wapi-v1 is Whisper large-v3) lose words in three ways, handled here:
+    Whisper-family models (as wapi-core is) lose words in three ways, handled here:
       * a word spoken across a chunk boundary is cut in half -> chunks end at the quietest moment
         near the boundary, never mid-word;
       * long-form decoding sometimes skips a stretch of speech -> every gap with speech in it but

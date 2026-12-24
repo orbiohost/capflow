@@ -60,6 +60,8 @@
 .studio .m-sheet-body > * { flex: 1; min-height: 0; }
 .studio .m-sheet-body .st-scroll { overscroll-behavior: contain; }
 .studio .m-sheet-progress { position: absolute; top: 0; left: 0; height: 2px; background: var(--s-accent); border-radius: 2px; transition: width .3s; }
+/* the sheet's title is the clip's name already */
+.studio .m-sheet .ec-clip { visibility: hidden; }
 /* controls inside sheets get phone-sized */
 .studio .m-sheet .st-btn { min-height: 36px; }
 .studio .m-sheet input[type='range'] { height: 28px; }

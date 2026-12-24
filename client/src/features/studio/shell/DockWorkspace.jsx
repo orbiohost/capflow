@@ -6,20 +6,19 @@
  *  - every change is saved per editor mode (prefs.dock); Window > Workspaces resets / switches
  */
 import { PanelBoundary } from './PanelBoundary';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ChevronsRight, X } from 'lucide-react';
 import { useStudio } from '../store';
 import { PanelMenu, Splitter } from '../ui-kit';
 import { openMenu } from '../components/ui';
 import { activate, dockPanel, findNode, removePanel, resizeSplit, showPanel } from './dock';
-import { PANELS, panelTitle } from './panels';
+import { CAPTIONS_ID } from '../captions';
+import { MOVED_PANELS, PANELS, panelTitle } from './panels';
 import { currentLayout, resetLayout, saveLayout } from './workspaces';
 import { VerticalTip } from './WorkspacePicker';
 import { AlignViewerButton } from '../components/AlignTools';
 
 const MIME = 'application/x-studio-panel';
-// keeps the tab names in the ☰ menu lined up with the ticked one
-const NoIcon = ({ className }) => <span className={className} aria-hidden />;
 // panels a workspace can't do without: they can be moved, not closed
 const PINNED = new Set(['program', 'timeline']);
 
@@ -46,22 +45,21 @@ export function DockWorkspace() {
   // another part of the editor asked for a panel (Source monitor, AI tools' links, Window menu)
   const req = useStudio((s) => s.panelReq);
   useEffect(() => {
-    if (!req || !PANELS[req.id]) return;
-    setMaxed((m) => (m && findNode(treeRef.current, m)?.panels?.includes(req.id) ? m : null));
-    update(showPanel(treeRef.current, req.id, PANELS[req.id].near || []));
+    // a panel whose settings moved: open their new home, on the right tab
+    const moved = req && MOVED_PANELS[req.id];
+    const id = moved?.panel || req?.id;
+    if (!PANELS[id]) return;
+    if (moved?.tab === 'captions') useStudio.getState().select([CAPTIONS_ID]);
+    else if (moved?.tab) useStudio.getState().setInspectorTab(moved.tab);
+    setMaxed((m) => (m && findNode(treeRef.current, m)?.panels?.includes(id) ? m : null));
+    update(showPanel(treeRef.current, id, PANELS[id].near || []));
   }, [req]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ` : maximize / restore the panel group under the pointer
   useEffect(() => {
     const toggle = () => setMaxed((m) => (m ? null : hovered.current || null));
-    // the header's Import / Edit tabs: maximize a given group, or restore (null)
-    const set = (e) => setMaxed(e.detail || null);
     window.addEventListener('studio:maximize-panel', toggle);
-    window.addEventListener('studio:set-maximized', set);
-    return () => {
-      window.removeEventListener('studio:maximize-panel', toggle);
-      window.removeEventListener('studio:set-maximized', set);
-    };
+    return () => window.removeEventListener('studio:maximize-panel', toggle);
   }, []);
   useEffect(() => setMaxed(null), [mode]);
 
@@ -155,12 +153,47 @@ const zoneAt = (e, el, bare) => {
   return edge === y ? 'top' : 'bottom';
 };
 
+/** The tabs that don't fit the strip with their whole name (they go in its "more" list). The open one always shows. */
+function useHiddenTabs(panels, active, mode) {
+  const strip = useRef(null);
+  const [hidden, setHidden] = useState([]);
+  const names = panels.join();
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el) return undefined;
+    const ids = names.split(',');
+    const fit = () => {
+      const width = ids.map((_, i) => el.children[i]?.offsetWidth || 0);
+      const room = el.clientWidth - 28; // the panel menu
+      let out = [];
+      if (width.reduce((a, b) => a + b, 0) > room) {
+        let left = room - 26 - width[ids.indexOf(active)]; // the "more" button
+        let full = false; // once one doesn't fit, the rest go too, so the order stays
+        out = ids.filter((id, i) => {
+          if (id === active) return false;
+          full ||= width[i] > left;
+          if (!full) left -= width[i];
+          return full;
+        });
+      }
+      setHidden((h) => (h.join() === out.join() ? h : out));
+    };
+    fit();
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    ids.forEach((_, i) => el.children[i] && watch.observe(el.children[i])); // names get wider when the font arrives
+    return () => watch.disconnect();
+  }, [names, active, mode]);
+  return [strip, hidden];
+}
+
 function GroupView({ node, ctx }) {
   const [zone, setZone] = useState(null);
   const ref = useRef(null);
   const { mode } = ctx;
   const active = node.panels.includes(node.active) ? node.active : node.panels[0];
   const isMax = ctx.maxed === node.id;
+  const [strip, hidden] = useHiddenTabs(node.panels, active, mode);
   const accepts = (e) => [...e.dataTransfer.types].includes(MIME);
 
   const onDragOver = (e) => {
@@ -188,17 +221,10 @@ function GroupView({ node, ctx }) {
     { label: 'Reset workspace to saved layout', onClick: () => resetLayout(mode) },
   ];
 
-  // the ☰ menu starts with the group's tabs (names are cut short when many share a group): pick one
-  const tabList = node.panels.length > 1 ? [
-    { heading: 'Panels in this group' },
-    ...node.panels.map((pid) => ({ label: panelTitle(pid, mode), icon: pid === active ? Check : NoIcon, onClick: () => ctx.activate(node.id, pid) })),
-    '-',
-  ] : [];
-
   const tabs = !node.bare && (
-    <div className="uk-tabs dk-tabs" role="tablist" onDoubleClick={(e) => e.target === e.currentTarget && ctx.setMaxed(isMax ? null : node.id)}>
+    <div ref={strip} className="uk-tabs dk-tabs" role="tablist" onDoubleClick={(e) => e.target === e.currentTarget && ctx.setMaxed(isMax ? null : node.id)}>
       {node.panels.map((pid) => (
-        <div key={pid} role="tab" tabIndex={0} aria-selected={pid === active} className="uk-tab dk-tab" draggable
+        <div key={pid} role="tab" tabIndex={0} aria-selected={pid === active} className="uk-tab dk-tab" data-hidden={hidden.includes(pid) || undefined} draggable
           onClick={() => ctx.activate(node.id, pid)}
           onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && ctx.activate(node.id, pid)}
           onAuxClick={(e) => e.button === 1 && !PINNED.has(pid) && ctx.close(pid)}
@@ -222,10 +248,16 @@ function GroupView({ node, ctx }) {
           )}
         </div>
       ))}
+      {hidden.length > 0 && (
+        <button type="button" className="uk-icon-btn uk-sm dk-more" aria-haspopup="menu" aria-label={`More panels: ${hidden.map((id) => panelTitle(id, mode)).join(', ')}`} title={`More: ${hidden.map((id) => panelTitle(id, mode)).join(', ')}`}
+          onClick={(e) => openMenu(e, hidden.map((pid) => ({ label: panelTitle(pid, mode), onClick: () => ctx.activate(node.id, pid) })))}>
+          <ChevronsRight className="uk-icon" strokeWidth={1.5} />
+        </button>
+      )}
       <span className="uk-tabs-fill" />
       {/* the viewer's Align button sits in the middle of its tab strip */}
       {active === 'program' && <span className="dk-tabs-mid"><AlignViewerButton header /></span>}
-      <PanelMenu items={[...tabList, ...menu(active)]} label={`${panelTitle(active, mode)} panel menu`} />
+      <PanelMenu items={menu(active)} label={`${panelTitle(active, mode)} panel menu`} />
     </div>
   );
 

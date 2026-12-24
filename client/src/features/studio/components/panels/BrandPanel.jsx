@@ -103,7 +103,10 @@ export function BrandPanel() {
     if (addToDoc) S().mutate((d) => addToDoc(d));
     return id;
   };
-  const replaceText = (value) => S().commit((d) => (d.clips.find((c) => c.id === textClip.id).text.content = value));
+  const replaceText = (value) => S().commit((d) => {
+    const c = d.clips.find((x) => x.id === textClip.id);
+    ops.setWords(c, value, S().time - c.start);
+  });
 
   return (
     <div className="st-scroll h-full">

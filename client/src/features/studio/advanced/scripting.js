@@ -58,8 +58,8 @@ onmessage = async (e) => {
 
 // the iframe only starts the worker and passes messages both ways
 /* eslint-disable no-useless-escape -- the escaped closing script tag is deliberate */
-const frameHtml = (policy) => `<!doctype html><meta charset="utf-8">${policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : ''}<script>
-const w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(WORKER)}], { type: 'text/javascript' })));
+export const frameHtml = (policy, worker = WORKER) => `<!doctype html><meta charset="utf-8">${policy ? `<meta http-equiv="Content-Security-Policy" content="${policy}">` : ''}<script>
+const w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: 'text/javascript' })));
 w.onmessage = (e) => parent.postMessage(e.data, '*');
 w.onerror = (e) => parent.postMessage({ type: 'fail', text: e.message || 'Script error', line: e.lineno ? e.lineno - 2 : null }, '*');
 addEventListener('message', (e) => { if (e.source === parent) w.postMessage(e.data); });
@@ -69,8 +69,8 @@ parent.postMessage({ type: 'ready' }, '*');
 
 // what scripts may set on a layer through addLayer / update
 const FIELDS = ['name', 'start', 'duration', 'hidden', 'locked', 'shy', 'solo', 'blend', 'label', 'fill', 'threeD', 'motionBlur', 'guide', 'fxOff'];
-const MERGE = ['text', 'shape', 'transform', 'cam', 'light', 'material', 'extrude'];
-const KINDS = ['text', 'color', 'shape', 'null', 'adjustment', 'camera', 'light'];
+const MERGE = ['text', 'shape', 'transform', 'cam', 'light', 'material', 'extrude', 'model'];
+const KINDS = ['text', 'color', 'shape', 'null', 'adjustment', 'camera', 'light', 'model'];
 const EASES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'backOut', 'hold', 'elasticOut', 'bounceOut'];
 
 const plain = (v) => JSON.parse(JSON.stringify(v ?? null));
@@ -137,7 +137,7 @@ export function makeApi(path, host = openProject(path)) {
     addLayer(kind, props) {
       if (!KINDS.includes(kind)) throw new Error(`addLayer kinds: ${KINDS.join(', ')}`);
       return mutate((cd, c, d) => {
-        const id = newLayer(cd, c, kind, d.workArea, { W, H, lightType: props?.light?.type });
+        const id = newLayer(cd, c, kind, d.workArea, { W, H, lightType: props?.light?.type, mesh: props?.model?.primitive });
         patch(cd.clips.find((x) => x.id === id), props);
         return id;
       });
@@ -311,7 +311,7 @@ export async function callApi(api, method, args) {
 }
 
 // an assistant's script may have been talked into something by a web page it read: no network at all
-const NO_NETWORK = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:";
+export const NO_NETWORK = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:";
 
 /**
  * Run a script. hooks: { log(level, text), done(text), fail(text, line) }. Returns stop().

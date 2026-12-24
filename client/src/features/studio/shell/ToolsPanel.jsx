@@ -7,6 +7,7 @@
 import {
   ArrowRightToLine, Circle, Hand, MoveHorizontal, MousePointer2, PenTool, Pencil, Scissors, SplitSquareHorizontal, Square, Star, Triangle, Type, ZoomIn,
 } from 'lucide-react';
+import { useEffect } from 'react';
 import { useOpenStudio as useStudio } from '../store';
 import { addClip, editTextOnCanvas } from '../actions';
 import { shapeDefaults } from '../components/Timeline';
@@ -39,6 +40,11 @@ export function ToolsPanel() {
   const tool = useStudio((s) => s.tlTool);
   const canvasTool = useStudio((s) => s.canvasTool);
   const S = useStudio.getState;
+  useEffect(() => {
+    const add = (n) => useStudio.setState((s) => ({ toolsShown: Math.max(0, s.toolsShown + n) }));
+    add(1);
+    return () => add(-1);
+  }, []);
   const pick = (id) => {
     S().setTlTool(id);
     if (['pen', 'pencil'].includes(S().canvasTool?.type)) S().setCanvasTool(null);
