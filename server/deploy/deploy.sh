@@ -61,10 +61,10 @@ docker compose --profile setup run --rm setup
 step "Starting services"
 docker compose up -d --remove-orphans
 
-step "Waiting for the API server to become healthy"
+step "Waiting for the API server and the site to become healthy"
+health() { docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q "$1")" 2>/dev/null || true; }
 for _ in $(seq 1 60); do
-  status="$(docker inspect -f '{{.State.Health.Status}}' "$(docker compose ps -q api)" 2>/dev/null || true)"
-  if [ "$status" = "healthy" ]; then
+  if [ "$(health api)" = healthy ] && [ "$(health client)" = healthy ]; then
     docker compose ps
     printf '\n\033[1;32mFramity is up: %s\033[0m\n' "$(env_value APP_URL)"
     echo "Transcription runs on Modal: deploy it once with 'cd server/worker && modal deploy modal_app.py' and set MODAL_TOKEN_ID/MODAL_TOKEN_SECRET in .env"
@@ -74,4 +74,4 @@ for _ in $(seq 1 60); do
 done
 
 docker compose ps
-die "The API server did not become healthy in 5 minutes. Check: docker compose logs api"
+die "The API server (now: $(health api)) or the site (now: $(health client)) did not become healthy in 5 minutes. Check: docker compose logs api client"

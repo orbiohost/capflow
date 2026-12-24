@@ -1,7 +1,7 @@
 # CI/CD for Framity.
 #
-#   every push and pull request   -> lint, build the client, check the API and worker
-#   push to main (or "Run workflow")-> the same checks, then deploy to the VPS
+#   every push and pull request   -> lint, tests, client build, Docker images, scan for leaked keys
+#   push to main (or "Run workflow" with "Deploy") -> the same checks, then deploy to the VPS
 #
 # Deploy setup (once): see "CI/CD" in server/deploy/README.md. Repository secrets:
 #   VPS_HOST         server address
@@ -35,7 +35,7 @@ on:
       deploy:
         description: Deploy this branch to the server
         type: boolean
-        default: true
+        default: false
       apps:
         description: Build the apps (Windows + Android)
         type: boolean
@@ -46,10 +46,15 @@ concurrency:
   # a newer push replaces an older run, except on main, where that could stop a deploy halfway
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# the jobs only read the code; nothing here may write to the repository
+permissions:
+  contents: read
+
 jobs:
   client:
     name: Client build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -66,6 +71,12 @@ jobs:
         working-directory: client
       - run: npm run lint
         working-directory: client
+      - name: The catalogue the AI tools read matches the editor
+        run: npm run mcp:catalog -- --check
+        working-directory: client
+      - name: No known serious holes in what we ship
+        run: npm audit --omit=dev --audit-level=critical
+        working-directory: client
       - run: npm run build
         working-directory: client
         env:
@@ -75,6 +86,12 @@ jobs:
   server:
     name: API + worker checks
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env: # stand-ins: the tests keep everything in memory
+      DATABASE_URL: mongodb://127.0.0.1:1/ci
+      SESSION_SECRET: only-for-the-pipeline-only-for-the-pipeline
+      S3_BUCKET: ci
+      AWS_REGION: us-east-1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -91,19 +108,72 @@ jobs:
         run: |
           find api shared renderer -name '*.js' -not -path '*/node_modules/*' -print0 \
             | xargs -0 -n1 node --check
+      # both run against an in-memory stand-in: no database, storage or paid service is reached
+      - name: Test the AI assistant tools
+        run: npm run check:mcp
+        working-directory: server
+      - name: Test project sharing
+        run: npm run check:sharing
+        working-directory: server
+      - name: No known serious holes in what we ship
+        run: npm audit --omit=dev --audit-level=critical
+        working-directory: server
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
       - name: Syntax-check the worker and importer
         run: python -m compileall -q server/worker server/importer
 
+  secrets:
+    name: Leaked keys
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for keys and passwords in the code
+        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.30.1 dir /repo --redact --no-banner
+
+  images:
+    name: Image (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [api, client, worker, importer, renderer]
+    env:
+      BUILD_SHA: ${{ github.sha }}
+      # docker compose wants these set; nothing is reached with them
+      DATABASE_URL: mongodb://127.0.0.1:1/ci
+      SESSION_SECRET: only-for-the-pipeline-only-for-the-pipeline
+      S3_BUCKET: ci
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build it as the server does
+        working-directory: server
+        run: |
+          touch .env
+          docker compose build ${{ matrix.image }}
+      - name: The API loads
+        if: matrix.image == 'api'
+        working-directory: server
+        run: docker compose run --rm --no-deps api node --input-type=module -e "const { createApp } = await import('/app/api/src/app.js'); createApp(); console.log('API loads'); process.exit(0)"
+      - name: The site answers
+        if: matrix.image == 'client'
+        run: |
+          docker run -d --name site -p 3000:3000 framity-client:latest
+          for i in $(seq 1 20); do curl -fsS -o /dev/null http://127.0.0.1:3000/ && echo "Site answers" && exit 0; sleep 2; done
+          docker logs site; exit 1
+
   deploy:
     name: Deploy to VPS
-    needs: [client, server]
+    needs: [client, server, secrets, images]
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'workflow_dispatch' && inputs.deploy)
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment:
       name: production
       url: ${{ vars.APP_URL }}
@@ -153,18 +223,18 @@ jobs:
         run: |
           ssh vps "bash '${VPS_PATH}-incoming/server/deploy/remote-deploy.sh' '${VPS_PATH}-incoming' '${VPS_PATH}' '${SHA::7}' '${APP_URL}'"
 
-      - name: Check the site is up
+      - name: Check the new version is live
         if: vars.APP_URL != ''
         env:
           APP_URL: ${{ vars.APP_URL }}
         run: |
           for i in $(seq 1 12); do
-            if curl -fsS -o /dev/null "$APP_URL/api/health" && curl -fsS -o /dev/null "$APP_URL/"; then
-              echo "Site is up: $APP_URL"; exit 0
+            if curl -fsS -m 20 "$APP_URL/api/health" | grep -q "\"build\":\"${SHA::7}\"" && curl -fsS -m 20 -o /dev/null "$APP_URL/"; then
+              echo "Build ${SHA::7} is live: $APP_URL"; exit 0
             fi
             sleep 10
           done
-          echo "::error::$APP_URL did not answer after the deploy"; exit 1
+          echo "::error::$APP_URL does not answer with build ${SHA::7} after the deploy"; exit 1
 
   desktop:
     name: Windows app
@@ -177,6 +247,7 @@ jobs:
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
       (github.event_name == 'workflow_dispatch' && inputs.apps))
     runs-on: windows-latest
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -193,8 +264,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: apps/desktop/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      # other people's actions are pinned to a commit: this job holds the signing keys
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: apps/desktop/src-tauri
       - run: npm ci
@@ -238,6 +310,7 @@ jobs:
       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/app-v') ||
       (github.event_name == 'workflow_dispatch' && inputs.apps))
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: apps/mobile

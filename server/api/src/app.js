@@ -55,7 +55,7 @@ export function createApp() {
   app.get('/api/health', async (_req, res) => {
     try {
       await prisma.$runCommandRaw({ ping: 1 });
-      res.json({ status: 'ok' });
+      res.json({ status: 'ok', ...(process.env.BUILD_SHA ? { build: process.env.BUILD_SHA.slice(0, 7) } : {}) }); // the deploy waits for its own build
     } catch (err) {
       console.error('health check: database unreachable', err.message);
       res.status(503).json({ status: 'error' });

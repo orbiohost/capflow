@@ -218,15 +218,17 @@ Change the GPU type or the spend cap with `FRAMITY_GPU` / `FRAMITY_MAX_CONTAINER
 
 | Job | What it checks |
 | :--- | :--- |
-| Client build | `npm ci` + `next build` of the UI |
-| API + worker checks | `npm ci` (Prisma generate validates the schema), `node --check` on the API, `compileall` on the worker |
-| Deploy to VPS | only on a push to `main`, or **Actions → CI/CD → Run workflow**, and only if both checks pass |
+| Client build | lint, the AI tools' catalogue is up to date, `npm audit` (critical), `next build` |
+| API + worker checks | lint, the Prisma schema, `check:mcp` (AI assistant tools), `check:sharing`, `npm audit` (critical), `compileall` on the worker |
+| Leaked keys | gitleaks over the code |
+| Image (api, client, worker, importer, renderer) | every Docker image builds, the API loads and the site answers |
+| Deploy to VPS | only on a push to `main`, or **Actions → CI/CD → Run workflow** with "Deploy" ticked, and only if every check passes. Afterwards `/api/health` must answer with the new build |
 
 The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy/remote-deploy.sh` on the server, which:
 
 1. backs up `/opt/capflow` to `/opt/capflow-prev-ci-<timestamp>` (keeps the newest 3; your own `/opt/capflow-prev-<timestamp>` backups are left alone),
 2. copies the new code in, keeping `server/.env`, `server/storage`, certificates and `node_modules`,
-3. runs `deploy/deploy.sh` (build images, update the database, restart, wait until healthy),
+3. runs `deploy/deploy.sh` (build images, update the database, restart, wait until the API and the site are healthy),
 4. **if anything fails, restores the backup and redeploys it**, so the site stays up. The log is in `/opt/capflow-deploy.log`.
 
 ### One-time setup

@@ -24,6 +24,8 @@ services:
       AWS_REGION: ${AWS_REGION:?set AWS_REGION in .env}
       APP_URL: ${APP_URL:-http://localhost:3000}
       PORT: 4000
+      # /api/health answers with it, so the deploy can tell that the new version is live
+      BUILD_SHA: ${BUILD_SHA:-}
       # opens projects for AI assistants while the editor is closed. RENDERER_URL= in .env turns it off
       RENDERER_URL: ${RENDERER_URL-http://renderer:8787}
     # not published on the host: only the client and nginx talk to it
