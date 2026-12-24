@@ -9,9 +9,10 @@
 import { applyShaderSource } from '@framity/shared/studio/customShader';
 import { useStudio, mediaResolver } from '../store';
 import * as ops from '../ops';
-import { clipEnd, frameSize, keyOnPath, makeClip, newEase, setBaseValue, sourceLength, valueAt } from '../model';
+import { clipEnd, frameSize, joinScale, keyOnPath, makeClip, newEase, setBaseValue, sourceLength, valueAt } from '../model';
 import { meshDefaults, placeOnTop, threeDefaults } from '@framity/shared/studio/layers';
 import { GFX_BY_TYPE, makeEffect } from '../engine/gfx/effects';
+import { effectDefaults } from '../engine/catalog';
 import { compAt, compDraft, compFrame } from '@framity/shared/studio/comps';
 import { keepOrder } from './order';
 
@@ -284,6 +285,47 @@ export function resetEffect(cd, id, effectId) {
   // a Custom Shader keeps its source: its controls go back to the defaults the source declares
   e.params = e.type === 'customShader' ? applyShaderSource({ ...fresh.params, source: e.params.source }, e.params.source, '') : fresh.params;
   dropKeys(c, effectId);
+}
+
+// ---- the simple effects (clip.effects: one strength, maybe a mode) ------------------------------
+
+const dropBasicKeys = (c, effectId) => {
+  delete c.keyframes?.[`fx.${effectId}`];
+  delete c.expr?.[`fx.${effectId}`];
+};
+export function setBasicEffect(cd, id, effectId, changes) {
+  const e = byId(cd, id)?.effects?.find((x) => x.id === effectId);
+  if (!e) return;
+  const { params, ...rest } = changes;
+  Object.assign(e, rest);
+  if (params) e.params = { ...e.params, ...params };
+}
+export function resetBasicEffect(cd, id, effectId) {
+  const c = byId(cd, id);
+  const e = c?.effects?.find((x) => x.id === effectId);
+  if (!e) return;
+  const { intensity, params } = effectDefaults(e.type);
+  Object.assign(e, { intensity, params });
+  dropBasicKeys(c, effectId);
+}
+export function removeBasicEffect(cd, id, effectId) {
+  const c = byId(cd, id);
+  if (!c?.effects) return;
+  c.effects = c.effects.filter((x) => x.id !== effectId);
+  dropBasicKeys(c, effectId);
+}
+
+/** The Transform group back to its defaults (its keyframes go too, as with an effect's Reset). */
+export function resetTransform(cd, id, defaults) {
+  const c = byId(cd, id);
+  if (!c || c.locked) return;
+  for (const [k, v] of Object.entries(defaults)) {
+    if (k === 'volume' || k === 'scaleY') continue;
+    delete c.keyframes?.[k];
+    // depth and tilt only where they were set: a flat layer stays without them
+    if (v !== 0 || valueAt(c, k, 0)) setBaseValue(c, k, v);
+  }
+  joinScale(c);
 }
 
 export function setEffect(cd, id, effectId, changes) {

@@ -10,8 +10,8 @@ import { useT } from '../../i18n';
 import { CAPTIONS_ID, findIndexAt, hasAnyCaptions, timelineSegments } from '../../captions';
 import { Btn, askText, openMenu } from '../ui';
 import { askConvertCaptions } from '../captionConvert';
-import { HEADER_W, TRACK_SIZES, COLLAPSED_H, MIN_TRACK_H, MAX_TRACK_H, PHONE_TL, trackHeight } from './shared';
-import { ClipView, TransitionBlocks, TrimHandles } from './ClipView';
+import { HEADER_W, TRACK_SIZES, COLLAPSED_H, MIN_TRACK_H, MAX_TRACK_H, PHONE_TL, clipDetail, trackHeight } from './shared';
+import { ClipView, CutButtons, TransitionBlocks, TrimHandles } from './ClipView';
 import { KIND_ICONS } from '../../mobile/kindIcons';
 
 /** Phones: the button at the left edge of a layer: what it holds, and its menu (mute, hide, lock…). */
@@ -152,7 +152,8 @@ export const TrackRow = memo(function TrackRow({ track, size, clips, mediaById, 
         ))}
         {hint && <EmptyLane id={hint} />}
         {PHONE_TL && !track.locked && clips.map((clip) => selection.includes(clip.id) && <TrimHandles key={clip.id} clip={clip} zoom={zoom} onPointerDown={onClipPointerDown} />)}
-        {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} />}
+        {track.type !== 'audio' && <TransitionBlocks clips={clips} zoom={zoom} selection={selection} locked={track.locked} small={clipDetail(h, track.collapsed) === 'small'} />}
+        {PHONE_TL && track.type !== 'audio' && !track.locked && <CutButtons clips={clips} zoom={zoom} selection={selection} />}
       </div>
     </div>
   );

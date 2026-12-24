@@ -54,9 +54,10 @@
 .cw-presets { padding: 4px; max-width: 320px; }
 
 /* the ◆ / 〰 buttons in a keyframed clip's name bar (the bar ignores the pointer; these don't) */
+/* on the clip under the pointer and the selected one */
+.st-clip:not(:hover, .selected) .clip-kbtns { display: none; }
 .clip-kbtns { pointer-events: auto; margin-left: auto; margin-right: 4px; padding-left: 4px; display: flex; gap: 2px; flex-shrink: 0; }
-.clip-kbtn { display: grid; place-items: center; width: 16px; height: 13px; border-radius: 3px; background: rgba(0, 0, 0, .45); color: #e5e5e5; }
+.clip-kbtn { display: grid; place-items: center; width: 16px; height: 13px; border-radius: 0; background: rgba(0, 0, 0, .45); color: #e5e5e5; }
 .clip-kbtn:hover { background: rgba(0, 0, 0, .8); color: #fff; }
 .clip-kbtn[aria-pressed='true'] { color: #ffd60a; }
-.st-clip.collapsed .clip-kbtn { height: min(13px, 100%); }
 @media (pointer: coarse) { .clip-kbtn { width: 20px; } }

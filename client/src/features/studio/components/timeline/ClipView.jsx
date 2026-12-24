@@ -3,9 +3,10 @@
 import { boxAround } from '../../autoLayout';
 import { shownName } from '../../spelling';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, Diamond, Spline } from 'lucide-react';
+import { ArrowRightLeft, Check, ChevronLeft, ChevronRight, Diamond, Plus, Spline } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { clipEnd, formatTime, sourceTimeAt } from '../../model';
+import { MAIN_KINDS, clipEnd, formatTime, sourceTimeAt } from '../../model';
+import { useT } from '../../i18n';
 import * as ops from '../../ops';
 import { edit, editTextOnCanvas, openEffectControls } from '../../actions';
 import { PEAKS_PER_SECOND } from '../../media';
@@ -18,7 +19,7 @@ import { thumbAt, useDrawWindow, usePeaks, useThumbs } from '../timeline-media';
 import { KeyMark, KeyRow, KEY_ROW_H, ValueLine, animatedKeys, lineChoices } from '../ClipKeys';
 import { GFX_BY_TYPE } from '../../engine/gfx/effects';
 import { copyEffects, hasEffectsClipboard, pasteEffects, removeAllEffects, setEffectOn } from '../effects/library';
-import { KIND_COLORS, CLIP_HEAD_H, LABEL_COLORS, PHONE_TL, setFade, fadeOf } from './shared';
+import { KIND_COLORS, CLIP_HEAD_H, LABEL_COLORS, PHONE_TL, TINY_CLIP_W, clipDetail, setFade, fadeOf } from './shared';
 // keeps unticked rows lined up with ticked ones
 const NoIcon = (props) => <span {...props} />;
 
@@ -61,8 +62,11 @@ function showOnClipItems(clip) {
   ];
 }
 
-/** The clip's menu. Phones: `first` (entries on top) and `skip` (ids of what the bar has as buttons). */
-export function clipMenu(e, clip, { first = [], skip = [] } = {}) {
+/**
+ * The clip's menu. Phones: `first` (entries on top) and `skip` (ids of what the bar has as buttons).
+ * `keysOpen`: on a computer, whether the clip shows its keyframes now (undefined: it has none).
+ */
+export function clipMenu(e, clip, { first = [], skip = [], keysOpen } = {}) {
   const S = useStudio.getState;
   if (!S().selection.includes(clip.id)) S().select(ops.linkedOf(S().doc, clip.id));
   const sel = S().selection;
@@ -102,6 +106,8 @@ export function clipMenu(e, clip, { first = [], skip = [] } = {}) {
     (clip.transitionIn || clip.transitionOut) && { label: 'Remove transitions', onClick: () => edit.updateClip(clip.id, (c) => ((c.transitionIn = null), (c.transitionOut = null))) },
     (fadeOf(clip, 'in') || fadeOf(clip, 'out')) && { label: 'Remove fades', onClick: () => edit.updateClip(clip.id, (c) => (setFade(c, 'in', 0), setFade(c, 'out', 0))) },
     '-',
+    keysOpen !== undefined && { label: keysOpen ? 'Hide keyframes' : 'Show keyframes', onClick: () => S().setKfOpen(clip.id, !keysOpen) },
+    keysOpen !== undefined && { label: 'Open curves', onClick: () => S().openCurves(clip.id) },
     { label: 'Copy keyframes', onClick: edit.copyKeyframes, disabled: !Object.keys(clip.keyframes || {}).length },
     { label: 'Paste keyframes', onClick: edit.pasteKeyframes, disabled: !S().keyframeClipboard },
     { label: 'Show on clip', items: showOnClipItems(clip) },
@@ -143,29 +149,36 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
   // the preview plays a light copy of this clip
   if (media?.type === 'video' && media.proxy === 'ready' && optimizing === undefined) badges.push('⚡');
   if (clip.cutout) badges.push('AI');
-  // Resolve-style layout: a name bar on top, the picture under it, the sound in its own strip at the bottom
-  const H = height - 6;
+  // what there is room for (shared.js clipDetail): small rows are one solid bar with the name
+  const H = height - 2; // 2px between rows: 1px above the clip and the row line
+  const detail = clipDetail(height, collapsed);
+  const small = detail === 'small';
+  const tiny = !PHONE_TL && w < TINY_CLIP_W;
   const hasWave = clip.kind === 'audio' || (clip.kind === 'video' && media?.hasAudio && !clip.audioDetached);
   // phones: no name bar, the name lies over the clip
   const headH = PHONE_TL ? 0 : CLIP_HEAD_H;
-  const bodyH = collapsed ? 0 : Math.max(0, H - headH);
-  // short tracks have room for one thing: the picture for video, the sound for audio
-  const thin = bodyH < (PHONE_TL ? 40 : 26);
-  const waveH = clip.kind === 'audio' ? bodyH : hasWave && !thin ? Math.max(12, Math.round(bodyH * 0.36)) : 0;
-  const picH = clip.kind === 'audio' ? 0 : bodyH - waveH;
-  // keyframes: a diamond row along the bottom (the selected clip, or every clip), else a tiny ◆ in the header
+  const bodyH = small ? 0 : Math.max(0, H - headH);
+  // the picture and the sound together need a tall row
+  const both = PHONE_TL ? bodyH >= 40 : detail === 'large';
+  // small audio clips keep their wave, behind the name
+  const waveH = clip.kind === 'audio' ? (small ? H : bodyH) : hasWave && both ? Math.max(12, Math.round(bodyH * 0.36)) : 0;
+  const picH = clip.kind === 'audio' || tiny ? 0 : bodyH - waveH;
+  // keyframes: a diamond row along the bottom (the selected clip, or every clip), else a tiny ◆ by the name
   const kfShow = useStudio((s) => s.prefs.kfShow || 'selected');
   const keyed = animatedKeys(clip).length > 0;
-  // the ◆ on the clip overrides the timeline-wide setting for this clip
+  // "Show keyframes" on the clip overrides the timeline-wide setting for this clip
   const kfOpen = useStudio((s) => s.kfOpen[clip.id]);
   const rowWanted = kfOpen ?? (kfShow === 'all' || (kfShow === 'selected' && selected));
-  const keyRow = keyed && bodyH >= KEY_ROW_H && rowWanted;
-  // ◆ / 〰 live in the name bar, so they show at every track height (compressed tracks too)
-  const keyBtns = !PHONE_TL && keyed && w >= 44; // too small for a finger: phones have them by the preview
+  // on a small row the diamonds take the name's place, so only when asked for on this clip
+  const keyRow = keyed && (small ? !PHONE_TL && !!kfOpen && H >= KEY_ROW_H : bodyH >= KEY_ROW_H && rowWanted);
+  // shown under the pointer or on the selected clip; small rows have them in the clip's menu
+  const keyBtns = !PHONE_TL && keyed && !small && w >= 44; // too small for a finger: phones have them by the preview
+  const hasFx = clip.effects?.length > 0 || clip.gfx?.length > 0;
+  const fxOn = hasFx && !clip.fxOff && [...(clip.effects || []), ...(clip.gfx || [])].some((x) => x.enabled !== false);
   const lineProp = useStudio((s) => (s.clipLine?.clipId === clip.id ? s.clipLine.prop : null));
   return (
     <div
-      className={`st-clip kind-${clip.kind} ${selected ? 'selected' : ''} ${collapsed || bodyH < 6 ? 'collapsed' : ''}`}
+      className={`st-clip kind-${clip.kind} ${selected ? 'selected' : ''} ${small ? 'small' : ''} ${tiny ? 'tiny' : ''}`}
       data-clip-id={clip.id}
       style={{
         left, width: w,
@@ -176,17 +189,17 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
         opacity: clip.hidden ? 0.5 : undefined,
       }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
-      onContextMenu={(e) => clipMenu(e, clip)}
+      onContextMenu={(e) => clipMenu(e, clip, { keysOpen: keyed && !PHONE_TL ? !!keyRow : undefined })}
       onDoubleClick={() => (clip.kind === 'compound' ? edit.openCompound(clip.id) : clip.kind === 'text' ? editTextOnCanvas(clip.id) : undefined)}
-      title={`${label} · ${formatTime(clip.duration)}`}
+      title={[label, formatTime(clip.duration), ...badges].join(' · ')}
     >
       <div className="clip-head">
         {PHONE_TL && selected && <span className="clip-len">{clip.duration.toFixed(1)}s</span>}
-        {keyed && !keyRow && !keyBtns && <KeyMark />}
-        {(clip.effects?.length > 0 || clip.gfx?.length > 0) && <FxBadge clip={clip} />}
+        {keyed && !keyRow && <KeyMark />}
+        {hasFx && (small ? <span className="st-fxdot" data-on={fxOn || undefined} aria-hidden="true" /> : <FxBadge clip={clip} />)}
         <span className="label">
           {label}
-          {badges.length > 0 && <span className="ml-1.5 opacity-75 font-normal">{badges.join(' · ')}</span>}
+          {!small && badges.length > 0 && <span className="ml-1.5 opacity-75 font-normal">{badges.join(' · ')}</span>}
         </span>
         {keyBtns && (
           // Resolve: a keyframe toggle and a curve toggle on the clip
@@ -203,7 +216,7 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
         )}
       </div>
       {clip.kind === 'video' && media && picH >= 6 && <Filmstrip clip={clip} media={media} zoom={zoom} left={left} width={w} height={picH} top={headH} />}
-      {(clip.kind === 'image' || clip.kind === 'gif') && media?.thumb && (
+      {(clip.kind === 'image' || clip.kind === 'gif') && media?.thumb && !small && !tiny && (
         <div className="absolute left-0 right-0 bottom-0" style={{ top: headH, backgroundImage: `url(${media.thumb})`, backgroundSize: 'auto 100%', backgroundRepeat: 'repeat-x' }} />
       )}
       {optimizing !== undefined && <span className="st-clip-opt" aria-hidden><span style={{ width: `${optimizing === 'wait' ? 0 : optimizing * 100}%` }} /></span>}
@@ -214,20 +227,20 @@ export const ClipView = memo(function ClipView({ clip, media, zoom, selected, lo
       )}
       {(fin > 0 || fout > 0) && (
         // the opacity / volume ramp, like Resolve's fade curves
-        <svg className="absolute inset-0 pointer-events-none z-[2]" width={w} height={height - 6} preserveAspectRatio="none">
-          {fin > 0 && <path d={`M0 ${height - 6} L${fin} 0 L0 0 Z`} fill="rgba(0,0,0,0.38)" />}
-          {fin > 0 && <line x1="0" y1={height - 6} x2={fin} y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.2" />}
-          {fout > 0 && <path d={`M${w} ${height - 6} L${w - fout} 0 L${w} 0 Z`} fill="rgba(0,0,0,0.38)" />}
-          {fout > 0 && <line x1={w} y1={height - 6} x2={w - fout} y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.2" />}
+        <svg className="absolute inset-0 pointer-events-none z-[2]" width={w} height={H} preserveAspectRatio="none">
+          {fin > 0 && <path d={`M0 ${H} L${fin} 0 L0 0 Z`} fill="rgba(0,0,0,0.38)" />}
+          {fin > 0 && <line x1="0" y1={H} x2={fin} y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.2" />}
+          {fout > 0 && <path d={`M${w} ${H} L${w - fout} 0 L${w} 0 Z`} fill="rgba(0,0,0,0.38)" />}
+          {fout > 0 && <line x1={w} y1={H} x2={w - fout} y2="0" stroke="rgba(255,255,255,0.8)" strokeWidth="1.2" />}
         </svg>
       )}
-      {!locked && clip.kind !== 'adjustment' && (PHONE_TL ? selected && w > 90 && height >= 44 : w > 30) && (
+      {!locked && !small && clip.kind !== 'adjustment' && (PHONE_TL ? selected && w > 90 && height >= 44 : w > 30) && (
         <>
           <div className="fade-h" title="Drag to fade in" style={{ left: Math.min(w - 10, Math.max(2, fin - 4)) }} onPointerDown={(e) => onPointerDown(e, clip, 'fade-in')} />
           <div className="fade-h" title="Drag to fade out" style={{ left: Math.max(2, Math.min(w - 10, w - fout - 4)) }} onPointerDown={(e) => onPointerDown(e, clip, 'fade-out')} />
         </>
       )}
-      {lineProp && height >= 48 && !collapsed && (
+      {lineProp && height >= 48 && !small && (
         <ValueLine clip={clip} prop={lineProp} zoom={zoom} width={w} top={headH} height={bodyH - (keyRow ? KEY_ROW_H : 0)} locked={locked} />
       )}
       {keyRow && <KeyRow clip={clip} zoom={zoom} width={w} left={left} locked={locked} onEdge={locked ? null : (e, mode) => onPointerDown(e, clip, mode)} />}
@@ -262,7 +275,7 @@ export function TrimHandles({ clip, zoom, onPointerDown }) {
  * Stretch them as in Premiere: drag either edge (the other one stays put, so the transition can sit
  * before, on or after the cut), drag the middle to slide it across the cut, double-click to centre it.
  */
-export function TransitionBlocks({ clips, zoom, selection, locked }) {
+export function TransitionBlocks({ clips, zoom, selection, locked, small }) {
   const S = useStudio.getState;
   const [live, setLive] = useState(null); // { id, d } while stretching: shows the length
   // adjustment layers sit on the same tracks as media but never take part in transitions
@@ -380,7 +393,8 @@ export function TransitionBlocks({ clips, zoom, selection, locked }) {
       { label: 'Use as default transition', onClick: () => S().setPref('defaultTransition', { type: b.type, duration: b.d }) },
       { label: 'Remove transition', onClick: () => edit.updateClip(b.clip.id, (c) => (c[key(b)] = null)) },
     ]);
-  return blocks.map((b) => {
+  // phones: a cut has its own button (CutButtons)
+  return blocks.filter((b) => !PHONE_TL || b.kind !== 'cut').map((b) => {
     const name = TRANSITIONS.find((x) => x.id === b.type)?.name || b.type;
     const w = Math.max(14, b.d * zoom);
     const on = selection.includes(b.clip.id);
@@ -390,7 +404,7 @@ export function TransitionBlocks({ clips, zoom, selection, locked }) {
     return (
       <div
         key={id}
-        className={`st-trans ${on ? 'on' : ''} ${b.kind} ${now ? 'live' : ''}`}
+        className={`st-trans ${on ? 'on' : ''} ${b.kind} ${now ? 'live' : ''} ${small ? 'small' : ''}`}
         style={{ left: b.from * zoom + (b.kind === 'cut' ? 0 : b.side === 'in' ? 1 : -1), width: w }}
         title={`${name} · ${b.d.toFixed(2)}s${alignName ? ` · ${alignName}` : ''}\nDrag an edge to stretch it${b.kind === 'cut' ? ', drag the middle to slide it across the cut, double-click to centre it' : ''}. Right-click for options.`}
         onPointerDown={(e) => slide(e, b)}
@@ -411,6 +425,49 @@ export function TransitionBlocks({ clips, zoom, selection, locked }) {
         )}
         <span className="st-trans-edge r" onPointerDown={(e) => resize(e, b, 'r')} />
       </div>
+    );
+  });
+}
+
+const CUT_GAP = 44; // px between two buttons, so a finger hits the right one
+
+/**
+ * Phones: a button on the cut between two touching clips: + adds a transition there; with one on the
+ * cut it shows the transition's icon and opens it. Cuts next to the selected clip have its trim handles
+ * instead, and where cuts are too close together only those with room get a button.
+ */
+export function CutButtons({ clips, zoom, selection }) {
+  const t = useT();
+  const cutId = useStudio((s) => s.cutPick);
+  const picture = (c) => MAIN_KINDS.includes(c.kind) || c.kind === 'overlay';
+  const sorted = clips.filter((c) => c.kind !== 'adjustment').sort((a, b) => a.start - b.start);
+  const cuts = sorted.filter((c, i) => {
+    const prev = sorted[i - 1];
+    if (!prev || Math.abs(clipEnd(prev) - c.start) >= 0.05) return false;
+    if (selection.includes(c.id) || selection.includes(prev.id)) return false;
+    return c.transitionIn?.type || (picture(c) && picture(prev));
+  });
+  // cuts that have a transition get their button first
+  const shown = [];
+  for (const c of [...cuts].sort((a, b) => !!b.transitionIn?.type - !!a.transitionIn?.type)) {
+    if (shown.every((x) => Math.abs(x.start - c.start) * zoom >= CUT_GAP)) shown.push(c);
+  }
+  const open = (c) => {
+    const s = useStudio.getState();
+    s.setPlaying(false);
+    s.select([]);
+    s.setTime(c.start);
+    s.setCutPick(c.id);
+    window.dispatchEvent(new CustomEvent('studio:phone-tool', { detail: 'transitions' }));
+  };
+  return shown.map((c) => {
+    const has = c.transitionIn?.type;
+    const label = has ? `${t('Transition')}: ${TRANSITIONS.find((x) => x.id === has)?.name || has}` : t('Add transition');
+    return (
+      <button key={c.id} type="button" className="m-cut" data-on={has ? true : undefined} aria-pressed={cutId === c.id} aria-label={label} data-no-longpress
+        style={{ left: c.start * zoom }} onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); open(c); }}>
+        {has ? <ArrowRightLeft className="w-3 h-3" strokeWidth={2.5} /> : <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />}
+      </button>
     );
   });
 }

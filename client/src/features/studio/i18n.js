@@ -37,6 +37,8 @@ const HI = {
   'Put the loudest moment on the playhead': 'सबसे तेज़ पल को प्लेहेड पर रखें', 'So a hit lands exactly on a cut': 'ताकि आवाज़ ठीक कट पर पड़े', 'What the kit can do': 'किट क्या कर सकता है',
   'Variation': 'रूप', 'New': 'नया', 'Another run of the same code: noise and kit.random() come out differently': 'वही कोड फिर से: शोर और kit.random() अलग आएँगे',
   'Sound effect': 'साउंड इफ़ेक्ट', 'Ambience': 'माहौल', 'Length': 'लंबाई', 'Change and make again': 'बदलकर फिर बनाएँ',
+  // the cut between two clips (phones)
+  'Transition': 'ट्रांज़िशन', 'Add transition': 'ट्रांज़िशन जोड़ें', 'Between two clips': 'दो क्लिप के बीच', 'Remove': 'हटाएँ',
   // inspector
   'Video': 'वीडियो', 'Animation': 'एनिमेशन', 'Speed': 'गति', 'Mask': 'मास्क', 'Position': 'स्थिति', 'Scale': 'स्केल', 'Rotation': 'घुमाव', 'Anchor point': 'एंकर पॉइंट', 'Transform': 'ट्रांसफ़ॉर्म', 'Advanced': 'एडवांस्ड', 'Opacity': 'अपारदर्शिता',
   'Flip horizontal': 'क्षैतिज पलटें', 'Flip vertical': 'ऊर्ध्वाधर पलटें', 'Crop': 'क्रॉप', 'Blend mode': 'ब्लेंड मोड', 'Background': 'बैकग्राउंड', 'Volume': 'वॉल्यूम',
@@ -72,6 +74,10 @@ const HI = {
   'All values': 'सभी वैल्यू', 'No effects yet': 'अभी कोई इफ़ेक्ट नहीं', 'Clear': 'साफ़ करें', 'In': 'इन', 'Out': 'आउट', 'Mix': 'मिक्स', 'Type': 'प्रकार', 'Voice': 'आवाज़',
   'Audio type': 'ऑडियो का प्रकार', 'Auto-match loudness': 'आवाज़ का स्तर अपने आप मिलाएँ', 'Equalizer': 'इक्वलाइज़र', 'Colour Wheels': 'कलर व्हील',
   'Bullets and numbers, text on a path': 'बुलेट और नंबर, पाथ पर टेक्स्ट', 'Ready-made moves: zoom, pan, pop, shake': 'तैयार मूवमेंट: ज़ूम, पैन, पॉप, शेक',
+  // the effects library's categories and views
+  'Favourites': 'पसंदीदा', 'Recent': 'हाल के', 'Search effects': 'इफ़ेक्ट खोजें', 'Trending': 'ट्रेंडिंग', 'Blur & focus': 'ब्लर और फ़ोकस', 'Distort & warp': 'डिस्टॉर्ट और वार्प', 'Stylize & art': 'स्टाइल और आर्ट', 'Colour FX': 'कलर इफ़ेक्ट',
+  'Retro & film': 'रेट्रो और फ़िल्म', 'Light & glow': 'लाइट और ग्लो', 'Motion & beat': 'मोशन और बीट', 'Keying & matte': 'कीइंग और मैट', 'Behaviours': 'बिहेवियर',
+  'View': 'व्यू', 'Thumbnails': 'थंबनेल', 'Small list': 'छोटी सूची', 'List with details': 'जानकारी वाली सूची', 'Ctrl + click: open or close every category': 'Ctrl + क्लिक: सभी श्रेणियाँ खोलें या बंद करें',
   'Save its whole animation as a preset': 'इसका पूरा एनिमेशन प्रीसेट के रूप में सेव करें',
   'Every value of the clip, to animate with a stopwatch. To just change them, use Properties.': 'क्लिप की हर वैल्यू, जिसे स्टॉपवॉच से एनिमेट कर सकते हैं। सिर्फ़ बदलने के लिए प्रॉपर्टीज़ इस्तेमाल करें।',
 };

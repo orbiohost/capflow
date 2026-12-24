@@ -198,6 +198,11 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-media-rthumb .st-media-used { top: 3px; right: 3px; width: 6px; height: 6px; }
 .st-media-props { margin-top: 2px; display: flex; align-items: center; gap: 0; flex-wrap: wrap; font-size: 11px; color: var(--s-faint); font-variant-numeric: tabular-nums; }
 .st-media-props > span + span::before { content: '·'; margin: 0 5px; opacity: .6; }
+.st-media-row.small { gap: 7px; height: 24px; padding: 0 4px 0 6px; border: 0; border-radius: 4px; font-size: 12px; color: var(--s-dim); }
+.st-media-row.small:hover, .st-media-row.small[data-open] { color: var(--s-text); }
+.st-media-row.small .st-media-ractions button { width: 20px; height: 20px; }
+.st-media-ricon { width: 14px; height: 14px; flex-shrink: 0; color: var(--s-faint); }
+.st-media-ricon[data-type='comp'] { color: var(--label-nested, #b48cff); }
 .st-media-size { font-size: 11px; color: var(--s-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .st-media-ractions { display: none; gap: 3px; }
 .st-media-row:hover .st-media-ractions { display: flex; }
@@ -492,27 +497,33 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-toast.error { border-color: var(--s-danger); }
 .st-swatch { width: 28px; height: 28px; border-radius: 6px; border: 1px solid var(--s-line); padding: 0; overflow: hidden; cursor: pointer; flex-shrink: 0; }
 .st-swatch input { opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-/* Timeline clips, Resolve style: a coloured name bar, the picture untinted under it, audio in its own dark strip */
-.st-clip { --clip-c: #46648c; position: absolute; top: 3px; bottom: 3px; border-radius: 4px; overflow: hidden; cursor: grab;
-  background: color-mix(in srgb, var(--clip-c) 30%, #14161b); border: 1px solid rgba(0, 0, 0, 0.65); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
-.st-clip.kind-video, .st-clip.kind-image, .st-clip.kind-gif { background: #0e1014; }
+/* Timeline clips: square, one flat colour per kind with a stronger strip on the left, a dark line between
+   touching clips. What a clip shows depends on the row's height (timeline/shared.js clipDetail). */
+.st-clip { --clip-c: #46648c; --clip-f: color-mix(in srgb, var(--clip-c) 50%, #18181b); position: absolute; top: 1px; bottom: 0; border-radius: 0; overflow: hidden; cursor: grab;
+  background: var(--clip-f); border-right: 1px solid #0b0c0f; }
+.st-clip::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; z-index: 3; background: var(--clip-c); pointer-events: none; }
+.st-clip:is(.kind-video, .kind-image, .kind-gif):not(.small, .tiny) { background: #0e1014; }
 .st-clip.kind-audio { background: #10201a; }
-.st-clip .clip-head { position: absolute; left: 0; right: 0; top: 0; height: 15px; z-index: 2; display: flex; align-items: center; padding: 0 6px; pointer-events: none;
-  background: color-mix(in srgb, var(--clip-c) 55%, #18181b); border-bottom: 1px solid rgba(0, 0, 0, 0.45); }
+.st-clip .clip-head { position: absolute; left: 0; right: 0; top: 0; height: 15px; z-index: 2; display: flex; align-items: center; padding: 0 6px 0 8px; pointer-events: none; background: var(--clip-f); }
 .st-clip .label { font-size: 11px; font-weight: 600; line-height: 15px; color: rgba(255, 255, 255, 0.95); letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.st-clip .clip-wave { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; pointer-events: none; background: #0f1d17; border-top: 1px solid rgba(0, 0, 0, 0.55); }
+.st-clip .clip-wave { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; pointer-events: none; background: #0f1d17; }
 .st-clip .clip-wave::before { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 1px; background: rgba(95, 207, 143, 0.18); }
-.st-clip.kind-audio .clip-wave { border-top: 0; }
-.st-clip:hover { border-color: rgba(255, 255, 255, 0.28); }
-/* selected: a 1.5px accent outline drawn above the picture */
-.st-clip.selected { z-index: 2; border-color: transparent; }
-.st-clip.selected::after { content: ''; position: absolute; inset: 0; border: 1.5px solid var(--s-accent-text); border-radius: 4px; pointer-events: none; z-index: 5; }
-.st-clip.selected .clip-head { background: color-mix(in srgb, var(--clip-c) 35%, var(--s-accent)); }
+.st-clip:hover:not(.selected)::after { content: ''; position: absolute; inset: 0; border: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; z-index: 5; }
+/* small rows and collapsed tracks: one solid bar with the name */
+.st-clip.small .clip-head { height: 100%; }
+.st-clip.small.kind-audio .clip-head { background: none; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.st-clip.small:has(.st-keyrow) .label { visibility: hidden; }
+.st-clip.tiny .clip-head > * { display: none; }
+.st-fxdot { flex-shrink: 0; width: 5px; height: 5px; margin-right: 4px; background: rgba(255, 255, 255, .4); }
+.st-fxdot[data-on] { background: #c4a5ff; }
+/* selected: a sharp accent frame above the picture; the clip keeps its colour */
+.st-clip.selected { z-index: 2; }
+.st-clip.selected::after { content: ''; position: absolute; inset: 0 -1px 0 0; border: 2px solid var(--s-accent); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .85); pointer-events: none; z-index: 5; }
 /* trim edges: an accent bracket appears on hover */
 .st-clip .trim { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 6; }
 .st-clip .trim::before { content: ''; position: absolute; top: 0; bottom: 0; width: 3px; background: var(--s-accent-text); opacity: 0; transition: opacity .12s; }
-.st-clip .trim.l::before { left: 0; border-radius: 4px 0 0 4px; }
-.st-clip .trim.r::before { right: 0; border-radius: 0 4px 4px 0; }
+.st-clip .trim.l::before { left: 0; }
+.st-clip .trim.r::before { right: 0; }
 .st-clip .trim:hover::before { opacity: 1; }
 .st-tour { position: fixed; z-index: 1200; max-width: 300px; padding: 14px; border-radius: 10px; background: var(--s-panel); border: 1px solid var(--s-accent); box-shadow: 0 16px 50px rgba(0,0,0,.55); }
 .st-tour-hole { position: fixed; z-index: 1150; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); border: 2px solid var(--s-accent); pointer-events: none; transition: all .25s; }
@@ -534,11 +545,6 @@ button.st-proxy-tag:hover { color: var(--s-text); border-color: var(--s-accent);
 .st-seg-icons button[aria-pressed='true'] { color: var(--s-accent-text, var(--s-text)); }
 .st-track-resize { position: absolute; left: 0; right: 0; bottom: -3px; height: 6px; cursor: ns-resize; z-index: 3; touch-action: none; }
 .st-track-resize:hover { background: color-mix(in srgb, var(--s-accent) 45%, transparent); }
-/* collapsed (or very short) track: the clip is just its coloured name bar */
-.st-clip.collapsed { background: var(--clip-c) !important; }
-.st-clip.collapsed .clip-head { height: 100%; }
-.st-clip.collapsed .label { line-height: 1; }
-.st-clip.collapsed .fade-h { display: none; }
 /* the track's icon is its options button: it turns into "…" under the pointer */
 .st-track-kind { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; flex-shrink: 0; border-radius: 6px; background: var(--s-raised); color: var(--s-dim); }
 .st-track-kind[data-main] { background: var(--s-accent-soft); color: var(--s-accent-text); }
@@ -594,9 +600,12 @@ button:is([aria-checked='true'], [aria-pressed='true']) > .st-solo-box::after { 
 .st-clip .fade-h:hover { transform: scale(1.25); }
 
 /* transitions as blocks on the timeline (Premiere style) */
-.st-trans { position: absolute; top: 14px; bottom: 5px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 4px;
-  border-radius: 5px; font-size: 11px; font-weight: 600; color: #1a1a1a; cursor: pointer; overflow: hidden; white-space: nowrap;
+.st-trans { position: absolute; top: 15px; bottom: 2px; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 0; font-size: 11px; font-weight: 600; color: #1a1a1a; cursor: pointer; overflow: hidden; white-space: nowrap;
   background: linear-gradient(135deg, rgba(255,255,255,0.92), rgba(225,225,232,0.88)); box-shadow: 0 1px 4px rgba(0,0,0,.45), inset 0 0 0 1px rgba(0,0,0,.25); }
+.st-trans.small { top: 2px; }
+/* phones: the cut the Transitions sheet works on */
+.st-tr-cut { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--s-text); }
 .st-trans.solo { background: linear-gradient(90deg, rgba(255,255,255,0.92), rgba(255,255,255,0.7)); }
 .st-trans:hover { box-shadow: 0 1px 6px rgba(0,0,0,.5), 0 0 0 1.5px var(--s-accent); }
 .st-trans.on { box-shadow: 0 1px 6px rgba(0,0,0,.5), 0 0 0 2px var(--s-accent); }
@@ -796,6 +805,8 @@ button:is([aria-checked='true'], [aria-pressed='true']) > .st-solo-box::after { 
 /* phones and tablets have no hover: show what hover would reveal */
 @media (hover: none) {
   .st-media-actions, .st-cap-line-actions { opacity: 1 !important; }
+  .st-media-row.small { height: 38px; font-size: 13px; }
+  .st-media-row.small .st-media-ractions button { width: 32px; height: 32px; }
   .st-media-row .st-media-ractions { display: flex; }
   .st-media-row .st-media-size { display: none; }
   .st-clip .fade-h { opacity: 1; }

@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import {
-  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, Layers2, LayoutGrid, Link2, List, Loader2,
+  ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, Layers2, LayoutGrid, LayoutList, Link2, List, Loader2,
   MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
 } from 'lucide-react';
 import { MediaPreview } from './MediaPreview';
@@ -57,7 +57,7 @@ function ImportProgress() {
 }
 
 const ACCEPT = MEDIA_ACCEPT_3D;
-const VIEW_KEY = 'capflow:studio:media-view';
+const VIEW_KEY = 'capflow:studio:media-view'; // 'grid' | 'small' (icon and name) | 'list' (with details)
 
 const TYPES = [
   ['all', 'All media', LayoutGrid],
@@ -362,8 +362,9 @@ export function MediaPanel() {
             <ArrowDownUp className="w-3.5 h-3.5" /><span>{SORTS.find(([v]) => v === sort)?.[2]}</span>
           </button>
           <div className="st-media-types" role="group" aria-label="View">
-            <button type="button" aria-pressed={view === 'grid'} title="Thumbnails" aria-label="Thumbnail view" onClick={() => setView('grid')}><LayoutGrid className="w-3.5 h-3.5" /></button>
-            <button type="button" aria-pressed={view === 'list'} title="List with details" aria-label="List view" onClick={() => setView('list')}><List className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-pressed={view === 'grid'} title={t('Thumbnails')} aria-label={t('Thumbnails')} onClick={() => setView('grid')}><LayoutGrid className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-pressed={view === 'small'} title={t('Small list')} aria-label={t('Small list')} onClick={() => setView('small')}><List className="w-3.5 h-3.5" /></button>
+            <button type="button" aria-pressed={view === 'list'} title={t('List with details')} aria-label={t('List with details')} onClick={() => setView('list')}><LayoutList className="w-3.5 h-3.5" /></button>
           </div>
           <button type="button" className="st-media-chip !px-0 w-[28px] justify-center" onClick={edit.newComp} title="New composition" aria-label="New composition">
             <Layers2 className="w-3.5 h-3.5" />
@@ -420,6 +421,23 @@ export function MediaPanel() {
                       {[resolution(m), m.type === 'video' && m.fps ? `${fpsLabel(m.fps)} fps` : null].filter(Boolean).join(' · ') || formatBytes(m.size)}
                       <ProxyBadge m={m} proxiesOn={proxiesOn} />
                     </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : view === 'small' ? (
+          <div className="st-media-small">
+            {list.map((m) => {
+              if (m.comp) return <CompRow key={m.id} item={m} uses={usage[m.id]} small />;
+              const Icon = TYPE_ICON[m.type] || ImageIcon;
+              return (
+                <div key={m.id} className="st-media-row small group" {...itemProps(m)}>
+                  <Icon className="st-media-ricon" data-type={m.type} aria-hidden style={m.label ? { color: m.label } : undefined} />
+                  <span className="truncate flex-1">{m.name}</span>
+                  <div className="st-media-ractions">
+                    <button type="button" title={t('Add to timeline')} aria-label={t('Add to timeline')} onClick={() => addMedia(m)}><Plus className="w-3 h-3" /></button>
+                    <button type="button" title="More" aria-label="More" onClick={(e) => itemMenu(e, m)}><MoreVertical className="w-3 h-3" /></button>
                   </div>
                 </div>
               );

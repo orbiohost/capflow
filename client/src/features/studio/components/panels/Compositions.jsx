@@ -102,8 +102,21 @@ export const CompTile = memo(function CompTile({ item, uses = 0 }) {
   );
 });
 
-export const CompRow = memo(function CompRow({ item, uses = 0 }) {
+export const CompRow = memo(function CompRow({ item, uses = 0, small = false }) {
   const open = useStudio((s) => s.doc && isOpen(s, item.id));
+  // the small list: icon and name
+  if (small) {
+    return (
+      <div className="st-media-row small group" data-open={open || undefined} {...dragProps(item, uses)}>
+        <Layers2 className="st-media-ricon" data-type="comp" aria-hidden style={item.label ? { color: item.label } : undefined} />
+        <span className="truncate flex-1">{item.name}</span>
+        <div className="st-media-ractions">
+          <button type="button" title="Add to timeline" aria-label="Add to timeline" onClick={() => edit.addComp(item.id)}><Plus className="w-3 h-3" /></button>
+          <button type="button" title="More" aria-label="More" onClick={(e) => compMenu(e, item, uses)}><MoreVertical className="w-3 h-3" /></button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="st-media-row st-comp group" data-open={open || undefined} {...dragProps(item, uses)}>
       <div className="st-media-rthumb">

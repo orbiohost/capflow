@@ -21,7 +21,7 @@ import { KIND_COLORS } from '../components/Timeline';
 import { KeyframeIcon } from '../components/inspector/keyframes/KeyframeIcon';
 import { sideKind } from '../components/inspector/keyframes/ease';
 import {
-  MATTE_MODES, commitComp, mutateComp, setMatte, toCompTime, toggleKeyAt, toggleStopwatch, setExpression, setMaskField, duplicateEffect, moveEffect, removeEffect, resetEffect, setEffect,
+  MATTE_MODES, commitComp, mutateComp, setMatte, toCompTime, toggleKeyAt, toggleStopwatch, setExpression, setMaskField, duplicateEffect, moveEffect, removeEffect, resetEffect, setEffect, setBasicEffect, resetBasicEffect, removeBasicEffect, resetTransform, setShapeOp,
 } from './comp';
 import { CurveEditor } from './CurveEditor';
 import { ExprEditor, exprNames } from './ExprEditor';
@@ -29,7 +29,8 @@ import { ShaderButton } from './ShaderPanel';
 import { PaintButton } from '../ui-kit/paint';
 import { MASK_MODES } from '../model';
 import { ADDABLE, addItem, duplicateItem, groupItem, moveItem, newItem, removeItem, setItem, ungroupItem } from '@framity/shared/studio/shapeItems';
-import { Scrub, exprRef, propsFor, units } from './layerProps';
+import { DEFAULTS, Scrub, exprRef, propsFor, units } from './layerProps';
+import { FX_GROUP, leavesOf } from './propGroups';
 import { S, near } from './compShared';
 
 /** The Parent column's pick whip icon (a spiral), drawn in the button's colour. */
@@ -63,7 +64,9 @@ export function LayerRow({ row, ctx }) {
 
   const twirl = (e) => {
     e.stopPropagation();
-    ctx.setOpen((o) => ({ ...o, [clip.id]: o[clip.id] ? undefined : 'all' }));
+    // Ctrl + click: with everything in it, as in After Effects
+    if (e.ctrlKey || e.metaKey) ctx.openWhole(clip, !twirled);
+    else ctx.setOpen((o) => ({ ...o, [clip.id]: o[clip.id] ? undefined : 'all' }));
   };
   const modeMenu = (e) =>
     openMenu(e, [
@@ -124,7 +127,7 @@ export function LayerRow({ row, ctx }) {
           {layer.index}
         </span>
         <span className="ae-col-name" onPointerDown={(e) => ctx.startReorder(e, layer)} onDoubleClick={() => (clip.kind === 'compound' ? ctx.openComp(clip.id) : ctx.rename(clip))} title={clip.kind === 'compound' ? 'Double-click to open the composition; drag to restack' : 'Double-click to rename; drag to restack'}>
-          <button type="button" className="ae-twirl" onPointerDown={(e) => e.stopPropagation()} onClick={twirl} aria-expanded={twirled} aria-label="Show properties" title={twirled ? 'Hide properties' : 'Show properties'}>
+          <button type="button" className="ae-twirl" onPointerDown={(e) => e.stopPropagation()} onClick={twirl} aria-expanded={twirled} aria-label="Show properties" title={`${twirled ? 'Hide properties' : 'Show properties'}. Ctrl + click: all of its groups too`}>
             {twirled ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
           </button>
           <Icon className="w-3.5 h-3.5 shrink-0 opacity-70" />
@@ -200,65 +203,130 @@ export function LayerRow({ row, ctx }) {
   );
 }
 
-export function PropRow({ clip, prop, ctx }) {
-  if (prop.groupHeader) return <EffectsGroupRow clip={clip} prop={prop} ctx={ctx} />;
-  if (prop.header) return <EffectHeader clip={clip} prop={prop} ctx={ctx} />;
-  if (prop.itemHeader) return <ItemHeader clip={clip} prop={prop} ctx={ctx} />;
-  if (prop.static) return <StaticParam clip={clip} prop={prop} ctx={ctx} />;
-  return <ValueRow clip={clip} prop={prop} ctx={ctx} />;
+/** Where a row starts: one step per group it is in (the step is smaller on narrow screens: advanced.css). */
+const indent = (depth) => ({ '--d': depth });
+
+export function PropRow({ clip, prop, name, depth, ctx }) {
+  if (prop.static) return <StaticParam clip={clip} prop={prop} depth={depth} ctx={ctx} />;
+  return <ValueRow clip={clip} prop={prop} name={name} depth={depth} ctx={ctx} />;
 }
 
+/** A group's title row: Text, Effects, an effect, a mask, a shape's item... */
+export function GroupRow({ row, ctx }) {
+  const { group } = row;
+  const Row = group.type === 'effect' ? EffectHeader : group.type === 'basic' ? BasicEffectHeader : group.type === 'item' ? ItemHeader : group.type === 'mask' ? MaskHeader : PlainHeader;
+  return <Row clip={row.layer.clip} group={group} open={row.open} depth={row.depth} ctx={ctx} />;
+}
+
+/** What every title row shares: the arrow, the name and, while closed, dots where its keyframes are. */
+function HeaderRow({ clip, group, open, depth, ctx, label = group.label, before, after, menu, onName, title, ...data }) {
+  const toggle = (e) => ctx.toggleGroup(clip, group, !open, e.ctrlKey || e.metaKey);
+  const props = leavesOf(group).filter((p) => p.keys.length);
+  const animated = props.filter((p) => p.keys.some((k) => clip.keyframes?.[k]?.length));
+  const dots = open ? [] : [...new Set(animated.flatMap((p) => keyTimes(clip, p)).map((t) => t.toFixed(4)))];
+  return (
+    <div className={`ae-row prop ${group.top ? 'fxgroup' : 'fxhead'}`} data-group={group.id} onContextMenu={menu || ((e) => e.preventDefault())} {...data}>
+      <div className="ae-cell prop" style={{ width: ctx.outlineW }}>
+        <span className="ae-prop-indent" style={indent(depth)} />
+        <button type="button" className="ae-twirl" onClick={toggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} ${label}`} title="Ctrl + click: everything inside too">
+          {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+        </button>
+        {before}
+        <span className={group.top ? 'ae-fx-group' : 'ae-fx-name'} title={title || label} onClick={onName || toggle}>{label}</span>
+        {!open && animated.length > 0 && <span className="ae-fx-badge" title={`${animated.length} animated ${animated.length === 1 ? 'property' : 'properties'}`}>◆ {animated.length}</span>}
+        <span className="flex-1" />
+        {after}
+      </div>
+      <div className="ae-lane">
+        {dots.map((t) => <span key={t} className="ae-keydot" style={{ left: ctx.xOf(clip.start + Number(t)) }} />)}
+      </div>
+    </div>
+  );
+}
+
+/** A group with nothing to switch: Text, Transform, Effects, Path Options, Trim Paths... */
+function PlainHeader(props) {
+  const { clip, group, ctx } = props;
+  const run = (fn) => commitComp(ctx.path, fn);
+  let after = null, menu;
+  if (group.type === FX_GROUP) after = <button type="button" className="ae-pick" onClick={(e) => ctx.effectBrowser(e, [clip.id])} title="Add an effect to this layer">+ Add</button>;
+  else if (group.type === 'transform' && !['camera', 'light'].includes(clip.kind)) after = <button type="button" className="ae-pick" disabled={clip.locked} onClick={() => run((cd) => resetTransform(cd, clip.id, DEFAULTS))} title="Put position, scale, rotation and opacity back as they were (their keyframes go too)">Reset</button>;
+  else if (group.type === 'contents') after = <button type="button" className="ae-pick" onClick={(e) => openMenu(e, ctx.contentsItems(clip))} title="Add to this shape">+ Add</button>;
+  else if (group.type === 'masks') after = <button type="button" className="ae-pick" onClick={(e) => openMenu(e, ctx.maskItems(clip))} title="Add a mask to this layer">+ Add</button>;
+  else if (group.operator) {
+    menu = (e) => openMenu(e, [{ label: `Remove ${group.label}`, danger: true, onClick: () => run((cd) => setShapeOp(cd, clip.id, group.operator, false)) }]);
+    after = <button type="button" className="ae-pick" onClick={menu} title={`Remove ${group.label}`} aria-label={`${group.label}: more`}>•••</button>;
+  }
+  return <HeaderRow {...props} menu={menu} after={after}
+    before={null} label={group.label} title={group.type === FX_GROUP ? `Effects: ${group.count}` : undefined} />;
+}
+
+/** An effect's switch, on its title row. */
+const FxSwitch = ({ on, onChange }) => (
+  <button type="button" className="ae-sw" aria-pressed={on} onClick={() => onChange(!on)} title={on ? 'Turn the effect off' : 'Turn the effect on'} aria-label={on ? 'Turn the effect off' : 'Turn the effect on'}>
+    <Sparkles className={`w-3 h-3 ${on ? '' : 'opacity-25'}`} />
+  </button>
+);
+
 /** An effect's title row: on / off, name, and its menu (reset, reorder, duplicate, delete). */
-function EffectHeader({ clip, prop, ctx }) {
-  const { path, outlineW } = ctx;
-  const e = prop.effect;
-  const run = (fn) => commitComp(path, fn);
+function EffectHeader(props) {
+  const { clip, group, ctx } = props;
+  const e = group.prop.effect;
+  const run = (fn) => commitComp(ctx.path, fn);
+  const reset = () => run((cd) => resetEffect(cd, clip.id, e.id));
   const menu = (ev) => openMenu(ev, [
-    { label: 'Reset', onClick: () => run((cd) => resetEffect(cd, clip.id, e.id)) },
+    { label: 'Reset', onClick: reset },
     { label: 'Duplicate', onClick: () => run((cd) => duplicateEffect(cd, clip.id, e.id)) },
     { label: 'Move up', disabled: clip.gfx[0]?.id === e.id, onClick: () => run((cd) => moveEffect(cd, clip.id, e.id, -1)) },
     { label: 'Move down', disabled: clip.gfx[clip.gfx.length - 1]?.id === e.id, onClick: () => run((cd) => moveEffect(cd, clip.id, e.id, 1)) },
     '-',
     { label: 'Delete effect', danger: true, onClick: () => run((cd) => removeEffect(cd, clip.id, e.id)) },
   ]);
-  const folded = !!ctx.fold[e.id];
-  // keyframes of the whole effect, shown on its title row while it is folded
-  const animated = Object.keys(clip.keyframes || {}).filter((k) => k.startsWith(`gfx.${e.id}.`) && clip.keyframes[k]?.length).length;
-  return (
-    <div className="ae-row prop fxhead" data-off={e.enabled === false || undefined} onContextMenu={menu}>
-      <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={{ width: 34 }} />
-        <button type="button" className="ae-twirl" onClick={() => ctx.toggleFold(e.id)} aria-expanded={!folded} aria-label={folded ? `Show ${prop.label} settings` : `Hide ${prop.label} settings`}>
-          {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-        </button>
-        <button type="button" className="ae-sw" aria-pressed={e.enabled !== false} onClick={() => run((cd) => setEffect(cd, clip.id, e.id, { enabled: e.enabled === false }))} title={e.enabled === false ? 'Turn the effect on' : 'Turn the effect off'}>
-          <Sparkles className={`w-3 h-3 ${e.enabled === false ? 'opacity-25' : ''}`} />
-        </button>
-        <span className="ae-fx-num">{prop.index}</span>
-        <span className="ae-fx-name" title={prop.label} onDoubleClick={() => ctx.toggleFold(e.id)}>{prop.label}</span>
-        {animated > 0 && <span className="ae-fx-badge" title={`${animated} animated setting${animated === 1 ? '' : 's'}`}>◆ {animated}</span>}
-        <span className="flex-1" />
-        <button type="button" className="ae-pick" onClick={() => run((cd) => resetEffect(cd, clip.id, e.id))} title="Reset the effect">Reset</button>
-        <button type="button" className="ae-pick" onClick={menu} title="Reset, reorder, duplicate or delete">•••</button>
-      </div>
-      <div className="ae-lane" />
-    </div>
-  );
+  return <HeaderRow {...props} menu={menu} data-off={e.enabled === false || undefined}
+    before={<FxSwitch on={e.enabled !== false} onChange={(on) => run((cd) => setEffect(cd, clip.id, e.id, { enabled: on }))} />}
+    after={<>
+      <button type="button" className="ae-pick" onClick={reset} title="Reset the effect">Reset</button>
+      <button type="button" className="ae-pick" onClick={menu} title="Reset, reorder, duplicate or delete" aria-label={`${group.label}: more`}>•••</button>
+    </>} />;
+}
+
+/** The same for a simple effect (one intensity, maybe a mode). */
+function BasicEffectHeader(props) {
+  const { clip, group, ctx } = props;
+  const e = group.effect;
+  const run = (fn) => commitComp(ctx.path, fn);
+  const reset = () => run((cd) => resetBasicEffect(cd, clip.id, e.id));
+  const menu = (ev) => openMenu(ev, [
+    { label: 'Reset', onClick: reset },
+    '-',
+    { label: 'Delete effect', danger: true, onClick: () => run((cd) => removeBasicEffect(cd, clip.id, e.id)) },
+  ]);
+  return <HeaderRow {...props} menu={menu} data-off={e.enabled === false || undefined}
+    before={<FxSwitch on={e.enabled !== false} onChange={(on) => run((cd) => setBasicEffect(cd, clip.id, e.id, { enabled: on }))} />}
+    after={<>
+      <button type="button" className="ae-pick" onClick={reset} title="Reset the effect">Reset</button>
+      <button type="button" className="ae-pick" onClick={menu} title="Reset or delete" aria-label={`${group.label}: more`}>•••</button>
+    </>} />;
+}
+
+/** A mask's title row: its mode, Inverted, and editing it in the viewer. */
+function MaskHeader(props) {
+  const { clip, group, ctx } = props;
+  return <HeaderRow {...props} menu={(e) => ctx.propMenu(e, clip, group.prop)} after={<MaskControls clip={clip} mask={group.mask} ctx={ctx} />} />;
 }
 
 /** An item of a shape's contents: fold, show / hide, name, and its menu. */
-function ItemHeader({ clip, prop, ctx }) {
-  const { path, outlineW } = ctx;
-  const { item, depth } = prop;
+function ItemHeader(props) {
+  const { clip, group: node, ctx } = props;
+  const { item } = node.prop;
   const picked = useStudio((s) => s.activeItem?.itemId === item.id);
   const group = item.type === 'group';
-  const open = group ? !ctx.fold[item.id] : !!ctx.fold[item.id];
-  const run = (fn) => commitComp(path, (cd) => fn(cd.clips.find((c) => c.id === clip.id)));
+  const run = (fn) => commitComp(ctx.path, (cd) => fn(cd.clips.find((c) => c.id === clip.id)));
   const pick = () => (S().select([clip.id]), S().setActiveItem({ clipId: clip.id, itemId: item.id }));
   const menu = (e) => openMenu(e, [
     group && { label: 'Add to this group', items: ADDABLE().map(([what, label]) => ({ label, onClick: () => run((c) => addItem(c, newItem(what), { into: item.id })) })) },
     { label: 'Rename…', onClick: async () => {
-      const name = await askText({ title: 'Rename', label: 'Name', value: prop.label });
+      const name = await askText({ title: 'Rename', label: 'Name', value: node.label });
       if (name) run((c) => setItem(c, item.id, { name }));
     } },
     { label: 'Duplicate', onClick: () => run((c) => duplicateItem(c, item.id)) },
@@ -268,51 +336,20 @@ function ItemHeader({ clip, prop, ctx }) {
     '-',
     { label: 'Delete', danger: true, onClick: () => run((c) => removeItem(c, item.id)) },
   ].filter(Boolean));
-  return (
-    <div className="ae-row prop fxhead" data-off={item.on === false || undefined} data-picked={picked || undefined} onContextMenu={menu}>
-      <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={{ width: 34 + depth * 12 }} />
-        <button type="button" className="ae-twirl" onClick={() => ctx.toggleFold(item.id)} aria-expanded={open} aria-label={open ? `Hide ${prop.label} settings` : `Show ${prop.label} settings`}>
-          {open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-        </button>
-        <button type="button" className="ae-sw" aria-pressed={item.on !== false} onClick={() => run((c) => setItem(c, item.id, { on: item.on === false }))} title={item.on === false ? 'Show' : 'Hide'}>
-          {item.on === false ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-        </button>
-        <span className="ae-fx-name" title={prop.label} onClick={pick} onDoubleClick={() => ctx.toggleFold(item.id)}>{prop.label}</span>
-        <span className="flex-1" />
-        <button type="button" className="ae-pick" onClick={menu} title="Add, rename, reorder, group or delete">•••</button>
-      </div>
-      <div className="ae-lane" />
-    </div>
-  );
-}
-
-/** The "Effects" row of a layer: folds all its effects away, and adds more. */
-function EffectsGroupRow({ clip, prop, ctx }) {
-  const { outlineW } = ctx;
-  const folded = !!ctx.fold[`${clip.id}:group`];
-  return (
-    <div className="ae-row prop fxgroup">
-      <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={{ width: 22 }} />
-        <button type="button" className="ae-twirl" onClick={() => ctx.toggleFold(`${clip.id}:group`)} aria-expanded={!folded} aria-label={folded ? 'Show effects' : 'Hide effects'}>
-          {folded ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-        </button>
-        <span className="ae-fx-group">Effects</span>
-        <span className="ae-fx-count">{prop.count}</span>
-        <span className="flex-1" />
-        <button type="button" className="ae-pick" onClick={(e) => ctx.effectBrowser(e, [clip.id])} title="Add an effect to this layer">+ Add</button>
-      </div>
-      <div className="ae-lane" />
-    </div>
-  );
+  return <HeaderRow {...props} menu={menu} onName={pick} data-off={item.on === false || undefined} data-picked={picked || undefined}
+    before={(
+      <button type="button" className="ae-sw" aria-pressed={item.on !== false} onClick={() => run((c) => setItem(c, item.id, { on: item.on === false }))} title={item.on === false ? 'Show' : 'Hide'}>
+        {item.on === false ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+      </button>
+    )}
+    after={<button type="button" className="ae-pick" onClick={menu} title="Add, rename, reorder, group or delete" aria-label={`${node.label}: more`}>•••</button>} />;
 }
 
 /** A parameter that isn't keyframed: colour, menu, checkbox or layer. */
-function StaticParam({ clip, prop, ctx }) {
+function StaticParam({ clip, prop, depth, ctx }) {
   const { path, outlineW, layers } = ctx;
   // an effect parameter, or a setting kept on the clip (3D material, camera, light)
-  const p = prop.field || prop.param, e = prop.effect;
+  const p = prop.field || prop.param, e = prop.effect || prop.basic;
   const ctl = prop.control;
   const label = ctl ? p.label : shownName(p.label); // a control keeps the name it was given
   const v = prop.item ? prop.item[p.key] ?? p.options[0][0] : ctl ? ctl.value : prop.field ? clip[p.obj]?.[p.key] ?? p.defaults?.[p.key] : e.params[p.key];
@@ -323,13 +360,13 @@ function StaticParam({ clip, prop, ctx }) {
       const c = cd.clips.find((x) => x.id === clip.id);
       if (c) c[p.obj] = { ...(c[p.obj] || {}), [p.key]: value };
     }, `${p.obj}.${p.key}`)
-    : (value) => commitComp(path, (cd) => setEffect(cd, clip.id, e.id, { params: { [p.key]: value } }), `gfx.${e.id}.${p.key}`);
+    : (value) => commitComp(path, (cd) => (prop.basic ? setBasicEffect : setEffect)(cd, clip.id, e.id, { params: { [p.key]: value } }), `gfx.${e.id}.${p.key}`);
   let control = null;
   if (p.type === 'curve') {
     return (
       <div className="ae-row prop" style={{ height: 'auto' }}>
         <div className="ae-cell prop" style={{ width: outlineW, alignItems: 'flex-start', padding: '6px' }}>
-          <span className="ae-prop-indent" style={{ width: 80 }} />
+          <span className="ae-prop-indent" data-still style={indent(depth)} />
           <CurveEditor value={v} onChange={(curve) => set(curve)} />
         </div>
         <div className="ae-lane" />
@@ -362,7 +399,7 @@ function StaticParam({ clip, prop, ctx }) {
   return (
     <div className="ae-row prop" {...(ctl ? { 'data-prop-ref': clip.id, 'data-prop-id': prop.id } : {})}>
       <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={ctl ? undefined : { width: 86 }} />
+        <span className="ae-prop-indent" data-still style={indent(depth)} />
         <span className="ae-prop-label" onContextMenu={ctl ? (ev) => ctx.propMenu(ev, clip, prop) : undefined}>{label}</span>
         <span className="ae-prop-values">{control}</span>
       </div>
@@ -371,7 +408,7 @@ function StaticParam({ clip, prop, ctx }) {
   );
 }
 
-function ValueRow({ clip, prop, ctx }) {
+function ValueRow({ clip, prop, name = prop.label, depth, ctx }) {
   const { comp, path, W, H, fps, outlineW, xOf, keySel } = ctx;
   const ct = useShownTime((v) => toCompTime(comp, v));
   const lt = Math.max(0, Math.min(clip.duration, ct - clip.start));
@@ -399,7 +436,7 @@ function ValueRow({ clip, prop, ctx }) {
   return (
     <div className="ae-row prop" data-prop-ref={clip.id} data-prop-id={prop.id}>
       <div className="ae-cell prop" style={{ width: outlineW }}>
-        <span className="ae-prop-indent" style={prop.indent ? { width: 64 } : undefined} />
+        <span className="ae-prop-indent" data-leaf style={indent(depth)} />
         <button
           type="button"
           className="ae-stopwatch"
@@ -412,7 +449,7 @@ function ValueRow({ clip, prop, ctx }) {
           <Timer className="w-3 h-3" />
         </button>
         <span className="ae-prop-label" data-graph={inGraph || undefined} onClick={() => (prop.path && !prop.mask ? (S().select([clip.id]), prop.item && S().setActiveItem({ clipId: clip.id, itemId: prop.item.id })) : prop.path ? (S().select([clip.id]), S().setActiveMask({ clipId: clip.id, maskId: prop.mask.id })) : prop.paint || prop.hold ? undefined : ctx.setGraphSel({ id: clip.id, prop: prop.id }))} onContextMenu={(e) => ctx.propMenu(e, clip, prop)} title="Click: show in the Graph Editor. Right-click: expression and more">
-          {expr && <Equal className="w-3 h-3 inline -mt-px mr-0.5" style={{ color: exprOn ? '#ff6b6b' : 'var(--s-faint)' }} />}{prop.label}
+          {expr && <Equal className="w-3 h-3 inline -mt-px mr-0.5" style={{ color: exprOn ? '#ff6b6b' : 'var(--s-faint)' }} />}{name}
         </span>
         <span className="ae-prop-values">
           {prop.sourceText ? (
@@ -420,7 +457,7 @@ function ValueRow({ clip, prop, ctx }) {
               title={exprOn ? 'An expression writes this text' : animated ? 'Click to type: it changes the keyframe at the playhead, or adds one there. The words stay until the next keyframe' : 'Click to type in the viewer. The stopwatch animates the words; Alt+click it for an expression'}>
               {textAt(clip, lt) || 'Empty'}
             </button>
-          ) : prop.path && !prop.mask ? <span className="ae-src-text" title="Drag the points in the viewer; a keyframe at another time morphs between them. Morph into another shape: Inspector > Morph">{animated ? 'Morphing' : 'Outline'}</span> : prop.path ? <MaskControls clip={clip} mask={prop.mask} ctx={ctx} /> : prop.paint ? (
+          ) : prop.path ? <span className="ae-src-text" title={prop.mask ? 'Click Edit on the mask, then drag its points in the viewer; a keyframe at another time morphs between them' : 'Drag the points in the viewer; a keyframe at another time morphs between them. Morph into another shape: Inspector > Morph'}>{animated ? 'Morphing' : 'Outline'}</span> : prop.paint ? (
             <PaintButton value={valueAt(clip, prop.keys[0], lt)} label={prop.label} allowNone={prop.keys[0] === 'shape.fill'} width={44} height={14}
               onChange={(v) => !clip.locked && commitComp(path, (cd) => ops.setAnimated(cd, clip.id, prop.keys[0], v, lt), `${clip.id}:${prop.keys[0]}`)} />
           ) : prop.control?.type === 'dropdown' ? (
@@ -488,7 +525,7 @@ function ValueRow({ clip, prop, ctx }) {
 }
 
 /** The expression of one property, edited in place under it (as in After Effects). */
-export function ExprRow({ clip, prop, ctx }) {
+export function ExprRow({ clip, prop, depth, ctx }) {
   const { path, outlineW, comp } = ctx;
   const expr = clip.expr?.[prop.id] || { code: '' };
   const [draft, setDraft] = useState(expr.code);
@@ -524,7 +561,7 @@ export function ExprRow({ clip, prop, ctx }) {
   return (
     <div className="ae-row expr" style={{ height: lines * 15 + 10 }}>
       <div className="ae-cell prop" style={{ width: outlineW, alignItems: 'flex-start', paddingTop: 4 }}>
-        <span className="ae-prop-indent" />
+        <span className="ae-prop-indent" data-leaf style={indent(depth)} />
         <button type="button" className="ae-stopwatch" aria-pressed={expr.on !== false} onClick={() => commitComp(path, (cd) => setExpression(cd, clip.id, prop.id, { on: expr.on === false }))} title={expr.on === false ? 'Turn the expression on' : 'Turn the expression off'}>
           <Equal className="w-3 h-3" />
         </button>
@@ -542,7 +579,7 @@ export function ExprRow({ clip, prop, ctx }) {
   );
 }
 
-/** A mask's mode, inverted switch and "edit in the viewer" toggle, on its Path row. */
+/** A mask's mode, inverted switch and "edit in the viewer" toggle, on its title row. */
 function MaskControls({ clip, mask, ctx }) {
   const active = useStudio((s) => s.activeMask?.clipId === clip.id && s.activeMask?.maskId === mask.id);
   const edges = useStudio((s) => active && !!s.activeMask?.soft);

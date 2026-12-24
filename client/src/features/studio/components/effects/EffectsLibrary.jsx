@@ -3,15 +3,17 @@
  * The one effects library: the Effects panel, the "+ Add effect" popover in Effect Controls and
  * the Advanced timeline's Effects & Presets button all use it.
  *
- *   search · a category dropdown (All, Favourites, Recent, Trending, categories, Filters,
- *   Overlays) · a grid of thumbnails
+ *   search · thumbnails or a small list (icon and name) · the categories as groups that open and
+ *   close: Favourites, Recent, Trending, Blur, Distort... (Ctrl + click: all of them)
  *
  * Click a tile: add it to the selected clip (or the top clip under the playhead). Hover a tile for a
  * moment: try it on the preview without changing the project. Drag a tile onto a clip in the
  * timeline. ☆ keeps it under Favourites.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Flame, Layers, Sparkles, Star, Trash2, X } from 'lucide-react';
+import {
+  AudioLines, Blend, Check, ChevronDown, ChevronRight, Clapperboard, Droplet, Flame, KeyRound, Layers, LayoutGrid, List, Palette, Shapes, Sparkles, SlidersHorizontal, Star, Sun, Trash2, Tv, Waves, Wind, X,
+} from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { openEffectControls } from '../../actions';
 import { useT } from '../../i18n';
@@ -23,33 +25,44 @@ import { compAt } from '../../advanced/comp';
 import { THUMB_H, THUMB_W, captureBase, onBaseChange, renderThumb, requestThumb } from '../FxPreview';
 import { EFFECT_MIME } from '../Timeline';
 import './effectsLibrary.css';
-import { CategorySelect, LibrarySearch } from '../panels/LibraryHeader';
-import { applyItem, applyToAdjustment, itemsFor, libraryChips, libraryItems, targetsFor, toggleFavourite, withItem } from './library';
+import { LibrarySearch } from '../panels/LibraryHeader';
+import { applyItem, applyToAdjustment, libraryGroups, libraryItems, targetsFor, toggleFavourite, withItem } from './library';
 
 const S = () => useStudio.getState();
 const HOVER_TRY_MS = 250;
 const NONE = [];
 
+// the small list's icon: what kind of effect it is
+const CAT_ICON = {
+  Blur: Droplet, Distort: Waves, Stylize: Shapes, Color: Palette, Retro: Tv, Light: Sun, Motion: Wind, Matte: KeyRound, Audio: AudioLines,
+  Presets: Sparkles, Behaviours: Clapperboard, Filters: SlidersHorizontal, Overlays: Blend,
+};
+
 /**
  * popover: shown for one clip (`ids`), closed after a pick (`onClose`); no overlays.
  * path: Advanced, the composition the clips are in. onGfx(type): the Advanced timeline adds its
- * own way (it opens the new effect's rows).
+ * own way (it opens the new effect's rows). onApplied(what applyItem returned, with `preset`): after any other item.
  */
-export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = null, onClose, onGfx, onPresetApplied }) {
+export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = null, onClose, onGfx, onApplied }) {
   const t = useT();
   const advanced = useStudio((s) => s.prefs.editorMode === 'advanced');
   const favs = useStudio((s) => s.prefs.fxFavs) || NONE;
   const recent = useStudio((s) => s.prefs.fxRecent) || NONE;
   const presets = useStudio((s) => s.prefs.fxPresets) || NONE;
   const items = useMemo(() => libraryItems(advanced, { withOverlays: !popover, presets }), [advanced, popover, presets]);
-  const chips = useMemo(() => libraryChips(advanced, { withOverlays: !popover }), [advanced, popover]);
-  const [chip, setChip] = useState('all');
+  const view = useStudio((s) => s.prefs.fxView);
+  const opened = useStudio((s) => s.prefs.fxOpen);
   const [query, setQuery] = useState('');
   const [needClip, setNeedClip] = useState(null); // an item clicked with no clip to put it on
   const openPath = useStudio((s) => s.compPath);
   const path = fixedPath || openPath;
   const [hovered, setHovered] = useState(null);
-  const shown = itemsFor(items, chip, query, { favs, recent });
+  const groups = useMemo(() => libraryGroups(items, query, { favs, recent }), [items, query, favs, recent]);
+  const searching = !!query.trim();
+  const toggle = (id, e) => {
+    const on = !opened[id];
+    S().setPref('fxOpen', e.ctrlKey || e.metaKey ? Object.fromEntries(groups.map((g) => [g.id, on])) : { ...opened, [id]: on });
+  };
   // what the item already on the selected clip (a tick on its tile)
   const appliedKey = useStudio((s) => {
     const id = ids?.[0] || s.selection[s.selection.length - 1];
@@ -102,7 +115,7 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
     const r = applyItem(item, { ids, path });
     if (r.none) return setNeedClip(item);
     onClose?.();
-    if (item.kind === 'preset') onPresetApplied?.();
+    onApplied?.({ ...r, preset: item.kind === 'preset' });
     // show what was added: Effect Controls, opened on the new (or the existing) card
     const focus = r.added.find(([, sec]) => sec) || r.existing;
     if (focus) openEffectControls(focus[0], focus[1]);
@@ -130,10 +143,16 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
             autoFocus: popover,
             onKeyDown: (e) => {
               if (e.key === 'Escape') (query ? setQuery('') : onClose?.());
-              if (e.key === 'Enter' && shown[0]) pick(shown[0]);
+              if (e.key === 'Enter' && searching && groups[0]) pick(groups[0].items[0]);
             },
           }}
-          right={<CategorySelect label={t('Category')} items={chips.map(([id, label]) => [id, t(label)])} value={chip} onPick={setChip} />}
+          right={(
+            <div className="st-media-types" role="group" aria-label={t('View')}>
+              {[['grid', 'Thumbnails', LayoutGrid], ['list', 'Small list', List]].map(([id, label, Icon]) => (
+                <button key={id} type="button" aria-pressed={view === id} title={t(label)} aria-label={t(label)} onClick={() => S().setPref('fxView', id)}><Icon className="w-3.5 h-3.5" /></button>
+              ))}
+            </div>
+          )}
         />
         {needClip && (
           <div className="fxl-need" role="alert">
@@ -150,51 +169,77 @@ export function EffectsLibrary({ popover = false, ids = null, path: fixedPath = 
       </div>
 
       <div className="fxl-body">
-        {!shown.length ? (
-          <p className="fxl-empty">
-            {query.trim() ? `${t('Nothing matches')} “${query.trim()}”.` : chip === 'fav' ? t('Star an effect (☆) to keep it here.') : chip === 'recent' ? t('Effects you use show up here.') : t('Nothing here.')}
-          </p>
-        ) : (
-          <div className="st-fx-grid">
-            {shown.map((item) => (
-              <Tile key={item.key} item={item} fav={favs.includes(item.key)} applied={applied.has(item.key)} hovered={hovered === item.key}
-                onHover={(on, e) => {
-                  setHovered(on ? item.key : null);
-                  if (on) startTry(item, e);
-                  else endTry();
-                }}
-                onPick={() => pick(item)} />
-            ))}
-          </div>
-        )}
-        {advanced && chip === 'Presets' && !query.trim() && (
-          <>
-            <button type="button" className="st-fx-adjust" onClick={() => savePreset()}>
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span className="flex-1 text-left">{t('Save the selected layer’s effects as a preset')}</span>
-            </button>
-            <button type="button" className="st-fx-adjust" onClick={() => savePreset(true)}>
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span className="flex-1 text-left">{t('Save its whole animation as a preset')}</span>
-            </button>
-          </>
-        )}
+        {!groups.length && <p className="fxl-empty">{`${t('Nothing matches')} “${query.trim()}”.`}</p>}
+        {groups.map((g) => {
+          // a search shows what it found, whatever was open before
+          const on = searching || !!opened[g.id];
+          return (
+            <section key={g.id} className="fxl-group" data-cat={g.id}>
+              <button type="button" className="fxl-head" aria-expanded={on} disabled={searching} onClick={(e) => toggle(g.id, e)} title={searching ? undefined : t('Ctrl + click: open or close every category')}>
+                {on ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                <span className="truncate">{t(g.label)}</span>
+                <span className="fxl-count">{g.items.length}</span>
+              </button>
+              {on && (
+                <div className={view === 'list' ? 'fxl-list' : 'st-fx-grid'}>
+                  {g.items.map((item) => {
+                    // the same effect can be in Recent and in its category: only the one under the pointer plays
+                    const at = `${g.id}/${item.key}`;
+                    return (
+                      <Tile key={item.key} item={item} small={view === 'list'} fav={favs.includes(item.key)} applied={applied.has(item.key)} hovered={hovered === at}
+                        onHover={(enter, e) => {
+                          setHovered(enter ? at : null);
+                          if (enter) startTry(item, e);
+                          else endTry();
+                        }}
+                        onPick={() => pick(item)} />
+                    );
+                  })}
+                </div>
+              )}
+              {on && advanced && g.id === 'Presets' && !searching && (
+                <>
+                  <button type="button" className="st-fx-adjust" onClick={() => savePreset()}>
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span className="flex-1 text-left">{t('Save the selected layer’s effects as a preset')}</span>
+                  </button>
+                  <button type="button" className="st-fx-adjust" onClick={() => savePreset(true)}>
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span className="flex-1 text-left">{t('Save its whole animation as a preset')}</span>
+                  </button>
+                </>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function Tile({ item, fav, applied, hovered, onHover, onPick }) {
+/** An effect: a thumbnail with its name, or a small row (icon and name). */
+function Tile({ item, small, fav, applied, hovered, onHover, onPick }) {
   const t = useT();
   const kind = item.kind === 'preset' ? null : item.kind === 'effect' ? 'effect' : item.kind;
   const del = (e) => {
     e.stopPropagation();
     S().setPref('fxPresets', (S().prefs.fxPresets || []).filter((x) => x.name !== item.id));
   };
+  const Icon = CAT_ICON[item.cat] || Sparkles;
+  const star = (
+    <span role="button" tabIndex={-1} className={`fxl-star ${fav ? 'on' : ''}`} title={fav ? t('Remove from favourites') : t('Add to favourites')} aria-label={fav ? t('Remove from favourites') : t('Add to favourites')}
+      onClick={(e) => {
+        e.stopPropagation();
+        toggleFavourite(item.key);
+      }}>
+      <Star className="w-3 h-3" fill={fav ? 'currentColor' : 'none'} />
+    </span>
+  );
+  const trash = item.mine && <span role="button" tabIndex={-1} className="fxl-del" title={t('Delete this preset')} onClick={del}><Trash2 className="w-3 h-3" /></span>;
   return (
     <button
       type="button"
-      className="st-fx"
+      className={small ? 'fxl-row' : 'st-fx'}
       aria-pressed={applied}
       title={`${item.name}: ${t('click to add')}${item.kind === 'overlay' || item.kind === 'preset' ? '' : `, ${t('or drag onto a clip')}`}`}
       draggable={item.kind !== 'overlay' && item.kind !== 'preset'}
@@ -205,23 +250,29 @@ function Tile({ item, fav, applied, hovered, onHover, onPick }) {
       onFocus={(e) => onHover(true, e)}
       onBlur={(e) => onHover(false, e)}
     >
-      <span className="st-fx-frame">
-        {kind ? <Thumb kind={kind} id={item.id} playing={hovered} /> : <span className="fxl-icon"><Sparkles className="w-5 h-5" /></span>}
-        {item.hot && !applied && <span className="st-tr-hot" title={t('Trending')}><Flame className="w-2.5 h-2.5" /></span>}
-        {applied && <span className="st-fx-check" aria-label={t('Applied')}><Check className="w-3 h-3" strokeWidth={3} /></span>}
-        <span role="button" tabIndex={-1} className={`fxl-star ${fav ? 'on' : ''}`} title={fav ? t('Remove from favourites') : t('Add to favourites')} aria-label={fav ? t('Remove from favourites') : t('Add to favourites')}
-          onClick={(e) => {
-            e.stopPropagation();
-            toggleFavourite(item.key);
-          }}>
-          <Star className="w-3 h-3" fill={fav ? 'currentColor' : 'none'} />
-        </span>
-      </span>
-      <span className="st-fx-name">
-        <span className="truncate">{item.name}</span>
-        {item.pro && <span className="st-fx-tag">Pro</span>}
-        {item.mine && <span role="button" tabIndex={-1} className="fxl-del" title={t('Delete this preset')} onClick={del}><Trash2 className="w-3 h-3" /></span>}
-      </span>
+      {small ? (
+        <>
+          <Icon className="fxl-rowicon" aria-hidden />
+          <span className="truncate flex-1">{item.name}</span>
+          {applied && <Check className="w-3 h-3 fxl-tick" strokeWidth={3} aria-label={t('Applied')} />}
+          {trash}
+          {star}
+        </>
+      ) : (
+        <>
+          <span className="st-fx-frame">
+            {kind ? <Thumb kind={kind} id={item.id} playing={hovered} /> : <span className="fxl-icon"><Sparkles className="w-5 h-5" /></span>}
+            {item.hot && !applied && <span className="st-tr-hot" title={t('Trending')}><Flame className="w-2.5 h-2.5" /></span>}
+            {applied && <span className="st-fx-check" aria-label={t('Applied')}><Check className="w-3 h-3" strokeWidth={3} /></span>}
+            {star}
+          </span>
+          <span className="st-fx-name">
+            <span className="truncate">{item.name}</span>
+            {item.pro && <span className="st-fx-tag">Pro</span>}
+            {trash}
+          </span>
+        </>
+      )}
     </button>
   );
 }

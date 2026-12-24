@@ -16,14 +16,14 @@ import { useOpenStudio as useStudio } from '../../../store';
 import { CORNERS, GLASS_DEFAULTS, baseValue, joinScale, setBaseValue, uid } from '../../../model';
 import { CLONER_NUMBERS } from '@framity/shared/studio/cloner';
 import { useT } from '../../../i18n';
-import { EFFECTS, effectDefaults } from '../../../engine/catalog';
+import { EFFECTS } from '../../../engine/catalog';
 import { Popover } from '../../Popover';
 
 const EFFECT_NAME = Object.fromEntries(EFFECTS.map((e) => [e.type, e.name]));
 import { GFX_BY_TYPE } from '../../../engine/gfx/effects';
 import { openMenu } from '../../ui';
 import { SegmentedControl } from '../../../ui-kit';
-import { duplicateEffect, moveEffect, removeEffect, resetEffect } from '../../../advanced/comp';
+import { duplicateEffect, moveEffect, removeBasicEffect, removeEffect, resetBasicEffect, resetEffect } from '../../../advanced/comp';
 import { EffectsLibrary } from '../../effects/EffectsLibrary';
 import { upd, useLocal } from '../common';
 import { useWidth } from '../keyframes/KeyframeIcon';
@@ -446,15 +446,7 @@ function resetSection(clip, sec) {
   commitClip(clip, (d, c) => {
     if (!c) return;
     if (sec.kind === 'gfx') return resetEffect(d, clip.id, sec.effect.id);
-    if (sec.kind === 'fx') {
-      const e = c.effects.find((x) => x.id === sec.effect.id);
-      if (!e) return;
-      const fresh = effectDefaults(e.type);
-      e.intensity = fresh.intensity;
-      e.params = fresh.params;
-      delete c.keyframes[`fx.${e.id}`];
-      return;
-    }
+    if (sec.kind === 'fx') return resetBasicEffect(d, clip.id, sec.effect.id);
     for (const k of FIXED_KEYS[sec.id] || []) {
       delete c.keyframes[k];
       setBaseValue(c, k, FIXED_DEFAULTS[k]);
@@ -518,8 +510,7 @@ function deleteEffect(clip, sec) {
   commitClip(clip, (d, c) => {
     if (!c) return;
     if (sec.kind === 'gfx') return removeEffect(d, clip.id, sec.effect.id);
-    c.effects = c.effects.filter((x) => x.id !== sec.effect.id);
-    delete c.keyframes[`fx.${sec.effect.id}`];
+    removeBasicEffect(d, clip.id, sec.effect.id);
   });
 }
 

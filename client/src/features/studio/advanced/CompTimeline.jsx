@@ -51,7 +51,8 @@ import { DEFAULTS, SHAPE_GROUPS, SHAPE_OP_PROPS, propsFor, units } from './layer
 import './advanced.css';
 import { S, near, tickStep, OUTLINE_MIN, SWITCH_COLS_W, SWITCH_COLS_SHOWN } from './compShared';
 import { OutlineResizer, CtiHead, Cti } from './CompRuler';
-import { LayerRow, PropRow, ExprRow } from './CompRows';
+import { ExprRow, GroupRow, LayerRow, PropRow } from './CompRows';
+import { FX_GROUP, groupIds, groupRows, groupsNamed, propTree } from './propGroups';
 import { useCompKeys } from './useCompKeys';
 import { makeCompTools } from './compTools';
 import { CompToolbar } from './CompToolbar';
@@ -103,12 +104,31 @@ export function CompTimeline({ mobile = false } = {}) {
   const layers = useMemo(() => layersOf(comp), [comp]);
   const mediaOf = mediaResolver();
 
-  const [open, setOpen] = useState({}); // clip id -> 'all' | 'effects' | [prop ids]
-  // folded effect rows: `${clipId}:group` (the whole Effects group) or an effect id
-  const [fold, setFold] = useState({});
-  const toggleFold = (key) => setFold((f) => ({ ...f, [key]: !f[key] }));
+  const [open, setOpen] = useState({}); // clip id -> 'all' | [ids of the properties and groups a shortcut shows]
+  /*
+   * Property groups opened or closed by hand (propGroups.js): `${clipId}:${groupId}` -> true / false.
+   * A layer opened whole and one a shortcut opened (~) remember theirs apart: closing Effects in the
+   * whole layer must not hide the keyframes U asks for.
+   */
+  const [twirl, setTwirl] = useState({});
+  const groupKey = (id) => (q ? `?${q}:${id}:` : `${Array.isArray(open[id]) ? '~' : ''}${id}:`);
+  const toggleGroup = (clip, group, on, deep) => setTwirl((t) => ({ ...t, ...Object.fromEntries((deep ? groupIds([group]) : [group.id]).map((g) => [groupKey(clip.id) + g, on])) }));
+  /** Open or close a layer with every group in it (Ctrl + click on its arrow). */
+  const openWhole = (clip, on) => {
+    const ids = groupIds(propTree(clip, propsFor(clip, mediaOf(clip.mediaId))));
+    setTwirl((t) => ({ ...t, ...Object.fromEntries(ids.map((g) => [`${clip.id}:${g}`, on])) }));
+    setOpen((o) => ({ ...o, [clip.id]: on ? 'all' : undefined }));
+  };
+  /** Show layers with one of their groups open: what was just added is in it. */
+  const openGroup = (ids, ...groups) => {
+    setTwirl((t) => ({ ...t, ...Object.fromEntries(ids.flatMap((id) => groups.map((g) => [`${id}:${g}`, true]))) }));
+    setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }));
+  };
+  // a shortcut starts from what it shows, not from what was closed the last time
+  const freshTwirls = (ids) => setTwirl((t) => Object.fromEntries(Object.entries(t).filter(([k]) => !ids.some((id) => k.startsWith(`~${id}:`)))));
   const [hideShy, setHideShy] = useState(false);
   const [query, setQuery] = useState('');
+  const q = query.trim().toLowerCase();
   const [keySel, setKeySel] = useState([]); // [{ id, prop, t }]
   const [view, setView] = useState({ zoom: 1, start: 0 }); // zoom 1 = the whole composition in view
   const [laneW, setLaneW] = useState(800);
@@ -183,23 +203,28 @@ export function CompTimeline({ mobile = false } = {}) {
   };
 
   // ---- rows ---------------------------------------------------------------------------------
-  const q = query.trim().toLowerCase();
   const rows = [];
   for (const layer of layers) {
     const { clip } = layer;
     if (hideShy && clip.shy) continue;
     const props = propsFor(clip, mediaOf(clip.mediaId));
     const o = open[clip.id];
-    let shown = q ? props.filter((p) => p.label.toLowerCase().includes(q)) : o === 'all' ? props : o === 'effects' ? props.filter((p) => p.group === 'Effects') : Array.isArray(o) ? props.filter((p) => o.includes(p.id)) : [];
-    // folded effects keep their title row; a folded group keeps only its own row (not while searching)
-    if (!q) shown = shown.filter((p) => p.group !== 'Effects' || p.groupHeader || (!fold[`${clip.id}:group`] && (p.header || !p.effect || !fold[p.effect.id])));
-    // groups of a shape's contents start open, their items folded
-    if (!q) shown = shown.filter((p) => !p.item || (!p.within.some((g) => fold[g]) && (p.itemHeader || Array.isArray(o) || (p.item.type === 'group' ? !fold[p.item.id] : fold[p.item.id]))));
+    let shown = [];
+    if (o || q) {
+      const tree = propTree(clip, props);
+      const listed = q ? new Set([...props.filter((p) => p.label.toLowerCase().includes(q)).map((p) => p.id), ...groupsNamed(tree, q)]) : Array.isArray(o) ? new Set(o) : null;
+      const pre = groupKey(clip.id);
+      shown = groupRows(tree, { listed, isOpen: (g) => twirl[pre + g] });
+    }
     if (q && !shown.length && !clip.name?.toLowerCase().includes(q)) continue;
     rows.push({ type: 'layer', layer, twirled: !!o || (q && shown.length > 0) });
-    for (const prop of shown) {
-      rows.push({ type: 'prop', layer, prop });
-      if (clip.expr?.[prop.id]) rows.push({ type: 'expr', layer, prop });
+    for (const r of shown) {
+      if (r.group) {
+        rows.push({ type: 'group', layer, ...r });
+        continue;
+      }
+      rows.push({ type: 'prop', layer, ...r });
+      if (clip.expr?.[r.prop.id]) rows.push({ type: 'expr', layer, ...r });
     }
   }
 
@@ -253,7 +278,8 @@ export function CompTimeline({ mobile = false } = {}) {
   };
 
   // ---- actions ------------------------------------------------------------------------------
-  const reveal = (ids, propIds, add) =>
+  const reveal = (ids, propIds, add) => {
+    freshTwirls(ids);
     setOpen((cur) => {
       const next = { ...cur };
       for (const id of ids) {
@@ -263,7 +289,9 @@ export function CompTimeline({ mobile = false } = {}) {
       }
       return next;
     });
-  const revealAnimated = (ids) =>
+  };
+  const revealAnimated = (ids) => {
+    freshTwirls(ids);
     setOpen((cur) => {
       const next = { ...cur };
       for (const id of ids) {
@@ -274,16 +302,18 @@ export function CompTimeline({ mobile = false } = {}) {
       }
       return next;
     });
+  };
 
   /** UU: every property changed from its default, keyframed, driven by an expression, or added (effects, masks). */
-  const revealModified = (ids) =>
+  const revealModified = (ids) => {
+    freshTwirls(ids);
     setOpen((cur) => {
       const next = { ...cur };
       for (const id of ids) {
         const c = comp.clips.find((x) => x.id === id);
         if (!c) continue;
         const changed = propsFor(c, mediaOf(c.mediaId)).filter((p) => {
-          if (p.static) return false;
+          if (p.static || p.groupHeader) return false;
           if (p.keys.some((k) => c.keyframes?.[k]?.length) || c.expr?.[p.id]) return true;
           if (p.group === 'Effects' || p.group === 'Masks') return true;
           return p.keys.some((k) => k in DEFAULTS && Math.abs((valueAt(c, k, 0) ?? DEFAULTS[k]) - DEFAULTS[k]) > 1e-6);
@@ -292,13 +322,21 @@ export function CompTimeline({ mobile = false } = {}) {
       }
       return next;
     });
+  };
+  /** E: the effects of the layers, by name. */
+  const revealEffects = (ids, add) => {
+    const having = ids.filter((id) => comp.clips.some((c) => c.id === id && propsFor(c, null).some((p) => p.groupHeader)));
+    if (!having.length) return;
+    reveal(having, [FX_GROUP], add);
+    setTwirl((t) => ({ ...t, ...Object.fromEntries(having.map((id) => [`~${id}:${FX_GROUP}`, true])) }));
+  };
 
   /** type: which light, or which 3D shape. */
   const addLayer = (kind, type) => {
     const id = commitComp(path, (cd, c, d) => newLayer(cd, c, kind, d.workArea, { W, H, lightType: type, mesh: type }));
     if (id) {
       S().select([id]);
-      if (['camera', 'light', 'model'].includes(kind)) setOpen((o) => ({ ...o, [id]: 'all' }));
+      if (['camera', 'light', 'model'].includes(kind)) openGroup([id], `grp.${kind === 'model' ? 'mesh' : kind}`);
     }
   };
   const doPrecompose = edit.precompose; // the same command as in Basic mode
@@ -960,14 +998,8 @@ export function CompTimeline({ mobile = false } = {}) {
         shortcut: 'Ctrl+Alt+T',
         onClick: () => toggleRemap(clip),
       },
-      clip.kind === 'shape' && !hasItems(clip.shape) && { label: 'Edit contents (groups, fills, strokes)', onClick: () => (commitComp(path, (cd) => toItems(cd.clips.find((c) => c.id === clip.id))), setOpen((o) => ({ ...o, [clip.id]: 'all' }))) },
-      clip.kind === 'shape' && hasItems(clip.shape) && { label: 'Add', items: ADDABLE().map(([what, label]) => ({
-        label, onClick: () => (commitComp(path, (cd) => addItem(cd.clips.find((c) => c.id === clip.id), newItem(what))), setOpen((o) => ({ ...o, [clip.id]: 'all' }))),
-      })) },
-      clip.kind === 'shape' && !hasItems(clip.shape) && { label: 'Add', items: SHAPE_OPERATORS.map((o) => ({
-        label: `${clip.shape?.[o.id] ? '✓  ' : '    '}${o.label}`,
-        onClick: () => (commitComp(path, (cd) => setShapeOp(cd, clip.id, o.id, !clip.shape?.[o.id])), reveal([clip.id], SHAPE_OP_PROPS[o.id].map((p) => p.id), true)),
-      })) },
+      clip.kind === 'shape' && !hasItems(clip.shape) && { label: 'Edit contents (groups, fills, strokes)', onClick: () => (commitComp(path, (cd) => toItems(cd.clips.find((c) => c.id === clip.id))), openGroup([clip.id], 'grp.contents')) },
+      clip.kind === 'shape' && { label: 'Add', items: contentsItems(clip) },
       clip.kind !== 'audio' && { label: 'Effect', items: effectMenu(ids) },
       { label: 'Keyframe Assistant', items: [
         { label: `Sequence Layers${ids.length > 1 ? '' : ' (select 2 or more)'}…`, disabled: ids.length < 2, onClick: async () => {
@@ -987,12 +1019,8 @@ export function CompTimeline({ mobile = false } = {}) {
       } },
       clip.paint?.strokes?.length > 0 && { label: `Clear paint (${clip.paint.strokes.length} strokes)`, onClick: () => commitComp(path, (cd) => clearPaint(cd, clip.id)) },
       clip.kind === 'video' && { label: 'Track & AI', items: trackMenu(ids) },
-      clip.kind !== 'audio' && { label: 'New mask', shortcut: 'Ctrl+Shift+N', items: [
-        { label: 'Rectangle', onClick: () => newMask(clip, 'rect') },
-        { label: 'Ellipse', onClick: () => newMask(clip, 'ellipse') },
-        { label: 'Pen (draw in the viewer)…', onClick: () => newMask(clip, 'pen') },
-      ] },
-      clip.kind !== 'audio' && { label: 'Expression controls', items: CONTROL_TYPES.map(([type, label]) => ({ label, onClick: () => (commitComp(path, (cd) => addControl(cd, clip.id, type)), setOpen((o) => ({ ...o, [clip.id]: 'all' }))) })) },
+      clip.kind !== 'audio' && { label: 'New mask', shortcut: 'Ctrl+Shift+N', items: maskItems(clip) },
+      clip.kind !== 'audio' && { label: 'Expression controls', items: CONTROL_TYPES.map(([type, label]) => ({ label, onClick: () => (commitComp(path, (cd) => addControl(cd, clip.id, type)), openGroup([clip.id], 'grp.controls')) })) },
       !['audio', 'camera', 'light', 'adjustment'].includes(clip.kind) && { label: 'Auto-orient', items: [[false, 'Off'], [true, 'Along its path'], ['camera', 'Towards the camera (3D layers)']].map(([v, label]) => ({
         label: `${(clip.orient || false) === v ? '✓  ' : '    '}${label}`,
         disabled: v === 'camera' && !clip.threeD && clip.kind !== 'model',
@@ -1039,28 +1067,51 @@ export function CompTimeline({ mobile = false } = {}) {
     }
     const maskId = commitComp(path, (cd) => addMask(cd, clip.id, maskShape(kind)));
     if (!maskId) return;
-    reveal([clip.id], [`mask.${maskId}.path`], true);
+    if (open[clip.id] === 'all') openGroup([clip.id], 'grp.masks', `mask.${maskId}`);
+    else reveal([clip.id], [`mask.${maskId}.path`], true);
     S().select([clip.id]);
     S().setActiveMask({ clipId: clip.id, maskId });
   };
+  // the "+ Add" menus of the Masks and Contents groups, also in the layer's menu
+  const maskItems = (clip) => [
+    { label: 'Rectangle', onClick: () => newMask(clip, 'rect') },
+    { label: 'Ellipse', onClick: () => newMask(clip, 'ellipse') },
+    { label: 'Pen (draw in the viewer)…', onClick: () => newMask(clip, 'pen') },
+  ];
+  const contentsItems = (clip) => (hasItems(clip.shape)
+    ? ADDABLE().map(([what, label]) => ({ label, onClick: () => (commitComp(path, (cd) => addItem(cd.clips.find((c) => c.id === clip.id), newItem(what))), openGroup([clip.id], 'grp.contents')) }))
+    : SHAPE_OPERATORS.map((o) => ({
+      label: `${clip.shape?.[o.id] ? '✓  ' : '    '}${o.label}`,
+      onClick: () => {
+        commitComp(path, (cd) => setShapeOp(cd, clip.id, o.id, !clip.shape?.[o.id]));
+        if (clip.shape?.[o.id]) return; // taken off
+        if (open[clip.id] === 'all') openGroup([clip.id], 'grp.contents', `op.${o.label}`);
+        else reveal([clip.id], SHAPE_OP_PROPS[o.id].map((p) => p.id), true);
+      },
+    })));
 
   /** Effect ▸ group ▸ effect, for the given layers (only the effects that fit them). */
   const applyEffect = (ids, type) => {
     if (!ids.length) return S().notify('Select the layers to add the effect to');
     const added = commitComp(path, (cd) => addEffect(cd, ids, type));
     if (!added?.length) return S().notify(GFX_BY_TYPE[type]?.audio ? 'Audio effects go on audio or video layers' : 'That effect needs a layer with a picture');
-    // show just the effects, the new one open and the others folded to their names
-    const added2 = new Set(added);
-    setFold((f) => {
-      const next = { ...f };
+    showEffects(ids, added.map((e) => `gfx.${e}`));
+  };
+  /** Show the layers' effects: the ones just added (their group ids) open, the others closed to their names. */
+  const showEffects = (ids, fresh) => {
+    const slim = ids.filter((id) => open[id] !== 'all');
+    if (slim.length) reveal(slim, [FX_GROUP]);
+    setTwirl((t) => {
+      const next = { ...t };
       for (const id of ids) {
-        next[`${id}:group`] = false;
-        for (const e of comp.clips.find((c) => c.id === id)?.gfx || []) next[e.id] = true;
+        const pre = `${open[id] === 'all' ? '' : '~'}${id}:`;
+        const c = comp.clips.find((x) => x.id === id);
+        next[pre + FX_GROUP] = true;
+        for (const g of [...(c?.gfx || []).map((e) => `gfx.${e.id}`), ...(c?.effects || []).map((e) => `fxhead.${e.id}`)]) next[pre + g] = false;
+        for (const g of fresh) next[pre + g] = true;
       }
-      for (const id of added2) next[id] = false;
       return next;
     });
-    setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, o[id] === 'all' ? 'all' : 'effects'])) }));
   };
   const effectMenu = (ids) => {
     const clips = ids.map((id) => comp.clips.find((c) => c.id === id)).filter(Boolean);
@@ -1074,13 +1125,18 @@ export function CompTimeline({ mobile = false } = {}) {
   const effectBrowser = (e, ids) => {
     if (!ids.length) return S().notify('Select the layers to add an effect to');
     // a real popover, not a context menu: the menu's row styles would bend the library's tiles and chips
-    openPopover(e, (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onPresetApplied={() => setOpen((o) => ({ ...o, ...Object.fromEntries(ids.map((id) => [id, 'all'])) }))} />, { label: 'Effects & Presets' });
+    openPopover(e, (close) => <EffectsLibrary popover ids={ids} path={path} onClose={close} onGfx={(type) => applyEffect(ids, type)} onApplied={(r) => {
+      // a colour look is not an effect of the layer: nothing to open
+      const fresh = [...r.added, ...(r.existing ? [r.existing] : [])].map(([, sec]) => sec).filter((sec) => sec?.startsWith('fx:')).map((sec) => `fxhead.${sec.slice(3)}`);
+      if (fresh.length) showEffects(ids, fresh);
+      else if (r.preset) openGroup(ids, FX_GROUP);
+    }} />, { label: 'Effects & Presets' });
   };
 
   /** RAM preview (Numpad 0): render from the playhead, then play it in real time; again to stop. */
   const ramPreview = () => (comp.root ? renderTimeline(getPlayer()) : playback.toggle()); // frames are cached for the project only: just play a pre-comp
 
-  const { trackMenu, owner, expose, essentialsMenu, saveTemplate, insertTemplate, sources, dataMenu, audioKeys } = makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime });
+  const { trackMenu, owner, expose, essentialsMenu, saveTemplate, insertTemplate, sources, dataMenu, audioKeys } = makeCompTools({ doc, comp, path, fps, W, H, openGroup, compTime });
 
   // ---- Puppet pins and paint: tools in the viewer ----
   const puppetTool = (clip) => {
@@ -1124,7 +1180,7 @@ export function CompTimeline({ mobile = false } = {}) {
   };
 
   // ---- keyboard (After Effects shortcuts; Space, arrows, undo... stay with Basic mode's handler) ---
-  useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap, markLayers });
+  useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, revealEffects, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap, markLayers });
 
   const onWheel = (e) => {
     if (e.ctrlKey || e.altKey) {
@@ -1231,7 +1287,7 @@ export function CompTimeline({ mobile = false } = {}) {
     onBarDown, onKeyDownDiamond, keyMenu, startWhip, startReorder, layerMenu, toggleSwitch, openComp, rename,
     setKeySel, seekComp, linkParent, propMenu, editItems, markerMenu, onMarkerDown, graphSel, setGraphSel,
     revealProp: (id, propId) => reveal([id], [propId], true),
-    fold, toggleFold, effectBrowser, drop,
+    toggleGroup, openWhole, contentsItems, maskItems, effectBrowser, drop,
     soloed: !!soloTest(comp.tracks, comp.clips),
   };
   // nothing picked yet: the first animated property of the selected layer
@@ -1313,8 +1369,9 @@ export function CompTimeline({ mobile = false } = {}) {
         <div className="ae-rows" ref={rowsRef}>
           {rows.map((r) => (r.type === 'layer'
             ? <LayerRow key={r.layer.clip.id} row={r} ctx={ctx} />
-            : r.type === 'expr' ? <ExprRow key={`${r.layer.clip.id}:${r.prop.id}:expr`} clip={r.layer.clip} prop={r.prop} ctx={ctx} />
-            : <PropRow key={`${r.layer.clip.id}:${r.prop.id}`} clip={r.layer.clip} prop={r.prop} ctx={ctx} />))}
+            : r.type === 'group' ? <GroupRow key={`${r.layer.clip.id}:${r.group.id}:group`} row={r} ctx={ctx} />
+            : r.type === 'expr' ? <ExprRow key={`${r.layer.clip.id}:${r.prop.id}:expr`} clip={r.layer.clip} prop={r.prop} depth={r.depth} ctx={ctx} />
+            : <PropRow key={`${r.layer.clip.id}:${r.prop.id}`} clip={r.layer.clip} prop={r.prop} name={r.name} depth={r.depth} ctx={ctx} />))}
           {!rows.length && (
             <div className="ae-empty">
               {layers.length ? 'No layer matches the search.' : 'This composition has no layers yet. Add one with + Layer, or drop media from the Media panel.'}

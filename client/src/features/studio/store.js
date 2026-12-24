@@ -172,6 +172,10 @@ export const useStudio = create((set, get) => ({
   panelReq: null,
   showPanel: (id) => set({ panelReq: { id, at: Date.now() } }),
 
+  // phones: the cut whose + was tapped (the id of the clip after it); the Transitions sheet works on it
+  cutPick: null,
+  setCutPick: (cutPick) => set({ cutPick }),
+
   prefs: {
     // playback resolution: 'auto' | 1 | 0.5 | 0.25 (a paused frame always renders in full)
     quality: readPref('quality', 'auto'),
@@ -257,6 +261,8 @@ export const useStudio = create((set, get) => ({
     // the effects library: starred items and the last ones used (keys such as 'effect:glow')
     fxFavs: readPref('fxFavs', []),
     fxRecent: readPref('fxRecent', []),
+    fxView: readPref('fxView', 'grid'), // 'grid' (thumbnails) | 'list' (icon and name)
+    fxOpen: readPref('fxOpen', { recent: true, Trending: true }), // its open groups
     curveBox: readPref('curveBox', null), // the Curve window: { x, y, w, h, mode: 'value' | 'speed' }
     kfShow: readPref('kfShow', 'selected'), // timeline keyframe diamonds: 'off' | 'selected' (the selected clip) | 'all'
     // Advanced mode viewer: which 3D view it shows ({ kind: 'active' | 'front' | 'top' | 'left' | 'right' | 'back' | 'bottom' | 'custom', yaw, pitch, dist })
@@ -268,7 +274,7 @@ export const useStudio = create((set, get) => ({
   setPref: (key, value) => {
     set((s) => ({ prefs: { ...s.prefs, [key]: value } }));
     if (key === 'proxies') writePref('proxiesV2', value);
-    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'uiScale', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'scrubAudio', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'kfShow', 'curveBox', 'alignFolded', 'viewCount', 'views3d', 'shortcuts'].includes(key)) writePref(key, value);
+    else if (['quality', 'pausedQuality', 'hqPlayback', 'previewFps', 'lang', 'theme', 'uiScale', 'leftWidth', 'rightWidth', 'timelineHeight', 'toured', 'showLeft', 'showRight', 'showTimeline', 'defaultTransition', 'timeUnit', 'ctiSnap', 'scrubAudio', 'monitorVolume', 'monitorMuted', 'viewerBg', 'trackSize', 'layoutUnlocked', 'mTimelineH', 'landSideW', 'landSplit', 'landSplitOn', 'kfLinked', 'easePresets', 'editorMode', 'compOutlineW', 'fxPresets', 'mogrts', 'scripts', 'workspaces', 'dock', 'editWorkspace', 'verticalTipSeen', 'verticalTipSeenAdvanced', 'ecOpen', 'ecLanes', 'fxFavs', 'fxRecent', 'fxView', 'fxOpen', 'kfShow', 'curveBox', 'alignFolded', 'viewCount', 'views3d', 'shortcuts'].includes(key)) writePref(key, value);
   },
 
   load: (doc) => (held = [], linkComps(doc), set({ doc, past: [], future: [], dirty: false, viewOnly: false, selection: [], time: 0, playing: false, savedAt: doc.updatedAt, compPath: [], curves: null, kfOpen: {} })),

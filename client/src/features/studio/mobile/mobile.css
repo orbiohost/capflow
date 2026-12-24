@@ -140,10 +140,9 @@
 .studio[data-layout='mobile'] .st-newtrack { font-size: 11px; }
 
 /* the clips: the name lies over them, in small type */
-.studio[data-layout='mobile'] .st-clip { border-radius: 5px; background: color-mix(in srgb, var(--clip-c) 62%, #18181b); transition: opacity .15s; }
-.studio[data-layout='mobile'] :is(.st-clip.kind-video, .st-clip.kind-image, .st-clip.kind-gif) { background: #0e1014; }
+.studio[data-layout='mobile'] .st-clip { transition: opacity .15s; }
 .studio[data-layout='mobile'] .st-clip .clip-head { height: 100%; background: none; border: 0; gap: 5px; padding: 0 7px; }
-.studio[data-layout='mobile'] :is(.st-clip.kind-video, .st-clip.kind-image, .st-clip.kind-gif) .clip-head { height: 17px; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.studio[data-layout='mobile'] :is(.st-clip.kind-video, .st-clip.kind-image, .st-clip.kind-gif):not(.small) .clip-head { height: 17px; text-shadow: 0 1px 2px #000, 0 0 3px #000; }
 .studio[data-layout='mobile'] .st-clip .st-fxbadge { pointer-events: none; }
 .studio .clip-len { flex-shrink: 0; padding: 0 5px; border-radius: 4px; font-size: 10.5px; line-height: 15px; font-weight: 600; font-variant-numeric: tabular-nums; text-shadow: none; color: #fff; background: rgba(0, 0, 0, .6); }
 /* with a layer selected the others step back */
@@ -155,13 +154,19 @@
 .studio[data-layout='mobile'] .st-clip.selected:has(.fade-h) .clip-head { padding: 0 16px; }
 
 /* the selected clip: a frame, with a thick handle on each end */
-.studio .m-trim { position: absolute; top: 2px; bottom: 2px; z-index: 8; pointer-events: none; border: solid var(--s-text); border-width: 2px 0; }
+.studio .m-trim { position: absolute; top: 0; bottom: 0; z-index: 8; pointer-events: none; border: solid var(--s-text); border-width: 2px 0; }
 .studio .m-trim-h { position: absolute; top: -2px; bottom: -2px; width: 18px; display: flex; align-items: center; justify-content: center; pointer-events: auto; touch-action: none; background: var(--s-text); color: var(--s-bg); }
-.studio .m-trim-h.l { right: 100%; border-radius: 6px 0 0 6px; }
-.studio .m-trim-h.r { left: 100%; border-radius: 0 6px 6px 0; }
+.studio .m-trim-h.l { right: 100%; }
+.studio .m-trim-h.r { left: 100%; }
 .studio .m-trim-h::before { content: ''; position: absolute; inset: -4px; }
 .studio .m-trim-h.l::before { left: -18px; }
 .studio .m-trim-h.r::before { right: -18px; }
+
+/* the cut between two clips: + adds a transition, its icon opens the one there */
+.studio .m-cut { position: absolute; top: 50%; z-index: 6; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: flex; align-items: center; justify-content: center;
+  background: #fff; color: #15161a; border: 1px solid #0b0c0f; touch-action: pan-x pan-y; }
+.studio .m-cut::before { content: ''; position: absolute; inset: -10px; }
+.studio .m-cut:active, .studio .m-cut[aria-pressed='true'] { background: var(--s-accent); color: #fff; }
 
 /* ---- View sheet ---- */
 .studio .m-view { padding: 0 16px 20px; }

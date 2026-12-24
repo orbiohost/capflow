@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, PawPrint, Pizza, Plane, Plus, Search, Smile, Star, Trophy, Upload, Users, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
-import { clipEnd, makeClip } from '../../model';
+import { clipEnd, formatTime, makeClip } from '../../model';
 import * as ops from '../../ops';
 import { addClip, addClips, addMedia, importFiles } from '../../actions';
-import { EMOJIS, SOCIAL, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES } from '../../engine/catalog';
+import { EMOJIS, SOCIAL, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES, transitionWindow } from '../../engine/catalog';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
 import { STYLE_CATEGORIES, TEXT_STYLES } from '../../textStyles';
@@ -304,11 +304,43 @@ export function EffectsPanel() {
 const OPEN_KEY = 'capflow.studio.transitionGroups';
 const DURATIONS = [0.3, 0.5, 1, 1.5];
 
+/** The clip after the cut a phone's + picked, while it still touches the one before it. */
+function pickedCut(s) {
+  if (!s.cutPick || s.selection.length) return null;
+  const clip = s.doc?.clips.find((c) => c.id === s.cutPick);
+  if (!clip) return null;
+  return s.doc.clips.some((c) => c.trackId === clip.trackId && c.id !== clip.id && c.kind !== 'adjustment' && Math.abs(clipEnd(c) - clip.start) < 0.05) ? clip : null;
+}
+
+/** Plays just the transition on a cut, once. */
+function playCut(id) {
+  const clip = S().doc.clips.find((c) => c.id === id);
+  if (!clip?.transitionIn) return;
+  const { from } = transitionWindow(clip.start, clip.transitionIn);
+  const end = from + clip.transitionIn.duration + 0.4;
+  S().setPlaying(false);
+  S().setTime(Math.max(0, from - 0.4));
+  S().setPlaying(true);
+  const stop = useStudio.subscribe((s) => {
+    if (s.playing && s.time < end) return;
+    stop();
+    if (s.playing) s.setPlaying(false);
+  });
+}
+
 export function TransitionsPanel() {
   const t = useT();
   const def = useStudio((s) => s.prefs.defaultTransition);
-  const duration = def.duration;
+  // phones: opened from a cut's button, the panel works on that cut
+  const cut = useStudio(pickedCut);
+  const onCut = cut?.transitionIn?.type ? cut.transitionIn : null;
+  const duration = onCut?.duration ?? def.duration;
   const setDef = (changes) => S().setPref('defaultTransition', { ...def, ...changes });
+  const setLength = (d) => {
+    if (!onCut) return setDef({ duration: d });
+    S().commit((doc) => ops.setTransition(doc, cut.id, 'in', onCut.type, d));
+    playCut(cut.id);
+  };
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState(null);
   const [open, setOpen] = useState(() => {
@@ -323,8 +355,10 @@ export function TransitionsPanel() {
     try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch {}
     return next;
   });
-  // transitions already on the selected clip (a string, so the selector stays stable)
+  // transitions already on the cut, or on the selected clip (a string, so the selector stays stable)
   const onClip = useStudio((s) => {
+    const at = pickedCut(s);
+    if (at) return `${at.transitionIn?.type || ''}|`;
     const c = s.doc?.clips.find((x) => x.id === s.selection[s.selection.length - 1]);
     return c ? `${c.transitionIn?.type || ''}|${c.transitionOut?.type || ''}` : '|';
   }).split('|');
@@ -342,6 +376,10 @@ export function TransitionsPanel() {
     const s = S();
     // AI cutout pack: start downloading its models now, so the preview shows the cutout soon
     if (type.startsWith('cutout')) import('../../engine/ai').then((m) => m.loadSubjectModels()).catch(() => {});
+    if (cut) {
+      s.commit((d) => ops.setTransition(d, cut.id, 'in', type, duration));
+      return playCut(cut.id);
+    }
     const visual = (c) => !['audio', 'adjustment', 'camera', 'light'].includes(c.kind);
     // s.doc is the open composition (a pre-comp in Advanced) and s.time is in its own time
     const sel = s.doc.clips.find((c) => c.id === s.selection[s.selection.length - 1]);
@@ -370,6 +408,12 @@ export function TransitionsPanel() {
   return (
     <div className="st-scroll h-full">
       <div className="st-fx-bar">
+        {cut && (
+          <div className="st-tr-cut">
+            <span className="truncate">{t('Between two clips')} · {formatTime(cut.start)}</span>
+            {onCut && <Btn size="sm" variant="ghost" onClick={() => S().commit((d) => ops.setTransition(d, cut.id, 'in', null))}><Trash2 className="w-3.5 h-3.5" />{t('Remove')}</Btn>}
+          </div>
+        )}
         <div className="st-sticker-search">
           <Search className="w-3.5 h-3.5 shrink-0" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
@@ -379,7 +423,7 @@ export function TransitionsPanel() {
           <span className="st-label shrink-0">{t('Duration')}</span>
           <div className="flex gap-1 flex-1 min-w-0">
             {DURATIONS.map((d) => (
-              <button key={d} type="button" className="st-chip !h-6 !px-2 flex-1" aria-pressed={Math.abs(duration - d) < 0.01} onClick={() => setDef({ duration: d })}>{d}s</button>
+              <button key={d} type="button" className="st-chip !h-6 !px-2 flex-1" aria-pressed={Math.abs(duration - d) < 0.01} onClick={() => setLength(d)}>{d}s</button>
             ))}
           </div>
           <span
@@ -390,12 +434,12 @@ export function TransitionsPanel() {
           </span>
         </div>
         <div className="flex gap-1 mt-2">
-          <Btn size="sm" className="flex-1" onClick={() => S().commit((d) => ops.transitionAll(d, def.type, duration))} title={`Put the default transition (${TRANSITIONS.find((x) => x.id === def.type)?.name}) on every cut`}>
+          <Btn size="sm" className="flex-1" onClick={() => S().commit((d) => ops.transitionAll(d, onCut?.type || def.type, duration))} title={`Put ${onCut ? 'this' : 'the default'} transition (${TRANSITIONS.find((x) => x.id === (onCut?.type || def.type))?.name}) on every cut`}>
             <Sparkles className="w-3.5 h-3.5" />{t('Apply to all cuts')}
           </Btn>
-          <Btn size="sm" variant="ghost" title="Remove every transition" onClick={() => S().commit((d) => d.clips.forEach((c) => ((c.transitionIn = null), (c.transitionOut = null))))}>
+          {!cut && <Btn size="sm" variant="ghost" title="Remove every transition" onClick={() => S().commit((d) => d.clips.forEach((c) => ((c.transitionIn = null), (c.transitionOut = null))))}>
             <Trash2 className="w-3.5 h-3.5" />Clear
-          </Btn>
+          </Btn>}
         </div>
       </div>
 

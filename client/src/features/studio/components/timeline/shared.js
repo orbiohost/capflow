@@ -47,6 +47,16 @@ export const KIND_COLORS = {
   compound: NESTED,
 };
 export const CLIP_HEAD_H = 15;
+/** Narrower than this (px), a clip on a computer shows only its colour. */
+export const TINY_CLIP_W = 24;
+/**
+ * How much a clip shows in a row this tall: 'small' = one solid bar with the name, 'medium' = the name
+ * and the picture or the wave, 'large' = name, picture and wave.
+ */
+export function clipDetail(height, collapsed) {
+  if (collapsed || height < (PHONE_TL ? 28 : 40)) return 'small';
+  return height < 64 ? 'medium' : 'large';
+}
 
 /** Label colours, as in Premiere / Resolve (null = the default colour for the clip type). */
 export const LABEL_COLORS = [

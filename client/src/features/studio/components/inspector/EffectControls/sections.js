@@ -74,7 +74,7 @@ function fxSection(clip, e) {
   return { id: `fx:${e.id}`, kind: 'fx', title: def?.name || e.type, effect: e, rows, on: e.enabled !== false };
 }
 
-const modeLabel = (type) => (type === 'duotone' ? 'Palette' : type === 'colorPop' ? 'Keep colour' : type === 'kaleidoscope' ? 'Segments' : type === 'motionBlur' ? 'Direction' : 'Mode');
+export const modeLabel = (type) => (type === 'duotone' ? 'Palette' : type === 'colorPop' ? 'Keep colour' : type === 'kaleidoscope' ? 'Segments' : type === 'motionBlur' ? 'Direction' : 'Mode');
 
 const GFX_UNIT = (p) => {
   const suffix = p.type === 'angle' ? '°' : p.type === 'percent' ? '%' : p.type === 'point' ? ' px' : '';

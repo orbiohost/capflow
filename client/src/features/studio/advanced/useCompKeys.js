@@ -10,7 +10,7 @@ import { S } from './compShared';
 let lastU = 0;
 
 /** The Advanced timeline's After Effects keyboard shortcuts (Space, arrows, undo... stay with Basic mode's handler). */
-export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap, markLayers }) {
+export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqOpen, keySelRef, selLayers, selectedOrAll, compTime, seekComp, reveal, revealAnimated, revealModified, revealEffects, doPrecompose, deleteLayers, deleteKeys, assistKeys, copyKeys, canPasteKeys, pasteKeys, moveInStack, duplicate, newMask, ramPreview, toggleRemap, markLayers }) {
   useEffect(() => {
     const onKey = (e) => {
       const tg = e.target;
@@ -92,14 +92,7 @@ export function useCompKeys({ comp, path, fps, layers, mediaOf, setGraph, setRqO
             if (c && propsFor(c, mediaOf(c.mediaId)).some((p) => p.id === 'volume')) reveal([id], ['volume'], e.shiftKey);
           }
         };
-        else if (e.code === 'KeyE') fn = () => {
-          // E: the effects of the selected layers
-          for (const id of selectedOrAll()) {
-            const c = comp.clips.find((x) => x.id === id);
-            const ids2 = c ? propsFor(c, mediaOf(c.mediaId)).filter((p) => p.group === 'Effects').map((p) => p.id) : [];
-            if (ids2.length) reveal([id], ids2, e.shiftKey);
-          }
-        };
+        else if (e.code === 'KeyE') fn = () => revealEffects(selectedOrAll(), e.shiftKey); // the effects of the selected layers
         else if (e.code === 'KeyB') fn = () => commitComp(path, (d) => setWorkArea(d, t, d.workArea?.end ?? comp.duration));
         else if (e.code === 'KeyN') fn = () => commitComp(path, (d) => setWorkArea(d, d.workArea?.start ?? 0, t));
         else if (e.code === 'KeyJ' || e.code === 'KeyK') fn = () => jumpKey(e.code === 'KeyK' ? 1 : -1);

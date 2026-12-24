@@ -1,5 +1,5 @@
 /*
- * The effects library's data and actions (no React): every item the library lists, its chips,
+ * The effects library's data and actions (no React): every item the library lists, its groups,
  * favourites / recent, and what a click on an item does.
  *
  * An item: { key, kind, id, name, cat, hot }
@@ -41,7 +41,7 @@ const BASIC_NAMES = { turbulentDisplace: 'Heat Wave', echo: 'Trails (Echo)', fil
  */
 export const DOUBLES = [['glow', 'glow'], ['vignette', 'vignette'], ['invert', 'invert'], ['mirror', 'mirror'], ['posterize', 'posterize'], ['emboss', 'emboss'], ['ripple', 'ripple']];
 
-// an Advanced effect group -> the library's category chip
+// an Advanced effect group -> the library's category
 const GFX_CAT = {
   'Blur & Sharpen': 'Blur', Distort: 'Distort', Stylize: 'Stylize', Perspective: 'Stylize', Simulation: 'Stylize', Generate: 'Stylize', Light: 'Light',
   'Color Correction': 'Color', Channel: 'Color', 'Noise & Grain': 'Retro', Transition: 'Motion', Time: 'Motion', Keying: 'Matte', Matte: 'Matte', Audio: 'Audio',
@@ -59,29 +59,31 @@ export function libraryItems(advanced, { withOverlays = true, presets = [] } = {
   return out;
 }
 
-/** The category list: [id, label]. All, Favourites, Recent, Trending, then the categories. */
-export function libraryChips(advanced, { withOverlays = true } = {}) {
-  return [
-    ['all', 'All'], ['fav', 'Favourites'], ['recent', 'Recent'], ['Trending', 'Trending'],
-    ...EFFECT_CATEGORIES.map(([id, label]) => [id, label.split(' ')[0]]),
-    ...(advanced ? [['Matte', 'Keying'], ['Audio', 'Audio'], ['Presets', 'Presets'], ['Behaviours', 'Behaviours']] : []),
-    ['Filters', 'Filters'],
-    ...(withOverlays ? [['Overlays', 'Overlays']] : []),
-  ];
-}
+/** The categories, in the order they are listed: [id, label]. */
+export const LIBRARY_CATEGORIES = [
+  ...EFFECT_CATEGORIES,
+  ['Matte', 'Keying & matte'], ['Audio', 'Audio'], ['Presets', 'Presets'], ['Behaviours', 'Behaviours'], ['Filters', 'Filters'], ['Overlays', 'Overlays'],
+];
 
-/** The items a category shows; a search looks inside the category. */
-export function itemsFor(items, chip, query, { favs = [], recent = [] } = {}) {
+/**
+ * The library's groups: [{ id, label, items }]. Favourites, Recent and Trending come first; a
+ * search looks in every category (their items are in one already, so it leaves those three out).
+ */
+export function libraryGroups(items, query, { favs = [], recent = [] } = {}) {
   const q = query.trim().toLowerCase();
-  const pool =
-    chip === 'all' ? items
-      : chip === 'fav' ? favs.map((k) => items.find((i) => i.key === k)).filter(Boolean)
-        : chip === 'recent' ? recent.map((k) => items.find((i) => i.key === k)).filter(Boolean)
-          : chip === 'Trending' ? items.filter((i) => i.hot)
-            : items.filter((i) => i.cat === chip);
   // "color" finds "Colour" too
   const one = (s) => s.toLowerCase().replace(/colour/g, 'color');
-  return q ? pool.filter((i) => one(i.name).includes(one(q)) || one(i.cat).includes(one(q))) : pool;
+  const picked = (keys) => keys.map((k) => items.find((i) => i.key === k)).filter(Boolean);
+  const cats = LIBRARY_CATEGORIES.map(([id, label]) => {
+    const all = items.filter((i) => i.cat === id);
+    return { id, label, items: q && !one(label).includes(one(q)) ? all.filter((i) => one(i.name).includes(one(q))) : all };
+  });
+  const own = q ? [] : [
+    { id: 'fav', label: 'Favourites', items: picked(favs) },
+    { id: 'recent', label: 'Recent', items: picked(recent) },
+    { id: 'Trending', label: 'Trending', items: items.filter((i) => i.hot) },
+  ];
+  return [...own, ...cats].filter((g) => g.items.length);
 }
 
 export const MAX_RECENT = 12;

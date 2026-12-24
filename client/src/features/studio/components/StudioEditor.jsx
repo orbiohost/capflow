@@ -888,6 +888,10 @@ function Workspace() {
       window.removeEventListener('studio:phone-tool', onTool);
     };
   }, [mode, landscape]);
+  // landscape: the cut picked with + is over when the Transitions panel closes (portrait: MobileShell)
+  useEffect(() => {
+    if (landscape && (side !== 'tool' || tool !== 'transitions') && S().cutPick) S().setCutPick(null);
+  }, [landscape, side, tool]); // eslint-disable-line react-hooks/exhaustive-deps
   const mobileMore = (e) => openMenu(e, [
     { label: `Rename “${S().doc.name}”…`, onClick: async () => {
       const name = await askText({ title: 'Project name', value: S().doc.name });

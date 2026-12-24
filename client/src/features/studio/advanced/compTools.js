@@ -12,7 +12,7 @@ import { commitComp, placeOnTop } from './comp';
 import { S } from './compShared';
 
 /** The Advanced timeline's tool menus: Tracker & AI, Essential Graphics, data files, audio to keyframes. */
-export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime }) {
+export function makeCompTools({ doc, comp, path, fps, W, H, openGroup, compTime }) {
   /** Tracker & AI tools for the selected footage layer (a second selected layer gets the corner pin). */
   const trackMenu = (ids) => {
     const clips = ids.map((id) => comp.clips.find((c) => c.id === id)).filter(Boolean);
@@ -170,7 +170,7 @@ export function makeCompTools({ doc, comp, path, fps, W, H, setOpen, compTime })
       const id = commitComp(path, (cd) => audioToKeyframes(cd, levelsOf(mix, fps), comp.duration));
       if (id) {
         S().select([id]);
-        setOpen((o) => ({ ...o, [id]: 'all' }));
+        openGroup([id], 'grp.controls');
       }
       S().notify('Added “Audio Amplitude” (Both / Left / Right Channel, Bass, Mids, Highs): link properties to a slider, e.g. 100 + effect("Bass")()');
     } catch (err) {

@@ -90,6 +90,10 @@ export function MobileShell({ tools, tool, setTool, panel, onExport, onMore, onL
       window.removeEventListener('studio:phone-project', onProject);
     };
   }, [setTool]);
+  // the cut picked with + is over when the Transitions sheet closes
+  useEffect(() => {
+    if ((sheet !== 'tool' || tool !== 'transitions') && S().cutPick) S().setCutPick(null);
+  }, [sheet, tool]);
   const toolLabel = t(tools.find((x) => x[0] === tool)?.[1] || '');
 
   return (
