@@ -4,21 +4,21 @@ import { Navbar } from '@/components/Navbar';
 import { PWA_BOOT_SCRIPT } from '@/features/install/bootScript';
 import { NativeBridge } from '@/features/platform/NativeBridge';
 import { JsonLd } from '@/components/JsonLd';
-import { organizationLd, SEO_YEAR, SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_URL, websiteLd } from '@/lib/seo';
+import { organizationLd, SITE_DESCRIPTION, SITE_KEYWORDS, SITE_NAME, SITE_TITLE, SITE_URL, websiteLd } from '@/lib/seo';
 
 // Defaults for every page. Public pages override title, description and canonical with pageMeta()
 // (lib/seo.js); there is deliberately no canonical here, or every page would point at the home page.
 export const metadata = {
   metadataBase: new URL(SITE_URL),
-  title: `Framity: Best AI Caption Generator App ${SEO_YEAR} for Reels, Shorts & TikTok`,
+  title: SITE_TITLE,
   description: SITE_DESCRIPTION,
   keywords: SITE_KEYWORDS,
   applicationName: SITE_NAME,
   creator: 'Orbio',
   publisher: 'Orbio',
   category: 'video editing',
-  openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_IN', title: `${SITE_NAME}: AI Caption Generator`, description: SITE_DESCRIPTION },
-  twitter: { card: 'summary_large_image', title: `${SITE_NAME}: AI Caption Generator`, description: SITE_DESCRIPTION },
+  openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_IN', title: SITE_TITLE, description: SITE_DESCRIPTION },
+  twitter: { card: 'summary_large_image', title: SITE_TITLE, description: SITE_DESCRIPTION },
   robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-image-preview': 'large', 'max-snippet': -1, 'max-video-preview': -1 } },
   // Search Console / Bing Webmaster ownership: set these env vars at build time once you have the codes
   verification: {

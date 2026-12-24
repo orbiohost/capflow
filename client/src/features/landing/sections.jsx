@@ -36,8 +36,8 @@ export function SectionHeading({ eyebrow, title, text }) {
   return (
     <div className="text-center max-w-2xl mx-auto mb-14">
       {eyebrow && <div className="text-[13px] font-semibold text-brand-soft">{eyebrow}</div>}
-      <h2 className="mt-2 text-[34px] sm:text-[48px] leading-[1.05] font-bold tracking-[-0.035em] text-white">{title}</h2>
-      {text && <p className="mt-4 text-[17px] text-white/55 leading-relaxed">{text}</p>}
+      <h2 className="mt-2 text-[34px] sm:text-[48px] leading-[1.05] font-bold tracking-[-0.035em] text-white text-balance">{title}</h2>
+      {text && <p className="mt-4 text-[17px] text-white/55 leading-relaxed text-balance">{text}</p>}
     </div>
   );
 }
@@ -83,10 +83,10 @@ export function FinalCta() {
         </div>
         <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,rgba(11,9,8,0.35),rgba(11,9,8,0.85)_75%)]" />
         <h2 className="text-[36px] sm:text-[56px] leading-[1.02] font-bold tracking-[-0.04em] text-white max-w-3xl mx-auto">
-          Your next Reel deserves <span className="text-brand-gradient">better captions.</span>
+          Make your next <span className="text-brand-gradient">video here.</span>
         </h2>
         <p className="mt-5 text-[17px] text-white/65 max-w-xl mx-auto">
-          Start free with 2 minutes of captions. No credit card required.
+          Start free with 2 AI minutes for captions and voices. No credit card required.
         </p>
         <Link
           href="/register"
@@ -102,10 +102,22 @@ export function FinalCta() {
 
 export function Footer() {
   const cols = [
-    { title: 'Product', links: [['Templates', '/templates'], ['Pricing', '/pricing'], ['Guides', '/guides'], ['FAQ', '/faq']] },
+    {
+      title: 'Product',
+      links: [
+        ['Video editor', '/#editor'],
+        ['AI voice and sound', '/#voice'],
+        ['Motion graphics', '/#motion'],
+        ['Transitions and effects', '/#effects'],
+        ['AI assistants', '/#assistants'],
+        ['Caption templates', '/templates'],
+        ['Pricing', '/pricing'],
+      ],
+    },
     {
       title: 'Caption generator',
       links: [
+        ['AI caption generator', '/caption-generator'],
         ['Hindi captions', '/caption-generator/hindi'],
         ['Hinglish captions', '/caption-generator/hinglish'],
         ['Instagram Reels', '/caption-generator/instagram-reels'],
@@ -114,7 +126,7 @@ export function Footer() {
         ['Auto subtitles (SRT)', '/caption-generator/auto-subtitles'],
       ],
     },
-    { title: 'Company', links: [['About Framity', '/about'], ['Orbio', '/about#orbio']] },
+    { title: 'Company', links: [['About Framity', '/about'], ['Guides', '/guides'], ['FAQ', '/faq'], ['Orbio', '/about#orbio']] },
     { title: 'Account', links: [['Log in', '/login'], ['Start for free', '/register'], ['Dashboard', '/dashboard'], ['Billing', '/billing']] },
   ];
   return (
@@ -123,7 +135,7 @@ export function Footer() {
         <div className="sm:col-span-2 md:col-span-1">
           <Brand />
           <p className="mt-4 text-[14px] text-white/45 max-w-xs leading-relaxed">
-            Animated, word-by-word captions for Reels and Shorts, in Hindi, Hinglish and English.
+            The AI video editor for Reels, Shorts and more, with captions in Hindi, Hinglish and English.
           </p>
           <Link
             href="/about#orbio"

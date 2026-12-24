@@ -6,7 +6,7 @@ import { FinalCta, Footer, PageHero } from '@/features/landing/sections';
 import { breadcrumbLd, pageMeta, SEO_YEAR } from '@/lib/seo';
 
 export const metadata = pageMeta({
-  title: `AI Caption Generator for Reels, Shorts & TikTok (${SEO_YEAR}) | Framity`,
+  title: `Best AI Caption Generator ${SEO_YEAR} for Reels & Shorts | Framity`,
   description:
     'Free AI caption generator for every kind of video: Hindi and Hinglish captions, Instagram Reels, YouTube Shorts, TikTok, podcasts, lyric videos and automatic SRT subtitles.',
   path: '/caption-generator',

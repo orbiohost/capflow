@@ -1,14 +1,13 @@
 import { ImageResponse } from 'next/og';
-import { TEMPLATES } from '@framity/shared';
 
 // The share card every page uses on WhatsApp, X, LinkedIn, Facebook, Slack and Google Discover
 // (1200x630). Pages can still pass their own image through pageMeta({ image }).
-export const alt = 'Framity: AI caption generator for Reels, Shorts and TikTok';
+export const alt = 'Framity: AI video editor with captions, voice and motion graphics';
 export const size = { width: 1200, height: 630 };
 export const contentType = 'image/png';
 
 export default function OpengraphImage() {
-  const words = ['Captions', 'that', 'make', 'people', 'stop', 'scrolling.'];
+  const words = ['The', 'AI', 'video', 'editor', 'for', 'Reels,', 'Shorts', 'and', 'everything', 'after'];
   return new ImageResponse(
     (
       <div
@@ -33,9 +32,9 @@ export default function OpengraphImage() {
             <span
               key={w}
               style={
-                i === 4
+                i === 3
                   ? { background: '#ffd148', color: '#1a1206', padding: '0 14px', borderRadius: 14, transform: 'rotate(-2deg)' }
-                  : { color: i > 4 ? 'rgba(255,255,255,0.4)' : 'white' }
+                  : { color: i > 6 ? 'rgba(255,255,255,0.45)' : 'white' }
               }
             >
               {w}
@@ -43,8 +42,8 @@ export default function OpengraphImage() {
           ))}
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 28, color: 'rgba(255,255,255,0.7)' }}>
-          <span>AI captions · Hindi · Hinglish · English</span>
-          <span>{TEMPLATES.length}+ animated templates</span>
+          <span>Captions · Voice · Motion graphics · Effects</span>
+          <span>framity.com</span>
         </div>
       </div>
     ),

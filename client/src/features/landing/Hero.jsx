@@ -2,12 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, Download, Languages, Play, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Volume2, VolumeX } from 'lucide-react';
 import { TEMPLATES } from '@framity/shared';
 import LightRays from '@/components/reactbits/LightRays';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
 import { BRAND } from '@/lib/theme';
 import { useSite } from '@/lib/site';
+import { Screen } from './Screen';
 
 // Templates the hero phone cycles through: one of each mood
 const HERO_TEMPLATES = ['cr-mega-hook', 'lyric-neon-nights', 'hi-desi-tadka', 'cr-comic-burst']
@@ -19,42 +20,6 @@ function useReducedMotion() {
   const [reduced, setReduced] = useState(false);
   useEffect(() => setReduced(window.matchMedia('(prefers-reduced-motion: reduce)').matches), []);
   return reduced;
-}
-
-// The headline does what the product does: words light up one by one, karaoke style
-function KaraokeLine({ words }) {
-  const reduced = useReducedMotion();
-  const [active, setActive] = useState(words.length - 1);
-
-  useEffect(() => {
-    if (reduced) return undefined;
-    let i = 0;
-    setActive(0);
-    const timer = setInterval(() => {
-      i = (i + 1) % (words.length + 2); // two beats of rest on the last word
-      setActive(Math.min(i, words.length - 1));
-    }, 520);
-    return () => clearInterval(timer);
-  }, [words.length, reduced]);
-
-  return (
-    <span className="inline-flex flex-wrap justify-center lg:justify-start gap-x-[0.22em]">
-      {words.map((w, i) => (
-        <span
-          key={w}
-          className={`relative inline-block px-[0.12em] rounded-[0.18em] transition-all duration-300 ease-apple ${
-            i === active
-              ? 'bg-brand-amber text-[#1a1206] -rotate-2 scale-[1.04] shadow-[0_10px_40px_-10px_rgba(255,209,72,0.7)]'
-              : i < active
-                ? 'text-white'
-                : 'text-white/35'
-          }`}
-        >
-          {w}
-        </span>
-      ))}
-    </span>
-  );
 }
 
 // The admin's clip (Admin -> Customization), filling the phone screen, with sound.
@@ -165,10 +130,7 @@ function PhoneDemo() {
   if (!template) return null;
 
   return (
-    <div className="relative mx-auto w-[min(76vw,300px)]">
-      {/* glow under the phone */}
-      <div className="absolute -inset-10 rounded-full bg-brand-gradient opacity-30 blur-3xl" />
-
+    <div className="relative">
       <div className="relative rounded-[2.6rem] p-[7px] bg-gradient-to-b from-white/25 to-white/5 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.8)]">
         {/* clip-path as well as overflow-hidden: browsers put the video on its own GPU layer,
             which border-radius alone doesn't clip, so its square corners leaked past the screen */}
@@ -188,7 +150,7 @@ function PhoneDemo() {
       </div>
 
       {/* template switcher dots */}
-      <div className={`mt-5 flex items-center justify-center gap-1.5 ${captionsOn ? '' : 'invisible'}`}>
+      <div className={`mt-4 flex items-center justify-center gap-1.5 ${captionsOn ? '' : 'invisible'}`}>
         {HERO_TEMPLATES.map((t, i) => (
           <button
             key={t.id}
@@ -199,34 +161,6 @@ function PhoneDemo() {
         ))}
       </div>
 
-      {/* floating glass chips */}
-      <div className="hidden sm:flex absolute -left-28 top-[16%] glass rounded-2xl px-3.5 py-2.5 items-center gap-2.5 animate-floaty">
-        <span className="w-8 h-8 rounded-xl bg-brand-gradient flex items-center justify-center">
-          <Sparkles className="w-4 h-4 text-white" />
-        </span>
-        <div>
-          <div className="text-[11px] text-white/50">Template</div>
-          <div className="text-[13px] font-semibold text-white">{template.name}</div>
-        </div>
-      </div>
-      <div className="hidden sm:flex absolute -right-24 top-[68%] glass rounded-2xl px-3.5 py-2.5 items-center gap-2.5 animate-floaty [animation-delay:-2s]">
-        <span className="w-8 h-8 rounded-xl bg-ios-purple/90 flex items-center justify-center">
-          <Languages className="w-4 h-4 text-white" />
-        </span>
-        <div>
-          <div className="text-[11px] text-white/50">Languages</div>
-          <div className="text-[13px] font-semibold text-white">हिंदी · Hinglish · EN</div>
-        </div>
-      </div>
-      <div className="hidden md:flex absolute -left-24 bottom-[2%] glass rounded-2xl px-3.5 py-2.5 items-center gap-2.5 animate-floaty [animation-delay:-4s]">
-        <span className="w-8 h-8 rounded-xl bg-ios-green/90 flex items-center justify-center">
-          <Download className="w-4 h-4 text-white" />
-        </span>
-        <div>
-          <div className="text-[11px] text-white/50">Export</div>
-          <div className="text-[13px] font-semibold text-white">MP4 · WebM · SRT</div>
-        </div>
-      </div>
     </div>
   );
 }
@@ -256,30 +190,16 @@ export function Hero() {
       <div className="absolute inset-0 -z-10 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_0%,#000_30%,transparent_75%)]" />
       <div className="absolute inset-x-0 bottom-0 h-40 -z-10 bg-gradient-to-b from-transparent to-ink" />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 sm:pt-24 pb-20 lg:pb-28 grid lg:grid-cols-12 gap-14 lg:gap-8 items-center">
-        <div className="lg:col-span-7 text-center lg:text-left">
-          <Link
-            href="/templates"
-            className="inline-flex items-center gap-2 h-8 pl-1 pr-3 rounded-full glass text-[12.5px] font-medium text-white/80 hover:text-white transition-colors"
-          >
-            <span className="h-6 px-2 rounded-full bg-brand-gradient text-white text-[11px] font-semibold flex items-center">New</span>
-            {TEMPLATES.length} animated caption templates
-            <ArrowRight className="w-3.5 h-3.5" />
-          </Link>
-
-          <h1 className="mt-7 text-[44px] leading-[1.02] sm:text-[64px] lg:text-[76px] font-bold tracking-[-0.045em] text-white">
-            Captions that make people{' '}
-            <span className="block mt-1">
-              <KaraokeLine words={['stop', 'scrolling.']} />
-            </span>
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 pb-14 sm:pb-20">
+        <div className="text-center max-w-4xl mx-auto">
+          <h1 className="text-[40px] leading-[1.04] sm:text-[60px] lg:text-[72px] font-bold tracking-[-0.045em] text-white text-balance">
+            The AI video editor for Reels, Shorts <span className="text-brand-gradient">and everything after</span>
           </h1>
-
-          <p className="mt-7 text-[17px] sm:text-[19px] leading-relaxed text-white/60 max-w-xl mx-auto lg:mx-0">
-            The AI caption generator for Reels, Shorts and TikTok. Upload a video and get word-by-word animated
-            captions in minutes: Hindi, Hinglish and English, styled, timed and ready to post.
+          <p className="mt-6 text-[17px] sm:text-[19px] leading-relaxed text-white/65 max-w-2xl mx-auto text-pretty">
+            Cut, caption, voice and animate your video in one place. Captions in Hindi, Hinglish and English, AI voices, motion graphics and
+            effects, right in your browser.
           </p>
-
-          <div className="mt-10 flex flex-col sm:flex-row items-center justify-center lg:justify-start gap-3">
+          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
               href="/register"
               className="group w-full sm:w-auto h-12 px-7 rounded-full bg-brand-gradient shadow-brand text-white font-semibold text-[15px] flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition-all"
@@ -288,18 +208,26 @@ export function Hero() {
               <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
             <a
-              href="#demo"
-              className="w-full sm:w-auto h-12 px-6 rounded-full glass text-white font-medium text-[15px] flex items-center justify-center gap-2 hover:bg-white/[0.1] transition-colors"
+              href="#features"
+              className="w-full sm:w-auto h-12 px-6 rounded-full glass text-white font-medium text-[15px] flex items-center justify-center hover:bg-white/[0.1] transition-colors"
             >
-              <Play className="w-4 h-4 fill-current" />
-              Try the styles
+              See what it does
             </a>
           </div>
-          <p className="mt-4 text-[13px] text-white/40">No credit card required · GST invoice with every plan</p>
+          <p className="mt-4 text-[13.5px] text-white/50 text-balance">Free plan, no credit card · Works on your computer and your phone</p>
         </div>
 
-        <div className="lg:col-span-5">
-          <PhoneDemo />
+        {/* the editor, with the finished reel on a phone in front of it */}
+        <div className="relative mt-12 sm:mt-16 max-w-6xl mx-auto sm:pr-[6%] sm:pb-10">
+          <div className="absolute inset-x-[10%] top-[10%] bottom-0 rounded-full bg-brand-gradient opacity-20 blur-3xl" />
+          <div className="relative rounded-[14px] sm:rounded-[22px] p-1 sm:p-2 bg-gradient-to-b from-white/[0.18] to-white/[0.05] shadow-[0_50px_110px_-30px_rgba(0,0,0,0.95)]">
+            <div className="rounded-[11px] sm:rounded-[15px] overflow-hidden bg-[#141414]">
+              <Screen name="studio" eager alt="Framity Studio: a travel video with a title, transitions, voice and music on the timeline" />
+            </div>
+          </div>
+          <div className="relative mx-auto -mt-10 w-[54vw] max-w-[230px] sm:absolute sm:mt-0 sm:right-0 sm:bottom-0 sm:w-[20%] sm:max-w-none">
+            <PhoneDemo />
+          </div>
         </div>
       </div>
     </section>

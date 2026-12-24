@@ -7,7 +7,7 @@ export default function manifest() {
     id: '/dashboard',
     name: 'Framity Studio',
     short_name: 'Framity',
-    description: 'AI captions and a full video editor for Reels, Shorts and TikTok.',
+    description: 'The AI video editor for Reels, Shorts and more: captions, voices, motion graphics and effects.',
     start_url: '/dashboard',
     scope: '/',
     // its own window with no browser UI; older browsers fall back down the list

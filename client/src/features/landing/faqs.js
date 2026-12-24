@@ -3,7 +3,31 @@
 export const FAQS = [
   {
     q: 'Is there a free plan?',
-    a: 'Yes. Every new account is on the Free plan: 2 free minutes of captions at sign-up and 200 MB of storage, no credit card required. For more, pick a plan from ₹99/month: paid plans add more minutes, more storage (videos are kept until you delete them), higher export resolution and no watermark, and come with a GST invoice.',
+    a: 'Yes. Every new account is on the Free plan: 2 free AI minutes at sign-up (for captions and voices) and 200 MB of storage, no credit card required. Exports are 720p with a small Framity watermark. For more, pick a plan from ₹99/month: paid plans add more minutes, more storage (videos are kept until you delete them), higher export resolution and no watermark, and come with a GST invoice.',
+  },
+  {
+    q: 'Is Framity only for captions?',
+    a: 'No. Captions are one part of it. Framity Studio is a full video editor: a timeline with layers and keyframes, transitions and effects, titles, motion graphics, maps and charts, AI voices, music and sound effects, all in your browser.',
+  },
+  {
+    q: 'Do I have to install anything?',
+    a: 'No. Open Framity in your browser, sign in and edit. Chrome and Edge work best. If you like, install it from the browser as an app on Windows, Mac, Linux, Android or iPhone, with its own window and icon.',
+  },
+  {
+    q: 'Can I edit on my phone?',
+    a: 'Yes. The editor has its own layout for phones, with touch controls. For long videos with many layers, a computer is faster.',
+  },
+  {
+    q: 'Which languages do the AI voices speak?',
+    a: 'Hindi, Hinglish, English and about 30 languages. Every voice speaks all of them, and you can change the speed, the pitch and the mood.',
+  },
+  {
+    q: 'How do AI assistants edit my video?',
+    a: 'Connect Claude, ChatGPT or another assistant that supports connectors from your account page, then ask for what you want in plain words. The changes appear in your open project. You can pause the assistant and undo its edits at any time.',
+  },
+  {
+    q: 'Is it a replacement for After Effects?',
+    a: 'For many social videos, yes: keyframes, masks, tracking, 3D layers, expressions and ready motion graphics are built in. After Effects still goes further for heavy film work and has its own plug-ins.',
   },
   {
     q: 'Which platforms is it made for?',

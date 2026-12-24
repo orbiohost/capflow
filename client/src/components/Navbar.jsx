@@ -14,10 +14,11 @@ import { AnnouncementBar } from './AnnouncementBar';
 
 const LINKS = [
   { href: '/', label: 'Home' },
+  { href: '/#features', label: 'Features' },
+  { href: '/caption-generator', label: 'Captions' },
   { href: '/templates', label: 'Templates' },
   { href: '/pricing', label: 'Pricing' },
   { href: '/guides', label: 'Guides' },
-  { href: '/faq', label: 'FAQ' },
   { href: '/about', label: 'About' },
 ];
 

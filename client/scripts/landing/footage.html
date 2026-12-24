@@ -1,0 +1,103 @@
+<!doctype html><meta charset="utf-8"><title>Demo footage</title>
+<!-- Draws the demo clips of the landing page's screens: no real people, places or brands. See README.md -->
+<canvas id="c" width="1920" height="1080" style="width:960px"></canvas>
+<script>
+const W = 1920, H = 1080, ctx = document.getElementById('c').getContext('2d', { alpha: false });
+const mix = (a, b, t) => a + (b - a) * t, clamp = (v) => Math.max(0, Math.min(1, v));
+const rnd = (n) => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const noise = (x, s) => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return mix(rnd(i + s * 57), rnd(i + 1 + s * 57), u); };
+const ridge = (x, s, rough = 5) => { let v = 0, a = 0.5, f = 1; for (let o = 0; o < rough; o++) { v += a * (1 - Math.abs(noise(x * f, s + o) * 2 - 1)); a *= 0.5; f *= 2.1; } return v; };
+const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const col = (a, b, t) => { const p = hex(a), q = hex(b); return `rgb(${p.map((v, i) => Math.round(mix(v, q[i], clamp(t)))).join(',')})`; };
+const sky = (stops, h = H) => { const g = ctx.createLinearGradient(0, 0, 0, h); stops.forEach(([o, c]) => g.addColorStop(o, c)); ctx.fillStyle = g; ctx.fillRect(0, 0, W, h); };
+const glow = (x, y, r, c, a = 1) => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, c); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.save(); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2); ctx.restore(); };
+// a row of mountains: base line, height, how wide the shapes are, top and bottom colour, lit side
+function range({ y, h, scale, seed, shift = 0, top, bottom, lit, snow }) {
+  const step = 4, line = (x) => y - ridge((x + shift) / scale, seed) * h;
+  ctx.beginPath(); ctx.moveTo(0, H);
+  for (let x = 0; x <= W + step; x += step) ctx.lineTo(x, line(x));
+  ctx.lineTo(W, H); ctx.closePath();
+  const g = ctx.createLinearGradient(0, y - h * 0.9, 0, y + h * 0.15); g.addColorStop(0, top); g.addColorStop(1, bottom); ctx.fillStyle = g; ctx.fill();
+  if (!lit) return;
+  ctx.save(); ctx.clip();
+  for (let x = 0; x <= W; x += step) {
+    const slope = line(x + 10) - line(x - 10);
+    if (slope < 0) { ctx.fillStyle = lit; for (let k = 1; k <= 8; k++) { ctx.globalAlpha = Math.min(0.13, -slope / 110); ctx.fillRect(x, line(x), step + 0.5, h * 0.045 * k * (0.7 + 0.6 * noise(x / 40, seed + 20))); } }
+    if (snow) { const d = (y - line(x)) / h - 0.56; if (d > 0) { ctx.fillStyle = snow; ctx.globalAlpha = 0.85; ctx.fillRect(x, line(x), step + 0.5, d * h * (0.7 + 0.9 * noise(x / 13, seed + 9))); } }
+  }
+  ctx.restore();
+}
+const fog = (y, h, c, a) => { const g = ctx.createLinearGradient(0, y - h, 0, y + h); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, c); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = g; ctx.fillRect(0, y - h, W, h * 2); ctx.restore(); };
+const pines = (y, seed, shift, size, c) => { ctx.fillStyle = c; for (let i = -2; i < W / (size * 0.42) + 3; i++) { const s = size * (0.55 + rnd(i + seed) * 0.8), x = i * size * 0.42 + rnd(i * 3 + seed) * 20 - shift, b = y + rnd(i * 7 + seed) * 26; for (let k = 0; k < 4; k++) { const t = b - s + k * s * 0.2, w = s * (0.1 + k * 0.055); ctx.beginPath(); ctx.moveTo(x, t); ctx.lineTo(x + w, t + s * 0.34); ctx.lineTo(x - w, t + s * 0.34); ctx.fill(); } ctx.fillRect(x - s * 0.02, b - s * 0.1, s * 0.04, s * 0.3); } };
+
+const SCENES = {
+  sunrise(t) {
+    const p = t / 6, sy = mix(560, 400, p);
+    sky([[0, col('#1b2a55', '#3c5c9a', p)], [0.42, col('#a8506b', '#e58a6b', p)], [0.7, col('#ffb26b', '#ffd79a', p)]]);
+    glow(1240, sy, 900, 'rgba(255,170,90,0.85)'); glow(1240, sy, 260, 'rgba(255,240,205,1)');
+    ctx.fillStyle = '#fff6df'; ctx.beginPath(); ctx.arc(1240, sy, 62, 0, 7); ctx.fill();
+    range({ y: 800, h: 520, scale: 520, seed: 3, shift: p * 30, top: '#8f5f86', bottom: '#e79a83', lit: '#ffd0a0', snow: '#ffe9da' });
+    fog(760, 130, '#ffc79c', 0.6);
+    range({ y: 900, h: 420, scale: 430, seed: 8, shift: p * 70, top: '#583f6e', bottom: '#b8697a', lit: '#f79d75' });
+    fog(880, 100, '#f2a184', 0.5);
+    range({ y: 1010, h: 330, scale: 360, seed: 14, shift: p * 130, top: '#2f2850', bottom: '#6a3d61', lit: '#a5566a' });
+    pines(1075, 5, p * 210, 150, '#17132c');
+    ctx.strokeStyle = '#2a1f3d'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    for (let i = 0; i < 6; i++) { const x = 380 + i * 62 + t * 55 + rnd(i) * 30, y = 330 - i * 16 + rnd(i + 5) * 50 - t * 6, f = Math.sin(t * 7 + i) * 11; ctx.beginPath(); ctx.moveTo(x - 20, y - f); ctx.quadraticCurveTo(x - 8, y - 6, x, y + 2); ctx.quadraticCurveTo(x + 8, y - 6, x + 20, y - f); ctx.stroke(); }
+  },
+  lake(t) {
+    const p = t / 6, base = 640;
+    sky([[0, '#3f86c4'], [0.35, '#8cc4e6'], [0.6, '#dff1f5']]);
+    glow(420, 160, 700, 'rgba(255,250,225,0.8)');
+    for (let i = 0; i < 7; i++) { const x = ((i * 340 + t * 16) % (W + 500)) - 250, y = 130 + rnd(i) * 170; ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); for (let k = 0; k < 5; k++) { ctx.moveTo(x + k * 52, y); ctx.ellipse(x + k * 52, y + rnd(i * 5 + k) * 24, 78, 24 + rnd(k + i) * 18, 0, 0, 7); } ctx.fill(); }
+    range({ y: base + 30, h: 480, scale: 470, seed: 21, shift: p * 24, top: '#5d7fa3', bottom: '#a9c8d6', lit: '#eef7fa', snow: '#ffffff' });
+    range({ y: base + 30, h: 250, scale: 360, seed: 27, shift: p * 60, top: '#3a5d63', bottom: '#6f9a8c', lit: '#a7cda0' });
+    pines(base + 12, 9, p * 90, 78, '#21463f');
+    ctx.save(); ctx.beginPath(); ctx.rect(0, base + 22, W, H); ctx.clip(); const snap = document.createElement('canvas'); snap.width = W; snap.height = base + 22; snap.getContext('2d').drawImage(ctx.canvas, 0, 0);
+    for (let y = 0; y < H - base - 22; y += 3) { const w = Math.sin(y * 0.16 + t * 3) * (1 + y * 0.035) + Math.sin(y * 0.05 - t * 1.6) * (y * 0.02); ctx.drawImage(snap, 0, Math.max(0, base + 21 - y * 1.25), W, 2, w, base + 22 + y, W, 3.5); }
+    const g = ctx.createLinearGradient(0, base, 0, H); g.addColorStop(0, 'rgba(20,86,120,0.15)'); g.addColorStop(1, 'rgba(8,46,74,0.75)'); ctx.fillStyle = g; ctx.fillRect(0, base, W, H); ctx.restore();
+    for (let i = 0; i < 60; i++) { ctx.fillStyle = '#fff'; ctx.globalAlpha = 0.35 * clamp(Math.sin(t * 2.4 + i * 1.7)); ctx.fillRect(rnd(i) * W, base + 60 + rnd(i + 90) * 330, 30 + rnd(i + 7) * 90, 2.5); } ctx.globalAlpha = 1;
+    const bx = 760 + t * 34, by = 846 + Math.sin(t * 1.8) * 4; ctx.fillStyle = 'rgba(5,30,50,0.4)'; ctx.beginPath(); ctx.ellipse(bx, by + 26, 150, 12, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#e8573f'; ctx.beginPath(); ctx.moveTo(bx - 140, by - 14); ctx.quadraticCurveTo(bx, by + 6, bx + 140, by - 18); ctx.quadraticCurveTo(bx + 90, by + 30, bx, by + 30); ctx.quadraticCurveTo(bx - 95, by + 30, bx - 140, by - 14); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(bx - 8, by - 180); ctx.lineTo(bx - 8, by - 12); ctx.lineTo(bx + 96, by - 26); ctx.fill(); ctx.fillStyle = '#ffd6a8'; ctx.beginPath(); ctx.moveTo(bx - 18, by - 150); ctx.lineTo(bx - 18, by - 12); ctx.lineTo(bx - 82, by - 20); ctx.fill();
+  },
+  road(t) {
+    const p = t / 6, hz = 560;
+    sky([[0, '#2d2f6b'], [0.3, '#8a4f8f'], [0.52, '#ff8f6b']]);
+    glow(960, hz, 760, 'rgba(255,190,110,0.9)'); ctx.fillStyle = '#ffe9b8'; ctx.beginPath(); ctx.arc(960, hz - 40, 92, 0, 7); ctx.fill();
+    range({ y: hz + 30, h: 330, scale: 560, seed: 33, shift: 40, top: '#6b3f7c', bottom: '#d9717a', lit: '#ffb184' });
+    range({ y: hz + 40, h: 170, scale: 400, seed: 39, shift: 90, top: '#472c5e', bottom: '#8d4668', lit: '#d86f6c' });
+    const g = ctx.createLinearGradient(0, hz, 0, H); g.addColorStop(0, '#b8605c'); g.addColorStop(1, '#4b2343'); ctx.fillStyle = g; ctx.fillRect(0, hz + 20, W, H);
+    ctx.fillStyle = '#2b2440'; ctx.beginPath(); ctx.moveTo(938, hz + 20); ctx.lineTo(982, hz + 20); ctx.lineTo(1660, H); ctx.lineTo(260, H); ctx.fill();
+    const at = (z) => hz + 20 + (H - hz) * z;
+    for (const [side, w, c] of [[-1, 0.035, '#ffd9a0'], [1, 0.035, '#ffd9a0']]) { ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(960 + side * 20, hz + 20); ctx.lineTo(960 + side * 700 * 0.94, H); ctx.lineTo(960 + side * 700 * (0.94 - w), H); ctx.fill(); }
+    for (let i = 0; i < 14; i++) { const z0 = ((i + t * 3.2) % 14) / 14, a = z0 ** 3, b = Math.min(1, (z0 + 0.034) ** 3); ctx.fillStyle = '#ffe7bf'; ctx.beginPath(); ctx.moveTo(960 - 13 * a, at(a)); ctx.lineTo(960 + 13 * a, at(a)); ctx.lineTo(960 + 13 * b, at(b)); ctx.lineTo(960 - 13 * b, at(b)); ctx.fill(); }
+    for (let i = 0; i < 12; i++) { const z = (((i + t * 2.2) % 12) / 12) ** 3, s = 340 * z, x = 960 + (i % 2 ? 1 : -1) * (40 + 1150 * z), y = at(z); ctx.fillStyle = '#231a38'; ctx.fillRect(x - s * 0.02, y - s, s * 0.04, s); ctx.fillRect(x - s * 0.2, y - s * 0.92, s * 0.4, s * 0.03); }
+  },
+  camp(t) {
+    const p = t / 6;
+    sky([[0, '#060a24'], [0.45, '#152659'], [0.8, '#3a4f8c']]);
+    ctx.save(); ctx.translate(W / 2, 1500); ctx.rotate(t * 0.012);
+    for (let i = 0; i < 900; i++) { const a = rnd(i) * 6.283, r = 500 + rnd(i + 400) * 1500, s = rnd(i + 900) ** 6 * 4 + 0.8; ctx.globalAlpha = 0.4 + 0.6 * Math.abs(Math.sin(t * (0.6 + rnd(i + 3)) + i)); ctx.fillStyle = i % 9 ? '#fff' : '#ffd9b0'; ctx.fillRect(Math.cos(a) * r, Math.sin(a) * r, s, s); }
+    ctx.restore(); ctx.globalAlpha = 1;
+    for (let i = 0; i < 26; i++) glow(200 + i * 66, 560 - i * 19 + rnd(i) * 60, 210, i % 3 ? 'rgba(90,110,220,0.20)' : 'rgba(220,120,210,0.16)');
+    const m = (t - 2.2) / 0.9; if (m > 0 && m < 1) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 4; ctx.globalAlpha = Math.sin(m * 3.14); ctx.beginPath(); ctx.moveTo(1500 - m * 520, 130 + m * 190); ctx.lineTo(1500 - m * 520 + 150, 130 + m * 190 - 55); ctx.stroke(); ctx.globalAlpha = 1; }
+    range({ y: 880, h: 440, scale: 500, seed: 45, shift: p * 24, top: '#22305f', bottom: '#33477c', lit: '#5a74b5', snow: '#aebfe8' });
+    range({ y: 990, h: 260, scale: 380, seed: 52, shift: p * 60, top: '#111a3c', bottom: '#1b274f', lit: '#2f4278' });
+    ctx.fillStyle = '#080c20'; ctx.fillRect(0, 960, W, 200); pines(1000, 13, p * 50, 170, '#080c20');
+    const f = 0.9 + 0.1 * Math.sin(t * 9) * Math.sin(t * 5.3);
+    glow(1130, 930, 520, 'rgba(255,150,70,0.75)', f);
+    ctx.fillStyle = '#f0893f'; ctx.beginPath(); ctx.moveTo(1130, 760); ctx.lineTo(1330, 985); ctx.lineTo(930, 985); ctx.fill(); ctx.fillStyle = '#ffd58c'; ctx.beginPath(); ctx.moveTo(1130, 775); ctx.lineTo(1185, 985); ctx.lineTo(1075, 985); ctx.fill(); ctx.strokeStyle = '#a34e25'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(1130, 760); ctx.lineTo(1130, 985); ctx.stroke();
+    glow(700, 960, 330, 'rgba(255,130,50,0.9)', f); for (let i = 0; i < 5; i++) { const h = 60 + 34 * Math.sin(t * 8 + i * 1.9); ctx.fillStyle = ['#ff6a2b', '#ff9540', '#ffc861', '#ff9540', '#ff6a2b'][i]; ctx.beginPath(); ctx.moveTo(660 + i * 16, 985); ctx.quadraticCurveTo(655 + i * 18, 985 - h * 0.6, 672 + i * 14, 985 - h); ctx.quadraticCurveTo(690 + i * 14, 985 - h * 0.5, 688 + i * 14, 985); ctx.fill(); }
+  },
+};
+const grain = document.createElement('canvas'); grain.width = grain.height = 256; { const g = grain.getContext('2d'), d = g.createImageData(256, 256); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = 128 + (Math.random() - 0.5) * 90; d.data[i + 3] = 26; } g.putImageData(d, 0, 0); }
+window.draw = (name, t) => { SCENES[name](t); ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.translate(-rnd(t) * 256, -rnd(t + 1) * 256); ctx.fillStyle = ctx.createPattern(grain, 'repeat'); ctx.fillRect(0, 0, W + 256, H + 256); ctx.restore(); };
+/** One 6-second clip as an MP4 blob. M: the mediabunny module. */
+window.record = async (M, name) => {
+  const target = new M.BufferTarget(), out = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target });
+  const src = new M.CanvasSource(ctx.canvas, { codec: 'avc', bitrate: 9e6 }); out.addVideoTrack(src, { frameRate: 30 }); await out.start();
+  for (let i = 0; i < 180; i++) { window.draw(name, i / 30); await src.add(i / 30, 1 / 30); }
+  await out.finalize(); return new Blob([target.buffer], { type: 'video/mp4' });
+};
+</script>
