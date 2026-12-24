@@ -48,7 +48,7 @@ export function load3D() {
 /*
  * 3D on WebGPU: while the effect engine runs on WebGPU, 3D layers are drawn by three.js's
  * WebGPURenderer (one shared by every scene of the page: each scene's picture is copied out as
- * soon as it is drawn). Everywhere else (WebGL picked, phones, the server renderer, a lost
+ * soon as it is drawn). Everywhere else (WebGL picked, slower phones, the server renderer, a lost
  * device) the classic WebGLRenderer draws, as before. Both draw the same scene; the WebGPU one
  * adds what needs its node post-processing: ambient occlusion and the lens depth of field.
  */

@@ -12,6 +12,7 @@ import { Compositor } from './compositor';
 import { cachedFrame, invalidateEdit, invalidateMediaFrames, reportRenderCost } from './ramPreview';
 import { onMediaArrived, onSequenceFrame } from '../media';
 import { on3DReady } from './three/scene3d';
+import { onTransitionReady, prepareTransitions } from './gpuTransitions';
 import { useViewerTools } from '../viewerTools';
 import { channelFilter } from './layerMath';
 import { PreviewFrames } from './frames';
@@ -75,6 +76,8 @@ export class Player {
     probePerformance();
     // a model finishing its download (e.g. the cutout transitions'): redraw so its result shows
     this.offAi = onAiModelReady(() => this.invalidate());
+    // the shader of a GPU transition is ready: until then a dissolve stands in
+    this.offTransitions = onTransitionReady(() => this.invalidate());
     // a layer's sound decoded: Audio Spectrum / Waveform can draw it now
     this.offSound = onSoundReady(() => this.invalidate());
     // a file that wasn't on this device yet (cloud download, import) just arrived: show it now
@@ -101,6 +104,7 @@ export class Player {
     this.audio.setMonitor(s.prefs.monitorVolume, s.prefs.monitorMuted);
     this.onDoc(s.doc, null);
     this.checkNeeds();
+    prepareTransitions(s.doc).catch(() => {});
     // Three.js or a 3D model finished loading: draw again
     this.off3d = on3DReady(() => this.invalidate());
     // the region of interest was taken off: the rest of the picture is out of date

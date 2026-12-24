@@ -3,14 +3,16 @@
  *
  * Which engine draws effects is a per-device setting (View > Graphics engine, kept with the
  * performance settings in perf.js):
- *   'auto'   WebGPU on computers whose browser gives a real GPU adapter; WebGL everywhere else
- *            (phones, Firefox, software adapters). WebGL is what the server renderer has too.
+ *   'auto'   WebGPU where the browser gives a real GPU adapter: on computers, and on phones that
+ *            are fast enough and pass a short test (phoneCheck.js). WebGL everywhere else
+ *            (slower phones, Firefox, software adapters). WebGL is what the server renderer has too.
  *   'webgpu' WebGPU wherever the browser has it (phones included).
  *   'webgl'  never WebGPU.
  * Getting a device is asynchronous: until it is there (and after it is lost) WebGL draws, so
  * nothing ever waits for it. A lost device turns WebGPU off for the rest of the session.
  */
-import { glPowerPreference, isMobileDevice, perfSettings, reportContextLost } from '../perf';
+import { glPowerPreference, isMobileDevice, perfProfile, perfSettings, reportContextLost, setPerfSettings } from '../perf';
+import { checkPhone, phoneVerdict, setPhoneVerdict } from './phoneCheck';
 
 let state = null; // { device, adapter, info, features } once ready
 let pending = null;
@@ -37,7 +39,12 @@ function wanted() {
   const mode = engineSetting();
   if (mode === 'webgl') return 'WebGL picked in View > Graphics engine';
   if (mode === 'auto' && !needed) {
-    if (isMobileDevice()) return 'phones use WebGL (pick WebGPU in View > Graphics engine to try it)';
+    if (isMobileDevice()) {
+      if (perfProfile().tier === 'low') return 'WebGL is the better choice for this phone';
+      const v = phoneVerdict();
+      if (v?.trying) return 'WebGPU did not start well on this phone last time';
+      if (v && !v.ok) return `WebGPU is not used on this phone: ${v.why}`;
+    }
     if (/Firefox\//.test(navigator.userAgent)) return 'Firefox uses WebGL for now';
   }
   return '';
@@ -74,7 +81,22 @@ export async function whenGpuReady() {
   return off ? null : state;
 }
 
+/** 'auto' on a phone: WebGPU is on trial here. */
+const onTrial = () => isMobileDevice() && engineSetting() === 'auto' && !needed;
+
 async function open() {
+  const trial = onTrial();
+  // still there at the next visit: the page died on the way
+  if (trial && !phoneVerdict()?.ok) setPhoneVerdict({ trying: true });
+  try {
+    return await start(trial);
+  } catch (e) {
+    if (trial && phoneVerdict()?.trying) setPhoneVerdict(null);
+    throw e;
+  }
+}
+
+async function start(trial) {
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: glPowerPreference() });
   if (!adapter) throw new Error('no adapter');
   const info = adapter.info || (await adapter.requestAdapterInfo?.()) || {};
@@ -89,8 +111,22 @@ async function open() {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
     },
   });
+  if (trial && !phoneVerdict()?.ok) {
+    const v = await checkPhone(device);
+    if (!off) setPhoneVerdict(v); // (off: blamed meanwhile, that stays)
+    if (!v.ok) {
+      device.destroy();
+      throw new Error(v.why);
+    }
+  }
   device.lost.then((e) => {
     if (state?.device !== device) return;
+    // phones take the GPU from pages in the background: that says nothing about WebGPU here
+    const away = document.hidden || performance.now() - shownAt < 3000;
+    if (isMobileDevice()) {
+      if (away) whenShown(recoverGpu);
+      else setPhoneVerdict({ ok: false, why: 'it stopped while drawing' });
+    }
     console.warn('[webgpu] device lost:', e.message || e.reason);
     reason = `the GPU device was lost (${e.reason || 'unknown'}); WebGL until the page reloads`;
     off = true;
@@ -103,6 +139,10 @@ async function open() {
     }
     changed();
   });
+  if (off) {
+    device.destroy();
+    return null;
+  }
   device.addEventListener?.('uncapturederror', (e) => console.error('[webgpu]', e.error?.message || e.error));
   state = {
     device,
@@ -114,6 +154,33 @@ async function open() {
   reason = 'WebGPU';
   changed();
   return state;
+}
+
+let shownAt = -1e6;
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (!document.hidden) shownAt = performance.now(); });
+function whenShown(fn) {
+  if (!document.hidden) return setTimeout(fn, 500);
+  document.addEventListener('visibilitychange', () => setTimeout(fn, 500), { once: true });
+}
+
+/** The page died while WebGPU was drawing (gpuGuard.js): this phone goes back to WebGL. */
+export function blameGpu() {
+  if (!onTrial()) return;
+  setPhoneVerdict({ ok: false, why: 'the page closed while it was drawing' });
+  reason = 'WebGPU is not used on this phone: the page closed while it was drawing';
+  off = true;
+  const old = state;
+  state = null;
+  changed();
+  old?.device.destroy();
+}
+
+/** The user picked an engine: 'auto' | 'webgpu' | 'webgl'. What was remembered about this phone goes. */
+export function pickEngine(engine) {
+  setPerfSettings({ engine });
+  setPhoneVerdict(null);
+  resetGpu();
+  gpuDevice();
 }
 
 /**

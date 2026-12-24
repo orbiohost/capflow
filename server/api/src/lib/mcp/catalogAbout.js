@@ -1,12 +1,14 @@
 // One line on every entry of list_catalog: how it looks and what it suits, so an assistant can choose
 // by the look and not by the name. scripts/check-mcp.js fails when an entry has none.
 
+import { GPU_TRANSITIONS } from '@framity/shared/studio/catalog';
+
 const lines = (text) => Object.fromEntries(text.trim().split('\n').map((l) => {
   const i = l.indexOf(':');
   return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
 }));
 
-export const TRANSITION_ABOUT = lines(`
+const PLAIN_TRANSITION_ABOUT = lines(`
 velocityZoom: speeds into the picture and out of the next, sport and travel edits
 chromaticZoom: zoom with split colours, energetic, music and tech
 liquidGlass: the next shot arrives through bending glass, modern and expensive
@@ -189,6 +191,8 @@ shakeEarthquake: a heavy long shake, disasters, big drops
 shakeImpact: one hard knock, hits and stamps
 shakeBlur: shake with blur, fights and running
 `);
+/** The GPU ones bring their own line. */
+export const TRANSITION_ABOUT = { ...PLAIN_TRANSITION_ABOUT, ...Object.fromEntries(GPU_TRANSITIONS.map((t) => [t.id, t.about])) };
 
 export const EFFECT_ABOUT = lines(`
 blur: out of focus, hides a background behind a title

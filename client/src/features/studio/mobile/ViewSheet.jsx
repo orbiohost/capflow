@@ -4,6 +4,7 @@
  * Phones: how the preview looks and plays. Guides, zoom, playback quality, saving a frame: what the
  * desktop viewer has in its bar under the picture. Nothing here changes the exported video.
  */
+import { useEffect, useState } from 'react';
 import { Camera, StepBack, StepForward } from 'lucide-react';
 import { useStudio } from '../store';
 import { setAspect } from '../model';
@@ -11,6 +12,7 @@ import { playback, saveFrame, setProxies } from '../actions';
 import { SOCIAL_GUIDES, activeGuide, guideFits, moveInsideGuide, setSocialGuide } from '../socialGuide';
 import { THIRD } from '../components/Preview';
 import { Switch } from '../components/inspector/controls';
+import { engineSetting, gpuStatus, onGpuChange, pickEngine } from '../engine/gpu/device';
 import { useT } from '../i18n';
 import { Sheet } from './Sheet';
 
@@ -30,6 +32,21 @@ function Toggle({ label, hint, on, onChange }) {
       <span><b>{label}</b>{hint && <small>{hint}</small>}</span>
       <Switch label={label} checked={!!on} onChange={onChange} />
     </div>
+  );
+}
+
+/** What draws effects and transitions on this phone, and why. */
+function EngineChoice() {
+  const t = useT();
+  const [, again] = useState(0);
+  useEffect(() => onGpuChange(() => again((n) => n + 1)), []);
+  const { on, reason } = gpuStatus();
+  return (
+    <>
+      <h4>{t('Graphics engine')}</h4>
+      <Chips label={t('Graphics engine')} value={engineSetting()} options={[['auto', t('Auto')], ['webgpu', 'WebGPU'], ['webgl', 'WebGL']]} onPick={(v) => { pickEngine(v); again((n) => n + 1); }} />
+      <p>{t('Now')}: {on ? 'WebGPU' : 'WebGL'}{!on && reason ? ` (${reason})` : ''}</p>
+    </>
   );
 }
 
@@ -67,6 +84,8 @@ export function ViewSheet({ onClose, initial }) {
         <h4>{t('Proxy')}</h4>
         <Chips label={t('Proxy')} value={prefs.proxies} options={[['auto', t('Auto')], [true, t('On')], [false, t('Off')]]} onPick={setProxies} />
         <p>{t('Plays light copies of your videos. The export uses the originals.')}</p>
+
+        <EngineChoice />
 
         <h4>{t('Frame')}</h4>
         <div className="m-chips">

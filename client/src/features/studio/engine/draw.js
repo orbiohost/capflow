@@ -12,6 +12,7 @@ import { familyFor, runFont, variantKey } from './fontVariants';
 import { drawListMarker, listKey, listMarkers, listOn, markerWidth } from './textList';
 import { TEXT_UNIT_ANIMS } from './catalog';
 import { drawItems, itemPaths } from './shapeItems';
+import { drawGpuTransition, isGpuTransition } from './gpuTransitions';
 import { drawPack2Transition, isPack2Transition } from './transitionsPack2';
 import { drawShakeTransition, isShakeTransition } from './transitionsShake';
 
@@ -1696,6 +1697,8 @@ export function drawTransition(ctx, type, A, B, p, W, H, opts = {}) {
 }
 
 function drawTransitionCore(ctx, type, A, B, p, W, H, o) {
+  // drawn on the graphics card (engine/transitions)
+  if (isGpuTransition(type)) return drawGpuTransition(ctx, type, A, B, p, W, H, o);
   // AI cutout pack: the incoming shot's subject (person / object) moves in first (engine/subjectCutout.js)
   if (isCutoutTransition(type)) return drawCutoutTransition(ctx, type, A, B, p, W, H, o);
   // pack 2: AI vision, paper, shatter, ink, elements, screens, geometric, social (engine/transitionsPack2.js)

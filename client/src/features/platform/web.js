@@ -161,5 +161,5 @@ export async function storageEstimate() {
 
 /** Show a working notice while a long job runs with the app in the background (Android). */
 export async function backgroundWork() {
-  return () => {};
+  return { update() {}, done() {} };
 }

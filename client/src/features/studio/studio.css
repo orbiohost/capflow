@@ -1333,6 +1333,9 @@ button:is([aria-checked='true'], [aria-pressed='true']) > .st-solo-box::after { 
 .st-fx:hover .st-tr-star { opacity: 1; }
 .st-tr-star:hover { background: rgba(0,0,0,.7); }
 .st-tr-star.on { opacity: 1; color: #ffd60a; }
+.st-tr-heart { top: auto; bottom: 4px; }
+.st-tr-heart.on { color: #ff6b81; }
+@media (hover: none) { .st-tr-heart { opacity: 1; width: 28px; height: 28px; } }
 .st-tr-hot { position: absolute; left: 4px; top: 4px; width: 16px; height: 16px; border-radius: 999px; display: flex; align-items: center; justify-content: center; color: #ff9f0a; background: rgba(0,0,0,.55); pointer-events: none; }
 
 /* ---- record panel -------------------------------------------------------------------------- */

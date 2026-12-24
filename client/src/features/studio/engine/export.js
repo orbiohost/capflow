@@ -23,6 +23,7 @@ import { needWebGPU, whenGpuReady } from './gpu/device';
 import { webgpuOnlyEffects } from './gpu/needs';
 import { tempFile } from '../media';
 import { clearActivity, markActivity, perfSettings, videoEngines } from './perf';
+import { prepareTransitions } from './gpuTransitions';
 import { loadFaceLandmarker, loadSegmenter, loadSubjectModels, segmentFrame } from './ai';
 import { download, isApp, saveFile } from '../../platform';
 
@@ -129,6 +130,8 @@ export async function prepare(doc) {
   if (soundFx(doc.clips)) await loadSounds(mediaIdsOf(doc.clips));
   // morph transitions use the face mesh when both shots show a face: load it before frame one
   if (usesMorph(doc.clips)) await loadFaceLandmarker().catch(() => {});
+  // GPU transitions: every shader before frame one
+  await prepareTransitions(doc);
   // cutout transitions find the subject with on-device models: load them before frame one
   if (usesSubjectCut(doc.clips)) await loadSubjectModels().catch(() => {});
   // 3D layers: Three.js and every model file before frame one

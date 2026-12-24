@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ClipboardCopy, Download, Loader2, Minus, Play, Trash2, X } from 'lucide-react';
 import { detectCapabilities } from './capabilities';
+import { gpuStatus, whenGpuReady } from '../studio/engine/gpu/device';
 import { benchDecode, benchPlayback, benchTranscode } from './benchmarks';
 
 const RUNS_KEY = 'capflow:lab-runs';
@@ -60,11 +61,14 @@ export function DeviceLab() {
   const [running, setRunning] = useState(false);
   const [runs, setRuns] = useState([]);
   const [copied, setCopied] = useState(false);
+  const [engine, setEngine] = useState('checking…');
   const videoHost = useRef(null);
 
   useEffect(() => {
     detectCapabilities().then(setCaps);
     setRuns(loadRuns());
+    // the same choice the editor makes on this device
+    whenGpuReady().then((g) => setEngine(g ? 'WebGPU' : `WebGL (${gpuStatus().reason})`));
   }, []);
 
   const saveRuns = (next) => {
@@ -93,7 +97,7 @@ export function DeviceLab() {
     setRunning(false);
   };
 
-  const report = () => JSON.stringify({ capabilities: caps, runs }, null, 2);
+  const report = () => JSON.stringify({ capabilities: caps, engine, runs }, null, 2);
 
   const copy = async () => {
     await navigator.clipboard.writeText(report());
@@ -129,7 +133,7 @@ export function DeviceLab() {
               rows={[
                 ['Device', `${caps.platform.browser} on ${caps.platform.os}${caps.platform.mobile ? ' (mobile)' : ''}`],
                 ['Quality tier', v.tier],
-                ['Preview renderer', v.renderer],
+                ['Effects and transitions draw with', engine],
                 ['Render in a worker', <Yes key="w" value={v.workerRendering} />],
                 ['Export on this device', <Yes key="e" value={v.exportOnDevice} hint={v.exportCodec} />],
                 ['Hardware encoder', <Yes key="h" value={v.hardwareEncode} />],

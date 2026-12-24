@@ -472,7 +472,7 @@ function set(gl, uniforms, name, v) {
  * one run(). A layer's stack goes to WebGPU when every effect in it has WGSL and its pipelines are
  * built (gpu/fxEngine.js), otherwise to WebGL, so a frame is never missing an effect and nothing
  * waits for WebGPU to start or compile. Fields the GPU guard reads (ran, fresh, gl, waiting) are
- * the WebGL engine's: the guard only runs on phones, which use WebGL unless the user picks WebGPU.
+ * the WebGL engine's: the guard waits for WebGPU's work through its device.
  */
 class EffectRouter {
   constructor() {

@@ -78,6 +78,12 @@ const HI = {
   'Favourites': 'पसंदीदा', 'Recent': 'हाल के', 'Search effects': 'इफ़ेक्ट खोजें', 'Trending': 'ट्रेंडिंग', 'Blur & focus': 'ब्लर और फ़ोकस', 'Distort & warp': 'डिस्टॉर्ट और वार्प', 'Stylize & art': 'स्टाइल और आर्ट', 'Colour FX': 'कलर इफ़ेक्ट',
   'Retro & film': 'रेट्रो और फ़िल्म', 'Light & glow': 'लाइट और ग्लो', 'Motion & beat': 'मोशन और बीट', 'Keying & matte': 'कीइंग और मैट', 'Behaviours': 'बिहेवियर',
   'View': 'व्यू', 'Thumbnails': 'थंबनेल', 'Small list': 'छोटी सूची', 'List with details': 'जानकारी वाली सूची', 'Ctrl + click: open or close every category': 'Ctrl + क्लिक: सभी श्रेणियाँ खोलें या बंद करें',
+  'Graphics engine': 'ग्राफ़िक्स इंजन', 'Now': 'अभी',
+  // transitions
+  'Search transitions': 'ट्रांज़िशन खोजें', 'Add a matching sound': 'मेल खाता साउंड जोड़ें', 'Its loudest moment lands on the cut': 'इसका सबसे तेज़ पल कट पर आता है', 'Click to add, or drag it onto a clip': 'जोड़ने के लिए क्लिक करें, या क्लिप पर खींचें',
+  'No transition found. Try a word like glass, particles or wipe.': 'कोई ट्रांज़िशन नहीं मिला। glass, particles या wipe जैसा शब्द आज़माएँ।',
+  '2027 trends': '2027 के ट्रेंड', '2026 trends': '2026 के ट्रेंड', 'App & SaaS': 'ऐप और SaaS', 'Liquid & glass': 'लिक्विड और ग्लास', 'Particles': 'पार्टिकल', '3D space': '3D स्पेस', 'Light & energy': 'लाइट और एनर्जी',
+  'Cinema & lens': 'सिनेमा और लेंस', 'Digital & AI': 'डिजिटल और AI', 'Art & craft': 'आर्ट और क्राफ़्ट', 'Nature': 'प्रकृति',
   // the sound effects library
   'Search sounds': 'साउंड खोजें', 'Click a sound to add it at the playhead.': 'प्लेहेड पर जोड़ने के लिए साउंड पर क्लिक करें।', 'Popular': 'लोकप्रिय', 'For app & product videos': 'ऐप और प्रोडक्ट वीडियो के लिए',
   'Whooshes': 'वूश', 'Hits & impacts': 'हिट और इम्पैक्ट', 'Risers & build-ups': 'राइज़र और बिल्ड-अप', 'App & interface': 'ऐप और इंटरफ़ेस', 'Success & alerts': 'सफलता और अलर्ट', 'Typing & writing': 'टाइपिंग और लिखना',

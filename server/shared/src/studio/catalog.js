@@ -1,5 +1,7 @@
 /* Everything the libraries offer, shared by the panels and the renderer. */
 
+import { GPU_TRANSITIONS, GPU_TRANSITION_CATEGORIES } from './gpuTransitions.js';
+
 /** Looks: colour adjustments blended in by the clip's filter intensity. */
 export const FILTERS = [
   { id: 'cinematic', name: 'Cinematic', color: { contrast: 18, saturation: -12, temperature: -6, shadows: -10, highlights: -12, vignette: 25, wheels: { lift: [-0.02, 0.02, 0.05], gain: [0.05, 0.02, -0.02] } } },
@@ -126,7 +128,9 @@ export const compositeOp = (blend) => (!blend || blend === 'normal' ? 'source-ov
 
 /** Transition packs, in the order the library shows them. */
 export const TRANSITION_CATEGORIES = [
+  GPU_TRANSITION_CATEGORIES[0],
   ['trend26', '2026 trends'],
+  ...GPU_TRANSITION_CATEGORIES.slice(1),
   ['morph', 'AI morph'],
   ['cutout', 'AI cutout'],
   ['aiVision', 'AI vision'],
@@ -360,7 +364,20 @@ export const TRANSITIONS = [
   { id: 'shakeEarthquake', name: 'Earthquake', cat: 'shake' },
   { id: 'shakeImpact', name: 'Impact bump', cat: 'shake', hot: true },
   { id: 'shakeBlur', name: 'Blur shake', cat: 'shake' },
+  // ---- drawn on the graphics card (gpuTransitions.js, client engine/transitions) ----
+  ...GPU_TRANSITIONS,
 ];
+
+// the sound that goes with a whole pack; the GPU ones name their own
+const PACK_SOUNDS = {
+  trend26: 'whooshFast', tween: 'whooshSoft', seamless: 'whooshFast', slide: 'swipe', wipe: 'whooshSoft', zoom: 'zoomIn', blur: 'whoosh', motion: 'whooshDeep', camera: 'whip', shake: 'boom',
+  glitch: 'glitch', light: 'glow', paper: 'pageTurn', shatter: 'glassBreak', ink: 'whooshSoft', elements: 'whooshLong', screens: 'scan', geo: 'whooshFast', social: 'swipe', cutout: 'whoosh', aiVision: 'scan', morph: 'shimmer',
+};
+/** A sound effect's id that suits the transition, or null (a plain dissolve wants none). */
+export const transitionSound = (type) => {
+  const tr = TRANSITIONS.find((x) => x.id === type);
+  return tr?.sound || PACK_SOUNDS[tr?.cat] || null;
+};
 
 /** Defaults for a transition's options (stored on the transition: { type, duration, ...options }). */
 export const TRANSITION_DEFAULTS = { ease: 'auto', intensity: 1, direction: 'normal', at: 0.5, color: null };
@@ -424,6 +441,7 @@ export const OVERLAYS = [
 ];
 
 export * from './soundEffects.js';
+export { GPU_TRANSITIONS } from './gpuTransitions.js';
 
 /** Built-in music beds, also synthesised (loopable). */
 export const MUSIC = [

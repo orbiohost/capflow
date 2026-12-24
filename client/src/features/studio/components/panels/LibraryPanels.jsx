@@ -1,12 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Ban, ChevronRight, Clock, Flag, Flame, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, PawPrint, Pizza, Plane, Plus, Search, Smile, Star, Trophy, Upload, Users, X } from 'lucide-react';
+import { Ban, ChevronRight, Clock, Flag, Flame, Heart, Info, Sparkles, Trash2, Hash, Layers, LayoutTemplate, Lightbulb, Loader2, PawPrint, Pizza, Plane, Plus, Search, Smile, Star, Trophy, Upload, Users, X } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, formatTime, makeClip } from '../../model';
 import * as ops from '../../ops';
-import { addClip, addClips, addMedia, importFiles } from '../../actions';
-import { EMOJIS, SOCIAL, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES, transitionWindow } from '../../engine/catalog';
+import { addClip, addClips, addMedia, addSounds, importFiles } from '../../actions';
+import { EMOJIS, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES, transitionSound, transitionWindow } from '../../engine/catalog';
+import { isGpuTransition, onTransitionReady } from '../../engine/gpuTransitions';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
 import { STYLE_CATEGORIES, TEXT_STYLES } from '../../textStyles';
@@ -14,9 +15,10 @@ import { EffectsLibrary } from '../effects/EffectsLibrary';
 import { EMOJI_GROUPS, SKIN_TONES, loadEmojiData, recentEmoji, rememberEmoji, twemojiFallbackUrl, twemojiUrl, withSkin } from '../../emoji';
 import { TITLE_TEMPLATES } from '../../templates';
 import { useT } from '../../i18n';
+import { makeSound } from '../../audio/makeSound';
 import { LibrarySearch } from './LibraryHeader';
 import { TRANSITION_MIME } from '../Timeline';
-import { Btn, Section, pickFiles } from '../ui';
+import { Btn, Section, Toggle, pickFiles } from '../ui';
 
 const S = () => useStudio.getState();
 
@@ -328,6 +330,34 @@ function playCut(id) {
   });
 }
 
+// the sound put on each cut, so trying another transition replaces it; one after the other
+const cutSounds = new Map();
+let soundQueue = Promise.resolve();
+const addTransitionSound = (type, at) => (soundQueue = soundQueue.then(() => putTransitionSound(type, at)).catch(() => {}));
+
+/** The sound that suits a transition, its loudest moment on the cut. */
+async function putTransitionSound(type, at) {
+  const sound = transitionSound(type);
+  const { selection, cutPick, doc } = S();
+  const place = `${doc.id}:${at.toFixed(2)}`;
+  const old = cutSounds.get(place);
+  if (old && doc.clips.some((c) => c.id === old)) S().commit((d) => ops.deleteClips(d, [old]));
+  cutSounds.delete(place);
+  if (!sound) return;
+  const recipe = { tool: 'sfx', sound };
+  const { buffer, peakAt } = await makeSound(recipe);
+  if (S().doc?.id !== doc.id) return;
+  const [id] = await addSounds([{ buffer, name: SOUND_EFFECTS.find((s) => s.id === sound)?.name || sound, role: 'sfx', made: recipe, start: at - peakAt }]);
+  if (id) cutSounds.set(place, id);
+  // the cut stays picked, so the next click still works on it
+  S().select(selection);
+  useStudio.setState({ cutPick });
+}
+
+const NEW_PACK = 'trend27';
+const packName = Object.fromEntries(TRANSITION_CATEGORIES);
+const transitionById = new Map(TRANSITIONS.map((tr) => [tr.id, tr]));
+
 export function TransitionsPanel() {
   const t = useT();
   const def = useStudio((s) => s.prefs.defaultTransition);
@@ -343,11 +373,15 @@ export function TransitionsPanel() {
   };
   const [query, setQuery] = useState('');
   const [hovered, setHovered] = useState(null);
+  const favs = useStudio((s) => s.prefs.trFavs);
+  const recent = useStudio((s) => s.prefs.trRecent);
+  const withSound = useStudio((s) => s.prefs.trSound);
   const [open, setOpen] = useState(() => {
+    const first = { favs: true, [NEW_PACK]: true, basic: true };
     try {
-      return JSON.parse(localStorage.getItem(OPEN_KEY)) || { trend26: true, basic: true };
+      return { ...first, ...JSON.parse(localStorage.getItem(OPEN_KEY)) };
     } catch {
-      return { trend26: true, basic: true };
+      return first;
     }
   });
   const toggle = (id) => setOpen((o) => {
@@ -364,20 +398,30 @@ export function TransitionsPanel() {
   }).split('|');
 
   const q = query.trim().toLowerCase();
-  const match = (tr) => !q || tr.name.toLowerCase().includes(q);
+  const words = q.split(/\s+/).filter(Boolean);
+  const match = (tr) => {
+    const text = `${tr.name} ${tr.about || ''} ${packName[tr.cat]} ${t(packName[tr.cat])}`.toLowerCase();
+    return words.every((w) => text.includes(w));
+  };
   // every transition is listed once, in its own pack; popular ones carry a flame badge instead of
   // being repeated in a separate "Trending" pack
-  const groups = TRANSITION_CATEGORIES.map(([id, name]) => [id, name, TRANSITIONS.filter((tr) => tr.cat === id)])
+  const own = (id, name, ids) => [id, name, ids.map((x) => transitionById.get(x)).filter(Boolean)];
+  const groups = [
+    ...(q ? [] : [own('favs', 'Favourites', favs), own('recent', 'Recent', recent)]),
+    ...TRANSITION_CATEGORIES.map(([id, name]) => [id, name, TRANSITIONS.filter((tr) => tr.cat === id)]),
+  ]
     .map(([id, name, list]) => [id, name, list.filter(match)])
     .filter((g) => g[2].length);
 
   /** Selected clip: the end nearest the playhead. Nothing selected: the clip edge nearest the playhead. */
   const apply = (type) => {
     const s = S();
+    s.setPref('trRecent', [type, ...recent.filter((x) => x !== type)].slice(0, 8));
     // AI cutout pack: start downloading its models now, so the preview shows the cutout soon
     if (type.startsWith('cutout')) import('../../engine/ai').then((m) => m.loadSubjectModels()).catch(() => {});
     if (cut) {
       s.commit((d) => ops.setTransition(d, cut.id, 'in', type, duration));
+      if (withSound) return addTransitionSound(type, cut.start).then(() => playCut(cut.id));
       return playCut(cut.id);
     }
     const visual = (c) => !['audio', 'adjustment', 'camera', 'light'].includes(c.kind);
@@ -398,8 +442,11 @@ export function TransitionsPanel() {
     if (!target) return s.notify(`Add a ${what} to the timeline first`);
     s.commit((d) => ops.setTransition(d, target.id, target.side, type, duration));
     s.select([target.id]);
+    const clip = s.doc.clips.find((c) => c.id === target.id);
+    if (withSound) addTransitionSound(type, target.side === 'in' ? clip.start : clipEnd(clip));
     s.notify(`${TRANSITIONS.find((x) => x.id === type)?.name || 'Transition'} added at the ${what} ${target.side === 'in' ? 'start' : 'end'}`);
   };
+  const heart = (id) => S().setPref('trFavs', favs.includes(id) ? favs.filter((x) => x !== id) : [...favs, id]);
   const makeDefault = (tr) => {
     setDef({ type: tr.id });
     S().notify(`${tr.name} is now the default transition (T)`);
@@ -416,7 +463,7 @@ export function TransitionsPanel() {
         )}
         <div className="st-sticker-search">
           <Search className="w-3.5 h-3.5 shrink-0" />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search transitions" aria-label="Search transitions" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={`${t('Search transitions')} (${TRANSITIONS.length})`} aria-label={t('Search transitions')} />
           {query && <button type="button" title="Clear" onClick={() => setQuery('')}><X className="w-3.5 h-3.5" /></button>}
         </div>
         <div className="st-tr-defaults">
@@ -433,6 +480,7 @@ export function TransitionsPanel() {
             <Info className="w-3.5 h-3.5" />
           </span>
         </div>
+        <Toggle label={t('Add a matching sound')} hint={t('Its loudest moment lands on the cut')} checked={withSound} onChange={(on) => S().setPref('trSound', on)} />
         <div className="flex gap-1 mt-2">
           <Btn size="sm" className="flex-1" onClick={() => S().commit((d) => ops.transitionAll(d, onCut?.type || def.type, duration))} title={`Put ${onCut ? 'this' : 'the default'} transition (${TRANSITIONS.find((x) => x.id === (onCut?.type || def.type))?.name}) on every cut`}>
             <Sparkles className="w-3.5 h-3.5" />{t('Apply to all cuts')}
@@ -446,7 +494,7 @@ export function TransitionsPanel() {
       {groups.map(([id, name, list]) => {
         const isOpen = q ? true : !!open[id];
         return (
-          <AccSection key={id} title={name} icon={id === 'trend26' && <Flame className="w-3.5 h-3.5" style={{ color: '#ff9f0a' }} />} count={list.length} open={isOpen} pinned={!!q} onToggle={() => toggle(id)}>
+          <AccSection key={id} title={t(name)} icon={id === NEW_PACK && <Flame className="w-3.5 h-3.5" style={{ color: '#ff9f0a' }} />} count={list.length} open={isOpen} pinned={!!q} onToggle={() => toggle(id)}>
             <div className="st-fx-grid st-tr-grid">
               {list.map((tr) => (
                 <button
@@ -454,7 +502,7 @@ export function TransitionsPanel() {
                   type="button"
                   className="st-fx"
                   aria-pressed={onClip.includes(tr.id)}
-                  title={`${tr.name}: click to add, drag onto a clip`}
+                  title={`${tr.name}${tr.about ? `: ${tr.about}` : ''}\n${t('Click to add, or drag it onto a clip')}`}
                   draggable
                   onDragStart={(e) => e.dataTransfer.setData(TRANSITION_MIME, tr.id)}
                   onClick={() => apply(tr.id)}
@@ -467,7 +515,7 @@ export function TransitionsPanel() {
                 >
                   <span className="st-fx-frame">
                     <TransitionThumb id={tr.id} playing={hovered === tr.id} />
-                    {tr.hot && id !== 'trend26' && (
+                    {tr.hot && id !== NEW_PACK && (
                       <span className="st-tr-hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>
                     )}
                     <span
@@ -482,6 +530,18 @@ export function TransitionsPanel() {
                     >
                       <Star className="w-3 h-3" fill={def.type === tr.id ? 'currentColor' : 'none'} />
                     </span>
+                    <span
+                      role="button"
+                      tabIndex={-1}
+                      className={`st-tr-star st-tr-heart ${favs.includes(tr.id) ? 'on' : ''}`}
+                      title={favs.includes(tr.id) ? t('Remove from Favourites') : t('Add to Favourites')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        heart(tr.id);
+                      }}
+                    >
+                      <Heart className="w-3 h-3" fill={favs.includes(tr.id) ? 'currentColor' : 'none'} />
+                    </span>
                   </span>
                   <span className="st-fx-name"><span className="truncate">{tr.name}</span></span>
                 </button>
@@ -490,7 +550,7 @@ export function TransitionsPanel() {
           </AccSection>
         );
       })}
-      {!groups.length && <p className="st-label px-4 py-8 text-center">No transitions match “{query.trim()}”.</p>}
+      {!groups.length && <p className="st-label px-4 py-8 text-center">{t('No transition found. Try a word like glass, particles or wipe.')}</p>}
     </div>
   );
 }
@@ -524,12 +584,24 @@ function transitionFrames() {
   return trFrames;
 }
 
-/** Halfway through the transition when still; plays A → B on a loop while hovered. */
+/** Halfway through the transition when still; plays A → B on a loop while hovered. Drawn once it is on screen. */
 function TransitionThumb({ id, playing }) {
   const ref = useRef(null);
+  const [seen, setSeen] = useState(false);
   useEffect(() => {
+    const watch = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      watch.disconnect();
+      setSeen(true);
+    }, { rootMargin: '120px' });
+    watch.observe(ref.current);
+    return () => watch.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!seen) return;
     let raf = 0;
     let alive = true;
+    let off = null;
     const [A, B] = transitionFrames();
     import('../../engine/draw').then(({ drawTransition }) => {
       const ctx = ref.current?.getContext('2d');
@@ -538,7 +610,11 @@ function TransitionThumb({ id, playing }) {
         ctx.clearRect(0, 0, 160, 90);
         drawTransition(ctx, id, A, B, p, 160, 90);
       };
-      if (!playing) return frame(0.45);
+      if (!playing) {
+        // its shader may still be on the way
+        if (isGpuTransition(id)) off = onTransitionReady(() => frame(0.45));
+        return frame(0.45);
+      }
       const t0 = performance.now();
       const tick = (now) => {
         // 0.25s on A, 1s of transition, 0.45s on B
@@ -550,8 +626,9 @@ function TransitionThumb({ id, playing }) {
     });
     return () => {
       alive = false;
+      off?.();
       cancelAnimationFrame(raf);
     };
-  }, [id, playing]);
+  }, [id, playing, seen]);
   return <canvas ref={ref} width={160} height={90} className="st-fx-canvas" />;
 }

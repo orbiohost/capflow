@@ -14,7 +14,7 @@ import {
 import * as ops from '@framity/shared/studio/ops';
 import { setGuides } from '@framity/shared/studio/guideLines';
 import { addLayerMarker } from '@framity/shared/studio/layers';
-import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults } from '@framity/shared/studio/catalog';
+import { EFFECTS, FILTERS, FONT_FAMILIES, TEXT_ANIMS, TRANSITIONS, TRANSITION_EASES, effectDefaults, transitionSound } from '@framity/shared/studio/catalog';
 import { GUIDE_BASIS, GUIDE_IDS, SOCIAL_GUIDES, activeGuide, guideById, guideFits, outsideSides, safeRect } from '@framity/shared/studio/guides';
 import { TEXT_STYLES } from '@framity/shared/studio/textStyles';
 import { soloHides } from '@framity/shared/studio/visibility';
@@ -226,7 +226,7 @@ export const TOOLS = [
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
-        case 'transitions': return { transitions: TRANSITIONS.map((t) => ({ id: t.id, name: t.name, pack: t.cat, about: TRANSITION_ABOUT[t.id] })), eases: TRANSITION_EASES.map(([v]) => v) };
+        case 'transitions': return { transitions: TRANSITIONS.map((t) => ({ id: t.id, name: t.name, pack: t.cat, about: TRANSITION_ABOUT[t.id], sound: transitionSound(t.id) || undefined })), eases: TRANSITION_EASES.map(([v]) => v) };
         case 'effects': return { effects: EFFECTS.map((e) => ({ type: e.type, name: e.name, group: e.group, about: EFFECT_ABOUT[e.type] })) };
         case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name, about: FILTER_ABOUT[f.id] })) };
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v), about: TEXT_ANIM_ABOUT, about_loops: LOOP_ANIM_ABOUT };
@@ -453,7 +453,7 @@ export const TOOLS = [
   {
     name: 'set_transition',
     title: 'Set a transition',
-    description: 'Put a transition at a clip\'s start (side "in": with the clip before it) or end (side "out"). type null removes it. list_catalog kind "transitions" has the ids (e.g. dissolve, whipLeft, shakeZoom).',
+    description: 'Put a transition at a clip\'s start (side "in": with the clip before it) or end (side "out"). type null removes it. list_catalog kind "transitions" has the ids, what each looks like and the sound effect that suits it (e.g. dissolve, whipLeft, flutedGlass, bentoGrid, particleFlow).',
     scope: 'write',
     inputSchema: obj({ ...P, ...BASE, clip_id: { type: 'string' }, side: { type: 'string', enum: ['in', 'out'] }, type: { type: ['string', 'null'] }, duration: { type: 'number' }, ease: { type: 'string' }, intensity: { type: 'number', description: '0.05..3, 1 = default' } }, ['project_id', 'clip_id', 'side', 'type']),
     apply: (doc, a) => {

@@ -19,6 +19,7 @@ import { clipEnd, hasGlass, sourceTimeAt } from '../model';
 import { GFX_BY_TYPE, LIGHT_COST, fxCost, isPictureFx } from './gfx/effects';
 import { transitionWindow } from './catalog';
 import { onContextLost, perfProfile } from './perf';
+import { blameGpu, gpuDevice, gpuStatus } from './gpu/device';
 import { withEssentials } from '../advanced/essentials';
 
 /** What the viewer shows about it: preparing: an effect's shader compiles; off: null | 'slow' | 'reopened'. */
@@ -168,7 +169,9 @@ export class GpuGuard {
     if (!this.on || !id || id === this.docId) return;
     this.docId = id;
     this.reset();
-    if (readMark()?.id === id) show({ off: 'reopened' });
+    const mark = readMark();
+    if (mark?.webgpu) blameGpu();
+    if (mark?.id === id) show({ off: 'reopened' });
     this.unmark();
   }
 
@@ -221,12 +224,12 @@ export class GpuGuard {
     clearTimeout(this.unmarkTimer);
     if (!this.marked && this.docId) {
       this.marked = true;
-      writeMark({ id: this.docId });
+      writeMark({ id: this.docId, ...(gpuStatus().on && { webgpu: true }) });
     }
     return performance.now();
   }
 
-  /** The frame was sent: watch the GPU finish it. engines: the WebGL engines that worked on it. */
+  /** The frame was sent: watch the GPU finish it. engines: the engines that may have worked on it. */
   end(t0, plan, engines, canvas) {
     this.engines = engines.filter(Boolean);
     const used = this.engines.filter((e) => e.ran && !e.lost);
@@ -246,6 +249,15 @@ export class GpuGuard {
       gl.flush();
       if (sync) fences.push({ gl, sync });
     }
+    // WebGPU has its own way to say that everything sent so far is done
+    const gpu = gpuStatus().on ? gpuDevice()?.device : null;
+    if (gpu) {
+      this.engines.push(gpu);
+      const fence = { done: false };
+      const done = () => (fence.done = true);
+      gpu.queue.onSubmittedWorkDone().then(done, done);
+      fences.push(fence);
+    }
     this.queue.push({ t0, plan, fences, fresh, tainted: document.hidden, polls: 0, lost: 0 });
     if (this.queue.length === 1) {
       this.lastPoll = performance.now();
@@ -264,7 +276,7 @@ export class GpuGuard {
     }
     while (this.queue.length) {
       const p = this.queue[0];
-      const waiting = p.fences.some(({ gl, sync }) => !gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED);
+      const waiting = p.fences.some(({ gl, sync, done }) => !gl ? !done : !gl.isContextLost() && gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED);
       if (waiting && now - p.t0 < GIVE_UP) break;
       this.queue.shift();
       this.release(p);
@@ -281,7 +293,7 @@ export class GpuGuard {
   }
 
   release(p) {
-    for (const { gl, sync } of p.fences) if (!gl.isContextLost()) gl.deleteSync(sync);
+    for (const { gl, sync } of p.fences) if (gl && !gl.isContextLost()) gl.deleteSync(sync);
   }
 
   /** Stop waiting for the frames on their way. */

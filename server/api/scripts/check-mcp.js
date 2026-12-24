@@ -48,7 +48,7 @@ const { ideasFor } = await import('../src/lib/mcp/workTools.js');
 const { searchTools } = await import('../src/lib/mcp/finder.js');
 const { GUIDE_TOPICS, JOBS, STYLES, guide } = await import('../src/lib/mcp/guides.js');
 const { LAYER_CATALOG_KINDS } = await import('../src/lib/mcp/layerTools.js');
-const { FONT_FAMILIES, TRANSITIONS } = await import('@framity/shared/studio/catalog');
+const { FONT_FAMILIES, GPU_TRANSITIONS, TRANSITIONS, TRANSITION_CATEGORIES } = await import('@framity/shared/studio/catalog');
 const { presetAnimators } = await import('@framity/shared/studio/textAnimator');
 const { REQUESTS } = await import('./mcp-requests.js');
 
@@ -1414,6 +1414,15 @@ await check('every entry of list_catalog says how it looks or what it suits', as
   all('text_animations', [...anims.in, ...anims.out], (x) => anims.about[x]);
   all('loops', anims.loop, (x) => anims.about_loops[x]);
   assert.deepEqual(missing, []);
+});
+await check('100 GPU transitions: own ids and names, in a pack of their own, each with a sound there is', async () => {
+  assert.equal(GPU_TRANSITIONS.length, 100);
+  const sounds = new Set(SOUND_EFFECTS.map((s) => s.id)), packs = new Set(TRANSITION_CATEGORIES.map(([id]) => id));
+  for (const key of ['id', 'name']) assert.equal(new Set(TRANSITIONS.map((t) => t[key].toLowerCase())).size, TRANSITIONS.length, key);
+  assert.deepEqual(TRANSITIONS.filter((t) => !packs.has(t.cat)).map((t) => t.id), []);
+  const listed = (await TOOLS_BY_NAME.get('list_catalog').run(null, { kind: 'transitions' })).transitions;
+  assert.equal(listed.length, TRANSITIONS.length);
+  assert.deepEqual(listed.filter((t) => t.sound && !sounds.has(t.sound)).map((t) => t.id), []);
 });
 await check('review ideas: said for a plain video, not for a lively one, and never as problems', () => {
   const doc = newProject({ name: 'Ideas' });

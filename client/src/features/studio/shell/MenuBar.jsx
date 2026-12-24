@@ -27,8 +27,8 @@ import { presetLabel } from './layouts';
 import { workspaceMenu, workspacePicker } from './WorkspacePicker';
 import { askExplodeText, explodableText } from '../advanced/ExplodeText';
 import { textToMasks, textToShapes } from '../advanced/textToOutlines';
-import { perfSettings, setPerfSettings } from '../engine/perf';
-import { gpuStatus, resetGpu } from '../engine/gpu/device';
+import { perfSettings } from '../engine/perf';
+import { gpuStatus, pickEngine } from '../engine/gpu/device';
 
 const S = () => useStudio.getState();
 const check = (on, label) => `${on ? '✓  ' : '    '}${label}`;
@@ -39,9 +39,8 @@ function engineItems() {
   const mode = perfSettings().engine || 'auto';
   const now = gpuStatus().on ? 'WebGPU' : 'WebGL';
   const pick = (v) => {
-    setPerfSettings({ engine: v });
-    resetGpu();
-    S().notify(v === 'webgl' ? 'Effects draw with WebGL.' : v === 'webgpu' ? 'Effects draw with WebGPU where it can, WebGL for the rest.' : 'Effects use WebGPU on computers that have it, WebGL elsewhere.');
+    pickEngine(v);
+    S().notify(v === 'webgl' ? 'Effects draw with WebGL.' : v === 'webgpu' ? 'Effects draw with WebGPU where it can, WebGL for the rest.' : 'Effects use WebGPU where this device runs it well, WebGL elsewhere.');
   };
   return [
     { label: check(mode === 'auto', `Auto (now: ${now})`), onClick: () => pick('auto') },
