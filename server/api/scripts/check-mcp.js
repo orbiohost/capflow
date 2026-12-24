@@ -40,6 +40,8 @@ const { answerRequest } = await import('../src/lib/mcp/editorLink.js');
 const { onProjectEvent } = await import('../src/lib/studioProjects.js');
 const { KIT_EXAMPLE, KIT_SOURCE } = await import('@framity/shared/studio/soundKit');
 const { level, lufsOf } = await import('@framity/shared/studio/loudnessMeter');
+const { POPULAR_SOUNDS, PRODUCT_SOUNDS, SOUND_EFFECTS } = await import('@framity/shared/studio/soundEffects');
+const { SOUNDS, makeEffect } = await import('@framity/shared/studio/sfxSounds');
 const { HttpError } = await import('../src/lib/errors.js');
 const { ABOUT } = await import('../src/lib/mcp/about.js');
 const { ideasFor } = await import('../src/lib/mcp/workTools.js');
@@ -1162,6 +1164,20 @@ await check('add_sfx, add_music, generate_sound: one undo each, right places, wr
       bad.stop();
     }
   }, [text]);
+});
+await check('the built-in sound effects: every one is made, can be heard and ends quietly', () => {
+  assert.equal(new Set(SOUND_EFFECTS.map((s) => s.id)).size, 100);
+  assert.deepEqual(Object.keys(SOUNDS).sort(), SOUND_EFFECTS.map((s) => s.id).sort());
+  for (const id of [...PRODUCT_SOUNDS, ...POPULAR_SOUNDS]) assert.ok(SOUNDS[id], id);
+  for (const { id, seconds, about } of SOUND_EFFECTS) {
+    const { channels, rate } = makeEffect(id);
+    assert.ok(about && channels[0].length === Math.round(seconds * rate), id);
+    assert.ok(channels.every((c) => c.every(Number.isFinite)), `${id}: not a number`);
+    const { peak } = level(channels, rate, 'sfx'); // refuses silence
+    assert.ok(peak > 0.1 && peak <= 0.945, `${id}: peak ${peak}`);
+    assert.ok(channels.every((c) => Math.abs(c[0]) < 0.01 && Math.abs(c.at(-1)) < 0.01), `${id}: clicks at an end`);
+  }
+  assert.deepEqual(makeEffect('glitch').channels, makeEffect('glitch').channels);
 });
 await check('the sound kit: same seed, same sound; wrong numbers are named; loudness is set', () => {
   // our own example only: code from anybody else never runs in Node

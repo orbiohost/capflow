@@ -78,6 +78,11 @@ const HI = {
   'Favourites': 'पसंदीदा', 'Recent': 'हाल के', 'Search effects': 'इफ़ेक्ट खोजें', 'Trending': 'ट्रेंडिंग', 'Blur & focus': 'ब्लर और फ़ोकस', 'Distort & warp': 'डिस्टॉर्ट और वार्प', 'Stylize & art': 'स्टाइल और आर्ट', 'Colour FX': 'कलर इफ़ेक्ट',
   'Retro & film': 'रेट्रो और फ़िल्म', 'Light & glow': 'लाइट और ग्लो', 'Motion & beat': 'मोशन और बीट', 'Keying & matte': 'कीइंग और मैट', 'Behaviours': 'बिहेवियर',
   'View': 'व्यू', 'Thumbnails': 'थंबनेल', 'Small list': 'छोटी सूची', 'List with details': 'जानकारी वाली सूची', 'Ctrl + click: open or close every category': 'Ctrl + क्लिक: सभी श्रेणियाँ खोलें या बंद करें',
+  // the sound effects library
+  'Search sounds': 'साउंड खोजें', 'Click a sound to add it at the playhead.': 'प्लेहेड पर जोड़ने के लिए साउंड पर क्लिक करें।', 'Popular': 'लोकप्रिय', 'For app & product videos': 'ऐप और प्रोडक्ट वीडियो के लिए',
+  'Whooshes': 'वूश', 'Hits & impacts': 'हिट और इम्पैक्ट', 'Risers & build-ups': 'राइज़र और बिल्ड-अप', 'App & interface': 'ऐप और इंटरफ़ेस', 'Success & alerts': 'सफलता और अलर्ट', 'Typing & writing': 'टाइपिंग और लिखना',
+  'Pops & cartoon': 'पॉप और कार्टून', 'Shine & reveal': 'चमक और रिवील', 'Tech & glitch': 'टेक और ग्लिच', 'Everyday': 'रोज़मर्रा',
+  'Add to Favourites': 'पसंदीदा में जोड़ें', 'Remove from Favourites': 'पसंदीदा से हटाएँ', 'No sound found. Try a word like click, whoosh or bell.': 'कोई साउंड नहीं मिला। click, whoosh या bell जैसा शब्द आज़माएँ।',
   'Save its whole animation as a preset': 'इसका पूरा एनिमेशन प्रीसेट के रूप में सेव करें',
   'Every value of the clip, to animate with a stopwatch. To just change them, use Properties.': 'क्लिप की हर वैल्यू, जिसे स्टॉपवॉच से एनिमेट कर सकते हैं। सिर्फ़ बदलने के लिए प्रॉपर्टीज़ इस्तेमाल करें।',
 };

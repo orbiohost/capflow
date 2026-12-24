@@ -1,7 +1,7 @@
 // Sound for AI assistants: ready-made effects, music, and sound calculated by code.
 // A browser makes the sound (the user's editor, or the hidden one on the server), sends it here
 // (sounds.js), and it becomes media of the project, placed in the same edit: one undo per call.
-import { MUSIC, MUSIC_ABOUT, SOUND_ABOUT, SOUND_EFFECTS } from '@framity/shared/studio/catalog';
+import { MUSIC, MUSIC_ABOUT, SOUND_CATEGORIES, SOUND_EFFECTS } from '@framity/shared/studio/catalog';
 import { KIT_EXAMPLE, KIT_HELP, MAX_CODE_SOUND, MAX_SOUND_CODE } from '@framity/shared/studio/soundKit';
 import { projectDuration, uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
@@ -18,7 +18,8 @@ const PER_HOUR = 60;
 const MAKE_MS = 4 * 60_000;
 const MAX_SECONDS = 180;
 export const LATEST = 6 * 3600;
-const SFX_IDS = SOUND_EFFECTS.map(([id]) => id), MUSIC_IDS = MUSIC.map(([id]) => id);
+const SFX_IDS = SOUND_EFFECTS.map((s) => s.id), MUSIC_IDS = MUSIC.map(([id]) => id);
+const SFX_BY_KIND = SOUND_CATEGORIES.map(([cat, name]) => `${name}: ${SOUND_EFFECTS.filter((s) => s.cat === cat).map((s) => s.id).join(', ')}`).join('. ');
 const ROLES = ['sfx', 'music', 'ambience'];
 
 /** Put a sound on an audio track that is free at that time. `prefer`: the track of the sound before it. */
@@ -67,7 +68,7 @@ export const SOUND_TOOLS = [
   {
     name: 'add_sfx',
     title: 'Add sound effects',
-    description: `Sound effects at exact times: ${SFX_IDS.join(', ')}. For cuts, transitions, titles that land, icons that pop in, clicks and reveals. Send all of them in one call (one undo). align "peak" puts the loudest moment on the time, so a riser ends or a boom hits exactly on a cut. list_catalog kind "sound_effects" says what each suits. For a sound that is not in the list use generate_sound; for a file from the internet add_media.`,
+    description: `Sound effects at exact times, for cuts, transitions, titles that land, icons that pop in, clicks and reveals. Send all of them in one call (one undo). align "peak" puts the loudest moment on the time, so a riser ends or a boom hits exactly on a cut. list_catalog kind "sound_effects" says what each suits. ${SFX_BY_KIND}. For a sound that is not in the list use generate_sound; for a file from the internet add_media.`,
     scope: 'write',
     inputSchema: obj({
       ...P,
@@ -86,7 +87,7 @@ export const SOUND_TOOLS = [
       }));
       await loadProject(user.id, id); // it exists, before anything is made
       const kinds = [...new Set(wanted.map((s) => s.sound))]; // the same sound twice is made and stored once
-      const list = kinds.map((sound) => ({ name: SOUND_EFFECTS.find(([k]) => k === sound)[1], made: { tool: 'sfx', sound } }));
+      const list = kinds.map((sound) => ({ name: SOUND_EFFECTS.find((s) => s.id === sound).name, made: { tool: 'sfx', sound } }));
       return make(user, id, list, (doc, media, peaks) => {
         let prefer;
         const sounds = wanted.map((s) => {
@@ -168,6 +169,6 @@ ${KIT_EXAMPLE}`,
 
 /** The part of list_catalog about sound. */
 export const soundCatalog = {
-  sound_effects: () => ({ sound_effects: SOUND_EFFECTS.map(([id]) => ({ id, seconds: SOUND_ABOUT[id][0], about: SOUND_ABOUT[id][1] })), use: 'add_sfx' }),
+  sound_effects: () => ({ sound_effects: SOUND_EFFECTS.map(({ id, cat, seconds, about }) => ({ id, category: SOUND_CATEGORIES.find(([c]) => c === cat)[1], seconds, about })), use: 'add_sfx' }),
   music_styles: () => ({ music_styles: MUSIC.map(([id, name, bpm]) => ({ id, name, bpm, about: MUSIC_ABOUT[id] })), use: 'add_music' }),
 };

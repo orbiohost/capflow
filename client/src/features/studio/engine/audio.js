@@ -888,31 +888,6 @@ function noise(ctx, out, { t, a = 0.005, d = 0.2, peak = 0.4, type = 'highpass',
   s.start(t);
 }
 
-const SFX = {
-  whoosh: [1.2, (c, o) => noise(c, o, { t: 0, a: 0.5, d: 0.6, peak: 0.6, type: 'bandpass', f: 300, f2: 4000, q: 2 })],
-  swoosh: [1.0, (c, o) => noise(c, o, { t: 0, a: 0.3, d: 0.6, peak: 0.6, type: 'bandpass', f: 5000, f2: 250, q: 2 })],
-  pop: [0.3, (c, o) => tone(c, o, { f: 900, f2: 200, t: 0, d: 0.12, peak: 0.8 })],
-  ding: [1.6, (c, o) => { tone(c, o, { f: 1318, t: 0, d: 1.4, peak: 0.4 }); tone(c, o, { f: 2636, t: 0, d: 0.8, peak: 0.12 }); }],
-  click: [0.15, (c, o) => noise(c, o, { t: 0, d: 0.03, peak: 0.8, f: 2000 })],
-  boom: [2.2, (c, o) => { tone(c, o, { f: 90, f2: 30, t: 0, d: 1.8, peak: 1 }); noise(c, o, { t: 0, d: 0.8, peak: 0.5, type: 'lowpass', f: 600, f2: 80 }); }],
-  riser: [3.2, (c, o) => { noise(c, o, { t: 0, a: 2.9, d: 0.2, peak: 0.5, type: 'bandpass', f: 200, f2: 6000, q: 3 }); tone(c, o, { type: 'sawtooth', f: 110, f2: 880, t: 0, a: 2.9, d: 0.2, peak: 0.12 }); }],
-  notification: [0.8, (c, o) => { tone(c, o, { f: 880, t: 0, d: 0.25, peak: 0.4 }); tone(c, o, { f: 1320, t: 0.15, d: 0.4, peak: 0.4 }); }],
-  typing: [2.0, (c, o) => { for (let i = 0; i < 16; i++) noise(c, o, { t: i * 0.11 + Math.random() * 0.04, d: 0.025, peak: 0.5, f: 2500 + Math.random() * 1500 }); }],
-  heartbeat: [2.0, (c, o) => { for (const t of [0, 0.25, 1, 1.25]) tone(c, o, { f: 60, f2: 40, t, d: 0.18, peak: t % 1 ? 0.6 : 1 }); }],
-  camera: [0.5, (c, o) => { noise(c, o, { t: 0, d: 0.05, peak: 0.8, f: 3000 }); noise(c, o, { t: 0.12, d: 0.08, peak: 0.6, f: 1500 }); }],
-  glitch: [1.0, (c, o) => { for (let i = 0; i < 10; i++) tone(c, o, { type: 'square', f: 100 + Math.random() * 1500, t: i * 0.08, d: 0.05, peak: 0.2 }); }],
-};
-
-/** Render a built-in sound effect to an AudioBuffer. */
-export async function synthSfx(id) {
-  const [len, fn] = SFX[id] || SFX.pop;
-  const ctx = new OfflineAudioContext(2, Math.ceil(48000 * len), 48000);
-  const out = ctx.createGain();
-  out.connect(ctx.destination);
-  fn(ctx, out);
-  return ctx.startRendering();
-}
-
 const CHORDS = [[0, 4, 7, 11], [5, 9, 12, 16], [9, 12, 16, 19], [7, 11, 14, 17]];
 const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
 

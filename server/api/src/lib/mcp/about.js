@@ -113,7 +113,7 @@ export const ABOUT = {
   list_checkpoints: { for: 'Older versions of the project', also: 'history backups snapshots', eg: {} },
   restore_checkpoint: { for: 'Undo a lot: go back to an older version', also: 'revert rollback restore undo', eg: { checkpoint_id: 'ck_…' } },
   set_custom_shader: { for: 'Your own GPU effect or animated background in WGSL code', also: 'shader generative noise gradient mesh liquid aurora plasma', eg: { clip_id: 'c_…', source: 'fn fx(uv: vec2f) -> vec4f { return smp(t_tex, uv); }' } },
-  add_sfx: { for: 'Sound effects', also: 'whoosh sound on cut pop sound click noise sfx audio awaaz dhwani', eg: { sounds: [{ sound: 'whoosh', time: 3, align: 'peak' }, { sound: 'pop', time: 4.2 }] } },
+  add_sfx: { for: 'Sound effects', also: 'whoosh sound on cut pop sound click noise sfx audio awaaz dhwani riser impact boom typing notification cash register glitch ui sounds', eg: { sounds: [{ sound: 'whoosh', time: 3, align: 'peak' }, { sound: 'pop', time: 4.2 }] } },
   add_music: { for: 'Background music, a soundtrack or beat', also: 'song bgm sangeet lofi track gaana royalty free', not: 'add_media for a song from the internet', eg: { style: 'upbeat' } },
   generate_sound: { for: 'Custom sound design', also: 'jingle logo sting sonic branding rain ambience compose synth melody drums' },
   add_voiceover: { for: 'AI voice, text to speech', also: 'tts speak narrator read the script awaaz bolna hindi voice female male voice dubbing', eg: { lines: [{ text: 'Meet Acme.', start: 0 }, { text: 'Invoices that send themselves.' }], voice: 'asha' } },

@@ -423,24 +423,14 @@ export const OVERLAYS = [
   { id: 'letterbox', name: 'Cinema bars', blend: 'normal' },
 ];
 
-/** Built-in sound effects, synthesised so no files have to be shipped. */
-export const SOUND_EFFECTS = [
-  ['whoosh', 'Whoosh'], ['pop', 'Pop'], ['ding', 'Ding'], ['click', 'Click'], ['boom', 'Boom'], ['riser', 'Riser'],
-  ['swoosh', 'Swoosh down'], ['notification', 'Notification'], ['typing', 'Typing'], ['heartbeat', 'Heartbeat'], ['camera', 'Camera shutter'], ['glitch', 'Glitch'],
-];
+export * from './soundEffects.js';
+
 /** Built-in music beds, also synthesised (loopable). */
 export const MUSIC = [
   ['lofi', 'Lo-fi chill', 80], ['upbeat', 'Upbeat pop', 120], ['cinematic', 'Cinematic pad', 70], ['trap', 'Trap beat', 140], ['corporate', 'Corporate', 110], ['ambient', 'Ambient drone', 60],
 ];
 
-/** What the built-in sounds are for, and how long an effect is (seconds). */
-export const SOUND_ABOUT = {
-  whoosh: [1.2, 'air rushing past, rising: a transition, something flying in'], swoosh: [1, 'air rushing past, falling: something leaving, a fast cut'],
-  pop: [0.3, 'short and friendly: an icon, sticker or bubble appears'], ding: [1.6, 'a clear bell: a correct answer, a point made'],
-  click: [0.15, 'a mouse or button click'], boom: [2.2, 'a deep hit: a big title, a reveal, a hard cut'],
-  riser: [3.2, 'tension growing to its end: before a reveal or drop'], notification: [0.8, 'two rising notes: a phone message, an alert'],
-  typing: [2, 'keyboard typing: text being written'], heartbeat: [2, 'suspense'], camera: [0.5, 'a photo is taken: stills, freeze frames'], glitch: [1, 'digital noise: tech, errors, glitch transitions'],
-};
+/** What the built-in music is for. */
 export const MUSIC_ABOUT = {
   lofi: 'soft and relaxed: vlogs, study, talking', upbeat: 'happy, driving beat: launches, travel, ads', cinematic: 'slow pads without drums: stories, drama, landscapes',
   trap: 'hard beat, deep bass: sport, fashion, gaming', corporate: 'bright and tidy: product, business, tutorials', ambient: 'a calm bed without beat: under a voice, nature, wellness',

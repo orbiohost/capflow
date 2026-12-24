@@ -6,13 +6,13 @@
  * make again" in its properties opens this panel with everything filled in, and the clip gets the new sound.
  */
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, Code, Loader2, Mic, Music2, Pencil, Play, Plus, RefreshCw, Square, Upload, Volume2, X, Zap } from 'lucide-react';
+import { AudioLines, Check, ChevronDown, ChevronRight, Code, Loader2, Mic, Music2, Pencil, Play, Plus, RefreshCw, Square, Star, Upload, Volume2, X, Zap } from 'lucide-react';
 import { KIT_HELP, MAX_CODE_SOUND, MAX_SOUND_CODE } from '@framity/shared/studio/soundKit';
 import { MAX_VOICE_HINT, VOICES, VOICE_MOODS, voiceMinutes } from '@framity/shared/studio/voices';
 import { useOpenStudio as useStudio } from '../../store';
 import { projectDuration } from '../../model';
 import { addMedia, addSounds, importFiles, remakeSound, runTask } from '../../actions';
-import { MUSIC, MUSIC_ABOUT, SOUND_ABOUT, SOUND_EFFECTS } from '../../engine/catalog';
+import { MUSIC, MUSIC_ABOUT, POPULAR_SOUNDS, PRODUCT_SOUNDS, SOUND_CATEGORIES, SOUND_EFFECTS } from '../../engine/catalog';
 import { timelineSegments } from '../../captions';
 import { findClip } from '../../scope';
 import { useT } from '../../i18n';
@@ -22,7 +22,9 @@ import { setSound, useSound } from '../../audio/soundStore';
 import { sayLines, voiceInfo } from '../../audio/voice';
 import { SegmentedControl } from '../../ui-kit';
 import { Btn, Section, Select, Slider, Toggle, pickFiles } from '../ui';
+import { LibrarySearch } from '../panels/LibraryHeader';
 import { VoiceoverRecorder } from './Recorder';
+import '../effects/effectsLibrary.css';
 import './sound.css';
 
 const S = () => useStudio.getState();
@@ -374,32 +376,84 @@ function duckAll() {
 
 // ---- effects ---------------------------------------------------------------------------------
 
+const byId = new Map(SOUND_EFFECTS.map((s) => [s.id, s]));
+const pickSounds = (ids) => ids.map((id) => byId.get(id)).filter(Boolean);
+
+/** Groups that open and close; while searching, everything that fits is open. */
 function EffectsPage() {
   const t = useT();
   const { peak } = useSound((s) => s.effects);
+  const favs = useStudio((s) => s.prefs.sfxFavs);
+  const opened = useStudio((s) => s.prefs.sfxOpen);
+  const [query, setQuery] = useState('');
   const [busy, run] = useBusy();
   const playing = usePreviewKey();
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const searching = words.length > 0;
+
+  const groups = [
+    { id: 'favs', name: t('Favourites'), sounds: pickSounds(favs) },
+    { id: 'popular', name: t('Popular'), sounds: pickSounds(POPULAR_SOUNDS) },
+    { id: 'product', name: t('For app & product videos'), sounds: pickSounds(PRODUCT_SOUNDS) },
+    ...SOUND_CATEGORIES.map(([id, name]) => ({ id, name: t(name), en: name, real: true, sounds: SOUND_EFFECTS.filter((s) => s.cat === id) })),
+  ];
+  // the own categories only: a sound is shown once
+  const shown = searching
+    ? groups.filter((g) => g.real).map((g) => ({ ...g, sounds: g.sounds.filter((s) => words.every((w) => `${s.name} ${s.about} ${g.en} ${g.name}`.toLowerCase().includes(w))) })).filter((g) => g.sounds.length)
+    : groups.filter((g) => g.sounds.length);
+  const toggle = (id, e) => {
+    const on = !opened[id];
+    S().setPref('sfxOpen', e.ctrlKey || e.metaKey ? Object.fromEntries(groups.map((g) => [g.id, on])) : { ...opened, [id]: on });
+  };
+  const star = (id) => S().setPref('sfxFavs', favs.includes(id) ? favs.filter((x) => x !== id) : [...favs, id]);
+  const listen = ({ id }) => run(`play:${id}`, async () => togglePreview(`sfx:${id}`, (await made({ tool: 'sfx', sound: id })).buffer));
+  const add = ({ id, name }) => run(`add:${id}`, async () => {
+    const recipe = { tool: 'sfx', sound: id };
+    const { buffer, peakAt } = await made(recipe);
+    await deliver({ buffer, name, role: 'sfx', made: recipe, start: S().time - (peak ? peakAt : 0) });
+  });
+
   return (
     <div className="st-scroll sp-page">
-      <Section title={t('Sound effects')} info="Click a sound to add it at the playhead.">
+      <div className="sp-find">
+        <LibrarySearch value={query} onChange={setQuery} placeholder={`${t('Search sounds')} (${SOUND_EFFECTS.length})`} label={t('Search sounds')} hint={t('Click a sound to add it at the playhead.')} />
         <Toggle label={t('Put the loudest moment on the playhead')} hint={t('So a hit lands exactly on a cut')} checked={peak} onChange={(on) => setSound('effects', { peak: on })} />
-        <div className="sp-effects">
-          {SOUND_EFFECTS.map(([id, name]) => {
-            const recipe = { tool: 'sfx', sound: id };
-            const add = () => run(`add:${id}`, async () => {
-              const { buffer, peakAt } = await made(recipe);
-              await deliver({ buffer, name, role: 'sfx', made: recipe, start: S().time - (peak ? peakAt : 0) });
-            });
-            return (
-              <div key={id} className="sp-effect">
-                <PlayButton playing={playing === `sfx:${id}`} label={`${t('Listen')}: ${name}`} onClick={() => run(`play:${id}`, async () => togglePreview(`sfx:${id}`, (await made(recipe)).buffer))} />
-                <button type="button" className="flex-1 min-w-0 truncate text-left" title={SOUND_ABOUT[id][1]} onClick={add}>{name}</button>
-                {busy === `add:${id}` && <Loader2 className="w-3 h-3 animate-spin shrink-0" />}
-              </div>
-            );
-          })}
-        </div>
-      </Section>
+      </div>
+      <div className="sp-groups">
+        {shown.map((g) => {
+          const on = searching || !!opened[g.id];
+          return (
+            <div key={g.id} className="fxl-group">
+              <button type="button" className="fxl-head" aria-expanded={on} disabled={searching} onClick={(e) => toggle(g.id, e)} title={searching ? undefined : t('Ctrl + click: open or close every category')}>
+                {on ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <span className="truncate">{g.name}</span>
+                <span className="fxl-count">{g.sounds.length}</span>
+              </button>
+              {on && (
+                <div className="sp-effects">
+                  {g.sounds.map((s) => {
+                    const fav = favs.includes(s.id);
+                    return (
+                      <div key={s.id} className="sp-effect">
+                        <PlayButton playing={playing === `sfx:${s.id}`} loading={busy === `play:${s.id}`} label={`${t('Listen')}: ${s.name}`} onClick={() => listen(s)} />
+                        <button type="button" className="sp-effect-add" title={`${s.name}: ${s.about}`} onClick={() => add(s)}><span className="truncate">{s.name}</span></button>
+                        {busy === `add:${s.id}`
+                          ? <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                          : (
+                            <button type="button" className="sp-star" aria-pressed={fav} aria-label={`${fav ? t('Remove from Favourites') : t('Add to Favourites')}: ${s.name}`} title={fav ? t('Remove from Favourites') : t('Add to Favourites')} onClick={() => star(s.id)}>
+                              <Star className="w-3 h-3" fill={fav ? 'currentColor' : 'none'} />
+                            </button>
+                          )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {searching && !shown.length && <p className="sp-none">{t('No sound found. Try a word like click, whoosh or bell.')}</p>}
+      </div>
     </div>
   );
 }
