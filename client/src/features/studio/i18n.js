@@ -32,6 +32,7 @@ const HI = {
   'Upbeat young man': 'उत्साही युवक', 'Soothing young woman': 'सुकून देने वाली युवती', 'News anchor': 'समाचार एंकर', 'Businesswoman, Indian English': 'बिज़नेस महिला, भारतीय अंग्रेज़ी',
   'Relaxed man, Indian English': 'सहज पुरुष, भारतीय अंग्रेज़ी', 'Caring older woman': 'ममता भरी बड़ी महिला', 'Elderly storyteller': 'बुज़ुर्ग कहानीकार',
   'Soft-spoken woman': 'मृदुभाषी महिला', 'British newsreader': 'ब्रिटिश समाचार वाचक', 'Elegant British woman': 'शालीन ब्रिटिश महिला', 'Casual American man': 'सहज अमेरिकी पुरुष',
+  'High-energy reel creator': 'जोशीली रील क्रिएटर', 'Bold promo announcer': 'दमदार प्रोमो आवाज़', 'Pitch': 'पिच', 'Normal speed and pitch': 'सामान्य गति और पिच',
   'Kind elderly woman': 'दयालु बुज़ुर्ग महिला', 'Elderly British narrator': 'बुज़ुर्ग ब्रिटिश वाचक', 'Your audio': 'आपका ऑडियो', 'Import music or audio': 'संगीत या ऑडियो इम्पोर्ट करें',
   'To the end of the video': 'वीडियो के अंत तक', 'Lower the music when someone speaks': 'कोई बोले तो संगीत धीमा करें', 'Do this for all music in the video': 'वीडियो के सारे संगीत पर लगाएँ',
   'Put the loudest moment on the playhead': 'सबसे तेज़ पल को प्लेहेड पर रखें', 'So a hit lands exactly on a cut': 'ताकि आवाज़ ठीक कट पर पड़े', 'What the kit can do': 'किट क्या कर सकता है',

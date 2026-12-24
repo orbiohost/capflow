@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 import { useRouter } from 'next/navigation';
 import { Command } from 'cmdk';
 import {
+  ArrowRightLeft,
   BarChart3,
   CornerDownLeft,
   CreditCard,
@@ -33,6 +34,7 @@ const PAGES = [
   { href: '/projects', label: 'Projects', icon: FolderOpen, keywords: 'videos all list' },
   { href: '/brand', label: 'Brand kit', icon: Palette, keywords: 'logo colours colors fonts brand assets saved text' },
   { href: '/templates/dynamic', label: 'Caption templates', icon: Sparkles, templates: true, keywords: 'styles presets gallery' },
+  { href: '/tools/converter', label: 'Media converter', icon: ArrowRightLeft, keywords: 'tools convert mov mp4 webm mkv gif mp3 wav heic jpg png compress smaller resize trim whatsapp format' },
   { href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader', keywords: 'tools download link instagram reel save import' },
   { href: '/connectors', label: 'AI connectors', icon: Plug, keywords: 'mcp claude chatgpt antigravity cursor ai assistant token integration' },
   { href: '/usage', label: 'Usage', icon: BarChart3, keywords: 'minutes credits quota' },

@@ -117,7 +117,7 @@ export const ABOUT = {
   add_music: { for: 'Background music, a soundtrack or beat', also: 'song bgm sangeet lofi track gaana royalty free', not: 'add_media for a song from the internet', eg: { style: 'upbeat' } },
   generate_sound: { for: 'Custom sound design', also: 'jingle logo sting sonic branding rain ambience compose synth melody drums' },
   add_voiceover: { for: 'AI voice, text to speech', also: 'tts speak narrator read the script awaaz bolna hindi voice female male voice dubbing', eg: { lines: [{ text: 'Meet Acme.', start: 0 }, { text: 'Invoices that send themselves.' }], voice: 'asha' } },
-  update_voiceover: { for: 'Change the AI voice, its words or its mood', also: 'another voice faster happier pronunciation say again tts edit', eg: { clip_id: 'c_…', text: 'Meet the new Acme.' } },
+  update_voiceover: { for: 'Change the AI voice, its words or its mood', also: 'another voice faster slower deeper higher pitch speed happier pronunciation say again tts edit', eg: { clip_id: 'c_…', text: 'Meet the new Acme.' } },
   find_tools: { for: 'Which tool does this? Search all tools by goal', also: 'help how do i', eg: { goal: 'make the logo pop on the beat' } },
   get_guide: { for: 'How to do a kind of work well: visual style, text, sound, speech, product videos, layers', also: 'tutorial tips best practice creative direction help style ideas', eg: { topic: 'style' } },
   batch_edit: { for: 'Many edits in one go, one undo', also: 'multiple several together at once', eg: { edits: [{ tool: 'add_text', args: { text: 'Hello', start: 0 } }, { tool: 'set_keyframes', args: { clip_id: '$1.clip_id', property: 'scale', keyframes: [{ time: 0, value: 0.8 }, { time: 0.4, value: 1, ease: 'easeOut' }] } }] } },

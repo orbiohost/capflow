@@ -4,7 +4,7 @@
 // A voice uses the plan's AI minutes (CHARS_PER_MINUTE), taken once the sound is there and only once:
 // what was made is kept for a while per user, and asking for the same again is free.
 import crypto from 'node:crypto';
-import { DEFAULT_VOICE, MAX_VOICE_HINT, MAX_VOICE_TEXT, VOICE_IDS, voiceMinutes } from '@framity/shared/studio/voices';
+import { DEFAULT_VOICE, MAX_VOICE_HINT, MAX_VOICE_TEXT, VOICE_IDS, VOICE_PITCH, VOICE_SPEED, voiceMinutes } from '@framity/shared/studio/voices';
 import { level } from '@framity/shared/studio/loudnessMeter';
 import { prisma } from '../db.js';
 import { cueitoKey, cueitoUrl, defaultSpeechModel } from './cueito.js';
@@ -157,12 +157,12 @@ async function request(path, init, { wait = WAIT_MS } = {}) {
   }
 }
 
-async function make({ text, voice, instructions }, onWait) {
+async function make({ text, voice, instructions, speed, pitch }, onWait) {
   const parts = await Promise.all(splitText(text).map((input) => turn(async () => {
     onWait?.();
     const wav = await request('/audio/speech', () => ({
       headers: { Authorization: `Bearer ${cueitoKey()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, input, voice, response_format: 'wav', ...(instructions ? { instructions } : {}) }),
+      body: JSON.stringify({ model: MODEL, input, voice, response_format: 'wav', ...(instructions ? { instructions } : {}), speed, pitch }), // (what is not set is left out)
     }));
     try {
       return trim(readWav(wav));
@@ -194,8 +194,16 @@ function tidy() {
 }
 setInterval(tidy, 5 * 60_000).unref();
 
-/** The text, voice and hint of a line, checked. */
-export function cleanLine({ text, voice, instructions }, what = 'text') {
+/** A speed or pitch: undefined when it is the voice's own, so such a line stays as it was before there was a choice. */
+function dial(value, name, { min, max, rest }) {
+  if (value === undefined || value === null || value === '') return undefined;
+  const n = typeof value === 'number' ? Math.round(value * 100) / 100 : NaN;
+  if (!(n >= min && n <= max)) throw badRequest(`The ${name} of a voice goes from ${min} to ${max} (${rest} = normal)`);
+  return n === rest ? undefined : n;
+}
+
+/** The text, voice, hint, speed and pitch of a line, checked. */
+export function cleanLine({ text, voice, instructions, speed, pitch }, what = 'text') {
   if (typeof text !== 'string' || !/[\p{L}\p{N}]/u.test(text)) throw badRequest(`${what}: write the words to say`);
   const words = text.replace(/\r/g, '').trim();
   if (words.length > MAX_VOICE_TEXT) throw badRequest(`${what} is ${words.length} characters, at most ${MAX_VOICE_TEXT}. Split it into several lines`);
@@ -203,10 +211,11 @@ export function cleanLine({ text, voice, instructions }, what = 'text') {
   if (!VOICE_IDS.includes(who)) throw badRequest(`There is no voice "${String(voice).slice(0, 40)}". Use one of: ${VOICE_IDS.join(', ')}`);
   const how = instructions ? String(instructions).trim() : '';
   if (how.length > MAX_VOICE_HINT) throw badRequest(`The way to say it is over ${MAX_VOICE_HINT} characters`);
-  return { text: words, voice: who, instructions: how };
+  const pace = dial(speed, 'speed', VOICE_SPEED), tone = dial(pitch, 'pitch', VOICE_PITCH);
+  return { text: words, voice: who, instructions: how, ...(pace === undefined ? {} : { speed: pace }), ...(tone === undefined ? {} : { pitch: tone }) };
 }
 
-const keyOf = (userId, l) => `${userId}:${crypto.createHash('sha256').update(JSON.stringify([l.text, l.voice, l.instructions])).digest('hex')}`;
+const keyOf = (userId, l) => `${userId}:${crypto.createHash('sha256').update(JSON.stringify([l.text, l.voice, l.instructions, l.speed, l.pitch])).digest('hex')}`;
 const planned = new Map(); // userId -> minutes of voices being made now
 
 /**

@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Check, ChevronDown, ChevronRight, Code, Loader2, Mic, Music2, Pencil, Play, Plus, RefreshCw, Square, Star, Upload, Volume2, X, Zap } from 'lucide-react';
 import { KIT_HELP, MAX_CODE_SOUND, MAX_SOUND_CODE } from '@framity/shared/studio/soundKit';
-import { MAX_VOICE_HINT, VOICES, VOICE_MOODS, voiceMinutes } from '@framity/shared/studio/voices';
+import { MAX_VOICE_HINT, VOICES, VOICE_MOODS, VOICE_PITCH, VOICE_SPEED, voiceMinutes } from '@framity/shared/studio/voices';
 import { useOpenStudio as useStudio } from '../../store';
 import { projectDuration } from '../../model';
 import { addMedia, addSounds, importFiles, remakeSound, runTask } from '../../actions';
@@ -147,6 +147,7 @@ function useBusy() {
 
 // ---- voice ---------------------------------------------------------------------------------
 
+const within = (n, { min, max }) => Math.round(Math.max(min, Math.min(max, n)) * 100) / 100;
 const SHOW = [['all', 'All'], ['w', 'Women'], ['m', 'Men'], ['indian', 'Indian']];
 const samples = new Map(); // voice -> AudioBuffer of its ready-made sample
 
@@ -194,7 +195,7 @@ function WriteVoice({ v, set }) {
   const minutes = lines.reduce((sum, l) => sum + voiceMinutes(l), 0);
   const count = lines.reduce((sum, l) => sum + [...l].length, 0);
   const instructions = v.mood === 'own' ? v.hint.trim() : VOICE_MOODS.find(([id]) => id === v.mood)?.[2] || '';
-  const key = `voice:${JSON.stringify([lines, v.id, instructions])}`;
+  const key = `voice:${JSON.stringify([lines, v.id, instructions, v.speed, v.pitch])}`;
   const kept = useRef(null); // { key, buffers }: heard already, so adding uses the same sound
   const off = info && !info.available;
 
@@ -203,7 +204,7 @@ function WriteVoice({ v, set }) {
     stop.current = new AbortController();
     setStep(t('Making the voice'));
     try {
-      const r = await sayLines(lines, { voice: v.id, instructions, title: S().doc.name, signal: stop.current.signal, onProgress: (_p, words) => setStep(words ? t(words) : t('Making the voice')) });
+      const r = await sayLines(lines, { voice: v.id, instructions, speed: v.speed, pitch: v.pitch, title: S().doc.name, signal: stop.current.signal, onProgress: (_p, words) => setStep(words ? t(words) : t('Making the voice')) });
       kept.current = { key, buffers: r.buffers };
       load();
       return r.buffers;
@@ -215,7 +216,7 @@ function WriteVoice({ v, set }) {
   const add = () => run('add', async () => {
     stopPreview();
     const buffers = await make();
-    const one = (buffer, text, start) => ({ buffer, start, role: 'voice', name: `Voice: ${text.replace(/\s+/g, ' ').slice(0, 40)}`, made: { tool: 'voice', text, voice: v.id, instructions } });
+    const one = (buffer, text, start) => ({ buffer, start, role: 'voice', name: `Voice: ${text.replace(/\s+/g, ' ').slice(0, 40)}`, made: { tool: 'voice', text, voice: v.id, instructions, ...(v.speed !== 1 && { speed: v.speed }), ...(v.pitch !== 0 && { pitch: v.pitch }) } });
     if (!v.lines) return deliver(one(buffers[0], lines[0]));
     await addSounds(v.lines.map((l, i) => one(buffers[i], l.text, l.start)));
     // never sped up in secret: the lines that need more room are listed
@@ -249,7 +250,7 @@ function WriteVoice({ v, set }) {
           <textarea className="st-textarea sp-text" rows={5} maxLength={5000} value={v.text} onChange={(e) => set({ text: e.target.value })} placeholder={t('Type or paste what to say, in any language…')} aria-label={t('What to say')} />
         )}
         <p className="sp-count" data-bad={tooFew || undefined}>
-          {count > 0 && <>{count.toLocaleString()} {t('characters')} · {t('about')} {plainLength(count / 15)} · {minutes.toFixed(2)} {t('AI minutes')}</>}
+          {count > 0 && <>{count.toLocaleString()} {t('characters')} · {t('about')} {plainLength(count / 15 / v.speed)} · {minutes.toFixed(2)} {t('AI minutes')}</>}
           {count > 0 && info?.minutes != null && ' · '}
           {info?.minutes != null && <>{info.minutes.toFixed(1)} {t('AI minutes left')}</>}
         </p>
@@ -282,6 +283,11 @@ function WriteVoice({ v, set }) {
       <Section title={t('How to say it')}>
         <Chips label={t('How to say it')} value={v.mood} onChange={(mood) => set({ mood })} options={[...VOICE_MOODS.map(([id, name]) => [id, t(name)]), ['own', t('Your own words')]]} />
         {v.mood === 'own' && <input className="st-input mt-2" maxLength={MAX_VOICE_HINT} value={v.hint} onChange={(e) => set({ hint: e.target.value })} placeholder={t('For example: whisper, like a secret')} aria-label={t('How to say it')} />}
+        <div className="mt-2">
+          <Slider label={t('Speed')} value={v.speed} min={VOICE_SPEED.min} max={VOICE_SPEED.max} step={0.05} rest={VOICE_SPEED.rest} suffix="×" onChange={(n) => set({ speed: within(n, VOICE_SPEED) })} />
+          <Slider label={t('Pitch')} value={v.pitch} min={VOICE_PITCH.min} max={VOICE_PITCH.max} step={0.5} rest={VOICE_PITCH.rest} suffix=" st" onChange={(n) => set({ pitch: within(n, VOICE_PITCH) })} />
+        </div>
+        {(v.speed !== VOICE_SPEED.rest || v.pitch !== VOICE_PITCH.rest) && <Btn size="sm" variant="ghost" onClick={() => set({ speed: VOICE_SPEED.rest, pitch: VOICE_PITCH.rest })}>{t('Normal speed and pitch')}</Btn>}
       </Section>
       <p className="sp-note px-3 py-2.5">{t('Listen and Add use your minutes once for the same text. Tell your viewers when a voice is made by AI.')}</p>
       <div className="sp-actions">

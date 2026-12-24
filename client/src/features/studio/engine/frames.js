@@ -9,7 +9,7 @@
  * All decoding and interpolation runs on the viewer's device (WebCodecs + WebGL).
  */
 import { ALL_FORMATS, BlobSource, CanvasSink, Input } from 'mediabunny';
-import { getBlob, getMediaUrl } from '../media';
+import { getBlob, getMediaUrl, playsMisread } from '../media';
 import { pieceAt } from '../proxyPieces';
 import { openVideoTrack } from '../videoTrack';
 import { NearFrames } from './nearFrames';
@@ -262,6 +262,7 @@ export class PreviewFrames {
     e.loaded = true;
     getMediaUrl(e.mediaId, e.proxy).then((url) => {
       if (e.released) return;
+      e.misread = playsMisread(e.mediaId, e.proxy);
       if (url) e.el.src = url;
       else {
         e.broken = true;
@@ -474,8 +475,9 @@ export class PreviewFrames {
       e.mode = mode;
       if (!mode && e.pair && !e.streaming) e.pair = null;
 
-      // ramps, reverse, extreme speeds and interpolation: decoded frames, buffered ahead
-      const stream = needsStream(clip) ? this.streamFor(e, clip) : null;
+      // ramps, reverse, extreme speeds and interpolation, and files a <video> shows in the wrong
+      // colours: decoded frames, buffered ahead
+      const stream = needsStream(clip) || (e.misread && !clip.freeze) ? this.streamFor(e, clip) : null;
       if (!stream && e.stream) {
         e.stream.close();
         e.stream = null;

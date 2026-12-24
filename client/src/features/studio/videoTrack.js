@@ -2,6 +2,8 @@
  * Opening a file's picture. Browsers have no ProRes decoder (most camera / After Effects .mov
  * files), so a WebAssembly one is fetched the first time such a file is opened.
  */
+import { withLabel } from './colourLabel';
+
 let prores = null;
 function loadProres() {
   prores ||= import('@mediabunny/prores')
@@ -13,11 +15,11 @@ function loadProres() {
   return prores;
 }
 
-/** The input's main video track (or null), with its decoder ready to use. */
+/** The input's main video track (or null), with its decoder ready to use and its colours named (colourLabel.js). */
 export async function openVideoTrack(input) {
   const track = await input.getPrimaryVideoTrack();
   if (track && (await track.getCodec()) === 'prores') await loadProres().catch((e) => console.warn('[studio] no ProRes decoder', e));
-  return track;
+  return withLabel(track);
 }
 
 /** More than 8 bits per colour (HDR phones, cameras): much heavier to decode than its size suggests. */

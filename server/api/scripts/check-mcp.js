@@ -1270,8 +1270,12 @@ await check('text to voice: cutting long text, joining sound, wrong input', () =
   assert.deepEqual(splitText(' Hi '), ['Hi']);
   const { rate, samples } = readWav(wav(0.5, 24000));
   assert.deepEqual([rate, samples.length, readWav(writeWav({ rate, samples })).samples.length], [24000, 12000, 12000]);
-  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [18, 18, 0.5, 0.01]);
+  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [20, 20, 0.5, 0.01]);
   assert.deepEqual(cleanLine({ text: ' नमस्ते ', voice: 'Kabir' }), { text: 'नमस्ते', voice: 'kabir', instructions: '' });
+  // speed and pitch: kept when they differ from the voice's own, else as if they were never there
+  assert.deepEqual(cleanLine({ text: 'a', speed: 1.25, pitch: -2 }), { text: 'a', voice: 'asha', instructions: '', speed: 1.25, pitch: -2 });
+  assert.deepEqual(cleanLine({ text: 'a', speed: 1, pitch: 0 }), { text: 'a', voice: 'asha', instructions: '' });
+  for (const wrong of [{ speed: 0.4 }, { speed: 2.1 }, { speed: 'fast' }, { pitch: 7 }, { pitch: -6.5 }]) assert.throws(() => cleanLine({ text: 'a', ...wrong }), /goes from/);
   for (const [line, why] of [[{ text: '...' }, /words/], [{ text: 5 }, /words/], [{ text: 'x', voice: 'zoe' }, /asha, kabir/], [{ text: 'x'.repeat(5001) }, /5000/], [{ text: 'x', instructions: 'x'.repeat(301) }, /300/]]) assert.throws(() => cleanLine(line), why);
 });
 await check('text to voice: minutes are taken once, plan first, then packs; never on failure', async () => {
@@ -1303,7 +1307,7 @@ await check('text to voice: minutes are taken once, plan first, then packs; neve
   });
 });
 await check('add_voiceover and update_voiceover: one undo, right times, clear refusals', async () => {
-  await withStorage('voice tools', (project_id, now, version) => withCueito(() => null, async () => {
+  await withStorage('voice tools', (project_id, now, version) => withCueito(() => null, async (calls) => {
     const tool = (name, args) => TOOLS_BY_NAME.get(name).run({ id: 'u' }, { project_id, ...args });
     const r = await tool('add_voiceover', { voice: 'vikram', word_times: true, lines: [{ text: 'नमस्ते दोस्तों आज हम' }, { text: 'Yeh ek naya feature hai' }, { text: 'Over the line before', start: 0.6, voice: 'emma' }] });
     assert.equal(version(), 2);
@@ -1325,6 +1329,12 @@ await check('add_voiceover and update_voiceover: one undo, right times, clear re
     assert.match(same.note, /another track/); // it would run into line 2
     const clip = now().clips.find((c) => c.id === id);
     assert.equal(now().media.find((m) => m.id === clip.mediaId).made.voice, 'vikram');
+    // speed and pitch reach Cueito, stay when something else changes, and go when set to normal
+    const madeNow = () => now().media.find((m) => m.id === now().clips.find((c) => c.id === id).mediaId).made;
+    await tool('update_voiceover', { clip_id: id, speed: 1.2, pitch: -3 });
+    assert.deepEqual([calls.at(-1).speed, calls.at(-1).pitch, madeNow().speed, madeNow().pitch], [1.2, -3, 1.2, -3]);
+    await tool('update_voiceover', { clip_id: id, voice: 'veer', speed: 1 });
+    assert.deepEqual([calls.at(-1).voice, 'speed' in calls.at(-1), calls.at(-1).pitch, madeNow().speed], ['veer', false, -3, undefined]);
 
     const v = version(), taken = charges.length;
     for (const [name, args, why] of [

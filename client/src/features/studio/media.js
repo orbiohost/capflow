@@ -6,12 +6,13 @@
  *     hasAudio, fps, deep (10-bit colour), thumb (small data URL), folder, createdAt, proxy: 'none' | 'making' | 'ready' | 'failed' }
  * Its bytes live in IndexedDB under the same id.
  */
-import { ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, StreamTarget, getFirstEncodableVideoCodec } from 'mediabunny';
+import { ALL_FORMATS, AudioBufferSink, BlobSource, BufferTarget, CanvasSink, Conversion, Input, Mp4OutputFormat, Output, StreamTarget, VideoSample, getFirstEncodableVideoCodec } from 'mediabunny';
 import { db, onBlobStored } from './db';
 import { measuredFps, uid } from './model';
 import { isLowEnd, maxImageSide } from './engine/device';
 import { perfProfile } from './engine/perf';
 import { decodeAnyImage, isHeicFile as isHeic } from './heic';
+import { forPlaying } from './colourLabel';
 import { isDeepColor, openVideoTrack } from './videoTrack';
 import { dropPieces, makeInPieces } from './proxyPieces';
 import { isHdrFile, isQuickTimeFile, isSvgFile, mediaKindOf } from './formats';
@@ -320,6 +321,10 @@ export async function getBlob(key) {
   return blob || null;
 }
 
+const misread = new Set(); // keys of files a <video> shows in the wrong colours
+/** After getMediaUrl: whether a <video> gets this file's colours wrong, so it should play from decoded frames. */
+export const playsMisread = (mediaId, proxy = false) => misread.has(proxy ? `${mediaId}:proxy` : mediaId);
+
 /** Object URL for a media id; `proxy` picks the low-res copy when it exists. */
 export async function getMediaUrl(mediaId, proxy = false) {
   const key = proxy ? `${mediaId}:proxy` : mediaId;
@@ -327,7 +332,12 @@ export async function getMediaUrl(mediaId, proxy = false) {
   let blob = await getBlob(key);
   if (!blob && proxy) return getMediaUrl(mediaId, false);
   if (!blob) return null;
-  const url = URL.createObjectURL(blob);
+  // (a <video> guesses the colours of a file that doesn't name them: playing would look different from pausing)
+  const file = /^(audio|image)\//.test(blob.type) ? { blob } : await forPlaying(blob);
+  if (urlCache.has(key)) return urlCache.get(key); // asked for twice at once
+  if (file.misread) misread.add(key);
+  else misread.delete(key);
+  const url = URL.createObjectURL(file.blob);
   urlCache.set(key, url);
   return url;
 }
@@ -731,6 +741,17 @@ export async function makeProxy(mediaId, onProgress, pause, signal, focus) {
       }
     }
     const output = new Output({ format: new Mp4OutputFormat({ fastStart: temp ? false : 'in-memory' }), target });
+    // an HDR picture goes through a canvas, as the paused frame does: 8 bits can't hold its own colours
+    // (full range too: encoders write it down as standard range, and the copy comes out darker)
+    let sdr = null;
+    const full = (await track.getDecoderConfig().catch(() => null))?.colorSpace?.fullRange;
+    if (full || (await track.hasHighDynamicRange().catch(() => false))) sdr = new OffscreenCanvas(width, height).getContext('2d', { alpha: false });
+    const each = async (sample) => {
+      if (pause) await Promise.race([pause(), stopped]);
+      if (!sdr) return sample;
+      sample.draw(sdr, 0, 0, width, height);
+      return new VideoSample(sdr.canvas, { timestamp: sample.timestamp, duration: sample.duration });
+    };
     const conversion = await Conversion.init({
       input,
       output,
@@ -742,7 +763,7 @@ export async function makeProxy(mediaId, onProgress, pause, signal, focus) {
         bitrate,
         keyFrameInterval,
         ...(outFps ? { frameRate: outFps } : {}),
-        ...(pause ? { process: async (sample) => (await Promise.race([pause(), stopped]), sample) } : {}),
+        ...(pause || sdr ? { process: each } : {}),
         forceTranscode: true,
       },
       audio: { codec: 'aac', bitrate: 96_000 },

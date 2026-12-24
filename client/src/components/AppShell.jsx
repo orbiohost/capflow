@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
+import { ArrowRightLeft, Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
 import { Brand } from './Brand';
@@ -40,7 +40,10 @@ const SECTIONS = [
   {
     // `feature`: only shown when the account has it switched on (user.features from /api/auth/me)
     title: 'Tools',
-    items: [{ href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader' }],
+    items: [
+      { href: '/tools/converter', label: 'Media converter', icon: ArrowRightLeft },
+      { href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader' },
+    ],
   },
   {
     title: 'Integrations',

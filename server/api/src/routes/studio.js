@@ -249,11 +249,11 @@ router.get('/voice', async (req, res) => {
   res.json({ available: hasVoice(), minutes: req.user.role === 'admin' ? null : usage.trial?.expired ? 0 : usage.remaining });
 });
 
-// { lines: [{ text }], voice, instructions, title } -> { sounds: [{ id, seconds }], minutes } or { running, work_id }
+// { lines: [{ text }], voice, instructions, speed, pitch, title } -> { sounds: [{ id, seconds }], minutes } or { running, work_id }
 router.post('/voice', perUser('studio-voice', 120, 60 * 60 * 1000), async (req, res) => {
-  const { lines, voice, instructions, title } = req.body || {};
+  const { lines, voice, instructions, speed, pitch, title } = req.body || {};
   if (!Array.isArray(lines) || !lines.length || lines.length > 100) throw badRequest('Write what to say (at most 100 lines at once)');
-  const clean = lines.map((l) => cleanLine({ text: l?.text, voice, instructions }));
+  const clean = lines.map((l) => cleanLine({ text: l?.text, voice, instructions, speed, pitch }));
   if (clean.reduce((sum, l) => sum + l.text.length, 0) > 20_000) throw badRequest('At most 20,000 characters at once');
   res.json(await startWork(req.user.id, 'voice', async (report) => {
     const { sounds, minutes } = await speak(req.user, clean, { title: typeof title === 'string' ? title.slice(0, 120) : null, report });

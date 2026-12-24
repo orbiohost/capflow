@@ -19,6 +19,8 @@ export const VOICES = [
   ['noah', 'Noah', 'Casual American man', 'm', []],
   ['grace', 'Grace', 'Kind elderly woman', 'w', []],
   ['henry', 'Henry', 'Elderly British narrator', 'm', []],
+  ['zara', 'Zara', 'High-energy reel creator', 'w', ['indian']],
+  ['veer', 'Veer', 'Bold promo announcer', 'm', ['indian']],
 ];
 export const VOICE_IDS = VOICES.map(([id]) => id);
 export const DEFAULT_VOICE = 'asha';
@@ -32,6 +34,10 @@ export const VOICE_MOODS = [
   ['story', 'Story', 'Speak like a storyteller: expressive, with suspense and pauses.'],
   ['ad', 'Advert', 'Speak with confidence and energy, like a voice in an advert.'],
 ];
+
+/** How fast (1 = the voice's own pace) and how high (semitones, 0 = its own) a voice speaks. Exact, unlike words. */
+export const VOICE_SPEED = { min: 0.5, max: 2, rest: 1 };
+export const VOICE_PITCH = { min: -6, max: 6, rest: 0 };
 
 export const MAX_VOICE_TEXT = 5000; // characters in one line
 export const MAX_VOICE_HINT = 300;
