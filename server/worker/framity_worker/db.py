@@ -207,14 +207,18 @@ def _plan_allowance(database, user):
     paid plans reset each calendar month, the free plan's credits are given once at sign-up,
     and packs (topupCredits) never reset.
     """
-    plan = database["Plan"].find_one({"code": user.get("plan") or "free"}) or _TRIAL_FALLBACK
+    now = datetime.now(timezone.utc)
+    code = user.get("plan") or "free"
+    # a paid plan that has ended counts as free, also before the API has put it back
+    if code != "free" and user.get("planExpiresAt") and user["planExpiresAt"] <= now:
+        code = "free"
+    plan = database["Plan"].find_one({"code": code}) or _TRIAL_FALLBACK
 
     used = _credits(user, "creditsUsed", "monthlyUsageMinutes", up=False)
     bonus = _credits(user, "bonusCredits", "bonusMinutes")
     # the free plan's credits (trial or not) are given once at sign-up: never reset
-    one_time = (user.get("plan") or "free") == "free"
+    one_time = code == "free"
     reset_at = user.get("usageResetAt")
-    now = datetime.now(timezone.utc)
     new_month = bool(not one_time and reset_at and (reset_at.year, reset_at.month) != (now.year, now.month))
     if new_month:
         used, bonus = 0.0, 0.0  # a new month the API hasn't reset yet (the reset clears the bonus too)

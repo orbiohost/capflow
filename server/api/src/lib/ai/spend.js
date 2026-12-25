@@ -1,6 +1,6 @@
 // What Gemini and Cueito's Lune cost: a price per call from its token count, a total per day, and the daily limit
 // that stops new AI work. The prices are in Admin -> AI Editor (dollars per million tokens), one set
-// for each of the three models. Text Google has read a moment ago is much cheaper, and counted so.
+// for each of the two models. Text Google has read a moment ago is much cheaper, and counted so.
 import { prisma } from '../../db.js';
 
 /** { read, again, written } of one call. `again`: the part of `read` that Google still had. */
@@ -9,9 +9,9 @@ export function tokensOf(usage) {
   return { read, again: Math.min(read, usage?.total_cached_tokens || 0), written: (usage?.total_output_tokens || 0) + (usage?.total_thought_tokens || 0) };
 }
 
-/** Dollars. settings: getAiEditor(). A model it doesn't know counts as the dearest one. */
+/** Dollars. settings: getAiEditor(). */
 export function costOf(model, usage, settings) {
-  const { read, again, written } = tokensOf(usage), k = model === 'lune' ? 'lite' : model === settings.watchModel ? 'watch' : 'plan';
+  const { read, again, written } = tokensOf(usage), k = model === 'lune' ? 'lite' : 'google';
   return ((read - again) * settings[`${k}In`] + again * settings[`${k}Again`] + written * settings[`${k}Out`]) / 1e6;
 }
 

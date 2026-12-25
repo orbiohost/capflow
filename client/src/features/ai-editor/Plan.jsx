@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp, GripVertical, Loader2, Lock, LockOpen, RefreshC
 import { percentOff, priceText, sceneName, styleOf } from '@framity/shared/studio/aiEditor';
 import { toast } from '@/components/ui/dialogs';
 import { aiApi } from './api';
-import { clock, Field, KindIcon } from './parts';
+import { clock, Field, KindIcon, modelName } from './parts';
 
 /** A line of text that is sent when you leave it. */
 function Line({ value, onSave, multi, label, className = '', ...props }) {
@@ -78,8 +78,8 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
   const drop = () => { if (order.join() !== plan.scenes.map((s) => s.id).join()) change({ scenes: order.map((id) => ({ id })) }); };
   const check = facts.products.filter((p) => p.check);
   // the first ones are free
-  const priceOf = (kind) => { const m = home.credits, [free, cost] = kind === 'plans' ? [m.freeReplans, m.replan] : [m.freeScenes, m.scene]; return (edit.again?.[kind] || 0) < free || !cost ? '' : `${cost} credits`; };
-  const credits = edit.parentId ? home.credits.version : home.credits.video;
+  const priceOf = (kind) => { const m = { ...home.credits, ...home.credits[edit.model] }, [free, cost] = kind === 'plans' ? [m.freeReplans, m.replan] : [m.freeScenes, m.scene]; return (edit.again?.[kind] || 0) < free || !cost ? '' : `${cost} credits`; };
+  const credits = home.credits[edit.model][edit.parentId ? 'version' : 'video'];
 
   return (
     <div className="grid xl:grid-cols-[minmax(0,1fr)_330px] gap-6 items-start">
@@ -150,7 +150,7 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
         <button type="button" className="aie-btn aie-main w-full !h-12 !text-[15px]" disabled={!!busy || check.length > 0} onClick={() => run('make', () => aiApi.make(edit.id))}>
           {busy === 'make' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}Make this video
         </button>
-        <p className="text-center text-[12px] text-white/45">{check.length ? 'Check the marked price first' : edit.free ? 'Free: your first AI video' : `${credits} credits, only when it is ready`}</p>
+        <p className="text-center text-[12px] text-white/45">{check.length ? 'Check the marked price first' : edit.free ? 'Free: your first AI video' : `${modelName(edit.model)} · ${credits} credits, only when it is ready`}</p>
         <button type="button" className="block mx-auto text-[12.5px] text-white/45 hover:text-white underline underline-offset-4 decoration-white/20" onClick={onCancel}>Start over</button>
       </aside>
     </div>

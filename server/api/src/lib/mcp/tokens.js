@@ -5,6 +5,8 @@
 //   cfr_...  OAuth refresh token (60 days), swapped for new access tokens
 import crypto from 'crypto';
 import { prisma } from '../../db.js';
+import { needsVerify } from '../accounts.js';
+import { enforceExpiry } from '../plans.js';
 
 // read: projects and captions; write: edit them; view: see pictures of the video (frames of the
 // user's footage go to the AI company, so it is its own choice)
@@ -66,8 +68,9 @@ export async function verifyToken(token, { kinds = ['pat', 'access'] } = {}) {
   const record = await prisma.mcpToken.findUnique({ where: { hash: hashToken(token) } });
   if (!record || !kinds.includes(record.kind)) return null;
   if (record.expiresAt && record.expiresAt.getTime() < Date.now()) return null;
-  const user = await prisma.user.findUnique({ where: { id: record.userId }, select: { id: true, email: true, name: true, role: true, plan: true, status: true } });
-  if (!user || user.status === 'suspended') return null;
+  const user = await prisma.user.findUnique({ where: { id: record.userId }, select: { id: true, email: true, name: true, role: true, plan: true, planExpiresAt: true, status: true, mustVerify: true } });
+  if (!user || user.status === 'suspended' || needsVerify(user)) return null;
+  user.plan = await enforceExpiry(user);
   // last used: at most once a minute, so busy clients don't write on every call
   if (!record.lastUsedAt || Date.now() - record.lastUsedAt.getTime() > 60_000) {
     prisma.mcpToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } }).catch(() => {});

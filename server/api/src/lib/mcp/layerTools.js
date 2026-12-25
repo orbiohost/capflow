@@ -706,9 +706,12 @@ export const LAYER_TOOLS = [
         .filter((k, i, all) => i === 0 || Math.abs(k.t - all[i - 1].t) > 1e-4);
       if (type === 'outline' && key === 'shape.path') oneColour(clip.shape);
       clip.keyframes[key] = frames;
+      // depth and turning in 3D only show on a 3D layer: without the switch nothing would move
+      const deep = ['z', 'rx', 'ry'].includes(key) && !clip.threeD && !['adjustment', 'camera', 'light', 'model'].includes(clip.kind);
+      if (deep) clip.threeD = true;
       if (key === 'x' || key === 'y') straightPath(clip);
       const uneven = type === 'path' && !clip.masks?.find((m) => key === `mask.${m.id}.path`)?.smart && frames.some((k) => k.v.length !== frames[0].v.length);
-      return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: frames.length, ...(uneven ? { note: 'These paths have different numbers of points, so the mask jumps between them instead of morphing. set_mask with smart: true morphs them.' } : {}) };
+      return { clip_id: clip.id, start: round(clip.start), property: key, keyframes: frames.length, ...(deep ? { three_d: true } : {}), ...(uneven ? { note: 'These paths have different numbers of points, so the mask jumps between them instead of morphing. set_mask with smart: true morphs them.' } : {}) };
     },
   },
   ...keyTools({ propertyType, withExpressions }),

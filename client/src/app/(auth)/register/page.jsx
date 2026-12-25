@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Gift, Lock, Mail, UserRound } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 import { useSite } from '@/lib/site';
+import { GoogleSignIn } from '@/features/auth/Google';
 import { AuthError, AuthField, AuthSubmit, PASSWORD_RULES, PasswordChecklist, PasswordField } from '@/features/auth/fields';
 
 export default function RegisterPage() {
@@ -32,7 +33,7 @@ export default function RegisterPage() {
     try {
       // the server signs us in straight away
       const user = await register(name, email, password);
-      router.replace(user?.role === 'admin' ? '/admin' : '/dashboard');
+      router.replace(user?.needsVerify ? '/verify-email' : user?.role === 'admin' ? '/admin' : '/dashboard');
     } catch (err) {
       setError(err.message || 'Failed to create account');
       setLoading(false);
@@ -49,6 +50,7 @@ export default function RegisterPage() {
         <p className="mt-2 text-[15px] text-white/55">No credit card needed. You&apos;ll be captioning in a minute.</p>
       </div>
 
+      <GoogleSignIn />
       <form onSubmit={handleSubmit} className="space-y-5">
         {signups && !signups.open && (
           <div role="status" className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-400/25 text-amber-100 text-[13.5px] leading-snug">{signups.closedMessage}</div>

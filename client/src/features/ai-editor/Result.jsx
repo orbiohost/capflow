@@ -37,7 +37,7 @@ export function Result({ edit, home, onVersion, onStyle, onNew, onFinish }) {
         </div>
 
         <form onSubmit={(e) => { e.preventDefault(); if (text.trim()) again({ wish: text }); }}>
-          <label className="aie-label" htmlFor="aie-change">Change something <span className="text-white/35">· {home.credits.version} credits, this one stays</span></label>
+          <label className="aie-label" htmlFor="aie-change">Change something <span className="text-white/35">· {home.credits[edit.model].version} credits, this one stays</span></label>
           <div className="flex gap-2">
             <input id="aie-change" className="aie-field !h-11" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder="Shorter opening, bigger prices, calmer music…" />
             <button className="aie-btn !h-11" disabled={busy || !text.trim()} aria-label="Make it">{busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}</button>
@@ -45,7 +45,7 @@ export function Result({ edit, home, onVersion, onStyle, onNew, onFinish }) {
         </form>
 
         <div>
-          <h3 className="aie-label">More versions <span className="text-white/35">· {home.credits.version} credits each, this one stays</span></h3>
+          <h3 className="aie-label">More versions <span className="text-white/35">· {home.credits[edit.model].version} credits each, this one stays</span></h3>
           <div className="flex flex-wrap gap-2">
             {plan?.hooksShown.map((t, i) => i !== plan.hook && <button key={i} type="button" className="aie-chip max-w-full" disabled={busy} onClick={() => again({ hook: i })}><Sparkles className="w-3.5 h-3.5 shrink-0" /><span className="truncate">Opens with “{t}”</span></button>)}
             {AI_SHAPES.map(([id, name]) => id !== options.shape && <button key={id} type="button" className="aie-chip" disabled={busy} onClick={() => again({ shape: id })}>{name}</button>)}

@@ -16,7 +16,7 @@ import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { loadUser } from '../middleware/auth.js';
+import { loadUser, requireVerified } from '../middleware/auth.js';
 import { sameOrigin } from '../middleware/same-origin.js';
 import { SCOPES, cleanScopes, hashToken, issueGrant, sweepExpired, verifyToken, withView } from '../lib/mcp/tokens.js';
 
@@ -121,7 +121,7 @@ router.get('/authorize/info', loadUser, async (req, res) => {
   res.json({ client_name: client.name, redirect_host: new URL(redirectUri).host, scopes: cleanScopes(req.query.scope), signed_in: !!req.user, email: req.user?.email || null });
 });
 
-router.post('/authorize', sameOrigin, loadUser, async (req, res) => {
+router.post('/authorize', sameOrigin, loadUser, requireVerified, async (req, res) => {
   if (!req.user) throw new HttpError(401, 'Please log in to continue.');
   const q = req.body || {};
   const { client, redirectUri } = await checkRequest(q);

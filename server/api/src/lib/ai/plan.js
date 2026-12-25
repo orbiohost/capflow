@@ -6,7 +6,8 @@
 //   - "% off" is calculated (percentOff), never written by the AI
 import { AI_LIMITS, AI_SCENES, AI_SCENE_IDS, AI_STYLES, CUTOUT_STYLES, languageName, percentOff, priceText, styleOf } from '@framity/shared/studio/aiEditor';
 import { MUSIC, MUSIC_ABOUT } from '@framity/shared/studio/catalog';
-import { generate } from './gemini.js';
+import { AiBusy, generate } from './gemini.js';
+import { askLune, LUNE } from './lune.js';
 
 const S = { type: 'string' }, N = { type: 'number' }, B = { type: 'boolean' };
 const list = (items, description) => ({ type: 'array', items, ...(description ? { description } : {}) });
@@ -132,9 +133,37 @@ function request({ files, prep, seen, wish, options, shop, link, styles = [], ch
   return lines.filter(Boolean).join('\n\n');
 }
 
+/** Fill in a form with Lune Lite or Lune High. When Lune is away, or gives back a broken form, Google's model does it. */
+async function write(ask) {
+  if (ask.model !== LUNE) return generate(ask);
+  try {
+    return await askLune({ ...ask, maxTokens: 4096, timeout: 75_000 });
+  } catch (err) {
+    if (!(err instanceof AiBusy)) throw err;
+    return generate(ask);
+  }
+}
+
+/** A smaller model forgets the rules at the top, and copies examples: what counts most, once more at the end. */
+function reminder(ctx, previous) {
+  const { wish = '', options, prep, shop } = ctx, known = [...numbersIn(ctx), ...(previous?.products || []).flatMap((p) => [p.price, p.was])].filter(Boolean);
+  const spoken = prep.find((p) => p.segments?.length)?.language;
+  const language = options.language !== 'auto' ? languageName(options.language) : /[\u0900-\u097f]/.test(wish) && !spoken ? 'Hindi in Devanagari' : '';
+  const phone = shop?.phone || shop?.whatsapp || wish.match(/\+?\d[\d\s-]{7,}\d/)?.[0], photos = usable(ctx).size;
+  return `\n\nBefore you answer, check:\n${[
+    language && `- Every title, text, "say" and hook is written in ${language}, whatever language this text is in.`,
+    known.length ? `- The only numbers you may use as a price: ${known.slice(0, 40).join(', ')}. A product without one of them has price 0 and was 0.` : '- There is no price anywhere: every price and was is 0, and no scene speaks of a price.',
+    phone ? `- The phone number is ${phone}.` : '- There is no phone number: write none, and do not make one up.',
+    shop?.name ? `- The shop is called ${shop.name}.` : '- Name the shop only when its name is in the wish or the files. Never write a stand-in like "shop name".',
+    photos ? `- Every scene that can show a file names one in "files". ${photos > 1 ? 'Use all files, not one of them again and again.' : ''}` : '',
+    '- At least three different scene types, and no two scenes that say the same.',
+  ].filter(Boolean).join('\n')}`;
+}
+
 /** Ask for a plan. ctx: { files, prep, seen, wish, options, shop, link, styles }. */
-export async function makePlan(ctx, { model, job, change, previous }) {
-  const { json } = await generate({ model, job, schema: PLAN, system: SYSTEM, input: [{ type: 'text', text: request({ ...ctx, change, previous }) }], thinking: 'medium', maxTokens: 32_000, timeout: 75_000 });
+export async function makePlan(ctx, { model, job, change, previous, lite }) {
+  if (lite) ctx = { ...ctx, strict: true };
+  const { json } = await write({ model, job, schema: PLAN, system: SYSTEM, input: [{ type: 'text', text: request({ ...ctx, change, previous }) + (lite ? reminder(ctx, previous) : '') }], thinking: 'medium', maxTokens: 32_000, timeout: 75_000 });
   if (!previous?.products) return cleanPlan(json, ctx);
   const known = numbersIn(ctx), said = numbersOf(change);
   for (const n of [...said, ...previous.products.flatMap((p) => [p.price, p.was]), previous.offer?.percent]) if (n) known.add(n);
@@ -165,11 +194,11 @@ function settled(raw, previous, wish) {
 }
 
 /** One scene again, the others stay. */
-export async function remakeScene(ctx, plan, id, wish, { model, job }) {
+export async function remakeScene(ctx, plan, id, wish, { model, job, lite }) {
   const scene = plan.scenes.find((s) => s.id === id);
-  const { json } = await generate({
+  const { json } = await write({
     model, job, schema: obj(SCENE), system: SYSTEM, thinking: 'low',
-    input: [{ type: 'text', text: `${request({ ...ctx, previous: forModel(plan) })}\n\nMake only scene ${id} new${wish ? `, like this: ${wish}` : ': another idea for the same job, with another file or part if there is one'}. It is now: ${JSON.stringify(scene)}. Answer with that one scene.` }],
+    input: [{ type: 'text', text: `${request({ ...ctx, previous: forModel(plan) })}\n\nMake only scene ${id} new${wish ? `, like this: ${wish}` : ': another idea for the same job, with another file or part if there is one'}. It is now: ${JSON.stringify(scene)}. Answer with that one scene.${lite ? reminder(ctx, forModel(plan)) : ''}` }],
   });
   const [next] = cleanScenes([json], ctx, plan);
   return { ...plan, scenes: plan.scenes.map((s) => (s.id === id ? { ...(next || s), id } : s)) };
@@ -289,7 +318,9 @@ export function fill(text, facts) {
 
 /** Prices the AI wrote as digits become {p1.price}; ones that belong to no product go. */
 function noLoosePrices(text, facts, known) {
-  return String(text || '').replace(/(₹|rs\.?|inr|\$|€|£)\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*)\s?(?:\/-|रुपये|रुपए|rupees)/giu, (all, sign, a, b) => {
+  // a phone number that is nowhere in the material was made up
+  const honest = String(text || '').replace(/[:\s]*\+?\d[\d\s-]{6,}\d/g, (all) => (!known.digits || known.digits.includes(all.replace(/\D/g, '')) ? all : ''));
+  return honest.replace(/(₹|rs\.?|inr|\$|€|£)\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*)\s?(?:\/-|रुपये|रुपए|rupees)/giu, (all, sign, a, b) => {
     const value = Number(String(a || b).replace(/,/g, ''));
     const p = facts.products.find((x) => x.price === value || x.was === value);
     if (p) return p.price === value ? `{${p.id}.price}` : `{${p.id}.was}`;
@@ -314,9 +345,12 @@ const WORDY = ['title', 'text', 'say'];
 export function cleanPlan(raw, ctx) {
   const known = ctx.known || numbersIn(ctx), files = usable(ctx);
   ctx = { ...ctx, known };
+  known.digits = [ctx.wish, JSON.stringify(ctx.seen), JSON.stringify(ctx.shop || {}), JSON.stringify(ctx.link || {}), JSON.stringify(ctx.options.products || []), ctx.prep.flatMap((p) => (p.segments || []).map((s) => s.text)).join(' '), ...known].join(' ').replace(/\D/g, '');
   const typed = new Set([ctx.wish, JSON.stringify(ctx.options.products || []), JSON.stringify(ctx.link || {})].join(' ').replace(/,/g, '').match(/\d+(\.\d+)?/g)?.map(Number));
   const products = (raw.products || []).slice(0, 12).map((p, i) => {
-    const price = money(p.price), was = money(p.was) > price ? money(p.was) : 0, other = money(p.other);
+    // (Lune Lite makes prices up when there are none: those go, instead of being asked about)
+    const honest = (v) => (ctx.strict && !known.has(v) ? 0 : v);
+    const price = honest(money(p.price)), was = price && money(p.was) > price ? honest(money(p.was)) : 0, other = money(p.other);
     return {
       id: `p${i + 1}`, oldId: p.id, name: words(p.name, 60), price, was, currency: words(p.currency, 4) || '₹', line: words(p.line, 90).toLowerCase() === words(p.name, 60).toLowerCase() ? '' : words(p.line, 90),
       files: [...new Set((p.files || []).filter((f) => files.has(f)))].slice(0, 6), from: typed.has(price) ? 'typed' : p.from || 'none',
@@ -327,7 +361,12 @@ export function cleanPlan(raw, ctx) {
   }).filter((p) => p.name || p.price);
   // ids may have been written freely: keep the scenes pointing at the right product
   const renamed = new Map(products.map((p) => [p.oldId, p.id]));
-  const point = (t) => String(t ?? '').replace(FILL, (all, key, part) => (part && renamed.has(key) ? `{${renamed.get(key)}.${part}}` : all));
+  const point = (t) => String(t ?? '').replace(FILL, (all, key, part) => {
+    const p = part && products.find((x) => x.id === renamed.get(key));
+    if (!p) return all;
+    // "20% off" without an old price: the percentage of the offer
+    return part === 'off' && percent && !percentOff(p.was, p.price) ? `${percent}%` : `{${p.id}.${part}}`;
+  });
   products.forEach((p) => delete p.oldId);
 
   const shop = ctx.shop || {}, percent = known.has(Number(raw.offerPercent)) ? number(raw.offerPercent, 0, 99) : 0;
@@ -366,6 +405,11 @@ export function cleanPlan(raw, ctx) {
     ...s, product: renamed.get(s.product) || s.product, products: (s.products || []).map((p) => renamed.get(p) || p),
     ...Object.fromEntries(WORDY.map((k) => [k, noLoosePrices(point(s[k]), facts, known)])), items: (s.items || []).map((i) => ({ ...i, title: noLoosePrices(point(i.title), facts, known), text: noLoosePrices(point(i.text), facts, known) })),
   }));
+  // (Lune Lite mixes the products up: a card speaks of its own one, and shows its price once)
+  if (ctx.strict) for (const s of scenes) if (products.some((p) => p.id === s.product)) {
+    for (const k of WORDY) s[k] = s[k].replace(/\{p\d+\./g, `{${s.product}.`);
+    if (s.type === 'product' && !/[\p{L}\p{N}]/u.test(s.text.replace(FILL, ''))) s.text = '';
+  }
   plan.scenes = cleanScenes(scenes, ctx, plan);
   if (!plan.scenes.length) plan.scenes = plainScenes(ctx, plan);
   plan.scenes = coverVoice(plan.scenes, ctx);

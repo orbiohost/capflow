@@ -1,6 +1,7 @@
 import { CREDITS_PER_OLD_MINUTE, DEFAULT_PLANS, RETIRED_PLANS } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
+import { grantId } from './accounts.js';
 import { clearPlanCache, listPlans, trialEndFor } from './plans.js';
 
 // Accounts created before plans/billing existed lack the new fields. Fill them in once at
@@ -21,6 +22,7 @@ export async function migrate() {
     console.log(`migrate: updated ${status.count + bonus.count} user fields, moved ${pro.count} pro users to creator`);
   }
   await listPlans(); // creates the default plans on a fresh database
+  if (config.isProd) await rememberGrants();
 
   await raiseUploadLimits();
   await addStoragePlans();
@@ -42,6 +44,15 @@ export async function migrate() {
     });
     if (given.count) console.log(`migrate: started a trial for ${given.count} existing free account(s)`);
   }
+}
+
+// Everybody who already has an account had their free credits (lib/accounts.js). Once.
+async function rememberGrants() {
+  if (await prisma.freeGrant.count()) return;
+  const users = await prisma.user.findMany({ select: { email: true } });
+  const ids = [...new Set(users.map((u) => grantId(u.email)))];
+  if (ids.length) await prisma.freeGrant.createMany({ data: ids.map((id) => ({ id })) });
+  console.log(`migrate: remembered the free credits of ${ids.length} address(es)`);
 }
 
 // Plans gained storage quotas, and the line-up was re-priced around them (new ₹199 Lite plan,

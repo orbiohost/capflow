@@ -78,7 +78,12 @@ export const config = {
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET || '',
   },
 
-  // these accounts always get the admin role when they log in
+  // Emails to users (verification, forgotten passwords) through Resend. Both or neither.
+  mail: { key: env.RESEND_API_KEY || '', from: env.MAIL_FROM || '' },
+  // "Continue with Google"
+  google: { clientId: env.GOOGLE_CLIENT_ID || '', clientSecret: env.GOOGLE_CLIENT_SECRET || '' },
+
+  // these accounts get the admin role once their address is proven (email link or Google)
   adminEmails: (env.ADMIN_EMAILS || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())

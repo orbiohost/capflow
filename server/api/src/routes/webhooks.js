@@ -1,8 +1,8 @@
 // Razorpay calls this when a payment succeeds or fails, even if the customer closed the tab
 // before checkout finished. Set it up in Razorpay Dashboard -> Settings -> Webhooks with the
-// events payment.captured, order.paid and payment.failed.
+// events payment.captured, order.paid, payment.failed, refund.processed and payment.dispute.lost.
 import { prisma } from '../db.js';
-import { fulfillPayment } from '../lib/payments.js';
+import { fulfillPayment, moneyWentBack } from '../lib/payments.js';
 import { validWebhookSignature } from '../lib/razorpay.js';
 
 export async function razorpayWebhook(req, res) {
@@ -27,6 +27,7 @@ export async function razorpayWebhook(req, res) {
     try {
       await fulfillPayment(payment, entity.id);
     } catch (err) {
+      if (err.code === 'RETURNED') return res.json({ ok: true }); // settled: the money went back
       // a non-2xx makes Razorpay retry later
       console.error('razorpay webhook: fulfilment failed', err.message);
       return res.status(500).json({ error: 'retry' });
@@ -36,6 +37,17 @@ export async function razorpayWebhook(req, res) {
       where: { id: payment.id, status: 'created' },
       data: { paymentId: entity.id, error: String(entity.error_description || 'Payment failed').slice(0, 500) },
     });
+  } else if (event.event === 'refund.processed' || event.event === 'payment.dispute.lost') {
+    const back = event.event === 'refund.processed' ? entity.amount_refunded : event.payload?.dispute?.entity?.amount;
+    // a part of it: a goodwill refund by an admin, who decides about the plan too
+    if (!(back >= payment.amountPaise)) return res.json({ ok: true });
+    try {
+      if (payment.status === 'fulfilling') throw new Error('still being handled');
+      await moneyWentBack(payment, event.event === 'refund.processed' ? 'Refunded in Razorpay' : 'Lost a payment dispute');
+    } catch (err) {
+      console.error('razorpay webhook: refund not handled', err.message);
+      return res.status(500).json({ error: 'retry' });
+    }
   }
   res.json({ ok: true });
 }

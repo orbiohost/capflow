@@ -45,7 +45,7 @@ export function Navbar() {
   }, []);
 
   // The editor, admin console, app pages and the split-screen auth pages have their own headers
-  const authPage = pathname === '/login' || pathname === '/register';
+  const authPage = ['/login', '/register', '/verify-email', '/forgot-password', '/reset-password'].includes(pathname);
   if (pathname.startsWith('/editor') || pathname.startsWith('/studio/') || pathname.startsWith('/admin') || isAppRoute(pathname) || authPage) return null;
 
   return (

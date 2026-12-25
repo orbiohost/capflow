@@ -8,7 +8,7 @@ import { VOICES } from '@framity/shared/studio/voices';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 import { AI_ACCEPT, aiApi } from './api';
-import { clock, KindIcon, Select, StyleIcon } from './parts';
+import { clock, KindIcon, MODELS, ModelSwitch, Select, StyleIcon } from './parts';
 import { readProducts } from './productList';
 import { startRecording } from './record';
 import { ShopDialog } from './ShopDialog';
@@ -20,6 +20,9 @@ const EXAMPLES = [
   'Show each photo with its price, fast, on the beat…',
   'दिवाली ऑफर की रील बनाओ, दाम बड़े दिखाओ…',
 ];
+
+/** What a new video is made with: the choice, as far as the plan has it. */
+export const modelFor = (draft, home) => (home.high === false || draft.model === 'lite' ? 'lite' : 'high');
 
 /** The examples type themselves into the empty box, slowly; still for people who want less motion. */
 function useTyping(active) {
@@ -82,9 +85,10 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
     return set('products', found.slice(0, AI_LIMITS.products));
   };
   const { openUpgrade } = useUpgrade();
-  // AI videos are made with Lune High, which the Free plan does not have
-  const locked = home.high === false && !(home.free > 0);
-  const cost = home.free > 0 && !list ? 'Your first one is free' : locked ? 'AI videos come with every paid plan' : `${home.credits.video * (list ? products.length : 1)} credits · you have ${home.credits.left}`;
+  const model = modelFor(draft, home), takes = home.credits[model].video * (list ? products.length : 1);
+  // nothing left on the Free plan, whose credits don't come back
+  const locked = home.high === false && !(home.free > 0) && home.credits.left < takes;
+  const cost = home.free > 0 && !list ? 'Your first one is free' : `${takes} credits · you have ${home.credits.left}`;
 
   return (
     <>
@@ -122,6 +126,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
           <button type="button" className="aie-btn !px-2.5" onClick={talk} disabled={hearing} aria-label={rec ? 'Stop recording' : 'Speak instead of typing'} title={rec ? 'Stop recording' : 'Speak instead of typing'}>
             {hearing ? <Loader2 className="w-4 h-4 animate-spin" /> : rec ? <Square className="w-4 h-4 fill-current text-brand" /> : <Mic className="w-4 h-4" />}
           </button>
+          <ModelSwitch value={model} onChange={(v) => set('model', v)} prices={home.credits} high={home.high !== false} onLocked={openUpgrade} />
           <button type="button" className="aie-btn aie-main ml-auto !h-11 !px-5" disabled={!locked && (!!why || busy)} title={(!locked && why) || undefined} onClick={() => (locked ? openUpgrade() : list ? onBatch() : onStart(false))}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}{locked ? 'See the plans' : list ? `Make ${products.length} videos` : 'Plan my video'}
           </button>
@@ -129,14 +134,14 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12.5px] text-white/50">
-        <span>{why && !nothing && !locked ? why : cost}</span>
+        <span>{why && !nothing && !locked ? why : `${cost}. ${MODELS.find((m) => m.id === model).about}`}</span>
         {!list && !locked && <button type="button" className="underline underline-offset-4 decoration-white/25 hover:text-white disabled:opacity-40" disabled={!!why || busy} onClick={() => onStart(true)}>Make it without showing me the plan</button>}
       </div>
 
       {files.length > 0 && (
         <label className="mt-3 flex items-start gap-2.5 text-[12.5px] leading-relaxed text-white/60 cursor-pointer">
           <input type="checkbox" className="mt-[3px] accent-[rgb(255,107,53)] w-4 h-4 shrink-0" checked={rights} onChange={(e) => set('rights', e.target.checked)} />
-          <span>I may use these files. To understand them, Framity sends them to Google&apos;s Gemini AI (Lune High){home.hasCutout && ', and product photos to Cueito when their background is removed'}. <Link href="/faq" target="_blank" className="underline underline-offset-2">Questions and answers</Link></span>
+          <span>I may use these files. To understand them, Framity sends them to Google&apos;s Gemini AI{model === 'lite' && ', and a description of them to Cueito (Lune Lite), which writes the plan'}{home.hasCutout && ', and product photos to Cueito when their background is removed'}. <Link href="/faq" target="_blank" className="underline underline-offset-2">Questions and answers</Link></span>
         </label>
       )}
 

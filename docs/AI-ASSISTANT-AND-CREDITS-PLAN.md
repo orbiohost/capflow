@@ -1,5 +1,7 @@
 # Plan: AI Assistant panel in the Studio (Basic and Advanced), and what AI costs in credits
 
+> Since 2026-12-25 the only Google model is `gemini-3.8-flash` (docs/CREDITS-AND-LUNE-PLAN.md). Other models named below are history.
+
 Status: 2026-12-25, **all six phases built, switched off.** Section 0 says what came out differently.
 The rest is the plan as it was written. It builds on `AI-EDITOR-PLAN.md` (committed in 48adafd).
 "Credits" are the **AI minutes** users already have. Costs marked *estimate* are calculated from token prices and the

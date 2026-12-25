@@ -26,10 +26,17 @@ const PHOTOS = {
   broken: ['#00ffff', () => null],
 };
 const jpegs = Object.fromEntries(await Promise.all(Object.entries(PHOTOS).map(async ([k, [color]]) => [k, await flat(color)])));
-const sent = [];
+const sent = [], asked = []; // photos, and questions to Lune
 const cueito = http.createServer((req, res) => {
   const chunks = [];
   req.on('data', (c) => chunks.push(c)).on('end', async () => {
+    if (req.url === '/v1/chat/completions') {
+      asked.push(JSON.parse(Buffer.concat(chunks)));
+      const scenes = [{ type: 'title', title: 'New cakes', seconds: 3 }, { type: 'contact', title: 'Order now', seconds: 3 }];
+      const args = JSON.stringify({ style: 'promo', title: 'Cakes', language: 'en', products: [], questions: [], hooks: ['Look'], scenes, music: 'none', captions: false, cutout: 'auto', post: {} });
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ choices: [{ message: { content: null, tool_calls: [{ id: 'a', type: 'function', function: { name: 'answer', arguments: args } }] } }], usage: { prompt_tokens: 5000, completion_tokens: 900, total_tokens: 5900 } }));
+    }
     const body = Buffer.concat(chunks), name = Object.keys(jpegs).find((k) => body.includes(jpegs[k]));
     sent.push(name);
     const file = req.url === '/v1/images/background-removal' && (await PHOTOS[name]?.[1]());
@@ -201,6 +208,49 @@ await check('another version uses the same cutouts, under its own names', async 
   assert.deepEqual([sent, cards.map((m) => m.cutoutOf)], [['broken'], ids.slice(0, 2)]);
   assert.ok(!ids.includes(first.edit.input.files[0].id));
   for (const m of cards) assert.ok(tables.studioMedia.some((r) => r.mediaId === m.id && r.projectId === e.projectId), 'the file belongs to the new project');
+});
+
+await check('Lune Lite: prices, phone numbers and mixed-up products it made up are taken out', () => {
+  const { ctx } = material(['bottle', 'person']);
+  Object.assign(ctx, { wish: 'Diwali offer, 20% off. Bottle 500 rupees, call 98765 43210', strict: true });
+  const products = ctx.files.map((f, i) => ({ id: `p${i + 1}`, name: `Thing ${i + 1}`, price: [500, 2999][i], was: [650, 3749][i], currency: '₹', files: [f.id], from: 'typed' }));
+  const scenes = [{ type: 'product', product: 'p1', text: '{p1.price}', say: 'Thing 1 for {p1.price}' }, { type: 'product', product: 'p2', text: 'Now {p1.price}' }, { type: 'title', title: '{p1.off} off', text: 'Call 91234 56789' }, { type: 'title', title: 'Call us', text: 'WhatsApp 98765-43210' }].map((s) => ({ files: [], seconds: 3, ...s }));
+  const plan = cleanPlan({ style: 'promo', title: 'T', language: 'en', products, scenes, offerPercent: 20, hooks: [], questions: [], music: 'none', post: {} }, ctx);
+  assert.deepEqual(plan.facts.products.map((p) => [p.price, p.was, p.check]), [[500, 0, undefined], [0, 0, undefined]]);
+  assert.deepEqual(plan.scenes.map((s) => s.text), ['', 'Now {p2.price}', 'Call', 'WhatsApp 98765-43210']);
+  assert.equal(plan.scenes[2].title, '20% off');
+});
+
+const cookieOf = () => `capflow_session=${jwt.sign({ sub: 'u1', v: 0 }, config.sessionSecret, { algorithm: 'HS256', expiresIn: '1h' })}`;
+const ask = async (path, body) => { const res = await fetch(`http://127.0.0.1:${server.address().port}/api/ai${path}`, { method: body ? 'POST' : 'GET', headers: { cookie: cookieOf(), 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: res.status, ...(await res.json()) }; };
+await check('the Free plan makes videos with Lune Lite for its price, and not with Lune High', async () => {
+  const { saveAiEditor } = await import('../src/lib/settings.js');
+  await saveAiEditor({ enabled: true });
+  Object.assign(tables.user[0], { role: 'user', plan: 'free', creditsUsed: 0 });
+  const { id } = await ask('/edits', { projectId: 'p_lite' });
+  await prisma.aiEdit.update({ where: { id }, data: { prepStatus: null } });
+  const wish = { wish: 'A video for my bakery' };
+  assert.deepEqual((({ status, code }) => [status, code])(await ask(`/edits/${id}/start`, { ...wish, model: 'high' })), [403, 'UPGRADE']);
+  const { edit, error: why } = await ask(`/edits/${id}/start`, wish); // no model: what the plan has
+  assert.deepEqual([edit?.model, edit?.credits], ['lite', 40], why);
+  let now;
+  for (const end = Date.now() + 15_000; (now = (await ask(`/edits/${id}`)).edit).status === 'working' && Date.now() < end;) await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual([now.status, now.plan?.title, now.error || ''], ['check', 'Cakes', '']);
+  assert.deepEqual([asked.length, asked[0].model, asked[0].tool_choice.function.name], [1, 'lune', 'answer']);
+  assert.equal((await ask(`/edits/${id}/make`, {})).status, 200);
+  stopEdit(id);
+  Object.assign(tables.user[0], { creditsUsed: 20 });
+  await prisma.aiEdit.update({ where: { id }, data: { status: 'cancelled' } });
+  const next = await ask('/edits', { projectId: 'p_lite2' });
+  assert.equal((await ask(`/edits/${next.id}/start`, { ...wish, model: 'lite' })).status, 402);
+  Object.assign(tables.user[0], { plan: 'plus', planExpiresAt: new Date(Date.now() + 9e8), creditsUsed: 890 }); // 60 left: too few for High
+  const few = await ask(`/edits/${next.id}/start`, { ...wish, model: 'high' });
+  assert.ok(few.status === 402 && /Lune Lite makes it for 40/.test(few.error), few.error);
+  Object.assign(tables.user[0], { creditsUsed: 0 });
+  const high = await ask(`/edits/${next.id}/start`, wish);
+  assert.deepEqual([high.edit?.model, high.edit?.credits], ['high', 80], high.error);
+  stopEdit(next.id);
+  await prisma.aiEdit.update({ where: { id: next.id }, data: { status: 'cancelled' } });
 });
 
 await check('a cutout made by hand still takes its credits', async () => {

@@ -25,14 +25,16 @@ export function endSession(res) {
   res.clearCookie(SESSION_COOKIE, cookieOptions);
 }
 
-// { userId, version } or null. Tokens from before versions existed count as version 0.
+// { userId, version, at } or null; at: when they logged in. Tokens from before versions existed count as version 0.
 export function readSession(req) {
   const token = req.cookies?.[SESSION_COOKIE];
   if (!token) return null;
   try {
     const payload = jwt.verify(token, config.sessionSecret, { algorithms: ['HS256'] });
-    if (typeof payload.sub !== 'string') return null;
-    return { userId: payload.sub, version: Number(payload.v) || 0 };
+    // Upload links and other tokens are signed with the same key and also name a user. Each of them says
+    // what it is for (aud); a login does not.
+    if (typeof payload.sub !== 'string' || payload.aud !== undefined) return null;
+    return { userId: payload.sub, version: Number(payload.v) || 0, at: (payload.iat || 0) * 1000 };
   } catch {
     return null;
   }

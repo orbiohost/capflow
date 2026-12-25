@@ -58,7 +58,7 @@ function trialState(account, plan) {
   return { endsAt, expired: msLeft <= 0, daysLeft: Math.max(Math.ceil(msLeft / DAY), 0), days: plan.trialDays };
 }
 
-const usageFields = { plan: true, creditsUsed: true, bonusCredits: true, topupCredits: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
+const usageFields = { id: true, plan: true, planExpiresAt: true, creditsUsed: true, bonusCredits: true, topupCredits: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
 
 // Paid plans reset on the 1st of each month, lazily, the first time we look in a new month.
 // Trial credits and the free plan's sign-up credits never reset, and neither do bought
@@ -67,7 +67,8 @@ const usageFields = { plan: true, creditsUsed: true, bonusCredits: true, topupCr
 export async function currentUsage(userId) {
   let account = await prisma.user.findUnique({ where: { id: userId }, select: usageFields });
   if (!account) return null;
-  const plan = await getPlan(account.plan);
+  // here too, not only at login: AI connectors, AI videos and other work come without one
+  const plan = await getPlan(await enforceExpiry(account));
   const trial = trialState(account, plan);
 
   // the free plan's credits are given once, at sign-up: they never reset
@@ -82,8 +83,10 @@ export async function currentUsage(userId) {
   }
 
   const topup = Math.max(account.topupCredits || 0, 0);
-  const used = account.creditsUsed || 0;
-  const limit = (plan.creditsPerMonth || 0) + (account.bonusCredits || 0) + topup;
+  const own = (plan.creditsPerMonth || 0) + (account.bonusCredits || 0);
+  // more can be used than the plan has, after a bigger plan ended: that must not eat the bought credits
+  const used = Math.min(account.creditsUsed || 0, own);
+  const limit = own + topup;
   return {
     plan,
     trial,
@@ -116,15 +119,18 @@ export async function assertCanProcess(userId, { needCredits = true } = {}) {
 // A paid plan past its expiry date goes back to free. Returns the plan code to use.
 export async function enforceExpiry(user) {
   if (user.plan === 'free' || !user.planExpiresAt || new Date(user.planExpiresAt) > new Date()) return user.plan;
-  await prisma.user.update({ where: { id: user.id }, data: { plan: 'free', planExpiresAt: null, billingCycle: null } });
-  return 'free';
+  // only if it still has ended: a renewal may have been paid for since `user` was read
+  const { count } = await prisma.user.updateMany({ where: { id: user.id, planExpiresAt: { lte: new Date() } }, data: { plan: 'free', planExpiresAt: null, billingCycle: null } });
+  if (count) return 'free';
+  return (await prisma.user.findUnique({ where: { id: user.id }, select: { plan: true } }))?.plan || 'free';
 }
 
-// Adds one billing cycle to a date
+// Adds one billing cycle to a date. 31 January + a month is the last day of February, not 3 March.
 export function addCycle(from, cycle) {
-  const d = new Date(from);
+  const d = new Date(from), day = d.getDate();
   if (cycle === 'yearly') d.setFullYear(d.getFullYear() + 1);
   else d.setMonth(d.getMonth() + 1);
+  if (d.getDate() !== day) d.setDate(0);
   return d;
 }
 

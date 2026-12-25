@@ -26,19 +26,22 @@ async function nextInvoiceNumber(prefix, date) {
 
 const fmt = (d) => d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
+/** { periodStart, periodEnd }: a renewal of the same plan starts when the current period ends, not today. */
+export function periodOf(user, plan, cycle) {
+  const now = new Date(), until = user.plan === plan.code && user.planExpiresAt ? new Date(user.planExpiresAt) : null;
+  const periodStart = until && until > now ? until : now;
+  return { periodStart, periodEnd: addCycle(periodStart, cycle) };
+}
+
+export const planLine = (plan, cycle, { periodStart, periodEnd }) => `Framity ${plan.name} plan (${cycle}) - ${fmt(periodStart)} to ${fmt(periodEnd)}`;
+
 // Price, GST split and service period for a plan purchase. Checkout shows this exact quote,
 // and the invoice issued after payment is built from it.
 export function quote({ user, plan, cycle, amount, discount = 0, customerState, billing, description }) {
   const base = amount ?? (plan ? (cycle === 'yearly' ? plan.priceYearly : plan.priceMonthly) : 0);
   if (discount > base) throw badRequest('Discount is larger than the amount');
 
-  // a renewal of the same plan starts when the current period ends, not today
-  const now = new Date();
-  let periodStart = now;
-  if (plan && user.plan === plan.code && user.planExpiresAt && new Date(user.planExpiresAt) > now) {
-    periodStart = new Date(user.planExpiresAt);
-  }
-  const periodEnd = plan ? addCycle(periodStart, cycle) : null;
+  const period = plan ? periodOf(user, plan, cycle) : { periodStart: null, periodEnd: null };
 
   const tax = computeGst({
     amount: base,
@@ -50,9 +53,8 @@ export function quote({ user, plan, cycle, amount, discount = 0, customerState, 
 
   return {
     ...tax,
-    periodStart: plan ? periodStart : null,
-    periodEnd,
-    description: description || (plan ? `Framity ${plan.name} plan (${cycle}) - ${fmt(periodStart)} to ${fmt(periodEnd)}` : ''),
+    ...period,
+    description: description || (plan ? planLine(plan, cycle, period) : ''),
   };
 }
 

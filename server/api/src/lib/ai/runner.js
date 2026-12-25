@@ -31,13 +31,14 @@ import { serverWork } from '../mcp/serverWork.js';
 import { TOOLS_BY_NAME } from '../mcp/tools.js';
 import { cutOutPhoto, hasCutout } from '../photoCutout.js';
 import { deleteKeys, getObject, putFile, userKey } from '../s3.js';
-import { getAiEditor } from '../settings.js';
+import { GOOGLE_MODEL, getAiEditor } from '../settings.js';
 import { deleteUnusedKeys } from '../storage.js';
 import { charge, cleanLine, hasVoice, speak } from '../speech.js';
 import { loadProject, openEditors, parseJson, saveProject } from '../studioProjects.js';
 import { buildVideo } from './build.js';
 import { photosToCut, trimCutout } from './cutouts.js';
 import { lookAtFiles } from './facts.js';
+import { videoPrices } from './credits.js';
 import { fill, makePlan } from './plan.js';
 import { fetchProduct } from './productLink.js';
 import { AiBusy } from './gemini.js';
@@ -157,6 +158,9 @@ const dropCopies = async (edit) => {
   if (keys.length) await deleteKeys(keys).catch((err) => console.warn('ai: small copies not deleted', err.message));
 };
 
+/** Who writes the plan. Videos from before there was a choice were made with Lune High. */
+export const plannerOf = (settings, input) => (input.model === 'lite' ? { model: settings.liteModel, lite: true } : { model: GOOGLE_MODEL });
+
 // ---- the steps: each returns the next one, or null at the end ---
 
 const STEPS = {
@@ -193,7 +197,7 @@ const STEPS = {
   async look(s) {
     const { edit } = s, { files } = edit.input;
     if (!edit.facts.seen) {
-      const seen = await lookAtFiles(files, edit.prep, { model: s.settings.watchModel, job: s.job, report: s.report });
+      const seen = await lookAtFiles(files, edit.prep, { job: s.job, report: s.report });
       await s.save({ facts: { ...edit.facts, seen }, prep: edit.prep });
     }
     await dropCopies(edit);
@@ -204,7 +208,7 @@ const STEPS = {
     const { edit } = s;
     if (!edit.plan) {
       s.report(0.1, 'Thinking about the best way to show this');
-      const plan = await makePlan(contextOf(edit), { model: s.settings.planModel, job: s.job, change: edit.input.change, previous: edit.input.previous });
+      const plan = await makePlan(contextOf(edit), { ...plannerOf(s.settings, edit.input), job: s.job, change: edit.input.change, previous: edit.input.previous });
       await s.save({ plan, title: plan.title });
     }
     const { plan, input } = s.edit;
@@ -295,7 +299,7 @@ const STEPS = {
     try {
       s.report(0.2, 'Looking at every scene');
       const { result, plan } = s.edit;
-      const seen = await withEditor(s, () => reviewVideo(s.user, s.edit.projectId, plan, result.scenes, { model: s.settings.planModel, job: s.job }));
+      const seen = await withEditor(s, () => reviewVideo(s.user, s.edit.projectId, plan, result.scenes, { job: s.job }));
       let next = result;
       if (seen.fixed) {
         await s.save({ plan: seen.plan, note: 'Correcting what was not right' });
@@ -320,7 +324,7 @@ const STEPS = {
     await addPreview(s);
     const { edit, settings, user } = s;
     if (!edit.charged) {
-      const credits = edit.free ? 0 : edit.credits || (edit.parentId ? settings.versionCredits : settings.videoCredits);
+      const credits = edit.free ? 0 : edit.credits || videoPrices(settings, edit.input.model)[edit.parentId ? 'version' : 'video'];
       await s.save({ charged: true }); // first, so a restart here can't take them twice
       if (credits > 0) await charge(user.id, credits, { projectId: null, title: edit.plan.title, kind: 'ai-video' });
       await addVideo().catch(() => {});

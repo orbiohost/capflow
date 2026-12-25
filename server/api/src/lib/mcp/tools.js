@@ -189,6 +189,15 @@ function asPicture(out) {
   return { images: [{ data, mimeType: out.mimeType }], info: shorten(out.info || {}) };
 }
 
+const TRACK_PLACE = { type: 'integer', description: 'Video tracks: where in the stack, 0 = in front of all others, 1 = the second ...' };
+/** Moves a video track to a place in the stack, counted from the top. */
+function placeTrack(doc, track, position) {
+  if (track.type !== 'video') throw badRequest('Only video tracks have a place in the picture');
+  const at = num(position, 'position', { min: 0, max: 1000 }), others = doc.tracks.filter((t) => t !== track), videos = others.filter((t) => t.type === 'video'), next = videos[Math.round(at)];
+  const index = next ? others.indexOf(next) : videos.length ? others.indexOf(videos.at(-1)) + 1 : 0;
+  doc.tracks.splice(0, doc.tracks.length, ...others.slice(0, index), track, ...others.slice(index));
+}
+
 export const TOOLS = [
   ...findTools(() => TOOLS),
   {
@@ -530,26 +539,27 @@ export const TOOLS = [
   {
     name: 'add_track',
     title: 'Add a track',
-    description: 'Add a video track (on top) or an audio track (at the bottom).',
+    description: 'Add a video track (on top, or at `position`) or an audio track (at the bottom).',
     scope: 'write',
-    inputSchema: obj({ ...P, ...BASE, type: { type: 'string', enum: ['video', 'audio'] }, name: { type: 'string' } }, ['project_id', 'type']),
+    inputSchema: obj({ ...P, ...BASE, type: { type: 'string', enum: ['video', 'audio'] }, name: { type: 'string' }, position: TRACK_PLACE }, ['project_id', 'type']),
     apply: (doc, a) => {
       const type = oneOf(a.type, ['video', 'audio'], 'track type');
       const n = doc.tracks.filter((t) => t.type === type).length + 1;
       const track = makeTrack(type, { name: a.name ? str(a.name, 'name', 60) : `${type === 'audio' ? 'Audio' : 'Video'} ${n}` });
       if (type === 'audio') doc.tracks.push(track);
       else doc.tracks.unshift(track);
+      if (a.position !== undefined) placeTrack(doc, track, a.position);
       return { track_id: track.id };
     },
   },
   {
     name: 'update_track',
     title: 'Change a track',
-    description: 'Rename a track or set its switches: hidden, muted, locked, solo (only soloed tracks and layers are shown and heard, in the export too), sound_solo (hear only this track, the picture stays), and its mixer channel: volume_db and pan. Turn solo off again when you are done checking something.',
+    description: 'Rename a track or set its switches: hidden, muted, locked, solo (only soloed tracks and layers are shown and heard, in the export too), sound_solo (hear only this track, the picture stays), and its mixer channel: volume_db and pan. position moves a video track in front of or behind the others (the order layers are drawn in). Turn solo off again when you are done checking something.',
     scope: 'write',
     inputSchema: obj({
       ...P, ...BASE, track_id: { type: 'string' }, name: { type: 'string' }, hidden: { type: 'boolean', description: 'Video tracks' }, muted: { type: 'boolean' }, locked: { type: 'boolean' }, solo: { type: 'boolean' },
-      sound_solo: { type: 'boolean', description: 'Video tracks; on an audio track use solo' }, volume_db: { type: 'number', description: '-60..12, 0 = unchanged' }, pan: { type: 'number', description: '-100 left .. 100 right' },
+      sound_solo: { type: 'boolean', description: 'Video tracks; on an audio track use solo' }, volume_db: { type: 'number', description: '-60..12, 0 = unchanged' }, pan: { type: 'number', description: '-100 left .. 100 right' }, position: TRACK_PLACE,
     }, ['project_id', 'track_id']),
     apply: (doc, a) => {
       const track = doc.tracks.find((t) => t.id === a.track_id);
@@ -562,6 +572,7 @@ export const TOOLS = [
       if (a.sound_solo !== undefined) track.audioSolo = !!a.sound_solo;
       if (a.volume_db !== undefined) track.volume = num(a.volume_db, 'volume_db', { min: -60, max: 12 });
       if (a.pan !== undefined) track.pan = num(a.pan, 'pan', { min: -100, max: 100 });
+      if (a.position !== undefined) placeTrack(doc, track, a.position);
       const kept = soloHides(doc.tracks, doc.clips);
       return { track_id: track.id, name: track.name, hidden: !!track.hidden, muted: !!track.muted, locked: !!track.locked, solo: !!track.solo, ...(track.audioSolo ? { sound_solo: true } : {}), volume_db: track.volume || 0, pan: track.pan || 0, ...(kept ? { layers_kept_off_by_solo: kept } : {}) };
     },

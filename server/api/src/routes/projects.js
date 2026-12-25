@@ -12,6 +12,7 @@ import {
 import { cleanLanguage, cleanTitle, validateStyle, validateTranscript } from '../lib/validate.js';
 import { ensureCaptionFolder, removeCaptionFolder, renameProjectFolder } from '../lib/storage.js';
 import { assertCanProcess } from '../lib/plans.js';
+import { hit, rateLimit } from '../lib/rate-limit.js';
 import { objectSize, toKey } from '../lib/s3.js';
 
 const router = Router();
@@ -164,6 +165,9 @@ router.post('/:id/duplicate', async (req, res) => {
 router.post('/:id/retry', async (req, res) => {
   const project = await findAccessibleProject(req.params.id, req.user);
   if (req.user.role !== 'admin') await assertCanProcess(req.user.id);
+  // each run takes its credits: a second one while the first still works would take them twice
+  const working = await prisma.job.findFirst({ where: { projectId: project.id, type: 'transcription', status: { in: ['queued', 'processing'] } }, select: { id: true } });
+  if (working || !hit(`retry:${project.id}`, 1, 5000)) throw new HttpError(409, 'This is being transcribed already. Please wait until it finishes.');
   const { language, engine } = req.body ?? {};
 
   await prisma.project.update({
@@ -179,7 +183,7 @@ router.post('/:id/retry', async (req, res) => {
   res.json({ job });
 });
 
-router.post('/:id/translate', async (req, res) => {
+router.post('/:id/translate', rateLimit({ name: 'translate', limit: 30, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id, message: 'Too many translations in one hour. Please try again later.' }), async (req, res) => {
   const project = await findAccessibleProject(req.params.id, req.user);
   if (req.user.role !== 'admin') await assertCanProcess(req.user.id, { needCredits: false });
   const { target } = req.body ?? {};

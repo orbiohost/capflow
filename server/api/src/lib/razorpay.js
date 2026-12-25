@@ -8,6 +8,9 @@ const API = 'https://api.razorpay.com/v1';
 
 export const razorpayEnabled = () => !!(config.razorpay.keyId && config.razorpay.keySecret);
 
+/** Test cards work with test keys, so on the live site they would be free plans for everybody. */
+export const testKeysOnLiveSite = () => config.isProd && config.secureCookies && config.razorpay.keyId.startsWith('rzp_test_');
+
 async function call(method, path, body) {
   if (!razorpayEnabled()) throw new HttpError(503, 'Online payments are not set up yet.');
 

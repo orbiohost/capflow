@@ -100,20 +100,27 @@ export async function getTranscriptionStatus() {
 }
 
 // Admin -> AI Editor (lib/ai). Off until an admin turns it on; admins can always use it, to try it out.
+/** The only model of Google's that is used, for everything. Not a setting: an old name that was saved can't bring another one back. */
+export const GOOGLE_MODEL = 'gemini-3.8-flash';
+
 export const DEFAULT_AI_EDITOR = {
   enabled: false,
   emails: [], // accounts that have it while it is off for everybody
-  // The two models users see. Lune Lite is Cueito's "lune" (lib/ai/lune.js), or a Gemini model when
-  // another name is set here. Lune High is Google's (lib/ai/gemini.js), for plans with aiModels "all".
+  // The two models users see, in the Assistant and in the AI Editor. Lune Lite is Cueito's "lune" (lib/ai/lune.js); any other name here
+  // means Google's model. Lune High is Google's (lib/ai/gemini.js), for plans with aiModels "all". Google's also looks at the files, and
+  // at the pictures of a Lune Lite video, and stands in when Cueito is away.
   liteModel: 'lune',
-  planModel: 'gemini-helium', // Lune High: writes the plan of a video, checks the pictures, makes changes
-  watchModel: 'gemini-3.5-flash-lite', // looks at the files, and stands in when one of the two is away
   dailyDollars: 20, // no new videos for the rest of the day (UTC) once this much is spent
   // prices in credits
   videoCredits: 80,
   versionCredits: 50, // another version of a video
   replanCredits: 40, // another plan, after the free ones
   sceneCredits: 12, // one scene of a plan again, after the free ones
+  // the same with Lune Lite, which is on every plan
+  liteVideoCredits: 40,
+  liteVersionCredits: 25,
+  liteReplanCredits: 5,
+  liteSceneCredits: 2,
   freeReplans: 1, // per video
   freeScenes: 3, // per video
   freeVideos: 0, // per account, on every plan
@@ -125,10 +132,9 @@ export const DEFAULT_AI_EDITOR = {
   userDailyDollars: 1.5, // the most one user's requests cost us in a day (UTC)
   // dollars per million tokens: read, read again (Google's discount; Cueito has none), written
   liteIn: 0.2, liteAgain: 0.2, liteOut: 0.2,
-  watchIn: 0.3, watchAgain: 0.03, watchOut: 2.5,
-  planIn: 1.5, planAgain: 0.075, planOut: 7.5,
+  googleIn: 1.5, googleAgain: 0.15, googleOut: 7.5, // gemini-3.8-flash from 1 January 2027 (half of it until then)
 };
-const AI_PRICES = ['liteIn', 'liteAgain', 'liteOut', 'watchIn', 'watchAgain', 'watchOut', 'planIn', 'planAgain', 'planOut'];
+const AI_PRICES = ['liteIn', 'liteAgain', 'liteOut', 'googleIn', 'googleAgain', 'googleOut'];
 
 export async function getAiEditor() {
   return cleanAiEditor(await read('aiEditor'));
@@ -137,13 +143,12 @@ export async function getAiEditor() {
 function cleanAiEditor(values = {}) {
   const v = { ...DEFAULT_AI_EDITOR, ...values };
   const number = (k, max) => (Number.isFinite(Number(v[k])) && v[k] !== '' && v[k] !== null ? Math.min(max, Math.max(0, Number(v[k]))) : DEFAULT_AI_EDITOR[k]);
-  const model = (k) => String(v[k] || '').trim().replace(/[^\w.-]/g, '').slice(0, 80) || DEFAULT_AI_EDITOR[k];
   return {
     enabled: v.enabled === true,
     emails: [...new Set((Array.isArray(v.emails) ? v.emails : String(v.emails || '').split(/[\s,;]+/)).map((e) => String(e).trim().toLowerCase()).filter((e) => e.includes('@')))].slice(0, 500),
-    liteModel: model('liteModel'), watchModel: model('watchModel'), planModel: model('planModel'),
+    liteModel: String(v.liteModel || 'lune').trim() === 'lune' ? 'lune' : GOOGLE_MODEL,
     dailyDollars: number('dailyDollars', 10_000),
-    ...Object.fromEntries(['videoCredits', 'versionCredits', 'replanCredits', 'sceneCredits'].map((k) => [k, Math.round(number(k, 10_000))])),
+    ...Object.fromEntries(['videoCredits', 'versionCredits', 'replanCredits', 'sceneCredits', 'liteVideoCredits', 'liteVersionCredits', 'liteReplanCredits', 'liteSceneCredits'].map((k) => [k, Math.round(number(k, 10_000))])),
     freeReplans: Math.round(number('freeReplans', 100)), freeScenes: Math.round(number('freeScenes', 100)), freeVideos: Math.round(number('freeVideos', 100)),
     rupeesPerCredit: Math.max(0.01, number('rupeesPerCredit', 100)),
     ...Object.fromEntries(['requestCredits', 'askCredits', 'liteCredits'].map((k) => [k, Math.max(1, Math.round(number(k, 1000)))])),

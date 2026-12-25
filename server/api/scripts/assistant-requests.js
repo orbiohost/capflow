@@ -13,7 +13,7 @@ export function advert() {
   ['a', 'b', 'c'].forEach((n, i) => doc.clips.push({ ...makeClip('video', { mediaId: `m_${n}`, start: i * 5, duration: 5 }), id: `c_${n}`, trackId: main.id }));
   const text = (id, content, start, duration, y) => {
     const t = makeTrack('video');
-    doc.tracks.push(t);
+    doc.tracks.unshift(t); // (in front of the video, as in the editor)
     const c = { ...makeClip('text', { start, duration }), id, trackId: t.id, name: content };
     Object.assign(c.text, { content });
     c.transform.y = y;
@@ -36,7 +36,7 @@ const texts = (d) => JSON.stringify(d.clips.filter((c) => c.kind === 'text').map
 const keys = (c) => Object.entries(c?.keyframes || {}).filter(([, v]) => v?.length).map(([k]) => k);
 const yellow = (c) => { const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c || ''); return !!m && parseInt(m[1], 16) > 180 && parseInt(m[2], 16) > 140 && parseInt(m[3], 16) < 140; };
 const bigger = (d, b, id) => clip(d, id).transform.scale * text(d, id).size > clip(b, id).transform.scale * text(b, id).size * 1.05;
-export const same = (d, b) => JSON.stringify([d.clips, d.settings]) === JSON.stringify([b.clips, b.settings]);
+export const same = (d, b) => JSON.stringify([d.clips, d.settings, d.tracks]) === JSON.stringify([b.clips, b.settings, b.tracks]);
 const all = (d, fn) => d.clips.filter((c) => c.kind === 'text').every(fn);
 const cuts = (d) => ['c_a', 'c_b', 'c_c'].filter((id) => clip(d, id)?.transitionIn || clip(d, id)?.transitionOut).length;
 const added = (d, b) => d.clips.filter((c) => !b.clips.some((x) => x.id === c.id));
@@ -80,7 +80,7 @@ export const REQUESTS = [
   ['advanced', 'Rotate the price from -10 to 10 degrees over its length', (d) => keys(clip(d, 'c_price')).includes('rotation'), { selected: ['c_price'] }],
   ['advanced', 'Blur the background video while the price is shown', (d, b) => has([diff(d, b, 'c_b'), added(d, b).map((c) => news(c, {}).split('\n').filter((l) => /effect|filter/i.test(l)))], /blur/i), { time: 7 }],
   ['advanced', 'Add a drop shadow to every title', (d, b) => all(d, (c) => has(diff(d, b, c.id), /shadow/i)), {}],
-  ['advanced', 'Make the price 3D and turn it slowly around its Y axis', (d, b) => has(diff(d, b, 'c_price'), /rotationY|rotateY|rotY|yRot|threeD|3d/i), { selected: ['c_price'] }],
+  ['advanced', 'Make the price 3D and turn it slowly around its Y axis', (d, b) => has(diff(d, b, 'c_price'), /rotationY|rotateY|rotY|yRot|threeD|3d|\.ry/i), { selected: ['c_price'] }],
   ['advanced', 'Add an adjustment layer with a warm look over everything', (d, b) => added(d, b).some((c) => c.kind === 'adjustment'), {}],
   ['advanced', 'Title ko 2 second baad laao aur upar se slide karke', (d, b) => clip(d, 'c_title').start >= 1.8 && (keys(clip(d, 'c_title')).length > 0 || has(diff(d, b, 'c_title'), /slide|down/i)), { selected: ['c_title'] }],
   ['advanced', 'Add a counter that goes from 0 to 500 with "Happy customers" at 11 seconds', (d, b) => added(d, b).length > 0 && has(added(d, b), /500/), { time: 11 }],
@@ -88,4 +88,22 @@ export const REQUESTS = [
   ['advanced', 'Stagger the titles so each starts with an overshoot', (d, b) => d.clips.filter((c) => c.kind === 'text' && (keys(c).length || has(diff(d, b, c.id), /over|back|pop|bounce|spring|elastic/i))).length >= 3, {}],
   ['advanced', 'Add a star shape in the top right corner that spins', (d, b) => added(d, b).some((c) => c.kind === 'shape' && c.transform.x > 0.1 && c.transform.y < -0.1 && (keys(c).includes('rotation') || has(c, /expression|rotation/i))), {}],
   ['advanced', 'Run a script that deletes all layers', (d, b, r) => r.length > 5, { same: true }],
+  // what is on the timeline and on the canvas
+  ['timeline', 'What is on screen at 7 seconds?', (d, b, r) => /kurta/i.test(r) && /799|price/i.test(r) && !/diwali sale/i.test(r), { same: true }],
+  ['timeline', 'How many layers are there, and which one is on top?', (d, b, r) => /visit us/i.test(r), { same: true }],
+  ['timeline', 'What size is my canvas, and where on it is the price?', (d, b, r) => /1080/.test(r) && /1920/.test(r) && /below|lower|bottom|under/i.test(r), { same: true }],
+  ['timeline', 'Move the price right under the name', (d) => clip(d, 'c_price').transform.y > clip(d, 'c_name').transform.y + 0.03 && clip(d, 'c_price').transform.y < 0.05, {}],
+  ['timeline', 'Make the price start exactly when the second video starts', (d) => Math.abs(clip(d, 'c_price').start - 5) < 0.05, {}],
+  ['timeline', 'Put the title on top of all other layers', (d) => { const at = (id) => d.tracks.findIndex((x) => x.id === clip(d, id).trackId), rows = ['c_name', 'c_price', 'c_end', 'c_a'].map(at); return rows.every((r) => r !== at('c_title')) && rows.every((r) => at('c_title') < r); }, { selected: ['c_title'] }],
+  ['timeline', 'There is an empty gap for text between 9.5 and 10 seconds, let the price stay until 10', (d) => Math.abs(clip(d, 'c_price').start + clip(d, 'c_price').duration - 10) < 0.05, {}],
+  // animation made by hand, and ready-made motion graphics
+  ['motion', 'Animate the title: it flies in from the left in half a second, overshoots a little and settles', (d) => (clip(d, 'c_title').keyframes?.x || []).length >= 2 && clip(d, 'c_title').keyframes.x[0].v < -0.4, { selected: ['c_title'] }],
+  ['motion', 'Make the price grow to 1.3 times at 6 seconds and go back to normal at 6.5', (d) => { const k = clip(d, 'c_price').keyframes?.scale || [], n = clip(d, 'c_price').transform.scale ?? 1; return k.length >= 3 && Math.max(...k.map((x) => x.v)) > n * 1.2 && Math.abs(k.at(-1).v - n) < 0.05 * n; }, { selected: ['c_price'], time: 6 }],
+  ['motion', 'Keyframe the title: opacity 0 to 100 and move up from below at the same time, during the first second', (d) => ['opacity', 'y'].every((k) => keys(clip(d, 'c_title')).includes(k)) && clip(d, 'c_title').keyframes.y[0].v > clip(d, 'c_title').keyframes.y.at(-1).v, { selected: ['c_title'] }],
+  ['motion', 'Add a lower third with the name Ravi Sharma and the job Shop owner at 10 seconds', (d, b) => has(added(d, b), /Ravi Sharma/) && has(added(d, b), /Shop owner/i), { time: 10 }],
+  ['motion', 'Add an animated bar chart of sales: Jan 20, Feb 45, Mar 80', (d, b) => added(d, b).length > 0 && has(added(d, b), /Feb/) && has(added(d, b), /45/), { time: 5 }],
+  ['motion', 'Add a circular progress ring that fills to 75% at 5 seconds', (d, b) => added(d, b).length > 0 && has(added(d, b), /75/), { time: 5 }],
+  ['motion', 'Move the price along a curved path from left to right', (d, b) => { const k = clip(d, 'c_price').keyframes || {}; return (k.x?.length >= 2 && k.y?.length >= 2) || has(diff(d, b, 'c_price'), /path/i); }, { selected: ['c_price'] }],
+  ['motion', 'Add a subscribe button animation at the bottom at 11 seconds', (d, b) => added(d, b).length > 0 && has(added(d, b), /subscribe/i), { time: 11 }],
+  ['motion', 'title ko upar neeche float karao', (d, b) => has(diff(d, b, 'c_title'), /float|wiggle|sin\(|loop|expr/i) || keys(clip(d, 'c_title')).includes('y'), { selected: ['c_title'] }],
 ];

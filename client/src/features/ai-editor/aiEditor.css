@@ -13,6 +13,12 @@
 .aie-btn:focus-visible, .aie-style:focus-visible, .aie-chip:focus-visible { outline: 2px solid rgb(var(--brand)); outline-offset: 2px; }
 .aie-main { color: #fff; border: 0; background: linear-gradient(120deg, rgb(var(--brand)), rgb(var(--brand-pink))); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25), 0 10px 30px -10px rgb(var(--brand-pink) / 0.7); }
 .aie-main:hover { background: linear-gradient(120deg, rgb(var(--brand)), rgb(var(--brand-pink))); filter: brightness(1.08); }
+.aie-models { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; background: var(--soft); border: 1px solid var(--line); }
+.aie-models button { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 9px; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.6); white-space: nowrap; transition: background 0.15s, color 0.15s; }
+.aie-models button:hover { color: #fff; }
+.aie-models button[aria-pressed='true'] { color: #fff; background: rgb(var(--brand) / 0.22); box-shadow: inset 0 0 0 1px rgb(var(--brand) / 0.6); }
+.aie-models button:focus-visible { outline: 2px solid rgb(var(--brand)); outline-offset: 2px; }
+.aie-models small { font-size: 11px; font-weight: 500; opacity: 0.65; font-variant-numeric: tabular-nums; }
 .aie-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 550; color: rgba(255, 255, 255, 0.7); background: transparent; border: 1px solid var(--line); transition: all 0.15s; }
 .aie-chip:hover { color: #fff; border-color: rgba(255, 255, 255, 0.25); }
 .aie-chip[data-on='true'] { color: #fff; background: rgb(var(--brand) / 0.16); border-color: rgb(var(--brand) / 0.6); }

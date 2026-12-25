@@ -42,15 +42,19 @@ export default function AdminAiEditorPage() {
             {!form.enabled && <Field label="Try it with these accounts first" hint="One email per line. They get the AI Editor and the Assistant while it is off for everybody else."><Textarea rows={3} value={Array.isArray(form.emails) ? form.emails.join('\n') : form.emails} placeholder="name@example.com" onChange={(e) => set('emails')(e.target.value)} /></Field>}
             <p className="text-xs text-white/45">Before customers use it, the Google project of the key needs billing switched on. On Google&apos;s free tier there are only a few requests a minute, and Google may use what is sent to improve its products.</p>
             {!data.hasKey && <p className="text-xs text-amber-400">GEMINI_API_KEY is not set in server/.env, so it stays hidden for everybody.</p>}
-            {[data.models.lite, data.models.watch, data.models.plan].map((m, i) => (data.hasKey || !i) && !m.ok && <p key={i} className="text-xs text-amber-400" role="alert">{m.model === 'lune' ? 'Cueito' : 'Google'} does not accept &quot;{m.model}&quot; right now: {m.error}</p>)}
+            {[data.models.lite, data.models.google].map((m, i) => (data.hasKey || !i) && !m.ok && <p key={i} className="text-xs text-amber-400" role="alert">{m.model === 'lune' ? 'Cueito' : 'Google'} does not accept &quot;{m.model}&quot; right now: {m.error}</p>)}
           </div>
         </Card>
         <Card title="Price for the user" description="In credits, taken when the video is ready. The AI voice is included.">
           <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-4">
-            <Field label="A video"><NumberInput value={form.videoCredits} onChange={set('videoCredits')} /></Field>
-            <Field label="Another version"><NumberInput value={form.versionCredits} onChange={set('versionCredits')} /></Field>
-            <Field label="Another plan"><NumberInput value={form.replanCredits} onChange={set('replanCredits')} /></Field>
-            <Field label="A scene again"><NumberInput value={form.sceneCredits} onChange={set('sceneCredits')} /></Field>
+            <Field label="A video, Lune High"><NumberInput value={form.videoCredits} onChange={set('videoCredits')} /></Field>
+            <Field label="Another version, High"><NumberInput value={form.versionCredits} onChange={set('versionCredits')} /></Field>
+            <Field label="Another plan, High"><NumberInput value={form.replanCredits} onChange={set('replanCredits')} /></Field>
+            <Field label="A scene again, High"><NumberInput value={form.sceneCredits} onChange={set('sceneCredits')} /></Field>
+            <Field label="A video, Lune Lite"><NumberInput value={form.liteVideoCredits} onChange={set('liteVideoCredits')} /></Field>
+            <Field label="Another version, Lite"><NumberInput value={form.liteVersionCredits} onChange={set('liteVersionCredits')} /></Field>
+            <Field label="Another plan, Lite"><NumberInput value={form.liteReplanCredits} onChange={set('liteReplanCredits')} /></Field>
+            <Field label="A scene again, Lite"><NumberInput value={form.liteSceneCredits} onChange={set('liteSceneCredits')} /></Field>
             <Field label="Free videos per account"><NumberInput value={form.freeVideos} onChange={set('freeVideos')} /></Field>
             <Field label="Free plans per video"><NumberInput value={form.freeReplans} onChange={set('freeReplans')} /></Field>
             <Field label="Free scenes per video"><NumberInput value={form.freeScenes} onChange={set('freeScenes')} /></Field>
@@ -67,14 +71,13 @@ export default function AdminAiEditorPage() {
         </Card>
         <Card title="Models and limit">
           <div className="p-5 grid sm:grid-cols-3 gap-4">
-            <Field label="Lune Lite" hint="lune = Cueito"><Input value={form.liteModel} onChange={set('liteModel')} /></Field>
-            <Field label="Looks at files, stands in for Lune Lite"><Input value={form.watchModel} onChange={set('watchModel')} /></Field>
-            <Field label="Lune High: plans, checks, large changes"><Input value={form.planModel} onChange={set('planModel')} /></Field>
+            <Field label="Lune Lite" hint={`lune = Cueito; anything else = ${data.googleModel}`}><Input value={form.liteModel} onChange={set('liteModel')} /></Field>
+            <Field label="Lune High, looks at files and pictures" hint="Google's only model here"><Input value={data.googleModel} disabled /></Field>
             <Field label="Most per day, in dollars"><NumberInput value={form.dailyDollars} onChange={set('dailyDollars')} /></Field>
           </div>
           <div className="px-5 pb-5 space-y-3">
             <p className="text-xs text-white/45">Cueito&apos;s and Google&apos;s prices in dollars per million tokens. Change them when a model or its price changes: what users pay for the Assistant follows from them.</p>
-            {[['lite', form.liteModel], ['watch', form.watchModel], ['plan', form.planModel]].map(([k, name]) => (
+            {[['lite', form.liteModel], ['google', data.googleModel]].map(([k, name]) => (
               <div key={k} className="grid grid-cols-3 gap-4">
                 {[['In', 'read'], ['Again', 'read again'], ['Out', 'written']].map(([part, label]) => <Field key={part} label={`${name}: ${label}`}><NumberInput value={form[`${k}${part}`]} step="any" onChange={set(`${k}${part}`)} /></Field>)}
               </div>

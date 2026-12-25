@@ -6,7 +6,7 @@ import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { sendInvoicePdf } from '../../lib/invoice-pdf.js';
 import { applyPlan, issueInvoice } from '../../lib/invoices.js';
-import { fulfillPayment } from '../../lib/payments.js';
+import { fulfillPayment, takeBackGoods } from '../../lib/payments.js';
 import { listPlans } from '../../lib/plans.js';
 import { razorpayEnabled, refundPayment } from '../../lib/razorpay.js';
 import { getBilling, getCosts, saveBilling, saveCosts } from '../../lib/settings.js';
@@ -164,7 +164,7 @@ const updateSchema = z.object({
   paymentMethod: z.enum(PAYMENT_METHODS).optional().nullable(),
   paymentRef: z.string().trim().max(100).optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
-  revokePlan: z.boolean().optional(), // on refund: put the user back on free
+  revokePlan: z.boolean().optional(), // on refund: take the time on the plan, or the credits, back
   refundGateway: z.boolean().optional(), // on refund of a Razorpay payment: send the money back too
 });
 
@@ -179,9 +179,18 @@ router.patch('/invoices/:id', async (req, res) => {
     throw badRequest(`A ${invoice.status} invoice can't be marked ${body.status}`);
   }
 
+  const payment = body.status === 'refunded' ? await prisma.payment.findFirst({ where: { invoiceId: invoice.id } }) : null;
   // Razorpay payments are refunded through Razorpay first; only then is the invoice marked
   if (body.status === 'refunded' && body.refundGateway !== false && invoice.paymentMethod === 'razorpay' && invoice.paymentRef?.startsWith('pay_')) {
-    const refund = await refundPayment(invoice.paymentRef);
+    // first, so that Razorpay's own message about this refund finds it done (routes/webhooks.js)
+    if (payment) await prisma.payment.update({ where: { id: payment.id }, data: { status: 'refunded', error: 'Refunded in Admin' } });
+    let refund;
+    try {
+      refund = await refundPayment(invoice.paymentRef);
+    } catch (err) {
+      if (payment) await prisma.payment.update({ where: { id: payment.id }, data: { status: payment.status, error: payment.error } });
+      throw err;
+    }
     body.notes = [invoice.notes, `Razorpay refund ${refund.id}`].filter(Boolean).join(' · ');
   }
 
@@ -195,13 +204,7 @@ router.patch('/invoices/:id', async (req, res) => {
   const updated = await prisma.invoice.update({ where: { id: invoice.id }, data });
 
   if (data.status === 'paid' && updated.applyPlan) await applyPlan(updated);
-  if (data.status === 'refunded' && body.revokePlan && invoice.userId && invoice.planCode) {
-    // only if they're still on the plan this invoice paid for
-    await prisma.user.updateMany({
-      where: { id: invoice.userId, plan: invoice.planCode },
-      data: { plan: 'free', planExpiresAt: null, billingCycle: null },
-    });
-  }
+  if (data.status === 'refunded' && body.revokePlan) await takeBackGoods(prisma, invoice, payment);
   res.json({ invoice: updated });
 });
 
@@ -227,6 +230,7 @@ router.post('/payments/:id/retry', async (req, res) => {
   if (!payment) throw notFound('Payment not found');
   if (!payment.paymentId) throw badRequest('The customer never completed this payment');
   // a fulfilment that crashed half way stays "fulfilling"; let the retry take it over
+  if (payment.status === 'paid' || payment.status === 'refunded') throw badRequest(`This payment is ${payment.status} already`);
   if (payment.status === 'fulfilling') await prisma.payment.update({ where: { id: payment.id }, data: { status: 'failed' } });
   const invoice = await fulfillPayment(payment, payment.paymentId);
   res.json({ invoice });

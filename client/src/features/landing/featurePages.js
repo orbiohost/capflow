@@ -45,11 +45,11 @@ export const AI_EDITOR_PAGE = {
     ['Make and post', 'Watch the preview, change it by typing or in the Studio, then export.'],
   ],
   faqs: [
-    { q: 'What does an AI video cost?', a: 'It uses credits from your plan, and AI videos come with every paid plan. The exact number is shown on the button before you confirm, and the first plan is free.' },
+    { q: 'What does an AI video cost?', a: 'It uses credits from your plan. You choose between Lune Lite, on every plan, and Lune High, which plans more carefully and comes with every paid plan. The exact number is shown on the button before you confirm, and the first plan is free.' },
     { q: 'Can I edit the video afterwards?', a: 'Yes. It is an ordinary Framity project with clips, titles, voice and music on a timeline. Nothing is locked.' },
     { q: 'Will it make up prices or offers?', a: 'It only uses numbers from your files, your words and your product page. If a price is not certain, it is marked and you confirm it before the video is made.' },
     { q: 'Do I need video clips?', a: 'No. A few photos are enough, and with only an idea it makes a video from text, graphics, an AI voice and music.' },
-    { q: 'Where do my files go?', a: 'They are stored in your Framity account. To understand them, small copies are sent to Google\u2019s Gemini service (Lune High in Framity) and removed from there after they have been looked at. When the background of a product photo is removed, that photo is sent to Cueito, the service that does it.' },
+    { q: 'Where do my files go?', a: 'They are stored in your Framity account. To understand them, small copies are sent to Google\u2019s Gemini service and removed from there after they have been looked at. With Lune Lite, a description of them goes to Cueito, which writes the plan. When the background of a product photo is removed, that photo is sent to Cueito, the service that does it.' },
   ],
   captions: ['instagram-reels', 'hindi'],
 };

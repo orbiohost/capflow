@@ -6,7 +6,7 @@
 // Nothing is kept at Google: every call says store: false, and files are deleted right after use.
 import { Readable } from 'node:stream';
 import { HttpError } from '../errors.js';
-import { getAiEditor } from '../settings.js';
+import { GOOGLE_MODEL, getAiEditor } from '../settings.js';
 import { addSpend, costOf, tokensOf } from './spend.js';
 
 const TRIES = 4;
@@ -64,28 +64,12 @@ async function send(url, init, { timeout = 120_000, tries = TRIES } = {}) {
 const words = (steps) => steps.filter((s) => s.type === 'model_output').flatMap((s) => s.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
 
 /**
- * One call. input: a text, or parts and steps as Google's docs name them. schema: the answer is JSON
+ * One call of Gemini 3.8 Flash, the only model used here. input: a text, or parts and steps as Google's docs name them. schema: the answer is JSON
  * of that shape, parsed. tools: functions it may ask for; they come back in `calls`, and `steps` is
  * what to put in front of their results in the next call.
  */
-export async function generate(ask) {
-  const { watchModel } = await getAiEditor();
-  if (ask.model === watchModel || (restUntil.get(ask.model) || 0) <= Date.now()) {
-    try {
-      return await generateWith(ask.model === watchModel ? ask : { timeout: 75_000, tries: 2, ...ask });
-    } catch (err) {
-      if (!(err instanceof AiBusy) || err.spent || ask.model === watchModel) throw err;
-      // the better model is full (it happens at busy hours): the quick one does this, for a few minutes
-      restUntil.set(ask.model, Date.now() + 5 * 60_000);
-      console.warn(`gemini: ${ask.model} is not available, ${watchModel} takes over`);
-    }
-  }
-  return generateWith({ ...ask, model: watchModel, timeout: undefined, thinking: ask.thinking === 'low' ? 'medium' : ask.thinking });
-}
-const restUntil = new Map(); // model -> when to ask it again
-export const wakeGemini = () => restUntil.clear(); // (for tests)
-
-async function generateWith({ model, input, system, schema, tools, thinking = 'low', maxTokens = 16_000, job, timeout, tries }) {
+export async function generate({ input, system, schema, tools, thinking = 'low', maxTokens = 16_000, job, timeout, tries }) {
+  const model = GOOGLE_MODEL;
   const res = await send(`${root()}/v1beta/interactions`, () => ({
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Api-Revision': REVISION },

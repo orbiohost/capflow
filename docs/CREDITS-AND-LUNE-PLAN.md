@@ -9,7 +9,7 @@ so every dollar bill is about 9% dearer than the app shows). Prices are without 
 | Shown to users | What it is | Who gets it | Good for |
 |---|---|---|---|
 | **Lune Lite** | Cueito `lune` | Free and paid | Titles, colours, cuts, captions, sound levels, questions |
-| **Lune High** | Google Gemini (`gemini-helium`) | Paid only | Large changes, layers, masks, animation, AI videos |
+| **Lune High** | Google Gemini (`gemini-3.8-flash`, the only Google model since 2026-12-25) | Paid only | Large changes, layers, masks, animation, AI videos |
 
 Paid users see **Auto / Lune Lite / Lune High**. Auto uses Lite for small changes and High for large ones. Free users see
 Lune High with a lock that opens the upgrade window.
@@ -40,7 +40,11 @@ Goal: 18 of 20 Basic requests at ₹0.60 or less.
 **Lune can't make AI videos.** It can't look at photos or clips, and a video plan is estimated at about 9,000 tokens, over
 its limit. AI videos therefore always use Lune High, with Flash-Lite looking at the files.
 
-If Cueito is down, Flash-Lite does Lite's work. If Helium is full, Flash-Lite takes over as today, at its lower price.
+Since 2026-12-25 `gemini-3.8-flash` is the only Google model: it plans, looks at the files, checks, does Lune
+High's work, and stands in for Lite when Cueito is down. Whatever this file says about Flash-Lite and Helium is
+history. Its price until 31 December 2026: $0.75 read, $0.075 read again, $3.75 written per 1M tokens; from
+1 January 2027 $1.50, $0.15 and $7.50, which is what Admin -> AI Editor counts with already. When Google is
+away and nothing was changed yet, Lune Lite does High's request, at Lite's price, and the answer says so.
 
 ## 2. What everything costs us, and its price in credits
 
@@ -53,7 +57,8 @@ If Cueito is down, Flash-Lite does Lite's work. If Helium is full, Flash-Lite ta
 | Photo cutout, 1 photo | ₹0.48 | **3** |
 | Assistant, **Lune Lite** | ₹0.76 Basic, measured | **By use, usually 2 to 5, never over 8** |
 | Assistant, **Lune High** | ₹2.66 Basic, ₹3.52 Advanced, measured on 8 requests | **By use, usually 15 to 40 (16, 20, 28 and 37 measured after it was built); asks above 40, never over 100** |
-| AI video | ₹13 to ₹17 with cutouts, *estimate* | **80** |
+| AI video with **Lune Lite** (added after release; every plan). Lune writes the plan (₹0.08 measured), Google's small model looks at the files | about ₹2 to ₹6, *estimate* | **40**, another version 25, a new plan 5, a scene 2 |
+| AI video with **Lune High** | ₹13 to ₹17 with cutouts, *estimate* | **80** |
 | Another version of it | ₹10, *estimate* | **50** |
 | A new plan for it, after 1 free | ₹7.75, *estimate* | **40** |
 | One scene again, after 3 free | ₹2.30, *estimate* | **12** |

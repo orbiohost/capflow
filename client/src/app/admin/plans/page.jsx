@@ -211,7 +211,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
         <Field label="AI models">
           <Select value={hasLuneHigh(form) ? 'all' : 'lite'} onChange={set('aiModels')}>
             <option value="lite">Lune Lite only</option>
-            <option value="all">Lune Lite and Lune High, AI videos</option>
+            <option value="all">Lune Lite and Lune High</option>
           </Select>
         </Field>
         <Field label="Sort order" hint="Lower shows first on the pricing page">

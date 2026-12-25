@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { BILLING_CYCLES, GST_STATES, isValidGstin } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
+import { rememberGrant } from '../../lib/accounts.js';
 import { currentUsage, listPlans, storageUsage } from '../../lib/plans.js';
 import { deleteProjectFiles } from '../../lib/projects.js';
 import { deleteKeys, deletePrefix, userPrefix } from '../../lib/s3.js';
@@ -151,8 +152,9 @@ router.patch('/:id', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   if (req.params.id === req.user.id) throw badRequest("You can't delete your own account.");
 
-  const user = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true } });
+  const user = await prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true, email: true } });
   if (!user) throw notFound('User not found');
+  await rememberGrant(user.email);
 
   const projects = await prisma.project.findMany({ where: { userId: user.id }, include: { jobs: true } });
   const studioMedia = await prisma.studioMedia.findMany({ where: { userId: user.id }, select: { key: true } });
@@ -162,6 +164,7 @@ router.delete('/:id', async (req, res) => {
   await prisma.storageFile.deleteMany({ where: { userId: user.id } });
   // drop the rows first so shared files (duplicated projects) aren't counted as still in use
   await prisma.user.delete({ where: { id: user.id } });
+  await prisma.emailToken.deleteMany({ where: { userId: user.id } }).catch(() => {});
   for (const project of projects) {
     await deleteProjectFiles(project, project.jobs).catch((err) => console.error('admin delete user: S3 cleanup failed', err.message));
   }

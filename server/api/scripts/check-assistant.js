@@ -57,11 +57,11 @@ const { DEFAULT_PLANS } = await import('@framity/shared');
 const { advert, REQUESTS, same } = await import('./assistant-requests.js');
 const { assistJob, fits, forget, goOn, refused, startAssist, stopAssist, talkOf, toolList } = await import('../src/lib/ai/assistant.js');
 const { heldOf, creditsFor } = await import('../src/lib/ai/credits.js');
-const { setPauseUnit, wakeGemini } = await import('../src/lib/ai/gemini.js');
+const { setPauseUnit } = await import('../src/lib/ai/gemini.js');
 const { wakeLune } = await import('../src/lib/ai/lune.js');
 const { LITE_TOOLS } = await import('../src/lib/ai/lite.js');
 const { costOf } = await import('../src/lib/ai/spend.js');
-const { DEFAULT_AI_EDITOR } = await import('../src/lib/settings.js');
+const { DEFAULT_AI_EDITOR, GOOGLE_MODEL, getAiEditor, saveAiEditor } = await import('../src/lib/settings.js');
 const { TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
 
 for (const p of DEFAULT_PLANS) await prisma.plan.create({ data: p });
@@ -95,7 +95,6 @@ async function checks() {
   const check = async (name, fn) => {
     [script, asked.length] = [[], 0];
     wakeLune();
-    wakeGemini();
     try { await fn(); console.log(`ok    ${name}`); } catch (err) { process.exitCode = 1; console.error(`FAIL  ${name}\n      ${String(err.stack || err.message).split('\n').slice(0, 6).join('\n      ')}`); }
   };
   const small = { calls: [['place', { clips: ['t1'], size: 2 }]] }, bigger = { calls: [['update_clip', { clip_id: 'c_title', transform: { scale: 2 } }]] };
@@ -103,7 +102,7 @@ async function checks() {
   // tokens that cost so many credits
   const dollars = (credits) => ((credits - 0.01) * DEFAULT_AI_EDITOR.rupeesPerCredit) / 96;
   const lite = (credits) => ({ read: Math.round((dollars(credits) / DEFAULT_AI_EDITOR.liteIn) * 1e6), written: 0 });
-  const high = (credits) => ({ read: Math.round((dollars(credits) / DEFAULT_AI_EDITOR.planIn) * 1e6), written: 0 });
+  const high = (credits) => ({ read: Math.round((dollars(credits) / DEFAULT_AI_EDITOR.googleIn) * 1e6), written: 0 });
 
   await check('credits are whole, never less than one', () => {
     const rate = { rupeesPerCredit: 0.2, usdToInr: 96 };
@@ -111,15 +110,15 @@ async function checks() {
   });
   await check('text Google still had is counted at its own price', () => {
     const usage = { total_input_tokens: 1e6, total_cached_tokens: 8e5, total_output_tokens: 0 };
-    assert.ok(Math.abs(costOf('gemini-helium', usage, DEFAULT_AI_EDITOR) - (0.2 * 1.5 + 0.8 * 0.075)) < 1e-9);
+    assert.ok(Math.abs(costOf(GOOGLE_MODEL, usage, DEFAULT_AI_EDITOR) - (0.2 * 1.5 + 0.8 * 0.15)) < 1e-9);
   });
   await check('every tool it may use exists, and the list in front of the model stays short', () => {
-    assert.ok(JSON.stringify(toolList()).length < 36_000, `${JSON.stringify(toolList()).length} characters`);
-    assert.ok(JSON.stringify(LITE_TOOLS).length < 10_000, `Lite: ${JSON.stringify(LITE_TOOLS).length} characters`);
+    assert.ok(JSON.stringify(toolList()).length < 48_000, `${JSON.stringify(toolList()).length} characters`);
+    assert.ok(JSON.stringify(LITE_TOOLS).length < 16_000, `Lite: ${JSON.stringify(LITE_TOOLS).length} characters`);
     for (const t of toolList()) assert.ok(TOOLS_BY_NAME.has(t.name) || ['find_tools', 'use_tool'].includes(t.name), t.name);
   });
   await check('forbidden tools are refused: directly, through use_tool, inside a batch, and both', () => {
-    for (const bad of ['run_script', 'set_custom_shader', 'generate_sound', 'create_project', 'duplicate_project', 'list_projects', 'request_export', 'add_media', 'get_upload_link', 'import_figma', 'restore_checkpoint', 'use_tool', 'nothing']) {
+    for (const bad of ['run_script', 'create_project', 'duplicate_project', 'list_projects', 'request_export', 'add_media', 'get_upload_link', 'import_figma', 'restore_checkpoint', 'use_tool', 'nothing']) {
       const batch = { edits: [{ tool: 'add_text', args: {} }, { tool: bad, args: {} }] };
       if (bad !== 'use_tool') assert.ok(refused({ name: bad, args: {} }), bad);
       assert.ok(refused({ name: 'use_tool', args: { tool: bad, args: {} } }), `use_tool ${bad}`);
@@ -229,10 +228,40 @@ async function checks() {
   await check('Google\'s spending cap: one question, no waiting, nothing charged', async () => {
     const u = await person(), d = await project(u), from = asked.length;
     const cap = { status: 429, body: '{"error":{"message":"Your project has exceeded its monthly spending cap."}}' };
-    script = [cap, cap, cap, cap];
+    script = Array(6).fill(cap); // (High once, Lune three times, Google in its place once)
     const j = await until(u, (await ask(u, d.id, 'Title bigger', HIGH)).id);
-    assert.deepEqual([j.status, j.credits, usedBy(u), heldOf(u.id), asked.length - from], ['failed', 0, 0, 0, 1]);
+    assert.deepEqual([j.status, j.credits, usedBy(u), heldOf(u.id), asked.length - from], ['failed', 0, 0, 0, 5]);
     script = [];
+  });
+  await check('Google away: Lune Lite does what was asked of High, at its own price, and says so', async () => {
+    const u = await person(), d = await project(u);
+    script = [{ status: 429, body: '{"error":{"message":"Your project has exceeded its monthly spending cap."}}' }, small, { text: 'The title is bigger.' }];
+    const j = await until(u, (await ask(u, d.id, 'Title bigger', HIGH)).id);
+    assert.deepEqual(asked.map((a) => a.model), [GOOGLE_MODEL, 'lune', 'lune']);
+    assert.deepEqual([j.status, j.model, j.credits, scaleOf(u, d.id)], ['done', 'lite', 1, 2]);
+    assert.match(j.reply, /bigger\. \(Lune High is not available/);
+  });
+  await check('only Gemini 3.8 Flash at Google, whatever names were saved before', async () => {
+    await saveAiEditor({ planModel: 'gemini-helium', watchModel: 'gemini-3.5-flash-lite', liteModel: 'gemini-3.7-flash' });
+    const s = await getAiEditor();
+    assert.deepEqual([s.liteModel, s.planModel, s.watchModel], ['gemini-3.8-flash', undefined, undefined]);
+    const u = await person(), d = await project(u);
+    script = [small, { text: 'ok' }];
+    const j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
+    assert.deepEqual([asked.map((a) => a.model), j.model], [['gemini-3.8-flash', 'gemini-3.8-flash'], 'lite']);
+    await saveAiEditor({ liteModel: 'lune' });
+  });
+  await check('both models get the canvas, the layers and every clip with its place', async () => {
+    for (const mode of ['lite', 'high']) {
+      const u = await person(), d = await project(u);
+      script = [{ text: 'CANNOT no' }];
+      await until(u, (await ask(u, d.id, 'x', { mode, time: 6 })).id);
+      const said = JSON.stringify(asked.at(-1).messages || asked.at(-1).input), n = (lite, high) => (mode === 'lite' ? lite : high);
+      assert.match(said, /Canvas: 1080 x 1920 px/);
+      assert.ok(said.includes(`Layers, front to back: `) && said.indexOf(n('t4', 'c_end')) > 0, said.slice(0, 600));
+      assert.match(said, /below the middle: x 0, y 0\.2 \(left -?[\d.]+, right [\d.]+, top [\d.]+, bottom [\d.]+\)/);
+      assert.match(said, /fills the canvas/);
+    }
   });
   await check('what it could not do is free', async () => {
     const u = await person(), d = await project(u);
@@ -255,7 +284,7 @@ async function checks() {
     const u = await person(), d = await project(u);
     script = [{ text: 'TOO_HARD', ...lite(5) }, { ...bigger, ...high(3) }, { text: 'Done now.', ...high(2) }];
     let j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
-    assert.deepEqual(asked.map((a) => a.model), ['lune', DEFAULT_AI_EDITOR.planModel, DEFAULT_AI_EDITOR.planModel]);
+    assert.deepEqual(asked.map((a) => a.model), ['lune', GOOGLE_MODEL, GOOGLE_MODEL]);
     assert.deepEqual([j.reply, j.model, j.credits], ['Done now.', 'high', 5]);
     asked.length = 0;
     script = [{ text: 'TOO_HARD' }];
@@ -270,11 +299,11 @@ async function checks() {
     assert.match(asked[1].messages.at(-1).content, /Nothing has changed/);
     assert.deepEqual([j.reply, scaleOf(u, d.id)], ['Now it is.', 2]);
   });
-  await check('when Lune is away, the small Gemini model does it under the same name and rules', async () => {
+  await check('when Lune is away, Google\'s model does it under the same name and rules', async () => {
     const u = await person('free'), d = await project(u);
     script = [small, { status: 500 }, { calls: [['change_text', { clips: ['t1'], color: '#ffff00' }]] }, { text: 'ok' }];
     const j = await until(u, (await ask(u, d.id, 'Title bigger and yellow')).id);
-    assert.deepEqual(asked.map((a) => a.model), ['lune', 'lune', DEFAULT_AI_EDITOR.watchModel, DEFAULT_AI_EDITOR.watchModel]);
+    assert.deepEqual(asked.map((a) => a.model), ['lune', 'lune', GOOGLE_MODEL, GOOGLE_MODEL]);
     assert.match(JSON.stringify(asked[2].input), /began and did this/);
     assert.deepEqual([j.model, scaleOf(u, d.id), docOf(u, d.id).clips.find((c) => c.id === 'c_title').text.color], ['lite', 2, '#ffff00']);
     assert.ok(j.credits <= 8);
@@ -305,6 +334,19 @@ async function checks() {
     ['effect', { clips: ['t1'], effect: 'glow' }, (d) => d.clips.find((c) => c.id === 'c_title').gfx?.[0]?.type === 'glow'],
     ['effect', { clips: ['v1'], effect: 'blur' }, (d) => d.clips.find((c) => c.id === 'c_a').effects[0].type === 'blur'],
     ['animate', { clips: ['videos'], what: 'size', from: 1, to: 1.2 }, (d) => d.clips.filter((c) => c.kind === 'video').every((c) => c.keyframes.scale?.length === 2)],
+    ['animate', { clips: ['t3'], what: 'size', points: [{ at: 6, value: 1 }, { at: 6.2, value: 1.3 }, { at: 6.5, value: 1 }], ease: 'overshoot' }, (d) => { const k = d.clips.find((c) => c.id === 'c_price').keyframes.scale; return k.length === 3 && Math.abs(k[0].t - 0.5) < 0.01 && k[1].v === 1.3; }],
+    ['animate', { clips: ['t1'], what: 'y', from: 0.3, start: 0, end: 1 }, (d) => { const k = d.clips.find((c) => c.id === 'c_title').keyframes.y; return k[0].v === 0.3 && Math.abs(k[1].v + 0.3) < 0.001; }],
+    ['animate', { clips: ['t3'], what: 'size', to: 1.3, start: 6, back: 6.5 }, (d) => { const k = d.clips.find((c) => c.id === 'c_price').keyframes.scale; return k.map((x) => x.v).join() === '1,1.3,1' && k[0].t === 0.5 && k[2].t === 1; }],
+    ['animate', { clips: ['t3'], what: 'turn_3d', from: 0, to: 360 }, (d) => { const c = d.clips.find((x) => x.id === 'c_price'); return c.keyframes.ry?.length === 2 && c.threeD; }],
+    ['animate', { clips: ['videos'], what: 'size', from: 1, to: 1.2, start: 0, end: 5 }, (d) => d.clips.filter((c) => c.kind === 'video').every((c) => c.keyframes.scale?.length === 2)],
+    ['add_shape', { kind: 'star', color: '#ffcc00', from: 1, to: 4, place: 'top right', spins: true }, (d) => { const c = d.clips.find((x) => x.kind === 'shape'); return c.transform.x > 0.2 && c.duration === 3 && c.keyframes.rotation.length === 2; }],
+    ['add_shape', { kind: 'roundRect', color: '#ff0000', behind: 't3' }, (d) => { const c = d.clips.find((x) => x.kind === 'shape'), at = (id) => d.tracks.findIndex((t) => t.id === d.clips.find((x) => x.id === id).trackId); return c.start === 5.5 && at(c.id) > at('c_price') && at(c.id) < at('c_a') && Math.abs(c.transform.y - 0.2) < 0.01; }],
+    ['move_along', { clips: ['t3'], points: [{ at: 5.5, x: -0.4, y: 0.2 }, { at: 7, x: 0, y: -0.2 }, { at: 9, x: 0.4, y: 0.2 }] }, (d) => { const k = d.clips.find((c) => c.id === 'c_price').keyframes; return k.x.length === 3 && k.y.length === 3; }],
+    ['add_graphic', { kind: 'counter', settings: { to: 500, label: 'Happy customers' }, from: 11, to: 14, place: 'top' }, (d) => { const c = d.clips.find((x) => x.kind === 'motion'); return c.motion.to === 500 && c.motion.prefix === '' && c.start === 11 && c.duration === 3 && c.transform.y < -0.2; }],
+    ['place', { clips: ['t3'], next_to: 't2', side: 'below' }, (d) => { const y = (id) => d.clips.find((c) => c.id === id).transform.y; return y('c_price') > y('c_name') + 0.02 && y('c_price') < 0; }],
+    ['layer', { clips: ['t1'], in_front_of: 'all' }, (d) => d.tracks.findIndex((t) => t.id === d.clips.find((c) => c.id === 'c_title').trackId) === 0],
+    ['layer', { clips: ['t1'], behind: 'v1' }, (d) => { const at = (id) => d.tracks.findIndex((t) => t.id === d.clips.find((c) => c.id === id).trackId); return at('c_title') === at('c_a') + 1; }],
+    ['layer', { clips: ['v2'], in_front_of: 't1' }, (d) => { const at = (id) => d.tracks.findIndex((t) => t.id === d.clips.find((c) => c.id === id).trackId); return at('c_b') < at('c_title') && at('c_b') < at('c_a'); }],
     ['layer', { clips: ['v2'], cut_out: 'circle' }, (d) => d.clips.find((c) => c.id === 'c_b').masks?.length === 1],
     ['layer', { clips: ['t3'], follows: 't2', mix: 'screen' }, (d) => { const c = d.clips.find((x) => x.id === 'c_price'); return c.parentId === 'c_name' && c.blend === 'screen'; }],
     ['video_shape', { shape: '1:1' }, (d) => d.settings.aspect === '1:1'],
@@ -344,7 +386,7 @@ async function live() {
   // Google's limit of calls a minute
   const gap = 60_000 / (Number(flag('rpm')) || 600), real = globalThis.fetch;
   let next = 0;
-  globalThis.fetch = async (...a) => { const at = Math.max(Date.now(), next); next = at + gap; await new Promise((r) => setTimeout(r, at - Date.now())); return real(...a); };
+  globalThis.fetch = async (...a) => { const at = Math.max(Date.now(), next); next = at + gap; await new Promise((r) => setTimeout(r, at - Date.now())); const res = await real(...a); if (process.argv.includes('--show')) res.clone().json().then((d) => d.choices?.[0]?.message?.tool_calls?.forEach((c) => console.log(`       call: ${c.function.name} ${c.function.arguments.slice(0, 400)}`))).catch(() => {}); return res; };
   const mode = flag('mode') || 'auto', only = flag('only')?.split(',').map(Number), limit = Number(flag('limit')) || 500;
   const rows = [];
   let rupees = 0;
@@ -362,7 +404,7 @@ async function live() {
     rows.push({ n: i + 1, where, text, ok, high: j.model === 'high', stoodIn: row.model, status: j.status, rounds: row.rounds, read: row.read, again: row.again, written: row.written, rupees: row.cost * 96, credits: j.credits, seconds: Math.round((Date.now() - from) / 1000), reply: j.reply || j.error, steps: j.steps.map((s) => s.text) });
     const r = rows.at(-1);
     console.log(`${ok ? 'ok  ' : 'BAD '} ${r.n} ${where} ${row.model} ${r.rounds} steps, ${Math.round((r.again / r.read) * 100) || 0}% again, ₹${r.rupees.toFixed(2)}, ${r.credits} credits, ${r.seconds}s | ${text} | ${r.reply.replace(/\n/g, ' ').slice(0, 160)}`);
-    if (!ok) console.log(`       did: ${r.steps.join('; ')}`);
+    if (!ok) console.log(`       did: ${r.steps.join('; ')}\n       now: ${after.tracks.map((x) => after.clips.filter((c) => c.trackId === x.id).map((c) => c.id).join(' ')).filter(Boolean).join(' / ')} ${JSON.stringify(after.clips.map((c) => [c.id, c.keyframes]).filter(([, k]) => Object.keys(k || {}).length)).slice(0, 500)}`);
   };
   // several side by side: each has its own user and project
   await Promise.all(Array.from({ length: 4 }, async () => { while (todo.length && rupees < limit) await one(todo.shift()); }));

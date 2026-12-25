@@ -43,4 +43,9 @@ export const creditsFor = (dollars, { rupeesPerCredit, usdToInr }) => Math.max(1
 /** settings: getAiEditor(). What creditsFor needs. */
 export const rateOf = async (settings) => ({ rupeesPerCredit: settings.rupeesPerCredit, usdToInr: (await getCosts()).usdToInr });
 
+/** What an AI video and the changes to it take. model: 'lite' | 'high'. */
+export const videoPrices = (s, model) => (model === 'lite'
+  ? { video: s.liteVideoCredits, version: s.liteVersionCredits, replan: s.liteReplanCredits, scene: s.liteSceneCredits }
+  : { video: s.videoCredits, version: s.versionCredits, replan: s.replanCredits, scene: s.sceneCredits });
+
 export const inWords = (n) => Math.floor(n + 1e-6).toLocaleString('en-IN');

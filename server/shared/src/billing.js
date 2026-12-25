@@ -51,7 +51,7 @@ export const creditsInWords = (n) => `${Math.round(n).toLocaleString('en-IN')} c
 // Giving it trialDays turns it into a time-limited trial again: creditsPerMonth for the whole trial.
 // storageMb is how much video a user may keep in S3 at once (uploads + preview copies + Studio
 // media). retentionDays: 0 keeps files until the user deletes them, N deletes source videos after N days.
-// aiModels: "lite" = Lune Lite only, "all" = Lune High and AI videos too.
+// aiModels: "lite" = Lune Lite only, "all" = Lune High too. AI videos: with either.
 export const DEFAULT_PLANS = [
   {
     // the code stays "free": it's what every account falls back to
@@ -162,7 +162,7 @@ export const DEFAULT_PLANS = [
 /** Plans that are no longer sold (2026-12). Whoever has one keeps it until the paid time ends. */
 export const RETIRED_PLANS = ['starter', 'creator', 'business'];
 
-/** May this plan use Lune High and make AI videos? A plan saved before the setting existed: all but Free. */
+/** May this plan use Lune High? A plan saved before the setting existed: all but Free. */
 export const hasLuneHigh = (plan) => (plan?.aiModels ? plan.aiModels === 'all' : !!plan && plan.code !== TRIAL_PLAN);
 
 // Extra credits a subscriber can buy on top of their plan (INR, excluding GST). They never expire and
@@ -187,7 +187,7 @@ export const creditsWorth = (credits, ai, high = true) => ({
   cutouts: Math.floor(credits / 3),
   liteChanges: ai ? Math.floor(credits / USUAL_CHANGE.lite) : 0,
   highChanges: ai && high ? Math.floor(credits / USUAL_CHANGE.high) : 0,
-  videos: ai && high && ai.video > 0 ? Math.floor(credits / ai.video) : 0,
+  videos: ai && (high ? ai.video : ai.liteVideo) > 0 ? Math.floor(credits / (high ? ai.video : ai.liteVideo)) : 0,
 });
 export const planWorth = (plan, ai) => creditsWorth(plan.creditsPerMonth, ai, hasLuneHigh(plan));
 

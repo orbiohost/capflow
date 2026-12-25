@@ -7,9 +7,9 @@ import { prisma } from '../db.js';
 import { badRequest, HttpError, notFound } from '../lib/errors.js';
 import { sendInvoicePdf } from '../lib/invoice-pdf.js';
 import { quote, sellerReady } from '../lib/invoices.js';
-import { fulfillPayment } from '../lib/payments.js';
+import { fulfillPayment, otherPlanActive } from '../lib/payments.js';
 import { currentUsage, listPlans, storageUsage, uploadLimitMb } from '../lib/plans.js';
-import { createOrder, razorpayEnabled, validCheckoutSignature } from '../lib/razorpay.js';
+import { createOrder, razorpayEnabled, testKeysOnLiveSite, validCheckoutSignature } from '../lib/razorpay.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { getBilling } from '../lib/settings.js';
 
@@ -68,6 +68,7 @@ router.get('/', async (req, res) => {
 // so "payments aren't on" is never a mystery to the person who can fix it.
 function paymentsStatus(billing, isAdmin) {
   const missing = [];
+  if (razorpayEnabled() && testKeysOnLiveSite() && !isAdmin) return { enabled: false, gstRate: billing.gstRegistered ? billing.gstRate : 0 };
   if (!razorpayEnabled()) missing.push('Razorpay keys (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET in server/.env)');
   if (!billing.legalName) missing.push('Business legal name');
   if (!billing.address) missing.push('Business address');
@@ -97,9 +98,11 @@ const customerOf = (user) => ({
 
 const checkoutLimit = rateLimit({ name: 'checkout', limit: 20, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id });
 
-async function assertPaymentsOn() {
+async function assertPaymentsOn(user) {
   const billing = await getBilling();
-  if (!razorpayEnabled() || !sellerReady(billing)) throw new HttpError(503, 'Online payments are not available right now.');
+  // with test keys a test card pays: on the live site only an admin may try that
+  const pretend = testKeysOnLiveSite() && user.role !== 'admin';
+  if (!razorpayEnabled() || pretend || !sellerReady(billing)) throw new HttpError(503, 'Online payments are not available right now.');
   return billing;
 }
 
@@ -141,7 +144,7 @@ router.post(
       .object({ planCode: z.string().min(1), cycle: z.enum(BILLING_CYCLES) })
       .parse(req.body ?? {});
 
-    const billing = await assertPaymentsOn();
+    const billing = await assertPaymentsOn(req.user);
 
     const plan = (await listPlans()).find((p) => p.code === planCode && p.isActive);
     if (!plan || plan.code === 'free') throw badRequest('This plan is not available');
@@ -149,7 +152,7 @@ router.post(
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     // switching to a different plan before the current one ends would throw away paid days
-    if (user.plan !== 'free' && user.plan !== plan.code && user.planExpiresAt && new Date(user.planExpiresAt) > new Date()) {
+    if (otherPlanActive(user, plan.code)) {
       throw badRequest('Your current plan is still active. Contact support to switch plans mid-cycle.');
     }
 
@@ -197,7 +200,7 @@ router.post('/checkout-credits', checkoutLimit, async (req, res) => {
   const pack = findCreditPack(packCode);
   if (!pack) throw badRequest('This credit pack is not available');
 
-  const billing = await assertPaymentsOn();
+  const billing = await assertPaymentsOn(req.user);
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
   if (!hasActivePaidPlan(user)) throw badRequest('Extra credits are for subscribers. Choose a plan first.');
 

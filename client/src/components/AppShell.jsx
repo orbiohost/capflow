@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { ArrowRightLeft, Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, WandSparkles, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
@@ -179,7 +179,12 @@ function SearchButton({ collapsed }) {
 
 export function AppShell({ children }) {
   const pathname = usePathname() || '';
-  const { status } = useAuth();
+  const { status, user } = useAuth();
+  const router = useRouter();
+  // nothing works before the address is confirmed: that page says so and can send the link again
+  useEffect(() => {
+    if (user?.needsVerify) router.replace('/verify-email');
+  }, [user?.needsVerify, router]);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
 

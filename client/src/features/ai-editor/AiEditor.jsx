@@ -21,7 +21,7 @@ import { clock } from './parts';
 import { Plan } from './Plan';
 import { photoFor } from './productList';
 import { Result } from './Result';
-import { Start } from './Start';
+import { modelFor, Start } from './Start';
 import './aiEditor.css';
 
 // only when the server could not add the music and the preview by itself
@@ -36,14 +36,17 @@ const HEAD = {
   failed: ['That did not work', ''],
   cancelled: ['Stopped', 'Nothing was charged. Your files are still here.'],
 };
+const MODEL = 'framity:ai-model';
+const readModel = () => { try { return localStorage.getItem(MODEL) || undefined; } catch { return undefined; } };
 const THUMBS = 'framity:ai-thumbs';
 const readThumbs = () => { try { return JSON.parse(sessionStorage.getItem(THUMBS)) || {}; } catch { return {}; } };
 
 export function AiEditor() {
   const router = useRouter(), id = useSearchParams().get('v');
   const { user, refresh } = useAuth();
-  const [home, setHome] = useState(null), [draft, setDraft] = useState(EMPTY), [files, setFiles] = useState([]), [edit, setEdit] = useState(null);
+  const [home, setHome] = useState(null), [draft, setDraft] = useState(() => ({ ...EMPTY, model: readModel() })), [files, setFiles] = useState([]), [edit, setEdit] = useState(null);
   const [busy, setBusy] = useState(false), [over, setOver] = useState(false), [mood, setMood] = useState(null), [thumbs, setThumbs] = useState({}), [ask, setAsk] = useState(false);
+  useEffect(() => { try { if (draft.model) localStorage.setItem(MODEL, draft.model); } catch { /* only not remembered */ } }, [draft.model]);
   const level = useRef(0), making = useRef(null), filesNow = useRef(files), notify = useRef(false);
   filesNow.current = files;
 
@@ -86,7 +89,7 @@ export function AiEditor() {
     if (id) return;
     const kept = draftStore.read(), carried = takeCarried();
     if (kept) {
-      setDraft({ ...EMPTY, ...kept.draft, rights: false });
+      setDraft({ ...EMPTY, model: readModel(), ...kept.draft, rights: false });
       if (kept.at) { making.current = Promise.resolve(kept.at); setFiles(kept.files); }
     }
     if (carried?.wish) setDraft((d) => ({ ...d, wish: carried.wish }));
@@ -150,8 +153,8 @@ export function AiEditor() {
   useEffect(() => { setAsk('Notification' in window && Notification.permission === 'default'); notify.current = 'Notification' in window && Notification.permission === 'granted'; }, []);
 
   const open = (next) => { setEdit(next); router.push(next ? `/ai-editor?v=${next.id}` : '/ai-editor'); window.scrollTo({ top: 0 }); };
-  const fresh = () => { making.current = null; setFiles([]); setDraft((d) => ({ ...EMPTY, options: d.options })); draftStore.write(null); };
-  const bodyOf = (list, extra) => ({ wish: draft.wish, link: draft.link, style: draft.style, options: draft.options, rights: draft.rights, files: list.map(({ id: fid, name, kind, role, mime, size, duration }) => ({ id: fid, name, kind, role, mime, size, duration })), ...extra });
+  const fresh = () => { making.current = null; setFiles([]); setDraft((d) => ({ ...EMPTY, options: d.options, model: d.model })); draftStore.write(null); };
+  const bodyOf = (list, extra) => ({ model: modelFor(draft, home), wish: draft.wish, link: draft.link, style: draft.style, options: draft.options, rights: draft.rights, files: list.map(({ id: fid, name, kind, role, mime, size, duration }) => ({ id: fid, name, kind, role, mime, size, duration })), ...extra });
 
   const start = async (direct) => {
     setBusy(true);

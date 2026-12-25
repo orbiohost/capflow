@@ -51,15 +51,15 @@ export const FAQS = [
 export const AI_EDITOR_FAQS = [
   {
     q: 'What does the AI Editor do with my files?',
-    a: 'Your files are stored in your Framity account, like any other upload. To understand them, the AI Editor sends small copies of your photos and videos, and the text of what you wrote and said, to Google\u2019s Gemini service, which works under the name Lune High in Framity. The copies are removed from there after they have been looked at. When the background of a product photo is removed, that photo is sent to Cueito, the service that does it. Only upload files you have the right to use.',
+    a: 'Your files are stored in your Framity account, like any other upload. To understand them, the AI Editor sends small copies of your photos and videos, and the text of what you wrote and said, to Google\u2019s Gemini service. The copies are removed from there after they have been looked at. When you choose Lune Lite, a description of your files and what is said in them goes to Cueito, which writes the plan. When the background of a product photo is removed, that photo is sent to Cueito, the service that does it. Only upload files you have the right to use.',
   },
   {
     q: 'What does a video by the AI Editor cost?',
-    a: 'It uses credits from your plan, and AI videos come with every paid plan. The first plan is free, and the exact number is shown on the button before you confirm. Other versions cost less than a new video. The Pricing page shows how many videos each plan is enough for. Changes you ask the Assistant for in the Studio are counted by how much work they are: usually 1 to 5 credits with Lune Lite and 15 to 40 with Lune High. It asks before it uses more than 40.',
+    a: 'It uses credits from your plan. You choose the AI: Lune Lite is on every plan and takes about half as many credits, Lune High comes with every paid plan. The first plan is free, and the exact number is shown on the button before you confirm. Other versions cost less than a new video. The Pricing page shows how many videos each plan is enough for. Changes you ask the Assistant for in the Studio are counted by how much work they are: usually 1 to 5 credits with Lune Lite and 15 to 40 with Lune High. It asks before it uses more than 40.',
   },
   {
     q: 'What are Lune Lite and Lune High?',
-    a: 'They are the two AI models that edit for you. Lune Lite is quick and uses the fewest credits: text, colours, sizes, timing, music and simple animation. It is on every plan. Lune High looks at the picture and does large or difficult changes, and it makes AI videos. It comes with every paid plan. On Auto the Assistant picks the right one. With Lune Lite your request and a description of the timeline go to Cueito; with Lune High they go to Google, together with pictures of the video.',
+    a: 'They are the two AI models that edit for you. Lune Lite is quick and uses the fewest credits: text, colours, sizes, timing, music and simple animation. It is on every plan. Lune High looks at the picture and does large or difficult changes, and comes with every paid plan. In the AI Editor you choose which of the two makes your video: Lune High plans more carefully, Lune Lite costs about half. On Auto the Assistant picks the right one. With Lune Lite your request and a description of the timeline go to Cueito; with Lune High they go to Google, together with pictures of the video.',
   },
 ];
 

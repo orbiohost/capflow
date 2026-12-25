@@ -11,7 +11,12 @@ model User {
   id                  String    @id @default(uuid()) @map("_id")
   email               String    @unique
   name                String?
-  passwordHash        String?
+  passwordHash        String? // none for somebody who only signs in with Google
+  // mustVerify: made while verification emails were on, and the link was not opened yet. Accounts from
+  // before that have neither field and are not asked.
+  emailVerifiedAt     DateTime?
+  mustVerify          Boolean?
+  googleId            String? // the Google account's own id ("sub"), when connected
   role                String    @default("user") // "user" | "admin"
   status              String?    @default("active") // "active" | "suspended"
   plan                String    @default("free") // Plan.code
@@ -60,6 +65,28 @@ model User {
   studioReviews  StudioComment[]  @relation("reviewOwner")
   studioComments StudioComment[]  @relation("commentAuthor")
   mcpTokens      McpToken[]
+
+  @@index([googleId])
+}
+
+// A link sent by email (lib/accounts.js). Only the SHA-256 hash of its secret is kept.
+model EmailToken {
+  id        String   @id @default(uuid()) @map("_id")
+  hash      String   @unique
+  kind      String // "verify" | "reset"
+  userId    String
+  email     String // where it was sent: worthless once the account has another address
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// Email addresses that got the free plan's credits, as a hash. Kept when an account is deleted, so
+// deleting it and signing up again does not give them again.
+model FreeGrant {
+  id        String   @id @map("_id")
+  createdAt DateTime @default(now())
 }
 
 // A folder in the user's Storage (the dashboard "drive").
@@ -294,7 +321,7 @@ model Payment {
   userId      String
   orderId     String    @unique // Razorpay order_...
   paymentId   String?   // Razorpay pay_...
-  status      String    @default("created") // created | fulfilling | paid | failed
+  status      String    @default("created") // created | fulfilling | paid | failed | refunded
   kind        String?   @default("plan") // "plan" | "credits" (a pack, see CREDIT_PACKS); "minutes" on old rows
   planCode    String // the plan code, or the pack code for a pack
   cycle       String // monthly | yearly, or "once" for a pack

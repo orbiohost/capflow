@@ -7,7 +7,9 @@
 // Two models: Lune Lite (Cueito's Lune, with the simple tools of lite.js) for everyday changes on every
 // plan, Lune High (Gemini, with the real tools, and it looks at the picture) for large ones on paid
 // plans. "Auto" starts with the one that fits the words and moves up once when Lite can't do it. When
-// one of them is away, Google's small model does its work, at its own price.
+// Cueito is away Google's model does Lite's work with Lite's tools; when Google is away before
+// anything was changed, Lite does High's, at Lite's price. Both start with a list of the canvas, the
+// layers and every clip (listOf), so neither works blind.
 //
 // Paid by use (credits.js): the most a request may take is held, what it really cost is taken.
 //
@@ -23,7 +25,7 @@ import { ABOUT } from '../mcp/about.js';
 import { activity } from '../mcp/presence.js';
 import { TOOLS_BY_NAME } from '../mcp/tools.js';
 import { charge } from '../speech.js';
-import { getAiEditor } from '../settings.js';
+import { GOOGLE_MODEL, getAiEditor } from '../settings.js';
 import { loadProject, openEditors, parseJson } from '../studioProjects.js';
 import { hold, inLine, inWords, creditsFor, creditsLeft, rateOf, release } from './credits.js';
 import { AiBusy, generate } from './gemini.js';
@@ -32,17 +34,17 @@ import { LUNE, askLune } from './lune.js';
 import { dayOf } from './spend.js';
 
 /** Always in front of the model. The list stays the same, or Google's discount on it is lost. */
-const CORE = ['get_project', 'get_frames', 'update_clip', 'add_text', 'set_transition', 'transition_all', 'trim_clip', 'delete_clips', 'set_keyframes', 'get_clip', 'get_hooks', 'set_hook', 'list_catalog', 'batch_edit'];
+const CORE = ['get_project', 'get_frames', 'update_clip', 'add_text', 'set_transition', 'transition_all', 'trim_clip', 'delete_clips', 'set_keyframes', 'get_clip', 'get_hooks', 'set_hook', 'list_catalog', 'batch_edit', 'add_motion', 'set_text_animator', 'set_motion_path', 'set_expression', 'move_clip'];
 /** What it may also use, through find_tools and use_tool. A new tool is not on the list by itself. */
 const MORE = [
   'get_captions', 'get_transcript', 'get_guide', 'get_editor_state', 'check_safe_area', 'review_video',
-  'update_project', 'add_media_clip', 'replace_media', 'move_clip', 'split_clips', 'duplicate_clips', 'align_clips', 'add_effect', 'remove_effect', 'set_filter', 'grade_color', 'add_track', 'update_track', 'delete_tracks', 'add_marker', 'delete_markers',
+  'update_project', 'add_media_clip', 'replace_media', 'split_clips', 'duplicate_clips', 'align_clips', 'add_effect', 'remove_effect', 'set_filter', 'grade_color', 'add_track', 'update_track', 'delete_tracks', 'add_marker', 'delete_markers',
   'update_captions', 'make_captions', 'cut_ranges', 'remove_words', 'remove_silence', 'set_social_guide', 'move_into_safe_area', 'style_words',
-  'add_shape', 'update_shape', 'import_svg', 'edit_shape_contents', 'animate_along_path', 'set_motion_path', 'morph_shape', 'add_motion', 'update_motion', 'add_map', 'update_map', 'add_data_chart', 'set_data',
-  'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_expression', 'keyframe_assistant', 'sequence_layers', 'audio_to_keyframes', 'detect_beats', 'set_text_animator', 'set_control', 'set_cloner', 'explode_text', 'text_to_shapes', 'text_to_masks',
+  'add_shape', 'update_shape', 'import_svg', 'edit_shape_contents', 'animate_along_path', 'morph_shape', 'update_motion', 'add_map', 'update_map', 'add_data_chart', 'set_data',
+  'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_custom_shader', 'keyframe_assistant', 'sequence_layers', 'audio_to_keyframes', 'detect_beats', 'set_control', 'set_cloner', 'explode_text', 'text_to_shapes', 'text_to_masks',
   'make_composition', 'place_composition', 'set_composition_size', 'set_composition_timing', 'rename_composition', 'make_composition_independent', 'add_hook', 'remove_hook',
   'add_character', 'rig_limb', 'set_limb', 'interpret_footage', 'track_video', 'remove_object', 'cut_out_photo', 'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene',
-  'add_sfx', 'add_music', 'add_voiceover', 'update_voiceover',
+  'add_sfx', 'generate_sound', 'add_music', 'add_voiceover', 'update_voiceover',
 ];
 const ALLOWED = [...CORE, ...MORE].filter((name) => TOOLS_BY_NAME.has(name));
 const MAY = new Set(ALLOWED);
@@ -60,13 +62,16 @@ const BEAT_MS = 20_000;
 const LOST_MS = 90_000;
 const HARD = 'TOO_HARD', CANNOT = 'CANNOT';
 const NEEDS_HIGH = 'This is a job for Lune High. Nothing was changed, and no credits were taken.';
+const HIGH_AWAY = 'Lune High is not available right now, and this was too much for Lune Lite. Nothing was changed, and no credits were taken. Please try again later.';
 const NOT_DONE = 'I could not do this with Lune Lite. Nothing was changed, and no credits were taken. Try other words, or Lune High.';
 
 const SYSTEM = `You are the assistant inside Framity Studio, a video editor. You change the user's open project with the tools. Rules:
-- Do what is asked, all of it, and nothing else. Look first (get_project; get_frames when it is about how something looks), then make the changes, then check the result with get_frames when you changed the picture.
+- Do what is asked, all of it, and nothing else. You get the canvas, the layers and every clip with its id, times, place and animation: use it, and call get_project or get_clip only for what it doesn't say. Look with get_frames when it is about how something looks, then make the changes, then check the result with get_frames when you changed the picture.
 - Every step costs the user. Put changes together in batch_edit, and don't read again what you know.
 - Your list has the everyday tools. For anything else (sound, voice, captions, shapes, layers, masks, expressions, compositions, characters, tracking, colour) call find_tools with the goal in plain words, then use_tool with the name and arguments it gives. The tools it finds also work inside batch_edit.
-- Times are seconds. x and y: 0 is the middle of the frame, 0.5 its edge. "this", "it", "here": what is selected, or what is at the playhead.
+- Custom animation: set_keyframes (one call for each property, all in one batch_edit; its times count from the start of the clip, not of the video), set_motion_path for curves, set_expression for wiggle and loops, set_text_animator for letters. Ready-made motion graphics (counter, chart, progress ring, lower third, subscribe, checklist): add_motion; give every text it shows, its examples are not the user's.
+- Which layer is in front: update_track or add_track with position.
+- Times are seconds. x and y: 0 is the middle of the frame, 0.5 its right and BOTTOM edge, -0.5 left and top. "this", "it", "here": what is selected, or what is at the playhead.
 - When a composition is open, "here" is inside it: give its comp_id to every tool.
 - Cards such as prices, offers and contacts are compositions: change their words with get_hooks and set_hook.
 - Never invent prices, reviews or facts. When you change a price, change it everywhere it is shown, and what follows from it: the "30% OFF" badge is worked out again from the old and the new price. If an AI voice says the old price, say that line again with update_voiceover. Otherwise make a new voice only when asked: it uses the user's credits.
@@ -90,7 +95,7 @@ const FIND = { name: 'find_tools', description: 'Say in plain words what should 
 const USE = { name: 'use_tool', description: 'Runs a tool that find_tools gave you.', parameters: { type: 'object', properties: { tool: { type: 'string', description: 'Its name' }, args: { type: 'object', description: 'Its arguments' } }, required: ['tool', 'args'] } };
 let list = null;
 export const toolList = () => (list ??= [
-  ...CORE.filter((n) => MAY.has(n)).map((name) => { const t = TOOLS_BY_NAME.get(name); return { name, description: t.description.slice(0, 900), parameters: parametersOf(t) }; }), FIND, USE,
+  ...CORE.filter((n) => MAY.has(n)).map((name) => { const t = TOOLS_BY_NAME.get(name); return { name, description: t.description.slice(0, 1100), parameters: parametersOf(t) }; }), FIND, USE,
 ]);
 
 const others = ALLOWED.filter((n) => !CORE.includes(n)).map((n) => TOOLS_BY_NAME.get(n));
@@ -118,7 +123,7 @@ const jobs = new Map(); // id -> the running request, and for a while the finish
 setInterval(() => { for (const [id, j] of jobs) if (!running(j) && Date.now() - j.at > KEEP_MS) jobs.delete(id); }, 5 * 60_000).unref();
 const running = (j) => j.status === 'working' || j.status === 'ask';
 
-/** The name users see: 'high' or 'lite'. A small Gemini model that stood in counts as Lite. */
+/** The name users see: 'high' or 'lite'. Google's model doing Lite's work ("... lite") counts as Lite. */
 const levelOf = (r) => (r.high ?? /^gemini(?!.*lite)/.test(r.model || '') ? 'high' : 'lite');
 const out = (r) => ({
   id: r.id, status: r.status, text: r.text, reply: r.reply || '', error: r.error || '', steps: Array.isArray(r.steps) ? r.steps : parseJson(r.steps, []), changed: r.changed,
@@ -188,7 +193,7 @@ export async function startAssist(user, ask, { admin = false } = {}) {
     const high = wants === 'high', canRise = ask.mode === 'auto' && !high && mayHigh && limit >= HIGH_LEAST;
     const most = limit; // (what it may take after it moved up)
     if (!high) limit = Math.min(limit, settings.liteCredits);
-    const row = await prisma.aiRequest.create({ data: { userId: user.id, projectId: ask.projectId, mode: ask.mode, text: ask.text, model: high ? settings.planModel : settings.liteModel } });
+    const row = await prisma.aiRequest.create({ data: { userId: user.id, projectId: ask.projectId, mode: ask.mode, text: ask.text, model: high ? GOOGLE_MODEL : settings.liteModel } });
     const j = {
       id: row.id, userId: user.id, projectId: ask.projectId, text: ask.text, mode: ask.mode, high, canRise, mayHigh, limit, most, rate, admin, skip: 0,
       status: 'working', steps: [], changed: 0, rounds: 0, reply: '', error: '', checkpoint: null, credits: 0, cost: 0, read: 0, again: 0, written: 0, at: Date.now(),
@@ -236,7 +241,7 @@ async function work(user, project, ask, j, settings) {
     `Playhead at ${Math.round((ask.time || 0) * 100) / 100} s.`, `Selected clips: ${ask.selected?.join(', ') || 'none'}.`,
     ask.comp ? `Open composition: comp_id "${ask.comp}"; the playhead and the selected clips are inside it.` : '', ask.range ? `The marked part is ${ask.range[0]} to ${ask.range[1]} s.` : '',
   ].filter(Boolean).join(' ');
-  const first = (note = '', list = '') => [{ type: 'user_input', content: [{ type: 'text', text: `${before ? `Earlier in this conversation:\n${before}\n\n` : ''}${list || near}\n\nThe user asks: ${ask.text}\n\n(Your closing answer is in ${languageOf(ask.text)}, not in the language of the video.)${note}` }] }];
+  const first = (note, list) => [{ type: 'user_input', content: [{ type: 'text', text: `${before ? `Earlier in this conversation:\n${before}\n\n` : ''}${list}\n\nThe user asks: ${ask.text}\n\n(Your closing answer is in ${languageOf(ask.text)}, not in the language of the video.)${note}` }] }];
   const done = () => (j.changed ? `\n(Another assistant began and did this: ${j.steps.filter((s) => s.done).map((s) => s.text).join('; ')}. Look at the project, put right what is wrong, and finish it.)` : '');
   // only what this model used is paid: what Lite tried before it is on us
   const cost = () => j.cost - j.skip;
@@ -250,16 +255,16 @@ async function work(user, project, ask, j, settings) {
   };
   const stopped = () => { j.reply = j.changed ? 'Stopped. What was changed so far is still there; undo it if you want it back.' : 'Stopped.'; };
 
-  /** Lune Lite. Resolves to true when Lune High should do it. */
-  async function lite() {
+  /** Lune Lite. Resolves to true when Lune High should do it. alone: High is away. */
+  async function lite(alone = false) {
     const project = async () => stageOf((await loadProject(user.id, ask.projectId)).doc, ask.comp);
-    const names = new Map(), now = { time: ask.time || 0, selected: ask.selected || [] };
+    const names = new Map(), now = { time: ask.time || 0, selected: ask.selected || [], text: ask.text };
     let stage = await project(), fields = await cardFields(user, ask.projectId, stage);
     const range = ask.range ? `\nThe marked part is ${ask.range[0]} to ${ask.range[1]} s.` : '';
     const list = () => listOf(stage, nameClips(stage, names), now, fields) + range;
     // Free users get an honest "this needs Lune High"; the others may move up
-    const hard = `\n(If this needs work on layers, masks, timing of many clips or design of the whole video, change nothing and answer only ${HARD}.)`;
-    let input = first(hard, list()), bad = 0, nudged = false, away = settings.liteModel !== LUNE;
+    const hard = alone ? '' : `\n(If this needs work on layers, masks, timing of many clips or design of the whole video, change nothing and answer only ${HARD}.)`;
+    let input = first(hard, list()), bad = 0, nudged = false, looked = false, away = settings.liteModel !== LUNE;
     for (let round = 1; ; round++) {
       if (j.stopped) return stopped();
       const last = round > LITE_ROUNDS || (cost() && creditsFor(cost() * 1.3, j.rate) > j.limit);
@@ -271,23 +276,27 @@ async function work(user, project, ask, j, settings) {
           r = await askLune(question);
         } catch (err) {
           if (!(err instanceof AiBusy)) throw err;
-          // Google's small model does the rest, from the project as it is now (one model can't read the other's steps)
+          // Google's model does the rest, from the project as it is now (one model can't read the other's steps)
           away = true;
           stage = await project();
           input = first(hard + done(), list());
         }
       }
-      const own = settings.liteModel !== LUNE ? settings.liteModel : settings.watchModel;
-      r ??= await generate({ ...question, input, model: own, thinking: 'low', timeout: 60_000 });
+      r ??= await generate({ ...question, input, thinking: 'low', timeout: 60_000 });
       j.rounds++;
-      j.model = r.model;
+      j.model = r.model === LUNE ? LUNE : `${r.model} lite`;
       const said = r.text || '';
       if (last || !r.calls.length) {
         if (said.includes(HARD) && !j.changed) {
           if (j.canRise) return true;
           cannot = true;
-          j.reply = j.mayHigh && j.mode !== 'auto' ? NEEDS_HIGH : j.mayHigh ? 'This is more than I can do with the credits you have left. Nothing was changed.' : NEEDS_HIGH;
+          j.reply = alone ? HIGH_AWAY : j.mayHigh && j.mode !== 'auto' ? NEEDS_HIGH : j.mayHigh ? 'This is more than I can do with the credits you have left. Nothing was changed.' : NEEDS_HIGH;
           return false;
+        }
+        if (!last && !j.changed && !looked && said.includes(CANNOT) && !QUESTION.test(ask.text) && !NEVER.test(ask.text)) {
+          looked = true; // it gives up before it has looked: the tools that fit best are put in front of it
+          input.push(...r.steps, { type: 'user_input', content: [{ type: 'text', text: `Wait: these tools fit the request. ${JSON.stringify(find(ask.text)).slice(0, LITE_ANSWER)}\nIf one of them does what was asked, call use_tool with its name and arguments now (clip names like t1 are fine as ids). If none does: ${CANNOT} and why.` }] });
+          continue;
         }
         if (!last && !j.changed && !nudged && !said.includes(CANNOT) && !QUESTION.test(ask.text)) {
           nudged = true; // small models like to say "done" without doing it
@@ -297,7 +306,7 @@ async function work(user, project, ask, j, settings) {
         if (j.canRise && !j.changed && (bad > 1 || nudged) && !said.includes(CANNOT)) return true;
         if (!j.changed && nudged && !said.includes(CANNOT)) { // asked twice, and still nothing done
           cannot = true;
-          j.reply = NOT_DONE;
+          j.reply = alone ? HIGH_AWAY : NOT_DONE;
           return false;
         }
         close(plainNames(said, stage, names), last);
@@ -314,6 +323,7 @@ async function work(user, project, ask, j, settings) {
 
     async function useLite(call) {
       const say = (text, failed = false) => ({ failed, result: [{ type: 'text', text: String(text).slice(0, LITE_ANSWER) }] });
+      if (call.name === 'find_tools') looked = true;
       if (call.broken) return say('The arguments were not readable. Call it again, shorter.', true);
       let { name, args } = call;
       if (name === 'use_tool' && LITE_NAMES.has(String(args.tool))) [name, args] = [String(args.tool), args.args || {}];
@@ -341,7 +351,9 @@ async function work(user, project, ask, j, settings) {
 
   /** Lune High. */
   async function high() {
-    let input = first(done()), asked = settings.askCredits >= j.limit || j.admin, spent = 0, last = false;
+    const stage = stageOf((await loadProject(user.id, ask.projectId)).doc, ask.comp), ids = new Map(stage.clips.map((c) => [c.id, c.id]));
+    const list = listOf(stage, ids, { time: ask.time || 0, selected: ask.selected || [] }, await cardFields(user, ask.projectId, stage));
+    let input = first(done(), `${near}\n\n${list}`), asked = settings.askCredits >= j.limit || j.admin, spent = 0, last = false;
     while (true) {
       const used = creditsFor(cost(), j.rate), next = creditsFor(cost() + spent, j.rate);
       if (!last && !asked && cost() && next > settings.askCredits && next <= j.limit) { // (past the limit it only says what is done)
@@ -354,10 +366,10 @@ async function work(user, project, ask, j, settings) {
         input.push({ type: 'user_input', content: [{ type: 'text', text: 'You have no more steps. Don\'t call a tool: say in one or two sentences what is done and what is not.' }] });
       }
       const was = j.cost;
-      const r = await generate({ model: settings.planModel, job: j, system: SYSTEM, tools: toolList(), input, thinking: 'low', timeout: 75_000 });
+      const r = await generate({ job: j, system: SYSTEM, tools: toolList(), input, thinking: 'low', timeout: 75_000 });
       spent = j.cost - was;
       j.rounds++;
-      j.model = r.model; // (when it is full, the small one takes over)
+      j.model = r.model;
       if (last || !r.calls.length) return close(r.text, last);
       input.push(...r.steps);
       for (const call of r.calls) {
@@ -372,8 +384,15 @@ async function work(user, project, ask, j, settings) {
     [j.skip, j.rounds, j.limit] = [j.cost, 0, j.most];
   }
   if (j.high) {
-    await high();
-    j.high = j.model === settings.planModel;
+    try {
+      await high();
+    } catch (err) {
+      if (!(err instanceof AiBusy) || j.changed) throw err;
+      // Google is away: better Lune Lite than nothing, at its price
+      [j.high, j.canRise, j.skip, j.rounds, j.limit] = [false, false, j.cost, 0, Math.min(j.most, settings.liteCredits)];
+      await lite(true);
+      if (j.changed) j.reply = `${j.reply} (Lune High is not available right now, so Lune Lite did this.)`;
+    }
   }
   if (!cannot && cost() > 0) {
     const credits = Math.min(creditsFor(cost(), j.rate), j.limit);
@@ -383,6 +402,8 @@ async function work(user, project, ask, j, settings) {
   j.status = j.stopped ? 'stopped' : 'done';
 }
 
+/** Nothing it has a tool for, however it looks. */
+const NEVER = /\b(export|download|share|publish|upload|script|code|delete (the|my|this) (project|account))\b/i;
 const QUESTION = /[?？]|^\s*(how|what|which|when|where|who|why|is|are|does|do|can you tell|tell me|kya|kitna|kitni|kitne|kaun|kab|kahan|batao)\b|क्या|कितन|कौन|कब|कहाँ|बताओ/i;
 /** Lite's own tools, and the way to all others. */
 let ownList = null;

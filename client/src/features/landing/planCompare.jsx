@@ -56,7 +56,7 @@ export const compareGroups = (ai) => [
         { label: 'Lune Lite', value: () => YES, hint: 'The AI for everyday changes in the Studio' },
         { label: 'Lune High', value: (p) => (hasLuneHigh(p) ? YES : NO), hint: 'The AI for large changes. It also looks at the picture' },
         { label: 'Small AI changes', value: (p) => many(p, planWorth(p, ai).liteChanges), hint: 'When all credits go to changes with Lune Lite, at about 4 credits each' },
-        { label: 'AI videos', value: (p) => many(p, planWorth(p, ai).videos), hint: `When all credits go to videos: ${ai.video} credits each` },
+        { label: 'AI videos', value: (p) => many(p, planWorth(p, ai).videos), hint: `When all credits go to videos: ${ai.video} credits each with Lune High, ${ai.liteVideo} with Lune Lite. The Free plan has Lune Lite` },
       ] : []),
     ],
   },

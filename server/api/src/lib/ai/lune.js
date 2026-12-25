@@ -10,7 +10,7 @@ export const LUNE = 'lune';
 export const hasLune = () => !!cueitoKey();
 
 const AT_ONCE = 2; // Cueito's limit for one key
-const PATIENCE = 12_000; // ms in line or told to wait; after that another model does it
+const PATIENCE = 25_000; // ms in line or told to wait; after that another model does it
 const TIMEOUT = 45_000;
 const REST = 60_000;
 let restUntil = 0; // it did not answer: not asked again before this
@@ -44,8 +44,14 @@ export function messagesOf(system, input) {
   return list;
 }
 
-/** { text, calls, steps, cost, model }, like generate(). Throws AiBusy when it is not there. */
-export async function askLune({ system, input, tools, job, maxTokens = 1500 }) {
+/**
+ * { text, calls, steps, cost, model }, like generate(). Throws AiBusy when it is not there.
+ * schema: the answer comes back as `json` in that shape. Lune fills in a form best as the arguments of
+ * a function it has to call.
+ */
+export async function askLune({ system, input: asked, tools, schema, job, maxTokens = 1500, timeout = TIMEOUT }) {
+  const input = typeof asked === 'string' || asked[0]?.type === 'text' ? [{ type: 'user_input', content: asked }] : asked;
+  if (schema) tools = [{ name: 'answer', description: 'Give the finished answer. Fill in every field.', parameters: schema }];
   if (!hasLune() || restUntil > Date.now()) throw new AiBusy();
   await room();
   let data;
@@ -53,12 +59,13 @@ export async function askLune({ system, input, tools, job, maxTokens = 1500 }) {
     const body = JSON.stringify({
       model: LUNE, messages: messagesOf(system, input), max_tokens: maxTokens, temperature: 0.1,
       ...(tools ? { tools: tools.map(({ name, description, parameters }) => ({ type: 'function', function: { name, description, parameters } })) } : {}),
+      ...(schema ? { tool_choice: { type: 'function', function: { name: 'answer' } } } : {}),
     });
     for (let i = 1; ; i++) {
-      const res = await fetch(`${cueitoUrl()}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${cueitoKey()}`, 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(TIMEOUT) });
+      const res = await fetch(`${cueitoUrl()}/chat/completions`, { method: 'POST', headers: { Authorization: `Bearer ${cueitoKey()}`, 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(timeout) });
       if (res.ok) { data = await res.json(); break; }
       const why = (await res.text().catch(() => '')).slice(0, 300), wait = (Number(res.headers.get('retry-after')) || 2) * 1000;
-      if (i < 3 && [429, 502, 503].includes(res.status) && wait <= PATIENCE / 2) { await new Promise((r) => setTimeout(r, wait)); continue; }
+      if (i < 3 && [429, 502, 503].includes(res.status) && wait <= 6000) { await new Promise((r) => setTimeout(r, wait)); continue; }
       console.error(`lune: answered ${res.status}: ${why}`);
       if (![400, 413, 429].includes(res.status)) restUntil = Date.now() + REST;
       throw new AiBusy();
@@ -81,6 +88,14 @@ export async function askLune({ system, input, tools, job, maxTokens = 1500 }) {
     try { args = JSON.parse(c.function.arguments || '{}'); } catch { broken = true; }
     return { id: c.id || `call_${Date.now()}_${i}`, name: c.function.name, args: args && typeof args === 'object' ? args : {}, broken };
   });
+  if (schema) {
+    const [a] = calls;
+    if (!a || a.broken || !Object.keys(a.args).length) {
+      console.error(`lune: the form came back ${a ? 'broken' : 'empty'} (${data.choices?.[0]?.finish_reason}), ${text.length} characters`);
+      throw new AiBusy();
+    }
+    return { text, json: a.args, calls: [], steps, cost, model: LUNE, usage };
+  }
   for (const c of calls) steps.push({ type: 'function_call', id: c.id, name: c.name, arguments: c.args });
   return { text, calls, steps, cost, model: LUNE, usage };
 }

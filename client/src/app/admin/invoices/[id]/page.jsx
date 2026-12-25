@@ -122,6 +122,7 @@ export default function InvoicePage() {
             <>
               {viaRazorpay && <Toggle checked={refundGateway} onChange={setRefundGateway} label="Refund money via Razorpay" />}
               {invoice.planCode && <Toggle checked={revokePlan} onChange={setRevokePlan} label="Also move user to Free" />}
+              {!invoice.planCode && viaRazorpay && <Toggle checked={revokePlan} onChange={setRevokePlan} label="Also take the credits back" />}
               <Button
                 variant="danger"
                 onClick={() =>

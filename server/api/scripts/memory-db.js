@@ -9,6 +9,8 @@ const matches = (row, where = {}) => Object.entries(where).every(([k, v]) => {
     if ('gt' in v) return row[k] > v.gt;
     if ('gte' in v) return row[k] >= v.gte;
     if ('lt' in v) return row[k] < v.lt;
+    if ('lte' in v) return !!row[k] && row[k] <= v.lte;
+    if ('isSet' in v) return (row[k] !== undefined) === v.isSet;
     if ('not' in v) return row[k] !== v.not;
     if ('has' in v) return (row[k] || []).includes(v.has);
     if ('contains' in v) return String(row[k] || '').includes(v.contains);
@@ -16,6 +18,8 @@ const matches = (row, where = {}) => Object.entries(where).every(([k, v]) => {
   }
   return row[k] === v;
 });
+
+const changed = (row, data) => Object.fromEntries(Object.entries(data).map(([k, v]) => [k, v?.increment !== undefined ? (row[k] || 0) + v.increment : v?.decrement !== undefined ? row[k] - v.decrement : v]));
 
 /** relations: { field: [table, key] }. Every answer comes a moment later, so calls can overlap. */
 export function memoryDb(relations = {}) {
@@ -51,12 +55,17 @@ export function memoryDb(relations = {}) {
       update: (q) => {
         const row = find(q.where)[0];
         if (!row) throw Object.assign(new Error('not found'), { code: 'P2025' });
-        const data = Object.fromEntries(Object.entries(q.data).map(([k, v]) => [k, v?.increment !== undefined ? (row[k] || 0) + v.increment : v?.decrement !== undefined ? row[k] - v.decrement : v]));
-        return later(out(Object.assign(row, data), q));
+        return later(out(Object.assign(row, changed(row, q.data)), q));
       },
-      updateMany: (q) => later({ count: find(q.where).map((r) => Object.assign(r, q.data)).length }),
+      updateMany: (q) => later({ count: find(q.where).map((r) => Object.assign(r, changed(r, q.data))).length }),
       upsert(q) {
         return find(q.where).length ? this.update({ ...q, data: q.update }) : this.create({ ...q, data: q.create });
+      },
+      async delete(q) {
+        const row = find(q.where)[0];
+        if (!row) throw Object.assign(new Error('not found'), { code: 'P2025' });
+        rows.splice(rows.indexOf(row), 1);
+        return later({ ...row });
       },
       deleteMany: (q = {}) => {
         const gone = find(q.where);

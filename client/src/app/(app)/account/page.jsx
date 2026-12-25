@@ -8,6 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { AVATAR_SHAPES, ShapeAvatar } from '@/components/account/avatars';
 import { Avatar } from '@/components/account/UserMenu';
 import { toast } from '@/components/ui/dialogs';
+import { GoogleLogo, googleError, useGoogle } from '@/features/auth/Google';
 import { accountApi, fmtDate } from '@/features/account/api';
 import { ErrorNote, inputClass } from '@/features/account/ui';
 import { cn } from '@/lib/cn';
@@ -187,12 +188,12 @@ function NameForm({ profile, onSaved }) {
   );
 }
 
-function PasswordForm() {
+function PasswordForm({ has, onSaved }) {
   const [form, setForm] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const ready = form.currentPassword && form.newPassword && form.confirm;
+  const ready = (!has || form.currentPassword) && form.newPassword && form.confirm;
 
   const save = async (e) => {
     e.preventDefault();
@@ -202,7 +203,8 @@ function PasswordForm() {
     try {
       await accountApi.changePassword({ currentPassword: form.currentPassword, newPassword: form.newPassword });
       setForm({ currentPassword: '', newPassword: '', confirm: '' });
-      toast.success('Password changed');
+      toast.success(has ? 'Password changed. Your other devices are signed out.' : 'Password set');
+      onSaved();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -213,10 +215,14 @@ function PasswordForm() {
   return (
     <form onSubmit={save} className="space-y-4">
       <ErrorNote>{error}</ErrorNote>
-      <label className="block">
-        <Label>Current password</Label>
-        <input type="password" autoComplete="current-password" className={inputClass} value={form.currentPassword} onChange={set('currentPassword')} />
-      </label>
+      {has ? (
+        <label className="block">
+          <Label>Current password</Label>
+          <input type="password" autoComplete="current-password" className={inputClass} value={form.currentPassword} onChange={set('currentPassword')} />
+        </label>
+      ) : (
+        <p className="text-[13px] leading-relaxed text-white/50">You sign in with Google. Set a password to log in with your email too, for example in the Windows and Android apps.</p>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
           <Label>New password</Label>
@@ -230,10 +236,43 @@ function PasswordForm() {
       <div className="flex items-center justify-between gap-3">
         <p className="text-[12px] text-white/40">At least 8 characters, with letters and numbers.</p>
         <button type="submit" disabled={!ready || saving} className={btn.secondary}>
-          {saving ? 'Updating…' : 'Update password'}
+          {saving ? 'Saving…' : has ? 'Update password' : 'Set password'}
         </button>
       </div>
     </form>
+  );
+}
+
+function GoogleAccount({ signIn, onChanged }) {
+  const { google } = useGoogle();
+  const [busy, setBusy] = useState(false);
+  if (!google && !signIn.google) return null;
+  const disconnect = async () => {
+    setBusy(true);
+    try {
+      await accountApi.disconnectGoogle();
+      toast.success('Google disconnected');
+      onChanged();
+    } catch (err) {
+      toast.error(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-6 pt-6 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <div className="text-[13px] font-medium text-white/75 flex items-center gap-2"><GoogleLogo className="w-4 h-4" /> Google</div>
+        <p className="mt-0.5 text-[12px] text-white/40">{signIn.google ? 'Connected. You can log in with one click.' : 'Connect it to log in with one click.'}</p>
+      </div>
+      {signIn.google ? (
+        <button type="button" onClick={disconnect} disabled={busy || !signIn.password} title={signIn.password ? undefined : 'Set a password first'} className={cn(btn.secondary, 'shrink-0')}>
+          Disconnect
+        </button>
+      ) : (
+        <a href="/api/auth/google?link=1" className={cn(btn.secondary, 'shrink-0 inline-flex items-center')}>Connect Google</a>
+      )}
+    </div>
   );
 }
 
@@ -264,7 +303,7 @@ function Sessions() {
   );
 }
 
-function DeleteAccount() {
+function DeleteAccount({ hasPassword }) {
   const router = useRouter();
   const { logout } = useAuth();
   const [open, setOpen] = useState(false);
@@ -312,10 +351,12 @@ function DeleteAccount() {
       </div>
       <ErrorNote>{error}</ErrorNote>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <label className="block">
-          <Label>Your password</Label>
-          <input type="password" autoComplete="current-password" className={inputClass} value={password} onChange={(e) => setPassword(e.target.value)} />
-        </label>
+        {hasPassword && (
+          <label className="block">
+            <Label>Your password</Label>
+            <input type="password" autoComplete="current-password" className={inputClass} value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+        )}
         <label className="block">
           <Label>Type DELETE to confirm</Label>
           <input className={inputClass} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
@@ -327,7 +368,7 @@ function DeleteAccount() {
         </button>
         <button
           type="submit"
-          disabled={busy || !password || confirm !== 'DELETE'}
+          disabled={busy || (hasPassword && !password) || confirm !== 'DELETE'}
           className="h-9 px-4 rounded-[10px] text-[13px] font-semibold bg-ios-red hover:brightness-110 text-white disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {busy ? 'Deleting…' : 'Permanently delete'}
@@ -379,11 +420,19 @@ export default function AccountPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
+  const load = () =>
     accountApi
       .get()
       .then(setData)
       .catch((e) => setError(e.message));
+  useEffect(() => {
+    load();
+    // back from Google
+    const google = new URLSearchParams(window.location.search).get('google');
+    if (!google) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    if (google === 'connected') toast.success('Google connected');
+    else toast.error(googleError(google));
   }, []);
 
   if (!data) {
@@ -394,7 +443,7 @@ export default function AccountPage() {
     );
   }
 
-  const { profile, stats } = data;
+  const { profile, stats, signIn = { password: true, google: false } } = data;
   const paid = profile.plan !== 'free';
   const onSaved = (p) => {
     setData((d) => ({ ...d, profile: { ...d.profile, ...p } }));
@@ -435,7 +484,8 @@ export default function AccountPage() {
       </Section>
 
       <Section title="Security" description="Change your password and manage where you're signed in.">
-        <PasswordForm />
+        <PasswordForm key={String(signIn.password)} has={signIn.password} onSaved={load} />
+        <GoogleAccount signIn={signIn} onChanged={load} />
         <Sessions />
       </Section>
 
@@ -477,7 +527,7 @@ export default function AccountPage() {
       </Section>
 
       <Section title="Delete account" description="Permanently removes your account, projects and videos." danger>
-        <DeleteAccount />
+        <DeleteAccount hasPassword={signIn.password} />
       </Section>
     </div>
   );

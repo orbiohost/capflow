@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { hasGemini } from '../lib/ai/gemini.js';
+import { googleOn } from '../lib/google.js';
+import { mailOn } from '../lib/mail.js';
 import { aiEditorFor, getAiEditor, getBilling, getSite } from '../lib/settings.js';
 
 const router = Router();
@@ -13,7 +15,7 @@ router.get('/', async (req, res) => {
   // ai: what it takes in credits, for whoever has it
   const [site, billing, ai] = await Promise.all([getSite(), getBilling(), getAiEditor()]);
   const mine = hasGemini() && (ai.enabled || aiEditorFor(req.user, ai));
-  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' }, aiEditor: ai.enabled && hasGemini(), ai: mine ? { requestMax: ai.requestCredits, liteMax: ai.liteCredits, video: ai.videoCredits, version: ai.versionCredits, freeVideos: ai.freeVideos, asksAt: ai.askCredits } : null } });
+  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' }, aiEditor: ai.enabled && hasGemini(), signIn: { google: googleOn(), mail: mailOn() }, ai: mine ? { requestMax: ai.requestCredits, liteMax: ai.liteCredits, video: ai.videoCredits, version: ai.versionCredits, liteVideo: ai.liteVideoCredits, liteVersion: ai.liteVersionCredits, freeVideos: ai.freeVideos, asksAt: ai.askCredits } : null } });
 });
 
 export default router;

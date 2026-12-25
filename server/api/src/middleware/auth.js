@@ -1,5 +1,6 @@
 import { prisma } from '../db.js';
 import { HttpError } from '../lib/errors.js';
+import { needsVerify } from '../lib/accounts.js';
 import { readTicket } from '../lib/mcp/hidden.js';
 import { enforceExpiry } from '../lib/plans.js';
 import { endSession, readSession } from '../lib/session.js';
@@ -14,6 +15,8 @@ const fields = {
   planExpiresAt: true,
   avatar: true,
   sessionVersion: true,
+  emailVerifiedAt: true,
+  mustVerify: true,
 };
 
 // Puts the signed-in user (or null) on req.user. Only a renderer ticket used for something it isn't
@@ -37,11 +40,19 @@ export async function loadUser(req, res, next) {
     req.renderer = ticket;
   }
   req.user = user;
+  req.loggedInAt = session.at || 0;
   next();
 }
 
 export function requireUser(req, _res, next) {
   if (!req.user) return next(new HttpError(401, 'Please log in to continue.'));
+  next();
+}
+
+/** Signed in, with an address that was confirmed (when that is asked for). */
+export function requireVerified(req, _res, next) {
+  if (!req.user) return next(new HttpError(401, 'Please log in to continue.'));
+  if (needsVerify(req.user)) return next(new HttpError(403, 'Please confirm your email address first. We sent you a link.', { code: 'EMAIL_UNVERIFIED' }));
   next();
 }
 

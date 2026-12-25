@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { prisma } from '../db.js';
 import { badRequest, HttpError } from '../lib/errors.js';
 import { currentUsage, storageUsage } from '../lib/plans.js';
+import { newPassword as passwordRule, rememberGrant } from '../lib/accounts.js';
+import { requireVerified } from '../middleware/auth.js';
 import { deleteProjectFiles } from '../lib/projects.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { endSession, startSession } from '../lib/session.js';
@@ -43,11 +45,12 @@ function imageType(buf) {
 
 router.get('/', async (req, res) => {
   const [profile, projects, exports] = await Promise.all([
-    prisma.user.findUnique({ where: { id: req.user.id }, select: profileFields }),
+    prisma.user.findUnique({ where: { id: req.user.id }, select: { ...profileFields, passwordHash: true, googleId: true } }),
     prisma.project.count({ where: { userId: req.user.id } }),
     prisma.job.count({ where: { type: 'render', status: 'completed', project: { userId: req.user.id } } }),
   ]);
-  res.json({ profile, stats: { projects, exports } });
+  const { passwordHash, googleId, ...rest } = profile;
+  res.json({ profile: rest, signIn: { password: !!passwordHash, google: !!googleId }, stats: { projects, exports } });
 });
 
 router.patch('/profile', async (req, res) => {
@@ -102,12 +105,8 @@ router.post('/sessions/revoke', async (req, res) => {
 });
 
 const passwordSchema = z.object({
-  currentPassword: z.string().min(1, 'Enter your current password').max(200),
-  newPassword: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(72, 'Password must be at most 72 characters')
-    .refine((p) => /[a-zA-Z]/.test(p) && /\d/.test(p), 'Password must contain letters and numbers'),
+  currentPassword: z.string().max(200).default(''), // empty: an account that only used Google so far
+  newPassword: passwordRule,
 });
 
 // a wrong current password is a guess, so it gets the same treatment as a failed login
@@ -119,15 +118,25 @@ const passwordLimit = rateLimit({
   message: 'Too many attempts. Please wait 15 minutes.',
 });
 
+// Without a password there is nothing to ask for: then they must have logged in (with Google) a moment ago
+function freshLogin(req) {
+  if (Date.now() - req.loggedInAt > 15 * 60 * 1000) throw new HttpError(403, 'For your safety, log out and in again with Google first, then try again.', { code: 'LOGIN_AGAIN' });
+}
+
 router.post('/password', passwordLimit, async (req, res) => {
   const { currentPassword, newPassword } = passwordSchema.parse(req.body ?? {});
   const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { passwordHash: true } });
-  if (!user?.passwordHash || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
-    throw badRequest('Your current password is not correct');
-  }
+  if (!user.passwordHash) freshLogin(req);
+  else if (!(await bcrypt.compare(currentPassword, user.passwordHash))) throw badRequest('Your current password is not correct');
   if (currentPassword === newPassword) throw badRequest('The new password is the same as the old one');
 
-  await prisma.user.update({ where: { id: req.user.id }, data: { passwordHash: await bcrypt.hash(newPassword, 12) } });
+  // the other devices have to log in again
+  const { sessionVersion } = await prisma.user.update({
+    where: { id: req.user.id },
+    data: { passwordHash: await bcrypt.hash(newPassword, 12), sessionVersion: (req.user.sessionVersion || 0) + 1 },
+    select: { sessionVersion: true },
+  });
+  startSession(res, req.user.id, sessionVersion);
   res.json({ ok: true });
 });
 
@@ -191,14 +200,14 @@ function firstOfNextMonth() {
 // Projects and files go; invoices stay (tax records) but are no longer tied to a login.
 router.delete('/', passwordLimit, async (req, res) => {
   const { password } = z
-    .object({ password: z.string().min(1).max(200), confirm: z.literal('DELETE', { message: 'Type DELETE to confirm' }) })
+    .object({ password: z.string().max(200).default(''), confirm: z.literal('DELETE', { message: 'Type DELETE to confirm' }) })
     .parse(req.body ?? {});
   if (req.user.role === 'admin') throw new HttpError(403, 'Admin accounts can only be removed by another admin.');
 
-  const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, passwordHash: true } });
-  if (!user?.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
-    throw badRequest('Your password is not correct');
-  }
+  const user = await prisma.user.findUnique({ where: { id: req.user.id }, select: { id: true, email: true, passwordHash: true } });
+  if (!user.passwordHash) freshLogin(req);
+  else if (!(await bcrypt.compare(password, user.passwordHash))) throw badRequest('Your password is not correct');
+  await rememberGrant(user.email);
 
   const projects = await prisma.project.findMany({ where: { userId: user.id }, include: { jobs: true } });
   const studioMedia = await prisma.studioMedia.findMany({ where: { userId: user.id }, select: { key: true } });
@@ -209,6 +218,7 @@ router.delete('/', passwordLimit, async (req, res) => {
   // drop the rows first so shared files (duplicated projects) aren't counted as still in use
   await prisma.user.delete({ where: { id: user.id } });
   await prisma.usageEvent.deleteMany({ where: { userId: user.id } }).catch(() => {});
+  await prisma.emailToken.deleteMany({ where: { userId: user.id } }).catch(() => {});
   // what they wrote to the AI Editor and the Assistant
   await Promise.allSettled([prisma.aiRequest.deleteMany({ where: { userId: user.id } }), prisma.aiEdit.deleteMany({ where: { userId: user.id } }), prisma.aiProfile.deleteMany({ where: { id: user.id } })]);
   for (const project of projects) {
@@ -228,7 +238,7 @@ router.get('/mcp', async (req, res) => {
   res.json(await listConnections(req.user.id));
 });
 
-router.post('/mcp/tokens', rateLimit({ name: 'mcp-token', limit: 20, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }), async (req, res) => {
+router.post('/mcp/tokens', requireVerified, rateLimit({ name: 'mcp-token', limit: 20, windowMs: 60 * 60 * 1000, keyFn: (req) => req.user.id }), async (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80) || 'AI assistant';
   const count = await prisma.mcpToken.count({ where: { userId: req.user.id, kind: 'pat' } });
   if (count >= 20) throw badRequest('You have 20 tokens already. Revoke one you no longer use first.');
