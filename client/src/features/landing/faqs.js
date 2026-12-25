@@ -55,7 +55,7 @@ export const AI_EDITOR_FAQS = [
   },
   {
     q: 'What does a video by the AI Editor cost?',
-    a: 'It uses AI minutes from your plan. The first plan is free, and the exact number is shown on the button before you confirm. Other versions cost less than a new video. Changes you ask the Assistant for in the Studio are counted by how much work they are: a small one usually takes half a minute to one minute, and it asks before it uses more than four.',
+    a: 'It uses AI minutes from your plan. The first plan is free, and the exact number is shown on the button before you confirm. Other versions cost less than a new video, and your first AI video is free. The Pricing page shows how many videos each plan is enough for. Changes you ask the Assistant for in the Studio are counted by how much work they are: a small one usually takes half a minute to one minute, and it asks before it uses more than four.',
   },
 ];
 
@@ -63,7 +63,7 @@ export const AI_EDITOR_FAQS = [
 export const MORE_FAQS = [
   {
     q: 'How are minutes counted?',
-    a: 'Minutes are counted from the length of each video when it is transcribed. Editing, restyling, translating and exporting do not use minutes. Your Usage page shows every charge and how many minutes you have left.',
+    a: 'Captions take one minute for each minute of video, and an AI voice about one minute for 1,000 characters. What you ask the AI to make shows its minutes first or on your Usage page. Editing, restyling, translating and exporting do not use minutes. Your Usage page shows every charge and how many minutes you have left.',
   },
   {
     q: 'Do unused minutes carry over?',

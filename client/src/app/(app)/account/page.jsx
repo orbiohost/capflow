@@ -458,7 +458,7 @@ export default function AccountPage() {
             <p className="mt-0.5 text-[12.5px] text-white/45">
               {paid
                 ? `${profile.billingCycle ? `Billed ${profile.billingCycle} · ` : ''}active until ${fmtDate(profile.planExpiresAt)}`
-                : 'Upgrade for more caption minutes and watermark-free exports.'}
+                : 'Upgrade for more AI minutes and watermark-free exports.'}
             </p>
           </div>
           <div className="flex gap-2 shrink-0">

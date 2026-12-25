@@ -3,11 +3,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, CheckCircle2, ChevronRight, Download, Loader2, Minus, Pencil, ShieldCheck, Zap } from 'lucide-react';
-import { formatMb, GST_STATES, isValidGstin, stateName } from '@framity/shared';
+import { aiInWords, aiWorth, formatMb, GST_STATES, isValidGstin, planAi, stateName } from '@framity/shared';
 import { billingApi, invoicePdfUrl } from '@/features/billing/api';
 import { PaymentsOffNote } from '@/features/billing/PaymentsOffNote';
 import { useCheckout } from '@/features/billing/useCheckout';
 import { cn } from '@/lib/cn';
+import { useSite } from '@/lib/site';
 
 const inr = (n, d = 0) => `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: d, maximumFractionDigits: 2 })}`;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
@@ -79,6 +80,7 @@ const fmtMinutes = (m) => (m < 10 ? Math.round(m * 10) / 10 : Math.round(m));
 
 /** One-time AI-minute packs on top of a paid plan. Shown to everyone, buyable by subscribers. */
 function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
+  const ai = useSite()?.ai;
   if (!packs?.length) return null;
   const perMinute = (p) => p.price / p.minutes;
   return (
@@ -89,8 +91,8 @@ function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
         </h2>
         <p className="text-[12.5px] text-white/45 mt-0.5">
           {canBuy
-            ? 'Top up your plan with extra AI caption minutes. They never expire and are used only after your monthly minutes run out.'
-            : 'Extra AI caption minutes are available with any paid plan. Choose a plan below first.'}
+            ? 'Top up your plan with extra AI minutes. They never expire and are used only after your monthly minutes run out.'
+            : 'Extra AI minutes are available with any paid plan. Choose a plan below first.'}
         </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -115,6 +117,7 @@ function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
                 <span className="text-[15px] font-semibold text-white tabular-nums">{inr(p.price)}</span>
                 <span className="text-[11.5px] text-white/40 tabular-nums">{inr(perMinute(p), 2)}/min</span>
               </div>
+              {ai && <div className="mt-1 text-[12px] text-white/55">{aiInWords(aiWorth(p.minutes, ai))}</div>}
               <div className="text-[11px] text-white/35 tabular-nums">{gst ? `${inr(p.price * (1 + gst / 100), 2)} incl. GST · one-time` : 'One-time'}</div>
               <button
                 type="button"
@@ -140,8 +143,10 @@ const yes = <Check className="w-4 h-4 text-white/85" strokeWidth={2.4} aria-labe
 const no = <Minus className="w-4 h-4 text-white/20" aria-label="Not included" />;
 
 // [table label, short label for the phone cards, value]
-const ROWS = [
+const rowsOf = (ai) => [
   ['AI minutes', 'Minutes', (p) => `${p.minutesPerMonth} / month`],
+  // the same minutes, spent on one thing or the other
+  ...(ai ? [['or AI videos', 'or AI videos', (p) => `up to ${planAi(p, ai).videos}`], ['or small Assistant changes', 'or AI changes', (p) => `up to ${planAi(p, ai).changes}`]] : []),
   ['Storage', 'Storage', (p) => formatMb(p.storageMb)],
   ['Export quality', 'Export', (p) => RES[p.maxResolution] || p.maxResolution],
   ['No watermark', 'No watermark', (p) => (p.watermark ? no : yes)],
@@ -174,6 +179,7 @@ const buyBtn = (featured, disabled) =>
 
 /** Phones: one compact card per plan instead of a table that would need sideways scrolling. */
 function PlanCards({ plans, cycle, gst, onBuy, ...ctx }) {
+  const ROWS = rowsOf(useSite()?.ai);
   return (
     <div className="space-y-3">
       {plans.map((p) => {
@@ -221,6 +227,7 @@ function PlanCards({ plans, cycle, gst, onBuy, ...ctx }) {
 }
 
 function PlanTable({ plans, cycle, gst, current, payments, activePaid, busy, onBuy }) {
+  const ROWS = rowsOf(useSite()?.ai);
   const col = (p) => cn('px-4 align-top', p.isFeatured && 'bg-brand/[0.06]');
 
   return (

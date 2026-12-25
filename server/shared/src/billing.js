@@ -173,6 +173,22 @@ export const MINUTE_PACKS = [
   { code: 'min60', minutes: 60, price: 139 },
 ];
 
+/**
+ * What a number of AI minutes is worth in AI videos and in small changes by the Assistant: one or
+ * the other, they come from the same minutes. ai: prices in minutes, from GET /api/site (site.ai).
+ * A small change was measured at half a minute to one minute; the whole one is promised.
+ */
+export const aiWorth = (minutes, ai) => ({ videos: ai.video > 0 ? Math.floor(minutes / ai.video) : 0, changes: Math.floor(minutes) });
+
+/** The same for a plan. The Free plan gets a number of each on top of its minutes. */
+export const planAi = (plan, ai) => (plan.priceMonthly ? aiWorth(plan.minutesPerMonth, ai) : { videos: ai.freeVideos, changes: ai.freeChanges });
+
+const some = (n, one, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+/** "12 AI videos or 100 small AI changes" */
+export function aiInWords({ videos, changes }, link = 'or') {
+  return [videos > 0 && some(videos, 'AI video'), changes > 0 && some(changes, 'small AI change')].filter(Boolean).join(` ${link} `);
+}
+
 export const findMinutePack = (code) => MINUTE_PACKS.find((p) => p.code === code) || null;
 
 // What one minute of video costs us. Every number here can be changed in Admin -> Costs.

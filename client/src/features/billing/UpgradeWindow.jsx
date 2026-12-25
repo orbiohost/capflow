@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Check, CheckCircle2, HardDrive, Loader2, Lock, Sparkles, X } from 'lucide-react';
 import ShinyText from '@/components/reactbits/ShinyText';
-import { formatMb, GST_STATES } from '@framity/shared';
+import { aiInWords, formatMb, GST_STATES, planAi } from '@framity/shared';
 import { cn } from '@/lib/cn';
+import { useSite } from '@/lib/site';
 import { billingApi } from './api';
 import { PaymentsOffNote } from './PaymentsOffNote';
 import { useCheckout } from './useCheckout';
@@ -51,7 +52,12 @@ function StorageReason({ reason, fits, onClose }) {
 }
 
 // the admin-edited feature list wins; older plans without one get it built from the limits
-function featuresOf(p) {
+function featuresOf(p, ai) {
+  const forAi = ai && p.priceMonthly ? aiInWords(planAi(p, ai)) : '';
+  if (forAi) {
+    const [first, ...rest] = featuresOf(p);
+    return [first, `Enough for ${forAi}`, ...rest];
+  }
   if (p.features?.length) return p.features;
   return [
     `${p.minutesPerMonth} minutes / month`,
@@ -62,7 +68,7 @@ function featuresOf(p) {
   ];
 }
 
-function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy, recommended = false }) {
+function PlanCard({ ai, plan, cycle, current, locked, disabled, busy, onBuy, recommended = false }) {
   const yearly = cycle === 'yearly';
   const perMonth = yearly ? plan.priceYearly / 12 : plan.priceMonthly;
   const featured = plan.isFeatured;
@@ -110,7 +116,7 @@ function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy, recomme
       </button>
 
       <ul className="mt-5 pt-5 border-t border-white/[0.07] space-y-2.5 text-[12.5px] text-white/70">
-        {featuresOf(plan).map((line) => (
+        {featuresOf(plan, ai).map((line) => (
           <li key={line} className="flex gap-2">
             <Check className={cn('w-3.5 h-3.5 mt-[2px] shrink-0', featured ? 'text-brand-soft' : 'text-white/40')} strokeWidth={2.5} />
             <span>{line}</span>
@@ -152,6 +158,7 @@ function PlanCard({ plan, cycle, current, locked, disabled, busy, onBuy, recomme
 }
 
 export function UpgradeWindow({ onClose, onPaid, reason = null }) {
+  const ai = useSite()?.ai;
   const [summary, setSummary] = useState(null);
   const [plans, setPlans] = useState(null);
   const [error, setError] = useState('');
@@ -264,7 +271,7 @@ export function UpgradeWindow({ onClose, onPaid, reason = null }) {
                 {current ? `You're on the ${current.name} plan. ` : ''}
                 {reason?.reason === 'storage'
                   ? 'Upgrade for more room, or free up space.'
-                  : 'Upgrade for more caption minutes, more storage and watermark-free exports.'}
+                  : 'Upgrade for more AI minutes, more storage and watermark-free exports.'}
               </p>
               {reason?.reason === 'storage' && <StorageReason reason={reason} fits={fits} onClose={onClose} />}
               <div role="radiogroup" aria-label="Billing cycle" className="mt-5 inline-flex p-[3px] rounded-full bg-white/[0.05] border border-white/[0.08] text-[12.5px] font-medium">
@@ -296,6 +303,7 @@ export function UpgradeWindow({ onClose, onPaid, reason = null }) {
                 const locked = activePaid && !isCurrent;
                 return (
                   <PlanCard
+                    ai={ai}
                     key={p.code}
                     plan={p}
                     cycle={cycle}

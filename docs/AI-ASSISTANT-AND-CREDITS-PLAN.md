@@ -129,7 +129,36 @@ Rules for the Assistant:
 - Failed on our side: free. Stopped by the user: only what was used.
 - Undo does not give credits back, and the panel says so.
 
-### What each plan gets
+### Final: what each plan gets, and what is left for us
+
+One balance of AI minutes. The numbers for videos and changes are "or", not "and". Prices and minutes stay as they are.
+
+| Plan | Price | AI minutes | AI videos, or | small AI changes | Left, all minutes on AI at ₹2 | Left, all on captions at ₹2.22 | Left, yearly plan at ₹2 |
+|---|---|---|---|---|---|---|---|
+| Free | ₹0 | 2, once | 1 free, and | 5 free | costs us about ₹15 to ₹20 once | | |
+| Mini | ₹99 | 20 | 2 | 20 | 52% | 48% | 43% |
+| Basic | ₹199 | 45 | 5 | 45 | 46% | 41% | 36% |
+| Plus | ₹499 | 100 | 12 | 100 | 48% | 44% | 39% |
+| Pro | ₹1,299 | 280 | 35 | 280 | 46% | 41% | 35% |
+| Business | ₹4,199 | 850 | 106 | 850 | 46% | 42% | 36% |
+
+"Left" is the share of the price, without GST, after minutes, full storage and the payment fee, before the fixed bills
+of ₹1,800 a month. ₹2 is the ceiling: Quick was measured at ₹1.17 a minute, an AI video is estimated at ₹1.50 a minute.
+
+| Pack | Price | Worth | Left at ₹2 a minute |
+|---|---|---|---|
+| 15 minutes | ₹39 | 1 video or 15 changes | ₹8 |
+| 30 minutes | ₹69 | 3 videos or 30 changes | ₹7 |
+| 60 minutes | ₹139 | 7 videos or 60 changes | ₹15 |
+
+- AI videos: minutes / 8, rounded down. Changes: 1 minute each, although small ones were measured at 0.5 to 1.
+- Everybody's first AI video is free, also on paid plans. That is another ₹12, once per account.
+- Shown on the home page, Pricing (cards, comparison, "What AI minutes are for"), Billing, the packs and the upgrade
+  window, from the settings in Admin -> AI Editor (`planAi` in `server/shared/src/billing.js`). Visitors see it once the
+  AI Editor is on for everybody; admins and test accounts see it before.
+- Still to confirm with real use: Smart, and one real AI video.
+
+### What each plan gets (first proposal)
 
 No new allowance and no new counter: AI uses the plan's normal minutes.
 

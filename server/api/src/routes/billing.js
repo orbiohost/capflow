@@ -202,7 +202,7 @@ router.post('/checkout-minutes', checkoutLimit, async (req, res) => {
   if (!hasActivePaidPlan(user)) throw badRequest('Extra minutes are for subscribers. Choose a plan first.');
 
   const customer = customerOf(user);
-  const name = `${pack.minutes} AI caption minutes`;
+  const name = `${pack.minutes} AI minutes`;
   const q = quote({
     user,
     plan: null,

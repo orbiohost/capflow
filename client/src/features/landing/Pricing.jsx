@@ -6,9 +6,9 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Building2, Check, Mail, MessageCircle, Minus } from 'lucide-react';
-import { DEFAULT_PLANS, formatMb as formatMbSafe } from '@framity/shared';
+import { aiInWords, DEFAULT_PLANS, formatMb as formatMbSafe, planAi } from '@framity/shared';
 import { cn } from '@/lib/cn';
-import { COMPARE_GROUPS, CONTACT_PLANS, NO, YES, planCaveat, planPoints, rowDiffers } from './planCompare';
+import { compareGroups, CONTACT_PLANS, NO, YES, planCaveat, planPoints, rowDiffers } from './planCompare';
 import { useSite } from '@/lib/site';
 import { Countdown, offerPriceFor, useOffer } from './offer';
 
@@ -69,7 +69,7 @@ function CycleToggle({ cycle, setCycle }) {
   );
 }
 
-function PlanCard({ plan, cycle, offerState }) {
+function PlanCard({ plan, cycle, offerState, ai }) {
   const price = priceView(plan, cycle, offerState);
   const featured = plan.isFeatured;
   const badge = featured ? 'Recommended' : price.deal ? 'Offer' : null;
@@ -123,7 +123,7 @@ function PlanCard({ plan, cycle, offerState }) {
       </Link>
 
       <ul className="mt-6 pt-5 border-t border-white/[0.07] space-y-2.5 text-[13.5px] text-white/70">
-        {planPoints(plan).map(([strong, rest]) => (
+        {planPoints(plan, ai).map(([strong, rest]) => (
           <li key={strong + rest} className="flex gap-2.5">
             <Check className={cn('w-4 h-4 mt-[1px] shrink-0', tone === 'featured' ? 'text-brand-soft' : 'text-white/45')} strokeWidth={2.4} />
             <span>
@@ -140,20 +140,21 @@ function PlanCard({ plan, cycle, offerState }) {
 
 /** Agencies and teams: the business plan as a conversation, not a card. */
 function BusinessSection({ plan, cycle }) {
-  const contact = useSite()?.contact;
+  const site = useSite(), contact = site?.contact;
   const phone = (contact?.phone || '').replace(/[^\d]/g, '');
   const subject = encodeURIComponent('Framity Business plan');
   const mail = contact?.email ? `mailto:${contact.email}?subject=${subject}` : null;
   const whatsapp = phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${subject}` : null;
   const from = cycle === 'yearly' ? Math.round(plan.priceYearly / 12) : plan.priceMonthly;
   const points = [
-    `${plan.minutesPerMonth}+ AI caption minutes a month, or a custom amount`,
+    `${plan.minutesPerMonth}+ AI minutes a month, or a custom amount`,
+    site?.ai && `Enough for ${aiInWords(planAi(plan, site.ai))}`,
     `${formatMbSafe(plan.storageMb)} cloud storage`,
     `${plan.maxResolution === 'original' ? 'Up to 4K' : plan.maxResolution} export${plan.transparentExport ? ', transparent & green screen' : ''}`,
     'GST invoice with your company GSTIN',
     'Priority support on WhatsApp and email',
     'Volume pricing for agencies and multiple clients',
-  ];
+  ].filter(Boolean);
   return (
     <section className="mt-8 rounded-2xl border border-white/[0.09] bg-white/[0.02] p-6 sm:p-8 lg:p-10" aria-labelledby="business-heading">
       <div className="grid gap-8 lg:grid-cols-[1.1fr_1.4fr_auto] lg:items-center">
@@ -225,12 +226,12 @@ function DiffSwitch({ on, setOn }) {
   );
 }
 
-const visibleGroups = (plans, diffOnly) =>
-  COMPARE_GROUPS.map((g) => ({ ...g, rows: diffOnly ? g.rows.filter((r) => rowDiffers(r, plans)) : g.rows })).filter((g) => g.rows.length);
+const visibleGroups = (plans, diffOnly, ai) =>
+  compareGroups(ai).map((g) => ({ ...g, rows: diffOnly ? g.rows.filter((r) => rowDiffers(r, plans)) : g.rows })).filter((g) => g.rows.length);
 
 /** Desktop: every plan in one table; the plan header sticks under the navbar. */
-function CompareTable({ plans, cycle, offerState, diffOnly, top }) {
-  const groups = visibleGroups(plans, diffOnly);
+function CompareTable({ plans, cycle, offerState, diffOnly, top, ai }) {
+  const groups = visibleGroups(plans, diffOnly, ai);
   return (
     <table className="w-full text-[13.5px] border-separate border-spacing-0">
       <caption className="sr-only">Plan comparison</caption>
@@ -321,7 +322,7 @@ function PlanSelect({ plans, value, onChange, cycle, offerState, label }) {
 }
 
 /** Phones: pick two plans, see them side by side. */
-function CompareTwo({ plans, cycle, offerState, diffOnly, top }) {
+function CompareTwo({ plans, cycle, offerState, diffOnly, top, ai }) {
   const featured = plans.findIndex((p) => p.isFeatured);
   const bIdx = featured > 0 ? featured : Math.min(1, plans.length - 1);
   const [a, setA] = useState(plans[Math.max(0, bIdx - 1)]?.code);
@@ -333,7 +334,7 @@ function CompareTwo({ plans, cycle, offerState, diffOnly, top }) {
   }, [plans]); // eslint-disable-line react-hooks/exhaustive-deps
   const pair = [plans.find((p) => p.code === a), plans.find((p) => p.code === b)].filter(Boolean);
   if (pair.length < 2) return null;
-  const groups = visibleGroups(pair, diffOnly);
+  const groups = visibleGroups(pair, diffOnly, ai);
   const cols = 'grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-3';
   return (
     <div>
@@ -363,6 +364,37 @@ function CompareTwo({ plans, cycle, offerState, diffOnly, top }) {
   );
 }
 
+/** What takes AI minutes, how many, and what takes none. */
+function MinutesGuide({ ai }) {
+  const rows = [
+    ...(ai ? [
+      ['A finished AI video', `${ai.video} minutes`, 'With plan, titles, music and AI voice'],
+      ['Another version of it', `${ai.version} minutes`, 'Shorter, another shape or another language'],
+      ['A small change by the Assistant', '\u00bd to 1 minute', `Larger ones take more. It asks before it uses more than ${ai.asksAt}`],
+    ] : []),
+    ['Captions', '1 minute', 'For each minute of video'],
+    ['An AI voice', '1 minute', 'For about 1,000 characters of text'],
+    ['Editing, effects, music, export', 'None', 'As much as you like, on every plan'],
+  ];
+  return (
+    <section className="mt-16" aria-labelledby="minutes-heading">
+      <h3 id="minutes-heading" className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-white">What AI minutes are for</h3>
+      <p className="mt-1 text-[14px] text-white/50">One balance for everything. Use it the way you like, and top it up on any paid plan.</p>
+      <dl className="mt-6 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.map(([what, takes, note]) => (
+          <div key={what} className="py-4 border-t border-white/[0.08]">
+            <div className="flex items-baseline justify-between gap-3">
+              <dt className="text-[14px] text-white/85">{what}</dt>
+              <dd className="shrink-0 text-[14px] font-semibold text-white tabular-nums">{takes}</dd>
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-white/45">{note}</p>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function Pricing({ heading = true, compare = false }) {
   // live plans from the server; the shared defaults show until they arrive (or if the API is down)
   const [plans, setPlans] = useState(DEFAULT_PLANS);
@@ -370,6 +402,7 @@ export function Pricing({ heading = true, compare = false }) {
   const [showCompare, setShowCompare] = useState(compare);
   const [diffOnly, setDiffOnly] = useState(false);
   const offerState = useOffer();
+  const ai = useSite()?.ai;
   const top = useNavOffset();
   const cards = plans.filter((p) => !CONTACT_PLANS.includes(p.code));
   const business = plans.find((p) => CONTACT_PLANS.includes(p.code));
@@ -400,11 +433,13 @@ export function Pricing({ heading = true, compare = false }) {
 
       <div className={cn('grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-7', cards.length >= 6 ? 'lg:grid-cols-3' : cards.length === 5 ? 'xl:grid-cols-5' : cards.length === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3')}>
         {cards.map((plan) => (
-          <PlanCard key={plan.code} plan={plan} cycle={cycle} offerState={offerState} />
+          <PlanCard key={plan.code} ai={ai} plan={plan} cycle={cycle} offerState={offerState} />
         ))}
       </div>
       {business && <BusinessSection plan={business} cycle={cycle} />}
       <p className="mt-6 text-center text-[12.5px] text-white/40">Pay with UPI, cards or netbanking via Razorpay. Every payment comes with a GST invoice.</p>
+
+      <MinutesGuide ai={ai} />
 
       <div id="compare" className="mt-20 scroll-mt-24">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-2">
@@ -417,10 +452,10 @@ export function Pricing({ heading = true, compare = false }) {
         {showCompare ? (
           <>
             <div className="hidden lg:block">
-              <CompareTable plans={cards} cycle={cycle} offerState={offerState} diffOnly={diffOnly} top={top} />
+              <CompareTable ai={ai} plans={cards} cycle={cycle} offerState={offerState} diffOnly={diffOnly} top={top} />
             </div>
             <div className="lg:hidden">
-              <CompareTwo plans={cards} cycle={cycle} offerState={offerState} diffOnly={diffOnly} top={top} />
+              <CompareTwo ai={ai} plans={cards} cycle={cycle} offerState={offerState} diffOnly={diffOnly} top={top} />
             </div>
           </>
         ) : (
