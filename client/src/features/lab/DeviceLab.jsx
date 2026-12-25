@@ -107,7 +107,7 @@ export function DeviceLab() {
 
   const download = () => {
     const url = URL.createObjectURL(new Blob([report()], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: `capflow-device-${Date.now()}.json` });
+    const a = Object.assign(document.createElement('a'), { href: url, download: `framity-device-${Date.now()}.json` });
     a.click();
     URL.revokeObjectURL(url);
   };

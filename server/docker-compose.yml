@@ -7,8 +7,8 @@
 #
 # Only `api`, `worker` and `setup` get the .env file. The client has no secrets at all.
 
-# keeps container/volume names stable (capflow-api-1, capflow_huggingface_cache) whatever the folder is called
-name: capflow
+# keeps container/volume names stable (framity-api-1, framity_huggingface_cache) whatever the folder is called
+name: framity
 
 services:
   api:

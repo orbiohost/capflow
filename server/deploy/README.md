@@ -224,12 +224,12 @@ Change the GPU type or the spend cap with `FRAMITY_GPU` / `FRAMITY_MAX_CONTAINER
 | Image (api, client, worker, importer, renderer) | every Docker image builds, the API loads and the site answers |
 | Deploy to VPS | only on a push to `main`, or **Actions → CI/CD → Run workflow** with "Deploy" ticked, and only if every check passes. Afterwards `/api/health` must answer with the new build |
 
-The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy/remote-deploy.sh` on the server, which:
+The deploy uploads the code to `/opt/framity-incoming`, then runs `server/deploy/remote-deploy.sh` on the server, which:
 
-1. backs up `/opt/capflow` to `/opt/capflow-prev-ci-<timestamp>` (keeps the newest 3; your own `/opt/capflow-prev-<timestamp>` backups are left alone),
+1. backs up `/opt/framity` to `/opt/framity-prev-ci-<timestamp>` (keeps the newest 3; your own `/opt/framity-prev-<timestamp>` backups are left alone),
 2. copies the new code in, keeping `server/.env`, `server/storage`, certificates and `node_modules`,
 3. runs `deploy/deploy.sh` (build images, update the database, restart, wait until the API and the site are healthy),
-4. **if anything fails, restores the backup and redeploys it**, so the site stays up. The log is in `/opt/capflow-deploy.log`.
+4. **if anything fails, restores the backup and redeploys it**, so the site stays up. The log is in `/opt/framity-deploy.log`.
 
 ### One-time setup
 
@@ -243,7 +243,7 @@ The deploy uploads the code to `/opt/capflow-incoming`, then runs `server/deploy
    ```
 3. In GitHub → **Settings → Secrets and variables → Actions** add:
    - Secrets: `VPS_HOST` (server address), `VPS_USER` (`root`), `VPS_SSH_KEY` (contents of `framity_deploy`), optionally `VPS_PORT` and `VPS_KNOWN_HOSTS` (output of `ssh-keyscan <server>`).
-   - Variables: `APP_URL` (e.g. `https://framity.com`, written to the server's `.env` and checked after each deploy), optionally `VPS_PATH` (default `/opt/capflow`).
+   - Variables: `APP_URL` (e.g. `https://framity.com`, written to the server's `.env` and checked after each deploy), optionally `VPS_PATH` (default `/opt/framity`).
 4. Optional: under **Settings → Environments → production** add yourself as a required reviewer, so every deploy waits for a click.
 
 `server/.env` is never uploaded: it stays only on the server. The first install is still done by hand (above); CI/CD handles every update after that.
@@ -264,7 +264,7 @@ Keep the old domain running for a while: Studio projects that were never synced 
 ### Rolling back by hand
 
 ```bash
-ls -dt /opt/capflow-prev-*                    # newest first (the pipeline's are -prev-ci-*)
-rsync -a --delete --exclude=/server/.env /opt/capflow-prev-<timestamp>/ /opt/capflow/
-cd /opt/capflow/server && ./deploy/deploy.sh
+ls -dt /opt/framity-prev-*                    # newest first (the pipeline's are -prev-ci-*)
+rsync -a --delete --exclude=/server/.env /opt/framity-prev-<timestamp>/ /opt/framity/
+cd /opt/framity/server && ./deploy/deploy.sh
 ```

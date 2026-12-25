@@ -206,7 +206,7 @@ project's folder). Users can also make folders of their own and upload files to 
 
 Moving from the old local `server/storage/` folder? Run `cd server && npm run move-storage-to-s3` once. It uploads every file under the same key existing projects point at, then deletes the local folder.
 
-Use a separate database for development (e.g. `.../capflow-dev`) so you never test against real users' data.
+Use a separate database for development (e.g. `.../framity-dev`) so you never test against real users' data.
 
 ---
 

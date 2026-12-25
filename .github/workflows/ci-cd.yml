@@ -10,7 +10,7 @@
 #   VPS_PORT         optional, default 22
 #   VPS_KNOWN_HOSTS  optional, output of `ssh-keyscan <host>` (pins the host key)
 # Repository variables (optional):
-#   VPS_PATH         live folder on the server, default /opt/capflow
+#   VPS_PATH         live folder on the server, default /opt/framity
 #   APP_URL          public URL, e.g. https://framity.com: written to the server's .env and
 #                    checked after the deploy
 #                    (the Windows and Android apps open this address too)
@@ -182,7 +182,7 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     env:
-      VPS_PATH: ${{ vars.VPS_PATH || '/opt/capflow' }}
+      VPS_PATH: ${{ vars.VPS_PATH || '/opt/framity' }}
       SHA: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
