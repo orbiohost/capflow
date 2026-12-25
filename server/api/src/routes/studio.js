@@ -28,6 +28,7 @@
 //   PUT    /api/studio/projects/:id/agent/previews/:previewId   a preview video the editor rendered for an assistant
 //   POST   /api/studio/projects/:id/agent/previews/:previewId   { progress } how far it is
 //   PUT    /api/studio/projects/:id/agent/sounds/:soundId   a sound the editor made for an assistant
+//   POST   /api/studio/cutout?title=              a photo as the body: its background removed (lib/photoCutout.js)
 //   POST   /api/studio/projects/:id/agent/hidden   { error } the server's own editor could not open the project
 //
 // Every save also updates the project's Storage folder (lib/storage.js), so the media library
@@ -38,10 +39,11 @@
 // silently.
 //
 // A project can be shared (lib/sharing.js): accessTo() says whose it is and what this person may do.
-import { Router } from 'express';
+import express, { Router } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import { prisma } from '../db.js';
+import { CUTOUT_MAX_BYTES } from '@framity/shared/studio/photoCutout';
 import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
@@ -53,6 +55,7 @@ import { hiddenFailed } from '../lib/mcp/hidden.js';
 import { dropPreviews, previewProgress, receivePreview } from '../lib/mcp/previews.js';
 import { serverWork, startWork } from '../lib/mcp/serverWork.js';
 import { receiveSound } from '../lib/mcp/sounds.js';
+import { cutOutPhoto, cutoutFile } from '../lib/photoCutout.js';
 import { cleanLine, hasVoice, speak, spokenFile } from '../lib/speech.js';
 import { answerRequest, isPaused, setPaused } from '../lib/mcp/editorLink.js';
 import { accessTo, addComment, changeComment, cleanClient, deleteComment, deleteSharing, enter, joinWith, listComments, makeLink, moved, removeLink, removeMember, setRole, sharedWith, sharingOf } from '../lib/sharing.js';
@@ -269,6 +272,27 @@ router.get('/voice/:voiceId/file', (req, res) => {
   const file = spokenFile(req.user.id, req.params.voiceId);
   if (!file) throw notFound('This voice is no longer kept. Make it again.');
   res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'private, no-store' }).send(file);
+});
+
+// ---- a photo without its background: the photo is the body -> { id, minutes } or { running, work_id } ---
+
+router.post('/cutout', perUser('studio-cutout', 120, 60 * 60 * 1000), express.raw({ type: 'image/*', limit: CUTOUT_MAX_BYTES }), async (req, res) => {
+  if (!Buffer.isBuffer(req.body)) throw badRequest('Send a photo');
+  const title = typeof req.query.title === 'string' && req.query.title ? req.query.title.slice(0, 120) : null;
+  res.json(await startWork(req.user.id, 'cutout', async (report) => {
+    const { id, minutes } = await cutOutPhoto(req.user, req.body, { title, report });
+    return { id, minutes };
+  }, { wait: 20_000 }));
+});
+
+router.get('/cutout/work/:workId', async (req, res) => {
+  res.json(await serverWork(req.user.id, 'cutout', req.params.workId, { wait: 20_000 }));
+});
+
+router.get('/cutout/:cutoutId/file', (req, res) => {
+  const file = cutoutFile(req.user.id, req.params.cutoutId);
+  if (!file) throw notFound('This cutout is no longer kept. Make it again.');
+  res.set({ 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-store' }).send(file);
 });
 
 router.put('/projects/:id/agent/sounds/:soundId', async (req, res) => {

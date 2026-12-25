@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, Crosshair, Crop, Film, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap, ZoomIn } from 'lucide-react';
+import { ChevronDown, Crosshair, Crop, Film, ImageMinus, Mic2, Music2, ScanFace, Scissors, Sparkles, Speech, Wand2, Waves, Zap, ZoomIn } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, frameSize, makeClip, newProject, setAspect, uid, valueAt } from '../../model';
 import * as ops from '../../ops';
@@ -15,8 +15,10 @@ import { db } from '../../db';
 import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';
 import { silentRanges } from '../../engine/silence';
+import { CUTOUT_MINUTES } from '@framity/shared/studio/photoCutout';
 import { useT } from '../../i18n';
 import { autoZoomTask } from '../../saas';
+import { PhotoCutoutButton } from '../PhotoCutoutButton';
 import { Btn, InfoTip, Slider } from '../ui';
 
 const S = () => useStudio.getState();
@@ -376,6 +378,7 @@ function AiTools({ openTab }) {
 
       <Group title="Video">
         <ToolRow icon={Sparkles} title={t('Remove background')} hint="Cut out the person" action={<CutoutButton onClick={cutout} />} />
+        <ToolRow icon={ImageMinus} title={t('Cut out a photo')} hint="Products, people, animals, anything" info={`Clean edges, also around hair. Uses ${CUTOUT_MINUTES} AI minutes per photo; the original stays in your media.`} action={<PhotoCutoutAction />} />
         <ToolRow icon={Crop} title={t('Auto reframe')} hint={`Follow the face at ${reframeTo}`} info="Changes the project shape and keyframes each clip." action={run('Reframe', reframe)}>
           <Chips value={reframeTo} onChange={setReframeTo} options={[['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']]} />
         </ToolRow>
@@ -429,6 +432,15 @@ function TargetLine() {
       )}
     </div>
   );
+}
+
+/** For the selected photo, else the one under the playhead. */
+function PhotoCutoutAction() {
+  const id = useStudio((s) => {
+    const sel = s.doc?.clips.find((c) => c.id === s.selection[s.selection.length - 1]);
+    return (sel || s.doc?.clips.find((c) => c.kind === 'image' && s.time >= c.start && s.time < clipEnd(c)))?.id;
+  });
+  return <PhotoCutoutButton clipId={id} className="st-ai-act" />;
 }
 
 function CutoutButton({ onClick }) {

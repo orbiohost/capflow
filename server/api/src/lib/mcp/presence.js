@@ -96,6 +96,7 @@ const LABELS = {
   align_clips: 'Lining clips up',
   grade_color: 'Grading the colours',
   track_video: 'Tracking the video',
+  cut_out_photo: 'Cutting out a photo',
   remove_object: 'Removing an object',
   ai_video: 'Running an AI model on a video',
   make_captions: 'Listening to the speech',

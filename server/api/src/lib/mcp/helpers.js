@@ -269,7 +269,7 @@ export const CLIP_CHANGES = {
     role: { type: 'string', enum: AUDIO_ROLES, description: 'What it is; speech makes ducked clips quieter' }, duck: { type: 'boolean', description: 'For music: gets quieter by itself while someone speaks' } } },
   crop: { type: ['object', 'null'], description: 'Videos and pictures: cut off each side, 0..0.95 of the picture. null: none', properties: { left: { type: 'number' }, top: { type: 'number' }, right: { type: 'number' }, bottom: { type: 'number' } } },
   fit: { type: 'string', enum: FITS, description: 'contain: all of it shows; cover: fills the frame, the rest is cut' },
-  remove_background: { type: 'boolean', description: 'AI cut-out of the person, without a green screen' },
+  remove_background: { type: 'boolean', description: 'AI cut-out of the person, without a green screen. A photo of anything else: cut_out_photo' },
   green_screen: { type: ['object', 'null'], description: 'Makes one colour see-through (default green). null takes it off', properties: { color: { type: 'string' }, tolerance: { type: 'number', description: '0..1' }, softness: { type: 'number', description: '0..1' }, spill: { type: 'number', description: '0..1' } } },
   color: { type: 'object', description: 'Colour correction, each -100..100', properties: Object.fromEntries(COLOR_KEYS.map((k) => [k, { type: 'number' }])) },
   fade: { type: 'object', properties: { in: { type: 'number' }, out: { type: 'number' } }, description: 'Opacity fade in / out, seconds' },

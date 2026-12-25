@@ -132,29 +132,36 @@ export function voicePieces(text, max = PER_CALL) {
 
 // ---- Cueito ---
 
-let busy = 0;
-const queue = [];
-async function turn(work) {
-  if (busy >= AT_ONCE) await new Promise((go) => queue.push(go));
-  else busy++;
-  try {
-    return await work();
-  } finally {
-    const next = queue.shift();
-    if (next) next(); // it takes over this place
-    else busy--;
-  }
+/** A queue: turn(work) runs the work when fewer than `atOnce` others are running. */
+export function inTurns(atOnce) {
+  let busy = 0;
+  const queue = [];
+  return async (work) => {
+    if (busy >= atOnce) await new Promise((go) => queue.push(go));
+    else busy++;
+    try {
+      return await work();
+    } finally {
+      const next = queue.shift();
+      if (next) next(); // it takes over this place
+      else busy--;
+    }
+  };
 }
+const turn = inTurns(AT_ONCE);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let pauseUnit = 1000; // checks make it short
 export const setPauseUnit = (ms) => (pauseUnit = ms);
 
-let awayUntil = 0;
-async function request(path, init, { wait = WAIT_MS } = {}) {
+const awayUntil = new Map(); // path -> time
+const WORDS = { late: LATE, away: AWAY, refused: 'This text could not be read out. Try other words, or a shorter text.' };
+
+/** POST to Cueito; resolves to the body as a Buffer. words: what users read when it fails. */
+export async function askCueito(path, init, { wait = WAIT_MS, words = WORDS } = {}) {
   for (let i = 1; ; i++) {
     // the one before it waited for nothing: those behind it in the queue don't wait as long again
-    if (Date.now() < awayUntil) throw new HttpError(504, LATE);
+    if (Date.now() < (awayUntil.get(path) || 0)) throw new HttpError(504, words.late);
     let res;
     try {
       res = await fetch(`${cueitoUrl()}${path}`, { ...init(), method: 'POST', signal: AbortSignal.timeout(wait) });
@@ -162,15 +169,15 @@ async function request(path, init, { wait = WAIT_MS } = {}) {
     } catch (err) {
       // no answer in time may still have been made (and paid), so it is not sent twice
       console.error('speech: Cueito', path, err.name, err.message);
-      if (err.name !== 'TimeoutError') throw new HttpError(503, AWAY);
-      awayUntil = Date.now() + 5000;
-      throw new HttpError(504, LATE);
+      if (err.name !== 'TimeoutError') throw new HttpError(503, words.away);
+      awayUntil.set(path, Date.now() + 5000);
+      throw new HttpError(504, words.late);
     }
     const why = (await res.text().catch(() => '')).slice(0, 300);
     if (![429, 500, 503, 504].includes(res.status) || i >= TRIES) {
       console.error(`speech: Cueito ${path} answered ${res.status}: ${why}`);
-      if (res.status === 400) throw new HttpError(422, 'This text could not be read out. Try other words, or a shorter text.');
-      throw new HttpError(503, AWAY);
+      if (res.status === 400 || res.status === 413) throw new HttpError(422, words.refused);
+      throw new HttpError(503, words.away);
     }
     const after = Number(res.headers.get('retry-after'));
     await sleep((after > 0 ? Math.min(after, 30) : 2 ** i) * pauseUnit);
@@ -180,7 +187,7 @@ async function request(path, init, { wait = WAIT_MS } = {}) {
 async function make({ text, voice, instructions, ...how }, onWait) {
   const parts = await Promise.all(voicePieces(text).map((input) => turn(async () => {
     onWait?.();
-    const wav = await request('/audio/speech', () => ({
+    const wav = await askCueito('/audio/speech', () => ({
       headers: { Authorization: `Bearer ${cueitoKey()}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: MODEL, input, voice, response_format: 'wav', ...(instructions ? { instructions } : {}), ...how }), // how: speed, pitch, emotion, style, strength, seed, when set
     }));
@@ -335,7 +342,7 @@ export async function charge(userId, minutes, { projectId = null, title = null, 
 export async function wordTimes(user, { file, seconds }, info = {}) {
   try {
     await assertCanProcess(user.id);
-    const body = await turn(() => request('/audio/transcriptions', () => {
+    const body = await turn(() => askCueito('/audio/transcriptions', () => {
       const form = new FormData();
       form.append('file', new Blob([file], { type: 'audio/wav' }), 'voice.wav');
       form.append('model', defaultSpeechModel());

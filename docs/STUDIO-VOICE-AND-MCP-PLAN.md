@@ -341,5 +341,8 @@ Checked against https://cueito.com/docs and with the real API.
   ask for another take, never promises the same one.
 - **Hinglish captions** ask for `language=hinglish`. Before, "service center" could come back as "sarvis sentar". When
   Cueito refuses it (400), the old way (Hindi with a prompt) is used.
-- **Not used:** speaker labels, async jobs, Kiwi (photo cutout, $0.005 a picture), and the fields that still answer
+- **Not used:** speaker labels, async jobs, and the fields that still answer
   `feature_unavailable` (vocabulary, smart mode, translation).
+- **Photo cutout (Kiwi):** "Cut out a photo" in the AI tools and in Mask & cutout, and the tool `cut_out_photo`. Any subject,
+  0.25 AI minutes a photo ($0.005 for us), once per photo. The clip keeps its place, keyframes and effects; the photo stays
+  in the media (`cutoutOf` on the new entry), so going back is free. Rotated phone photos come back the right way up.

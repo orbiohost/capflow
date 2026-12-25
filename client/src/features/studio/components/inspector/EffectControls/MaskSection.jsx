@@ -13,6 +13,8 @@ import { loadSegmenter, segmenterReady, trackFaces } from '../../../engine/ai';
 import { getPlayer } from '../../../engine/player';
 import { getImage } from '../../../media';
 import { useT } from '../../../i18n';
+import { CUTOUT_MINUTES } from '@framity/shared/studio/photoCutout';
+import { PhotoCutoutButton } from '../../PhotoCutoutButton';
 import { Btn, ColorInput, InfoTip, Select, Slider, Toggle } from '../../ui';
 import { upd } from '../common';
 
@@ -160,7 +162,13 @@ export function MaskSection({ clip }) {
       {isVisualMedia && (
         <div>
           <Sub>{t('Remove background')}</Sub>
-          <Toggle label="AI background removal (no green screen)" checked={clip.cutout} onChange={toggleCutout} />
+          {clip.kind === 'image' && (
+            <div className="st-row">
+              <span className="flex-1 min-w-0">{t('Cut out a photo')}<InfoTip>{`Products, people, animals, anything, with clean edges. Uses ${CUTOUT_MINUTES} AI minutes per photo.`}</InfoTip></span>
+              <PhotoCutoutButton clipId={clip.id} />
+            </div>
+          )}
+          <Toggle label={clip.kind === 'image' ? 'Free cutout of people' : 'AI background removal (no green screen)'} checked={clip.cutout} onChange={toggleCutout} />
           {clip.cutout && (segState === 'loading' || segState === 'failed') && <p className="st-label">{segState === 'loading' ? 'Downloading the model…' : segState === 'failed' ? 'Model failed to load (needs internet the first time).' : null}</p>}
         </div>
       )}

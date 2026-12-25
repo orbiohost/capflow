@@ -1368,6 +1368,79 @@ await check('add_voiceover and update_voiceover: one undo, right times, clear re
     assert.deepEqual([version(), charges.length], [v, taken]);
   }));
 });
+await check('cut_out_photo: the clip keeps everything, paid once, going back and failures are free', async () => {
+  const { cutOutPhoto, cutoutFile } = await import('../src/lib/photoCutout.js');
+  const webp = Buffer.alloc(64); // 640 x 480 with transparency
+  webp.write('RIFF', 0); webp.writeUInt32LE(56, 4); webp.write('WEBPVP8X', 8); webp.writeUInt32LE(10, 16); webp[20] = 0x10; webp.writeUIntLE(639, 24, 3); webp.writeUIntLE(479, 27, 3);
+  const jpg = (n) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(100, n)]);
+  let answer = () => [200, webp], asked = 0;
+  const fake = http.createServer(async (req, res) => {
+    const parts = [];
+    for await (const p of req) parts.push(p);
+    const sent = Buffer.concat(parts).toString('latin1');
+    asked += 1;
+    assert.ok(req.url === '/v1/images/background-removal' && sent.includes('kiwi') && sent.includes('photo.jpeg'));
+    const [status, body] = answer();
+    res.writeHead(status).end(body);
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => fake.once('listening', r));
+  const { CUEITO_API_KEY: key, CUEITO_BASE_URL: base } = process.env, { error } = console;
+  Object.assign(process.env, { CUEITO_API_KEY: 'check', CUEITO_BASE_URL: `http://127.0.0.1:${fake.address().port}/v1` });
+  console.error = () => {};
+  setPauseUnit(1);
+  const user = { id: 'u' };
+  charges.length = 0;
+  Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+  const clip = makeClip('image', { mediaId: 'm_photo', duration: 5, name: 'Bottle.jpg' });
+  clip.transform = { ...clip.transform, x: 0.3, scale: 0.4 };
+  clip.cutout = true;
+  try {
+    await withStorage('cutout', async (project_id, now, version) => {
+      const row = rows.get(project_id), doc = JSON.parse(row.doc);
+      doc.media.push({ id: 'm_photo', name: 'Bottle.jpg', type: 'image', width: 640, height: 480 }, { id: 'm_film', name: 'a.mp4', type: 'video', duration: 5 });
+      row.doc = JSON.stringify(doc);
+      const { send } = s3;
+      s3.send = async (c) => (c.constructor.name === 'GetObjectCommand' ? { Body: { transformToByteArray: async () => jpg(1) } } : send(c));
+      const find = prisma.studioMedia.findFirst;
+      prisma.studioMedia.findFirst = async ({ where }) => (where.mediaId === 'm_photo' ? { key: 'users/u/uploads/a.jpg', size: 104 } : null);
+      const tool = (args) => TOOLS_BY_NAME.get('cut_out_photo').run(user, { project_id, ...args });
+      try {
+        const r = await tool({ clip_id: clip.id });
+        const c = now().clips.find((x) => x.id === clip.id), m = now().media.find((x) => x.id === r.media_id);
+        assert.deepEqual([version(), c.mediaId, c.transform.x, c.transform.scale, c.cutout, c.duration], [2, m.id, 0.3, 0.4, false, 5]);
+        assert.deepEqual([m.cutoutOf, m.type, m.width, m.name, r.ai_minutes_used], ['m_photo', 'image', 640, 'Bottle cutout.webp', 0.25]);
+        assert.deepEqual(charges.map((x) => [x.kind, x.minutes]), [['cutout', 0.25]]);
+        // the project has it already: free, and Cueito is not asked
+        const again = await tool({ media_id: 'm_photo' });
+        assert.deepEqual([again.media_id, again.ai_minutes_used, asked, charges.length], [m.id, 0, 1, 1]);
+        for (const [args, why] of [[{}, /clip_id or media_id/], [{ media_id: 'm_film' }, /Only photos/], [{ media_id: m.id }, /already/], [{ media_id: 'nope' }, /No media/], [{ clip_id: 'nope' }, /No clip/]]) await assert.rejects(tool(args), why);
+      } finally {
+        prisma.studioMedia.findFirst = find;
+        s3.send = send;
+      }
+    }, [clip]);
+    // twice at the same time: made and paid once
+    const [a, b] = await Promise.all([cutOutPhoto(user, jpg(2)), cutOutPhoto(user, jpg(2))]);
+    assert.deepEqual([asked, a.minutes + b.minutes, charges.length, a.id === b.id], [2, 0.25, 2, true]);
+    assert.ok(cutoutFile('u', a.id) && !cutoutFile('someone', a.id));
+    // failures take nothing and say it in plain words
+    for (const [status, body, why] of [[400, '{"error":{"message":"secret"}}', /could not be read/], [402, 'secret', /not available/], [200, '<html>', /not available/]]) {
+      answer = () => [status, body];
+      await assert.rejects(cutOutPhoto(user, jpg(3)), (e) => why.test(e.message) && !/secret/.test(e.message));
+    }
+    await assert.rejects(cutOutPhoto(user, Buffer.alloc(200, 'GIF89a')), /JPG, PNG or WebP/);
+    const before = asked;
+    account.monthlyUsageMinutes = 1.9;
+    await assert.rejects(cutOutPhoto(user, jpg(4)), (e) => e.status === 402 && /0\.25 AI minutes/.test(e.message));
+    assert.deepEqual([asked, charges.length], [before, 2]);
+  } finally {
+    console.error = error;
+    for (const [k, v] of [['CUEITO_API_KEY', key], ['CUEITO_BASE_URL', base]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    fake.close();
+    Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+    charges.length = 0;
+  }
+});
 await check('the log leaves out what the user wrote', () => {
   assert.equal(withoutValues('Unknown font "my "secret" title". Use Inter'), 'Unknown font "…". Use Inter');
 });
@@ -1570,7 +1643,7 @@ await check('the short address: about 25 tools, and use_tool for the others with
 });
 await check('wrong input to every tool: a clear sentence, never a crash', async () => {
   const slow = new Set(['get_frame', 'get_frames', 'review_video', 'preview_video', 'run_script', 'generate_sound', 'use_tool', 'list_projects', 'list_checkpoints', 'save_checkpoint', 'restore_checkpoint']); // the last four need the real database
-  const online = new Set(['add_media', 'import_figma', 'add_voiceover', 'update_voiceover', 'make_captions']); // their examples would go out to the internet
+  const online = new Set(['add_media', 'import_figma', 'add_voiceover', 'update_voiceover', 'make_captions', 'cut_out_photo']); // their examples would go out to the internet
   const run = async (t, args) => Promise.race([t.run({ id: 'u' }, args, { user: { id: 'u' }, record: {}, scopes: ['read', 'write', 'view'] }), new Promise((_, no) => setTimeout(no, 4000, new Error('no answer in 4 s')).unref())]);
   const bad = [];
   let tried = 0;

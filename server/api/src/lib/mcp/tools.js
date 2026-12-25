@@ -35,6 +35,7 @@ import { STUDIO_TOOLS, animatorCatalog, describeAnimators } from './studioTools.
 import { workTools } from './workTools.js';
 import { SHADER_TOOLS } from './shaderTools.js';
 import { SOUND_TOOLS, soundCatalog } from './soundTools.js';
+import { PHOTO_TOOLS } from './photoTools.js';
 import { VOICE_TOOLS, voiceCatalog } from './voiceTools.js';
 import { hardToReshape, reshape } from './reshape.js';
 import { copyProject } from './copyProject.js';
@@ -796,6 +797,7 @@ export const TOOLS = [
   ...SHADER_TOOLS,
   ...SOUND_TOOLS,
   ...VOICE_TOOLS,
+  ...PHOTO_TOOLS,
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

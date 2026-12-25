@@ -3,6 +3,7 @@
 export const REQUESTS = [
   ['make the logo pop on the beat', 'detect_beats', 'set_keyframes'],
   ['add a voiceover in Hindi', 'add_voiceover'],
+  ['remove the background of this product photo', 'cut_out_photo'],
   ['text to speech', 'add_voiceover'],
   ['say it again with a happier voice', 'update_voiceover'],
   ['background music', 'add_music'],

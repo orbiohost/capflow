@@ -36,7 +36,7 @@ const MORE = [
   'add_shape', 'update_shape', 'import_svg', 'edit_shape_contents', 'animate_along_path', 'set_motion_path', 'morph_shape', 'add_motion', 'update_motion', 'add_map', 'update_map', 'add_data_chart', 'set_data',
   'add_layer', 'set_layer', 'set_mask', 'add_layer_effect', 'update_layer_effect', 'set_expression', 'keyframe_assistant', 'sequence_layers', 'audio_to_keyframes', 'detect_beats', 'set_text_animator', 'set_control', 'set_cloner', 'explode_text', 'text_to_shapes', 'text_to_masks',
   'make_composition', 'place_composition', 'set_composition_size', 'set_composition_timing', 'rename_composition', 'make_composition_independent', 'add_hook', 'remove_hook',
-  'add_character', 'rig_limb', 'set_limb', 'interpret_footage', 'track_video', 'remove_object', 'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene',
+  'add_character', 'rig_limb', 'set_limb', 'interpret_footage', 'track_video', 'remove_object', 'cut_out_photo', 'add_device_mockup', 'add_cursor', 'set_layout', 'auto_zoom', 'add_scene',
   'add_sfx', 'add_music', 'add_voiceover', 'update_voiceover',
 ];
 const ALLOWED = [...CORE, ...MORE].filter((name) => TOOLS_BY_NAME.has(name));

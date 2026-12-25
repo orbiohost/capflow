@@ -42,6 +42,7 @@ const HI = {
   'about': 'लगभग', 'AI minutes': 'AI मिनट', 'AI minutes left': 'AI मिनट बाकी', 'Select a text layer first': 'पहले कोई टेक्स्ट लेयर चुनें', 'Use selected text': 'चुना हुआ टेक्स्ट लें',
   'This project has no captions yet': 'इस प्रोजेक्ट में अभी कैप्शन नहीं हैं', 'Use all captions': 'सभी कैप्शन लें', 'Longer than their caption': 'अपने कैप्शन से लंबी',
   'AI voice': 'AI आवाज़', 'Show voices': 'आवाज़ें दिखाएँ', 'Women': 'महिला', 'Men': 'पुरुष', 'Indian': 'भारतीय', 'How to say it': 'कैसे बोलें',
+  'Cut out a photo': 'फ़ोटो का बैकग्राउंड हटाएँ', 'Cut out': 'हटाएँ', 'Put background back': 'बैकग्राउंड वापस लाएँ',
   'Emotion': 'भाव', 'Style': 'शैली', 'Strength': 'असर', 'In your own words, like: telling a secret': 'अपने शब्दों में, जैसे: राज़ बताते हुए', 'How to say it, in your own words': 'कैसे बोलें, अपने शब्दों में',
   'To change it in the middle, write it in the text:': 'बीच में बदलने के लिए टेक्स्ट में लिखें:', 'Another take': 'एक और टेक',
   'Reads the same text in another way. Uses minutes like a new voice.': 'वही टेक्स्ट दूसरे ढंग से बोलता है। नई आवाज़ जितने मिनट लगते हैं।',

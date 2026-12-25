@@ -374,6 +374,7 @@ function MinutesGuide({ ai }) {
     ] : []),
     ['Captions', '1 minute', 'For each minute of video'],
     ['An AI voice', '1 minute', 'For about 1,000 characters of text'],
+    ['A photo cutout', '\u00bc minute', 'The background of a product or any photo removed'],
     ['Editing, effects, music, export', 'None', 'As much as you like, on every plan'],
   ];
   return (
