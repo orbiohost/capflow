@@ -20,8 +20,19 @@ version 5 minutes, the name "AI minutes" stays.
 That is ₹1.17 of cost per minute charged, under the ₹2 of the plan. About half of the text is read at Google's discount.
 "Right" is a check of the project after the request, not a person looking at the video.
 
-**Not measured: Smart** (gemini-helium). The key is on Google's free tier, with 20 calls a day for that model. Run
-`npm run check:assistant -- --live --mode smart` in `server/` once billing is on.
+**Measured with Smart** (gemini-helium, paid tier, 2026-12-25): 8 of the 40 requests, a question up to the harder
+Advanced ones, to keep the test cheap (₹22.70 in all).
+
+| | Right | Cost of one, average | Charged, average | Time |
+|---|---|---|---|---|
+| Basic | 4 of 4 | ₹2.44 | 1.5 minutes | 9 s |
+| Advanced | 4 of 4 | ₹3.23 | 1.9 minutes | 12 s |
+
+₹1.68 of cost per minute charged. The same 8 requests cost ₹6.70 with Quick, so Smart costs about
+three times as much. Auto keeps sending small changes to Quick. Not measured: a large job such as "redesign all titles".
+
+**From 12 January 2027** Google charges 1.25 times for storing text on Gemini 4 models, and `spend.js` does not count that.
+Set "gemini-helium: read" to 1.875 in Admin -> AI Editor on that day; what users pay follows from it.
 
 **Different from the plan**
 
@@ -32,9 +43,9 @@ That is ₹1.17 of cost per minute charged, under the ₹2 of the plan. About ha
 
 **Before it is switched on**
 
-1. Turn on billing for the Google key. On the free tier Google may use what customers send, and there are few requests a minute.
-2. Measure Smart, and make one real AI video, to replace the estimates in section 3.
-3. `prisma db push`, for the new table's indexes.
+1. Done: billing for the Google key. Check that the live server uses the same key, or another paid one.
+2. Make one real AI video, to replace the estimate in section 3.
+3. Done by the deploy: `prisma db push`.
 4. If AI settings were saved in Admin before, "Another version" may still be 3 there: set it to 5.
 5. A few accounts first, for a week: "Cost a minute" in Admin should stay under ₹2.
 
@@ -156,7 +167,7 @@ of ₹1,800 a month. ₹2 is the ceiling: Quick was measured at ₹1.17 a minute
 - Shown on the home page, Pricing (cards, comparison, "What AI minutes are for"), Billing, the packs and the upgrade
   window, from the settings in Admin -> AI Editor (`planAi` in `server/shared/src/billing.js`). Visitors see it once the
   AI Editor is on for everybody; admins and test accounts see it before.
-- Still to confirm with real use: Smart, and one real AI video.
+- Smart was measured at ₹1.68 a minute (section 0). Still to confirm: one real AI video.
 
 ### What each plan gets (first proposal)
 
