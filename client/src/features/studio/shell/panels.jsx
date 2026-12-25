@@ -24,6 +24,7 @@ import { CaptionsPanel } from '../components/panels/CaptionsPanel';
 import { MotionPanel } from '../components/panels/MotionPanels';
 import { RecordPanel } from '../components/panels/RecordPanel';
 import { AiPanel } from '../components/panels/LazyAiPanel';
+import { AssistantPanel } from '../components/panels/LazyAssistant';
 import { TemplatesPanel } from '../components/panels/TemplatesPanel';
 import { BrandPanel } from '../components/panels/BrandPanel';
 import { RenderQueuePanel } from '../advanced/RenderQueue';
@@ -90,6 +91,8 @@ export const PANELS = {
   text: { title: 'Captions', render: () => <CaptionsPanel />, near: ['effectControls'] },
   motion: { title: 'Motion graphics', render: () => <MotionPanel />, near: ['project'] },
   record: { title: 'Record', render: () => <RecordPanel />, near: ['project'] },
+  // only while the AI Editor is on: see withAssistant in workspaces.js
+  assistant: { title: 'Assistant', render: () => <AssistantPanel />, near: ['properties', 'effects', 'project'] },
   ai: { title: 'AI tools', render: () => <AiPanel openTab={openToolPanel} />, near: ['project'] },
   templates: { title: 'Templates', render: () => <TemplatesPanel />, near: ['project'] },
   brand: { title: 'Brand kit', render: () => <BrandPanel />, near: ['project'] },
@@ -123,12 +126,12 @@ export const MOVED_PANELS = {
 };
 
 /** Whether the Window menu offers a panel in this editor mode. */
-export const panelInMode = (id, mode) => !!PANELS[id] && (!PANELS[id].modes || PANELS[id].modes.includes(mode));
+export const panelInMode = (id, mode) => !!PANELS[id] && (id !== 'assistant' || useStudio.getState().assistantOn) && (!PANELS[id].modes || PANELS[id].modes.includes(mode));
 
 /** The old icon rail's tools -> the panel that holds them now. */
 export const TOOL_PANEL = {
   media: 'project', audio: 'sound', text: 'libraries', stickers: 'libraries', effects: 'effects', transitions: 'transitions',
-  captions: 'text', motion: 'motion', record: 'record', ai: 'ai', templates: 'templates', brand: 'brand', comments: 'comments',
+  captions: 'text', motion: 'motion', record: 'record', assistant: 'assistant', ai: 'ai', templates: 'templates', brand: 'brand', comments: 'comments',
 };
 
 /** Open the panel that holds a tool, on its own page (Libraries has two). */
@@ -146,5 +149,5 @@ export const panelTitle = (id, mode) => {
 export const WINDOW_PANELS = [
   'project', 'source', 'program', 'timeline', 'properties', 'effectControls', 'scopes', 'mixer', 'effects', 'transitions', 'libraries', 'sound', 'text', 'motion', 'tools', 'meters', 'history', 'markers', 'comments',
   'info', 'preview', 'tracker', 'renderQueue',
-  'ai', 'templates', 'brand', 'record',
+  'assistant', 'ai', 'templates', 'brand', 'record',
 ];

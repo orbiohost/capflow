@@ -39,7 +39,7 @@ export function buildCommands({ setTool, openModal, startTour, router, docked, p
   const tools = [
     ['media', 'Media', Film], ['audio', 'Sound: voice, music, effects', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
     ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
-    ['record', 'Record screen / webcam', CircleDot], ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
+    ['record', 'Record screen / webcam', CircleDot], ...(S().assistantOn ? [['assistant', 'Assistant: say what should change', Sparkles]] : []), ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
   ];
   const showPanel = (key) => S().setPref(key, true);
   return [

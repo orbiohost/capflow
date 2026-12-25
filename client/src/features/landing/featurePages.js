@@ -45,7 +45,7 @@ export const AI_EDITOR_PAGE = {
     ['Make and post', 'Watch the preview, change it by typing or in the Studio, then export.'],
   ],
   faqs: [
-    { q: 'What does an AI video cost?', a: 'It uses AI minutes from your plan. The exact number is shown on the button before you confirm, and planning is free.' },
+    { q: 'What does an AI video cost?', a: 'It uses AI minutes from your plan. The exact number is shown on the button before you confirm, and the first plan is free.' },
     { q: 'Can I edit the video afterwards?', a: 'Yes. It is an ordinary Framity project with clips, titles, voice and music on a timeline. Nothing is locked.' },
     { q: 'Will it make up prices or offers?', a: 'It only uses numbers from your files, your words and your product page. If a price is not certain, it is marked and you confirm it before the video is made.' },
     { q: 'Do I need video clips?', a: 'No. A few photos are enough, and with only an idea it makes a video from text, graphics, an AI voice and music.' },
@@ -94,7 +94,7 @@ export const FEATURE_PAGES = [
       { q: 'Is the video editor free?', a: 'Yes, you can start on the Free plan without a credit card. It has 200 MB of storage and exports in 720p with a small Framity watermark. Paid plans remove the watermark and export in higher resolution.' },
       { q: 'Can I edit videos without installing software?', a: 'Yes. Framity runs in your browser. Chrome and Edge work best. You can also install it from the browser as an app with its own window.' },
       { q: 'Can I export in 4K?', a: 'Yes, on the plans that include it. The Pricing page shows the export resolution of each plan.' },
-      { q: 'Does editing use my AI minutes?', a: 'No. Cutting, colour, effects and exporting use none. AI minutes are for captions and AI voices.' },
+      { q: 'Does editing use my AI minutes?', a: 'No. Cutting, colour, effects and exporting use none. AI minutes are for captions, AI voices and what you ask the AI to do.' },
     ],
     captions: ['instagram-reels', 'youtube-shorts'],
   },

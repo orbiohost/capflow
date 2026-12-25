@@ -156,7 +156,8 @@ export default function AdminOverviewPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card title="This month's running cost">
               <div className="p-5 space-y-2.5 text-sm">
-                <Row label="Processing (GPU + S3)" value={inr(data.usage.variableCost)} />
+                <Row label="Processing (GPU + S3)" value={inr(data.usage.variableCost - data.usage.ai.cost)} />
+                <Row label={`AI (Google), ${Math.round(data.usage.ai.minutes)} minutes`} value={inr(data.usage.ai.cost)} />
                 <Row label="Fixed (VPS, DB, other)" value={inr(data.usage.fixedCost)} />
                 <Row label="Free-user minutes cost" value={inr(data.usage.freeMinutes * data.usage.perMinute)} muted />
                 <div className="pt-2.5 border-t border-white/[0.07]">

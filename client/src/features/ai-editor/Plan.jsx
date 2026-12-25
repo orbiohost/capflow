@@ -21,7 +21,7 @@ function Line({ value, onSave, multi, label, className = '', ...props }) {
   );
 }
 
-function Scene({ s, i, n, thumbs, files, edit, facts, busy, onMove, onDrop }) {
+function Scene({ s, i, n, thumbs, files, edit, facts, busy, price, onMove, onDrop }) {
   const drag = useDragControls();
   const [redo, setRedo] = useState(false), [wish, setWish] = useState('');
   const file = files.find((f) => f.id === s.files?.[0]), kind = file?.kind, pic = thumbs[s.files?.[0]] || file?.pic;
@@ -40,7 +40,7 @@ function Scene({ s, i, n, thumbs, files, edit, facts, busy, onMove, onDrop }) {
         {redo && (
           <form className="mt-2 flex gap-2" onSubmit={(e) => { e.preventDefault(); setRedo(false); edit.scene(s.id, wish); setWish(''); }}>
             <input className="aie-field" autoFocus value={wish} maxLength={500} onChange={(e) => setWish(e.target.value)} placeholder="What should be different? (optional)" />
-            <button className="aie-btn">Redo</button>
+            <button className="aie-btn">Redo{price && <span className="text-white/45 font-normal">{price}</span>}</button>
           </form>
         )}
       </div>
@@ -77,6 +77,8 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
   const move = (from, to) => { const ids = order.slice(); ids.splice(to, 0, ...ids.splice(from, 1)); setOrder(ids); change({ scenes: ids.map((id) => ({ id })) }); };
   const drop = () => { if (order.join() !== plan.scenes.map((s) => s.id).join()) change({ scenes: order.map((id) => ({ id })) }); };
   const check = facts.products.filter((p) => p.check);
+  // the first ones are free
+  const priceOf = (kind) => { const m = home.minutes, [free, cost] = kind === 'plans' ? [m.freeReplans, m.replan] : [m.freeScenes, m.scene]; return (edit.again?.[kind] || 0) < free || !cost ? '' : `${cost} min`; };
   const minutes = edit.parentId ? home.minutes.version : home.minutes.video;
 
   return (
@@ -101,12 +103,12 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
         )}
 
         <Reorder.Group axis="y" values={order} onReorder={setOrder} as="ol" className="space-y-2">
-          {order.map((id, i) => { const s = plan.scenes.find((x) => x.id === id); return s && <Scene key={id} s={s} i={i} n={order.length} thumbs={thumbs} files={files} edit={actions} facts={facts} busy={!!busy} onMove={move} onDrop={drop} />; })}
+          {order.map((id, i) => { const s = plan.scenes.find((x) => x.id === id); return s && <Scene key={id} s={s} i={i} n={order.length} thumbs={thumbs} files={files} edit={actions} facts={facts} busy={!!busy} price={priceOf('scenes')} onMove={move} onDrop={drop} />; })}
         </Reorder.Group>
 
         <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); const w = wish; setWish(''); run('plan', () => aiApi.replan(edit.id, w)); }}>
           <input className="aie-field" value={wish} maxLength={500} onChange={(e) => setWish(e.target.value)} placeholder="What should be different? Or leave it empty for a new idea" aria-label="What should be different" />
-          <button className="aie-btn" disabled={!!busy}>{busy === 'plan' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}Another plan</button>
+          <button className="aie-btn" disabled={!!busy}>{busy === 'plan' ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}Another plan{priceOf('plans') && <span className="text-white/45 font-normal">{priceOf('plans')}</span>}</button>
         </form>
       </section>
 

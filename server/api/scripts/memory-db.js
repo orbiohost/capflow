@@ -6,6 +6,10 @@ const matches = (row, where = {}) => Object.entries(where).every(([k, v]) => {
   if (k.includes('_') && v && typeof v === 'object') return matches(row, v); // a compound key
   if (v && typeof v === 'object' && !(v instanceof Date)) {
     if ('in' in v) return v.in.includes(row[k]);
+    if ('gt' in v) return row[k] > v.gt;
+    if ('gte' in v) return row[k] >= v.gte;
+    if ('lt' in v) return row[k] < v.lt;
+    if ('not' in v) return row[k] !== v.not;
     if ('has' in v) return (row[k] || []).includes(v.has);
     if ('contains' in v) return String(row[k] || '').includes(v.contains);
     throw new Error(`memory-db: ${k} ${JSON.stringify(v)}`);
@@ -33,7 +37,11 @@ export function memoryDb(relations = {}) {
     return {
       findUnique: (q) => later(out(find(q.where)[0], q)),
       findFirst: (q = {}) => later(out(find(q.where)[0], q)),
-      findMany: (q = {}) => later(find(q.where).map((r) => out(r, q))),
+      findMany: (q = {}) => {
+        const list = find(q.where), [by, way] = Object.entries(q.orderBy && !Array.isArray(q.orderBy) ? q.orderBy : {})[0] || [];
+        if (by) list.sort((a, b) => (a[by] - b[by] || rows.indexOf(a) - rows.indexOf(b)) * (way === 'desc' ? -1 : 1));
+        return later(list.slice(q.skip || 0, (q.skip || 0) + (q.take || list.length)).map((r) => out(r, q)));
+      },
       count: (q = {}) => later(find(q.where).length),
       create: (q) => {
         const row = { id: `${name}${++n}`, createdAt: new Date(), ...q.data };
@@ -43,7 +51,8 @@ export function memoryDb(relations = {}) {
       update: (q) => {
         const row = find(q.where)[0];
         if (!row) throw Object.assign(new Error('not found'), { code: 'P2025' });
-        return later(out(Object.assign(row, q.data), q));
+        const data = Object.fromEntries(Object.entries(q.data).map(([k, v]) => [k, v?.increment !== undefined ? (row[k] || 0) + v.increment : v?.decrement !== undefined ? row[k] - v.decrement : v]));
+        return later(out(Object.assign(row, data), q));
       },
       updateMany: (q) => later({ count: find(q.where).map((r) => Object.assign(r, q.data)).length }),
       upsert(q) {

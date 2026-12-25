@@ -55,7 +55,7 @@ export const AI_EDITOR_FAQS = [
   },
   {
     q: 'What does a video by the AI Editor cost?',
-    a: 'It uses AI minutes from your plan. Planning is free, and the exact number is shown on the button before you confirm. Other versions and later changes by text cost less than a new video.',
+    a: 'It uses AI minutes from your plan. The first plan is free, and the exact number is shown on the button before you confirm. Other versions cost less than a new video. Changes you ask the Assistant for in the Studio are counted by how much work they are: a small one usually takes half a minute to one minute, and it asks before it uses more than four.',
   },
 ];
 

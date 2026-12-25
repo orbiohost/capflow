@@ -73,6 +73,7 @@ export const COMMANDS = [
   ['toolZoom', 'Zoom tool', 'Tools', ['Z'], () => S().setTlTool('zoom'), 'basic'],
 
   // no default keys: assign your own
+  ['pAssistant', 'Show the Assistant', 'Panels', ['Ctrl+J'], panel('assistant')],
   ['pColor', 'Show colour settings (Properties)', 'Panels', [], panel('color')],
   ['pScopes', 'Show Scopes', 'Panels', [], panel('scopes')],
   ['pMixer', 'Show Audio Track Mixer', 'Panels', [], panel('mixer')],

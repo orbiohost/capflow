@@ -208,6 +208,8 @@ router.delete('/', passwordLimit, async (req, res) => {
   // drop the rows first so shared files (duplicated projects) aren't counted as still in use
   await prisma.user.delete({ where: { id: user.id } });
   await prisma.usageEvent.deleteMany({ where: { userId: user.id } }).catch(() => {});
+  // what they wrote to the AI Editor and the Assistant
+  await Promise.allSettled([prisma.aiRequest.deleteMany({ where: { userId: user.id } }), prisma.aiEdit.deleteMany({ where: { userId: user.id } }), prisma.aiProfile.deleteMany({ where: { id: user.id } })]);
   for (const project of projects) {
     await deleteProjectFiles(project, project.jobs).catch((err) => console.error('delete account: S3 cleanup failed', err.message));
   }

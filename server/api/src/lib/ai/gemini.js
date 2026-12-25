@@ -7,7 +7,7 @@
 import { Readable } from 'node:stream';
 import { HttpError } from '../errors.js';
 import { getAiEditor } from '../settings.js';
-import { addSpend, costOf } from './spend.js';
+import { addSpend, costOf, tokensOf } from './spend.js';
 
 const TRIES = 4;
 const REVISION = '2026-05-20';
@@ -95,8 +95,8 @@ async function generateWith({ model, input, system, schema, tools, thinking = 'l
     }),
   }), { timeout, tries });
   const data = await res.json();
-  const cost = costOf(model, data.usage);
-  await addSpend(cost, job).catch((err) => console.warn('gemini: cost not saved', err.message));
+  const cost = costOf(model, data.usage, await getAiEditor());
+  await addSpend(cost, job, tokensOf(data.usage)).catch((err) => console.warn('gemini: cost not saved', err.message));
   const steps = data.steps || [];
   const text = words(steps);
   const calls = steps.filter((s) => s.type === 'function_call').map((s) => ({ id: s.id, name: s.name, args: s.arguments || {} }));
@@ -109,7 +109,7 @@ async function generateWith({ model, input, system, schema, tools, thinking = 'l
       throw new AiBusy();
     }
   }
-  return { text, json, calls, steps, cost, usage: data.usage };
+  return { text, json, calls, steps, cost, model, usage: data.usage };
 }
 
 /** Send a file (a stream of `size` bytes) to Google. Resolves to { name, uri, mime } when it can be used. */

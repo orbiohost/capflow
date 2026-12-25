@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { RotateCcw, Save } from 'lucide-react';
 import { DEFAULT_COSTS, breakEven, fixedMonthlyCost, formatMb, minuteCost, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
@@ -60,6 +61,7 @@ export default function AdminCostsPage() {
   const [saved, setSaved] = useState('');
   const [saving, setSaving] = useState(false);
   const [simUsers, setSimUsers] = useState({});
+  const [ai, setAi] = useState(null);
 
   useEffect(() => {
     Promise.all([adminApi.settings(), adminApi.plans()])
@@ -70,6 +72,7 @@ export default function AdminCostsPage() {
         setSimUsers(Object.fromEntries(p.plans.map((pl) => [pl.code, pl.users])));
       })
       .catch((e) => setError(e.message));
+    adminApi.aiEditor().then(setAi).catch(() => {});
   }, []);
 
   const perMinute = useMemo(() => (costs ? minuteCost(costs) : null), [costs]);
@@ -204,6 +207,8 @@ export default function AdminCostsPage() {
             </p>
           </Card>
 
+          {ai && <AiCosts ai={ai} costs={costs} perMinute={perMinute.total} />}
+
           <Card title="What-if: monthly profit for a subscriber mix">
             <div className="p-5">
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
@@ -247,6 +252,27 @@ export default function AdminCostsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** What Google asked in the last 30 days, and what a minute spent on AI costs next to one of captions. */
+function AiCosts({ ai, costs, perMinute }) {
+  const spent = ai.days.reduce((n, d) => n + d.dollars, 0) * costs.usdToInr;
+  const paid = ai.assistant.reduce((n, a) => n + a.paidDollars, 0) * costs.usdToInr, minutes = ai.assistant.reduce((n, a) => n + a.minutes, 0);
+  const videos = ai.recent.filter((r) => r.status === 'ready' && r.charged && r.minutes > 0), of = (k) => videos.reduce((n, r) => n + (r[k] || 0), 0);
+  return (
+    <Card title="AI Editor and Assistant" actions={<Link href="/admin/ai-editor" className="text-xs text-brand">Prices and limits</Link>}>
+      <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+        <Mini label="Google, 30 days" value={inr(spent)} />
+        <Mini label="Assistant, a minute" value={minutes ? inr(paid / minutes, 2) : '—'} />
+        <Mini label="AI videos, a minute" value={videos.length ? inr((of('cost') * costs.usdToInr) / of('minutes'), 2) : '—'} />
+        <Mini label="Captions, a minute" value={inr(perMinute, 2)} />
+      </div>
+      <p className="px-5 pb-4 text-xs text-white/40">
+        The Assistant takes one minute for every {inr(ai.settings.rupeesPerMinute, 2)} it costs. AI videos: the latest {videos.length} that were paid for.
+        The plan table above counts every minute as a caption minute.
+      </p>
+    </Card>
   );
 }
 

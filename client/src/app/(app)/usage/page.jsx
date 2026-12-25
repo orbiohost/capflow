@@ -142,6 +142,9 @@ function DailyChart({ daily }) {
   );
 }
 
+// charges that are not captions (their kinds: server/api/src/lib/speech.js charge)
+const USED_FOR = { voice: 'Text to voice', 'ai-video': 'AI video', 'ai-plan': 'Another plan', 'ai-scene': 'A scene again', 'ai-change': 'Assistant' };
+
 export default function UsagePage() {
   const [days, setDays] = useState(30);
   const [data, setData] = useState(null);
@@ -194,7 +197,7 @@ export default function UsagePage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-[-0.025em] text-white">Usage</h1>
           <p className="mt-1 text-[13.5px] text-white/45 max-w-xl">
-            Minutes are counted when a video is transcribed. Editing, restyling and exporting don&apos;t use any.
+            Captions, AI voices, AI videos and the Assistant use minutes. Editing by hand, restyling and exporting don&apos;t use any.
           </p>
         </div>
         <button
@@ -220,7 +223,7 @@ export default function UsagePage() {
         </div>
         <div className="grid gap-8 sm:grid-cols-2 p-5 sm:p-6">
           <Meter
-            label={`Caption minutes this ${period}`}
+            label={`AI minutes this ${period}`}
             used={usage.used}
             limit={usage.limit}
             value={
@@ -283,7 +286,7 @@ export default function UsagePage() {
             ['Total', `${fmtMin(totals.total)} min`],
             ['Daily average', `${fmtMin(totals.average)} min`],
             ['Busiest day', totals.busiest ? `${dayLabel(totals.busiest.date)} · ${fmtMin(totals.busiest.minutes)} min` : '—'],
-            ['Transcriptions', totals.count.toLocaleString('en-IN')],
+            ['Times used', totals.count.toLocaleString('en-IN')],
           ].map(([k, v]) => (
             <div key={k} className="sm:border-l sm:border-white/[0.07] sm:pl-4 sm:first:border-l-0 sm:first:pl-0">
               <dt className="text-white/40">{k}</dt>
@@ -300,7 +303,7 @@ export default function UsagePage() {
       {/* activity */}
       <section className="mt-6 rounded-[16px] border border-white/[0.08] bg-white/[0.02] overflow-hidden">
         <div className="px-5 sm:px-6 py-4 border-b border-white/[0.06]">
-          <h2 className="text-[15px] font-semibold text-white">Transcriptions</h2>
+          <h2 className="text-[15px] font-semibold text-white">What used them</h2>
           <p className="mt-0.5 text-[12.5px] text-white/45">
             Every charge in the last {days} days{events.length >= 100 ? ', latest 100 shown' : ''}.
           </p>
@@ -310,7 +313,7 @@ export default function UsagePage() {
             <table className="w-full text-[13px]">
               <thead className="sticky top-0 bg-[#121113] text-[11.5px] text-white/40">
                 <tr>
-                  <th className="text-left font-medium px-5 sm:px-6 py-2.5">Project</th>
+                  <th className="text-left font-medium px-5 sm:px-6 py-2.5">What</th>
                   <th className="text-left font-medium px-3 py-2.5 hidden sm:table-cell">Date</th>
                   <th className="text-right font-medium px-5 sm:px-6 py-2.5">Minutes</th>
                 </tr>
@@ -324,7 +327,7 @@ export default function UsagePage() {
                           {e.projectTitle || 'Untitled project'}
                         </Link>
                       ) : (
-                        <span className="block truncate text-white/50">{e.kind === 'voice' ? `Text to voice${e.projectTitle ? `: ${e.projectTitle}` : ''}` : e.projectTitle || 'Deleted project'}</span>
+                        <span className="block truncate text-white/50">{USED_FOR[e.kind] ? `${USED_FOR[e.kind]}${e.projectTitle ? `: ${e.projectTitle}` : ''}` : e.projectTitle || 'Deleted project'}</span>
                       )}
                       <span className="sm:hidden text-[11.5px] text-white/40">{fmtDateTime(e.createdAt)}</span>
                     </td>

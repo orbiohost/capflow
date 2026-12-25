@@ -137,7 +137,7 @@ router.get('/overview', async (_req, res) => {
 
   const freeUsers = await prisma.user.count({ where: { role: 'user', plan: 'free' } });
 
-  const [plans, costs, userCount, newUsers, suspended, payingUsers, usageRows, paidInvoices, unpaidInvoices, jobGroups, recentUsers] =
+  const [plans, costs, userCount, newUsers, suspended, payingUsers, usageRows, paidInvoices, unpaidInvoices, jobGroups, recentUsers, aiDays, aiMinutes] =
     await Promise.all([
       listPlans(),
       getCosts(),
@@ -161,6 +161,8 @@ router.get('/overview', async (_req, res) => {
         take: 6,
         select: { id: true, email: true, name: true, plan: true, createdAt: true },
       }),
+      prisma.aiSpend.aggregate({ where: { id: { gte: `${monthKey(now)}-01` } }, _sum: { dollars: true } }),
+      prisma.usageEvent.aggregate({ where: { createdAt: { gte: monthStart }, kind: { startsWith: 'ai-' } }, _sum: { minutes: true } }),
     ]);
 
   const planByCode = Object.fromEntries(plans.map((p) => [p.code, p]));
@@ -199,7 +201,9 @@ router.get('/overview', async (_req, res) => {
   const perMinute = minuteCost(costs).total;
   const minutesUsed = usageRows.reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
   const freeMinutes = usageRows.filter((u) => u.plan === 'free').reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
-  const variableCost = minutesUsed * perMinute;
+  // minutes the AI used are not transcribed: they cost what Google asked for them
+  const ai = { minutes: aiMinutes._sum.minutes || 0, cost: (aiDays._sum.dollars || 0) * costs.usdToInr };
+  const variableCost = Math.max(0, minutesUsed - ai.minutes) * perMinute + ai.cost;
   const fixedCost = fixedMonthlyCost(costs);
 
   const jobs = Object.fromEntries(jobGroups.map((g) => [g.status, g._count._all]));
@@ -214,7 +218,7 @@ router.get('/overview', async (_req, res) => {
       unpaid: { count: unpaidInvoices._count, total: unpaidInvoices._sum.total || 0 },
       months,
       planBreakdown,
-      usage: { minutes: minutesUsed, freeMinutes, perMinute, variableCost, fixedCost },
+      usage: { minutes: minutesUsed, freeMinutes, perMinute, variableCost, fixedCost, ai },
       profitThisMonth: thisMonth.revenue - variableCost - fixedCost,
       jobs,
       storageMb: await storageMb(),

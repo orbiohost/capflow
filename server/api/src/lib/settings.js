@@ -102,13 +102,26 @@ export async function getTranscriptionStatus() {
 // Admin -> AI Editor (lib/ai). Off until an admin turns it on; admins can always use it, to try it out.
 export const DEFAULT_AI_EDITOR = {
   enabled: false,
+  emails: [], // accounts that have it while it is off for everybody
   watchModel: 'gemini-3.5-flash-lite', // looks at the files
   planModel: 'gemini-helium', // writes the plan, checks the pictures, makes changes
   dailyDollars: 20, // no new videos for the rest of the day (UTC) once this much is spent
   videoMinutes: 8, // AI minutes a video costs the user
-  versionMinutes: 3, // another version of it
-  changeMinutes: 1, // a change by text in the Studio
+  versionMinutes: 5, // another version of it
+  replanMinutes: 4, // another plan, after the free ones
+  sceneMinutes: 1, // one scene of a plan again, after the free ones
+  freeReplans: 1, // per video
+  freeScenes: 3, // per video
   freeVideos: 1, // per account
+  // the Assistant in the Studio is paid by use (lib/ai/credits.js)
+  rupeesPerMinute: 2, // what one AI minute may cost us. Plans are calculated with about 2.2
+  requestMinutes: 10, // the most one request takes
+  askMinutes: 4, // it asks before it takes more than this
+  freeRequests: 5, // small ones, for an account on the Free plan
+  userDailyDollars: 1.5, // the most one user's requests cost us in a day (UTC)
+  // Google's prices, dollars per million tokens: read, read again (Google's discount), written
+  watchIn: 0.3, watchAgain: 0.03, watchOut: 2.5,
+  planIn: 1.5, planAgain: 0.075, planOut: 7.5,
 };
 
 export async function getAiEditor() {
@@ -121,12 +134,19 @@ function cleanAiEditor(values = {}) {
   const model = (k) => String(v[k] || '').trim().replace(/[^\w.-]/g, '').slice(0, 80) || DEFAULT_AI_EDITOR[k];
   return {
     enabled: v.enabled === true,
+    emails: [...new Set((Array.isArray(v.emails) ? v.emails : String(v.emails || '').split(/[\s,;]+/)).map((e) => String(e).trim().toLowerCase()).filter((e) => e.includes('@')))].slice(0, 500),
     watchModel: model('watchModel'), planModel: model('planModel'),
     dailyDollars: number('dailyDollars', 10_000),
-    videoMinutes: number('videoMinutes', 1000), versionMinutes: number('versionMinutes', 1000), changeMinutes: number('changeMinutes', 1000),
-    freeVideos: Math.round(number('freeVideos', 100)),
+    videoMinutes: number('videoMinutes', 1000), versionMinutes: number('versionMinutes', 1000), replanMinutes: number('replanMinutes', 1000), sceneMinutes: number('sceneMinutes', 1000),
+    freeReplans: Math.round(number('freeReplans', 100)), freeScenes: Math.round(number('freeScenes', 100)), freeVideos: Math.round(number('freeVideos', 100)),
+    rupeesPerMinute: Math.max(0.1, number('rupeesPerMinute', 1000)), requestMinutes: Math.max(0.5, number('requestMinutes', 100)), askMinutes: number('askMinutes', 100),
+    freeRequests: Math.round(number('freeRequests', 1000)), userDailyDollars: number('userDailyDollars', 1000),
+    ...Object.fromEntries(['watchIn', 'watchAgain', 'watchOut', 'planIn', 'planAgain', 'planOut'].map((k) => [k, number(k, 1000)])),
   };
 }
+
+/** Whether this account has the AI Editor and the Assistant. Admins always do. */
+export const aiEditorFor = (user, settings) => !!user && (settings.enabled || user.role === 'admin' || settings.emails.includes(String(user.email).toLowerCase()));
 
 export async function saveAiEditor(values) {
   return write('aiEditor', cleanAiEditor({ ...(await getAiEditor()), ...(values || {}) }));

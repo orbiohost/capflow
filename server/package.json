@@ -22,6 +22,7 @@
     "seed": "node api/scripts/seed.js",
     "make-admin": "node api/scripts/make-admin.js",
     "lint": "eslint .",
+    "check:assistant": "node api/scripts/check-assistant.js",
     "check:mcp": "node api/scripts/check-mcp.js",
     "check:sharing": "node api/scripts/check-sharing.js",
     "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",

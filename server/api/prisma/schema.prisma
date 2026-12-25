@@ -658,3 +658,36 @@ model AiProfile {
   styles    String? // JSON: [{ id, name, base, … }]
   updatedAt DateTime @updatedAt
 }
+
+// One request to the Assistant in the Studio (lib/ai/assistant.js): what was asked, what it did, what
+// it cost. The rows of a project are its conversation. Status:
+//   working -> ask (is it all right to use more minutes?) -> working -> done | stopped | failed
+model AiRequest {
+  id         String   @id @default(uuid()) @map("_id")
+  userId     String
+  projectId  String // StudioProject.clientId
+  status     String   @default("working")
+  mode       String   @default("auto") // what the user chose: auto | quick | smart
+  model      String? // the one that did the work
+  text       String
+  reply      String?
+  error      String?
+  steps      String? // JSON: [{ text, time, clip }]
+  checkpoint String? // the way back
+  changed    Int      @default(0)
+  rounds     Int      @default(0)
+  read       Int      @default(0) // tokens
+  again      Int      @default(0) // of those, the ones Google still had
+  written    Int      @default(0)
+  cost       Float    @default(0.0) // dollars paid to Google
+  minutes    Float    @default(0.0) // AI minutes taken
+  free       Boolean  @default(false) // one of the account's free requests
+  undone     Boolean  @default(false)
+  hidden     Boolean  @default(false) // the user started a new conversation
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId, projectId, createdAt])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+}

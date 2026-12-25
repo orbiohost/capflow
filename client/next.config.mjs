@@ -35,7 +35,9 @@ const securityHeaders = [
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   {
     key: 'Permissions-Policy',
-    value: 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")',
+    // the AI Editor listens on /ai-editor, which is mostly reached without loading a new page: the
+    // header of the first page counts, so the microphone is allowed on all of them
+    value: 'camera=(), microphone=(self), geolocation=(), payment=(self "https://checkout.razorpay.com" "https://api.razorpay.com")',
   },
   // Razorpay opens popups for 3-D Secure and UPI and talks back to the opener
   { key: 'Cross-Origin-Opener-Policy', value: 'same-origin-allow-popups' },

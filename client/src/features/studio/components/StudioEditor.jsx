@@ -8,6 +8,7 @@ import Link from 'next/link';
 import {
   MessageCircle, Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, LayoutTemplate,
   Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  WandSparkles,
 } from 'lucide-react';
 import { useStudio } from '../store';
 import { db, mediaIdsOf, scheduleStorageMaintenance } from '../db';
@@ -46,6 +47,8 @@ import { CaptionsPanel } from './panels/CaptionsPanel';
 import { MotionPanel } from './panels/MotionPanels';
 import { RecordPanel } from './panels/RecordPanel';
 import { AiPanel } from './panels/LazyAiPanel';
+import { AssistantPanel, useAssistantOn } from './panels/LazyAssistant';
+import { Orb } from '@/features/ai-editor/Orb';
 import { TemplatesPanel } from './panels/TemplatesPanel';
 import { BrandPanel } from './panels/BrandPanel';
 import { ExportDialog, SaveProjectDialog, ShortcutsDialog, Tour } from './dialogs';
@@ -80,7 +83,7 @@ import '../autoLayout'; // keeps boxes fitted to what is in them, whichever pane
 import { useCustomShortcuts } from '../shell/keymap';
 import { useNativeMenu } from '../shell/nativeMenu';
 
-const TOOLS = [
+const ALL_TOOLS = [
   ['media', 'Media', Film],
   ['audio', 'Sound', AudioLines],
   ['text', 'Text', Type],
@@ -90,7 +93,8 @@ const TOOLS = [
   ['captions', 'Captions', Captions],
   ['motion', 'Motion', Orbit],
   ['record', 'Record', CircleDot],
-  ['ai', 'Assistant', Bot],
+  ['assistant', 'Assistant', WandSparkles],
+  ['ai', 'AI tools', Bot],
   ['templates', 'Templates', LayoutTemplate],
   ['brand', 'Brand', Palette],
   ['comments', 'Comments', MessageCircle],
@@ -764,6 +768,9 @@ function Workspace() {
   // the Windows app's menu bar, and .framity files opened from Explorer
   useNativeMenu({ openModal: setModal, openProjectFile: useCallback((file) => openProjectFile(router, file), [router]) });
   const isAdmin = useAuth().user?.role === 'admin';
+  const assistantOn = useAssistantOn();
+  useLayoutEffect(() => { useStudio.setState({ assistantOn }); }, [assistantOn]);
+  const TOOLS = assistantOn ? ALL_TOOLS : ALL_TOOLS.filter(([x]) => x !== 'assistant');
   // phones: back (the app's, the browser's, the arrow) closes what is open before it leaves the project
   useEffect(() => {
     if (mode !== 'mobile') return undefined;
@@ -940,6 +947,7 @@ function Workspace() {
     captions: <CaptionsPanel />,
     motion: <MotionPanel />,
     record: <RecordPanel />,
+    assistant: <AssistantPanel />,
     ai: <AiPanel openTab={setTool} />,
     templates: <TemplatesPanel />,
     brand: <BrandPanel />,
@@ -958,7 +966,7 @@ function Workspace() {
           onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')}
           onOpenFile={() => openProjectFile(router)} onReduce={reduceProject} onShare={() => setModal('share')}
           onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')}
-          right={<><PeopleBar /><SyncButton /><ModeSwitch /><FullscreenButton /></>} />
+          right={<>{assistantOn && <AssistantButton />}<PeopleBar /><SyncButton /><ModeSwitch /><FullscreenButton /></>} />
       ) : (
         <Header mobile={mode === 'mobile'} onExport={() => setModal('export')} onSaveFile={() => setModal('saveFile')} onSaveTemplate={() => setModal('reelTemplate')} onShortcuts={() => setModal('shortcuts')} onTour={() => setTour(true)} onPalette={() => setModal('palette')} />
       )}
@@ -1274,6 +1282,16 @@ function ModeSwitch({ compact = false }) {
         <Layers3 className="w-3.5 h-3.5" />{!compact && 'Advanced'}
       </button>
     </div>
+  );
+}
+
+/** The Assistant's place in the top bar: always at hand, in every layout. */
+function AssistantButton() {
+  const t = useT();
+  return (
+    <button type="button" className="st-asbtn" title={`${t('Ask the Assistant')} (Ctrl+J)`} onClick={() => useStudio.getState().showPanel('assistant')}>
+      <Orb size={16} /><span>{t('Assistant')}</span>
+    </button>
   );
 }
 

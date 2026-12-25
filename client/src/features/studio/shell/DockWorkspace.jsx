@@ -25,7 +25,8 @@ const PINNED = new Set(['program', 'timeline']);
 export function DockWorkspace() {
   const mode = useStudio((s) => (s.prefs.editorMode === 'advanced' ? 'advanced' : 'basic'));
   const saved = useStudio((s) => s.prefs.dock?.[mode]);
-  const layout = useMemo(() => currentLayout(mode), [mode, saved]); // eslint-disable-line react-hooks/exhaustive-deps
+  const assistantOn = useStudio((s) => s.assistantOn);
+  const layout = useMemo(() => currentLayout(mode), [mode, saved, assistantOn]); // eslint-disable-line react-hooks/exhaustive-deps
   // the tree while a gutter is dragged (saved when the drag ends)
   const [live, setLive] = useState(null);
   const liveRef = useRef(null);
@@ -48,7 +49,7 @@ export function DockWorkspace() {
     // a panel whose settings moved: open their new home, on the right tab
     const moved = req && MOVED_PANELS[req.id];
     const id = moved?.panel || req?.id;
-    if (!PANELS[id]) return;
+    if (!PANELS[id] || (id === 'assistant' && !useStudio.getState().assistantOn)) return;
     if (moved?.tab === 'captions') useStudio.getState().select([CAPTIONS_ID]);
     else if (moved?.tab) useStudio.getState().setInspectorTab(moved.tab);
     setMaxed((m) => (m && findNode(treeRef.current, m)?.panels?.includes(id) ? m : null));

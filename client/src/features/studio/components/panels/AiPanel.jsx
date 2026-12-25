@@ -17,9 +17,7 @@ import { timelineSegments } from '../../captions';
 import { silentRanges } from '../../engine/silence';
 import { useT } from '../../i18n';
 import { autoZoomTask } from '../../saas';
-import { useAuth } from '@/components/AuthProvider';
-import { Btn, InfoTip, Slider, Tabs } from '../ui';
-import { Assistant } from './Assistant';
+import { Btn, InfoTip, Slider } from '../ui';
 
 const S = () => useStudio.getState();
 
@@ -77,18 +75,9 @@ function Chips({ value, options, onChange }) {
   );
 }
 
-/** The Assistant (write what should change), and the single tools behind it. */
+/** The single AI tools. (Writing what should change is the Assistant's own panel: Assistant.jsx.) */
 export function AiPanel({ openTab }) {
-  const on = !!useAuth().user?.features?.aiEditor;
-  const [tab, setTab] = useState('ask');
-  if (!on) return <div className="st-scroll h-full"><AiTools openTab={openTab} /></div>;
-  return (
-    <div className="h-full flex flex-col min-h-0">
-      <Tabs tabs={[['ask', 'Ask'], ['tools', 'Tools']]} value={tab} onChange={setTab} />
-      <div className={tab === 'ask' ? 'flex-1 min-h-0' : 'hidden'}><Assistant /></div>
-      {tab === 'tools' && <div className="st-scroll flex-1 min-h-0"><AiTools openTab={openTab} /></div>}
-    </div>
-  );
+  return <div className="st-scroll h-full"><AiTools openTab={openTab} /></div>;
 }
 
 function AiTools({ openTab }) {
