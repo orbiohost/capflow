@@ -26,7 +26,9 @@ COPY client ./client
 RUN cd client && npm run build
 
 FROM base AS runner
-ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
+# asked by the server pages too (src/lib/launch.js)
+ARG API_URL=http://api:4000
+ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0 API_URL=$API_URL
 RUN groupadd --system --gid 1001 framity && useradd --system --uid 1001 --gid framity framity
 
 # standalone output mirrors the repo layout: /app/client/server.js

@@ -5,6 +5,7 @@ import { Plus, Search, X } from 'lucide-react';
 import { formatMb } from '@framity/shared';
 import { creditsOf, useAuth } from '@/components/AuthProvider';
 import { useStudio } from '@/components/StudioDialogs';
+import { AiCard } from '@/features/ai-editor/AiCard';
 import { QuickStart } from '@/features/dashboard/components/QuickStart';
 import { RecentProjects } from '@/features/dashboard/components/RecentProjects';
 import { ReelTemplates } from '@/features/dashboard/components/ReelTemplates';
@@ -87,6 +88,8 @@ export default function HomePage() {
           </button>
         </div>
       </header>
+
+      {user?.features?.aiEditor && <AiCard />}
 
       <QuickStart onUpload={openUpload} />
 

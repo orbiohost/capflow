@@ -9,6 +9,51 @@ import { NUMBERS as n } from './numbers';
 
 const namesOf = (kind) => FORMATS.filter((f) => f.kind === kind).map((f) => f.name);
 
+/** /features/ai-editor: a page of its own, shown once the AI Editor is open to everyone (lib/launch.js). */
+export const AI_EDITOR_PAGE = {
+  slug: 'ai-editor',
+  nav: 'AI Editor',
+  about: 'Upload photos, clips or a voice recording and get a finished video to change or post.',
+  title: 'AI Video Maker from Photos, Clips & Voice | Framity',
+  description: 'Upload product photos, clips or a voice recording. The AI Editor finds prices and offers, plans the scenes and makes a video you can edit. Hindi and English.',
+  keywords: ['AI video maker', 'AI video editor', 'product video maker', 'photo to video AI', 'promo video maker', 'Diwali offer video maker', 'AI reel maker', 'video maker for shop'],
+  h1: 'The AI video maker that shows you the plan first',
+  intro: 'Upload product photos, clips or a voice recording and say what you want in one line. You see every scene before the video is made.',
+  screen: { name: 'ai-editor', phone: 'ai-editor-phone', alt: 'The AI Editor in Framity: a plan with scenes, the products and prices it found, and a button to make the video' },
+  parts: [
+    {
+      title: 'A finished video, not a mystery',
+      text: 'Titles, price tags, music, sounds and an AI voice are placed on a normal timeline. Open it in the Studio and change any clip, word or colour, or type what should be different.',
+      screen: { name: 'ai-result', alt: 'A finished shop video in the AI Editor, with buttons to open it in the Studio, export it or make other versions' },
+    },
+  ],
+  lists: [
+    ['Styles', ['Promotion', 'Product showcase', 'Many products', 'Festival', 'Talking video', 'Voice story', 'Explainer', 'Fast reel', 'Customer review', 'Before and after', 'Property or place', 'Cinematic', 'Your own']],
+    ['What you can give it', ['Product photos', 'Video clips', 'A voice recording', 'Your logo', 'Your own music', 'A product link', 'A list of products (CSV)', 'Only an idea']],
+  ],
+  points: [
+    ['It reads your prices', 'Prices come from your photos, your words or your product page. It asks when two of them differ.'],
+    ['You approve first', 'Change the scenes, prices and words in the plan. Nothing is charged until you press Make.'],
+    ['Cuts what nobody needs', 'In a talking video, long pauses and "um"s go, and your other clips cover the cuts.'],
+    ['Speaks your language', 'Text and AI voice in Hindi, Hinglish, English and other Indian languages.'],
+    ['More versions', 'The same video square, shorter, with another opening or in another language.'],
+    ['Post text included', 'A caption and hashtags are written with the video, ready to copy.'],
+  ],
+  steps: [
+    ['Upload and describe', 'Add your files, write one line or choose a style. Or leave it on Auto.'],
+    ['Check the plan', 'See each scene and the prices it found. Change what you like.'],
+    ['Make and post', 'Watch the preview, change it by typing or in the Studio, then export.'],
+  ],
+  faqs: [
+    { q: 'What does an AI video cost?', a: 'It uses AI minutes from your plan. The exact number is shown on the button before you confirm, and planning is free.' },
+    { q: 'Can I edit the video afterwards?', a: 'Yes. It is an ordinary Framity project with clips, titles, voice and music on a timeline. Nothing is locked.' },
+    { q: 'Will it make up prices or offers?', a: 'It only uses numbers from your files, your words and your product page. If a price is not certain, it is marked and you confirm it before the video is made.' },
+    { q: 'Do I need video clips?', a: 'No. A few photos are enough, and with only an idea it makes a video from text, graphics, an AI voice and music.' },
+    { q: 'Where do my files go?', a: 'They are stored in your Framity account. To understand them, small copies are sent to Google\u2019s Gemini service and removed from there after they have been looked at.' },
+  ],
+  captions: ['instagram-reels', 'hindi'],
+};
+
 export const FEATURE_PAGES = [
   {
     slug: 'video-editor',

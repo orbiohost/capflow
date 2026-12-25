@@ -99,6 +99,39 @@ export async function getTranscriptionStatus() {
   return Object.keys(status).length ? status : null;
 }
 
+// Admin -> AI Editor (lib/ai). Off until an admin turns it on; admins can always use it, to try it out.
+export const DEFAULT_AI_EDITOR = {
+  enabled: false,
+  watchModel: 'gemini-3.5-flash-lite', // looks at the files
+  planModel: 'gemini-helium', // writes the plan, checks the pictures, makes changes
+  dailyDollars: 20, // no new videos for the rest of the day (UTC) once this much is spent
+  videoMinutes: 8, // AI minutes a video costs the user
+  versionMinutes: 3, // another version of it
+  changeMinutes: 1, // a change by text in the Studio
+  freeVideos: 1, // per account
+};
+
+export async function getAiEditor() {
+  return cleanAiEditor(await read('aiEditor'));
+}
+
+function cleanAiEditor(values = {}) {
+  const v = { ...DEFAULT_AI_EDITOR, ...values };
+  const number = (k, max) => (Number.isFinite(Number(v[k])) && v[k] !== '' && v[k] !== null ? Math.min(max, Math.max(0, Number(v[k]))) : DEFAULT_AI_EDITOR[k]);
+  const model = (k) => String(v[k] || '').trim().replace(/[^\w.-]/g, '').slice(0, 80) || DEFAULT_AI_EDITOR[k];
+  return {
+    enabled: v.enabled === true,
+    watchModel: model('watchModel'), planModel: model('planModel'),
+    dailyDollars: number('dailyDollars', 10_000),
+    videoMinutes: number('videoMinutes', 1000), versionMinutes: number('versionMinutes', 1000), changeMinutes: number('changeMinutes', 1000),
+    freeVideos: Math.round(number('freeVideos', 100)),
+  };
+}
+
+export async function saveAiEditor(values) {
+  return write('aiEditor', cleanAiEditor({ ...(await getAiEditor()), ...(values || {}) }));
+}
+
 // Admin -> Website: what visitors see on the public site, and who can join. Grouped by section so
 // new options slot in as more fields (or more sections) without a schema change.
 export const DEFAULT_SITE = {

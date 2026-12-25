@@ -9,6 +9,7 @@ import LightRays from '@/components/reactbits/LightRays';
 import SoftAurora from '@/components/reactbits/SoftAurora';
 import { BRAND } from '@/lib/theme';
 import { cn } from '@/lib/cn';
+import { useSite } from '@/lib/site';
 import { FAQS } from './faqs';
 
 export { Pricing } from './Pricing';
@@ -101,10 +102,12 @@ export function FinalCta() {
 }
 
 export function Footer() {
+  const site = useSite();
   const cols = [
     {
       title: 'Product',
       links: [
+        ...(site?.aiEditor ? [['AI Editor', '/features/ai-editor']] : []),
         ['Video editor', '/features/video-editor'],
         ['AI voice and sound', '/features/ai-voice'],
         ['Motion graphics', '/features/motion-graphics'],

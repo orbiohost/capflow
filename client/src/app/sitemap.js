@@ -2,10 +2,11 @@ import { TEMPLATE_CATEGORIES } from '@framity/shared';
 import { GUIDES } from '@/features/guides/guides';
 import { FEATURE_PAGES } from '@/features/landing/featurePages';
 import { USE_CASES } from '@/features/seo/useCases';
+import { aiEditorOn } from '@/lib/launch';
 import { abs } from '@/lib/seo';
 
 // /sitemap.xml: every public page. Submit it once in Google Search Console and Bing Webmaster Tools.
-export default function sitemap() {
+export default async function sitemap() {
   const now = new Date();
   const page = (path, priority, changeFrequency = 'weekly') => ({ url: abs(path), lastModified: now, changeFrequency, priority });
   return [
@@ -13,6 +14,7 @@ export default function sitemap() {
     page('/caption-generator', 0.9),
     ...USE_CASES.map((u) => page(`/caption-generator/${u.slug}`, 0.9)),
     page('/features', 0.9),
+    ...((await aiEditorOn()) ? [page('/features/ai-editor', 0.9)] : []),
     ...FEATURE_PAGES.map((f) => page(`/features/${f.slug}`, 0.9)),
     page('/templates', 0.8),
     ...TEMPLATE_CATEGORIES.map((c) => page(`/templates/${c.id}`, 0.7)),

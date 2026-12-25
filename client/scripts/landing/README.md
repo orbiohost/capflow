@@ -17,6 +17,7 @@ WORK=C:/temp/landing CLIPS=C:/temp/clips TOKEN=<connector token> SESSION=<capflo
 WEB=http://localhost:3100 API=http://localhost:4100 node screens.mjs build
 node screens.mjs shots            # or some: node screens.mjs shots studio,phone
 node screens.mjs loops
+node screens.mjs ai <id> <id>      # the AI Editor: a video that waits for its OK, and a finished one (?v= in the address)
 ```
 
 `build` is needed once per test database. The caption words are put in by the script, so no speech service is needed.

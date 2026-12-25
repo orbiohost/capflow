@@ -12,7 +12,7 @@ import traceback
 
 from . import db, storage
 from .config import BASE_DIR, ENGINE_NAMES, MAX_JOB_ATTEMPTS, MODAL_APP_NAME, POLL_INTERVAL_SECONDS, S3_BUCKET
-from .jobs import HANDLERS
+from .jobs import HANDLERS, ai_prepare
 from .media import DiskSpaceError, MediaError, MissingVideoError
 
 
@@ -160,6 +160,22 @@ def process(job):
             print(f"[Worker] Could not record the failure of job {job['id']}: {report_error}")
 
 
+def prepare_ai_edit(edit):
+    """The files of an AI Editor video. The API tells the user when it fails (lib/ai/runner.js)."""
+    if (edit["prepTries"] or 0) > MAX_JOB_ATTEMPTS:
+        db.update_ai_edit(edit["id"], prepStatus="failed")
+        return
+    try:
+        ai_prepare.run(edit)
+    except Shutdown:
+        db.update_ai_edit(edit["id"], prepStatus="queued")
+        raise
+    except Exception:
+        traceback.print_exc()
+        again = (edit["prepTries"] or 1) < AUTO_RETRY_RUNS
+        db.update_ai_edit(edit["id"], prepStatus="queued" if again else "failed")
+
+
 def check_engines():
     """Warn (don't exit) if the cloud engines aren't reachable: renders still work without them."""
     from datetime import datetime, timezone
@@ -214,10 +230,14 @@ def main():
 
         while True:
             try:
+                # one of each in turn, so a long queue of one kind never holds up the other
                 job = db.claim_next_job()
                 if job:
                     process(job)
-                else:
+                edit = db.claim_ai_edit()
+                if edit:
+                    prepare_ai_edit(edit)
+                if not job and not edit:
                     time.sleep(POLL_INTERVAL_SECONDS)
             except Exception as e:
                 print(f"[Worker] Loop exception: {e}")

@@ -1,4 +1,7 @@
 {
+  "ai-editor": [2400, 1500],
+  "ai-editor-phone": [780, 1600],
+  "ai-result": [2400, 1500],
   "captions": [2400, 1500],
   "colour": [2400, 1500],
   "converter": [2400, 1500],

@@ -1,6 +1,7 @@
 /*
  * Ready-made scenes for product and SaaS videos: opening, feature cards, pricing, logo wall,
- * dashboard, a customer's words, and the call to action at the end.
+ * dashboard, a customer's words, and the call to action at the end. And for shops: price tag, offer,
+ * product cards, before and after, a festival greeting and a contact card.
  *
  * A scene is a composition the size of the project, made of ordinary layers, so everything in it
  * can be changed; its words (and pictures) are hooks, so each use can say something else without
@@ -18,6 +19,8 @@ export const SCENE_THEMES = {
   light: { name: 'Light', bg: '#f6f7fb', card: '#ffffff', text: '#0f172a', sub: '#5b6475', line: 'rgba(15,23,42,0.08)', dark: false },
   dark: { name: 'Dark', bg: '#0b0d17', card: '#171a2b', text: '#ffffff', sub: '#a3abc2', line: 'rgba(255,255,255,0.1)', dark: true },
   color: { name: 'Colour', bg: null, card: '#ffffff', text: '#ffffff', sub: 'rgba(255,255,255,0.8)', line: 'rgba(255,255,255,0.25)', dark: true, onCard: { text: '#0f172a', sub: '#5b6475' } },
+  festive: { name: 'Festive', bg: '#5a0c17', bg2: '#8f1d1d', card: '#fff6e2', text: '#ffe9b8', sub: '#f3c877', line: 'rgba(245,197,66,0.35)', dark: true, onCard: { text: '#5a0c17', sub: '#8a4b2a' } },
+  luxury: { name: 'Luxury', bg: '#0f0e0d', bg2: '#26201a', card: '#1c1916', text: '#f5f1ea', sub: '#b9ab95', line: 'rgba(200,169,106,0.35)', dark: true },
 };
 export const SCENE_DEFAULTS = { theme: 'light', accent: '#5b5bf6', font: 'Inter' };
 
@@ -36,10 +39,31 @@ export const SAAS_SCENES = [
     content: { quote: 'We moved in a week and never looked back.', name: 'Priya Nair', role: 'Head of Product, Northwind' } },
   { id: 'cta', name: 'Call to action', about: 'The last words, a button that gets clicked, your address', duration: 4,
     content: { title: 'Try it today', subtitle: 'Free for 14 days. No card needed.', button: 'Get started', url: 'acme.com' } },
+  // for shops. overlay: only the thing itself, to lie on top of a clip
+  { id: 'product', name: 'Product card', about: 'Photo, name, one line and the price, with the old price crossed out', duration: 4, shop: true,
+    content: { name: 'Blue cotton kurta', text: 'Soft, light, made for summer', price: '₹899', was: '₹1,299', badge: '30% OFF', button: '' } },
+  { id: 'products', name: 'Product list', about: 'Two to six products with photo, name and price', duration: 5, shop: true,
+    content: { title: 'New this week', items: [{ name: 'Blue kurta', price: '₹899', was: '₹1,299' }, { name: 'Silk dupatta', price: '₹499', was: '' }, { name: 'Juttis', price: '₹749', was: '₹999' }, { name: 'Jhumkas', price: '₹299', was: '' }] } },
+  { id: 'price', name: 'Price tag', about: 'A price that pops in over a clip, with the old price crossed out', duration: 3, shop: true, overlay: true,
+    content: { label: 'Blue kurta', price: '₹899', was: '₹1,299' } },
+  { id: 'badge', name: 'Offer badge', about: 'A round badge in the corner, over a clip', duration: 3, shop: true, overlay: true,
+    content: { top: '30%', bottom: 'OFF' } },
+  { id: 'offer', name: 'Big offer', about: 'The offer in very large type, with its end date', duration: 3.5, shop: true,
+    content: { small: 'This week only', big: '30% OFF', text: 'On all cotton kurtas', until: 'Until 15 January' } },
+  { id: 'compare', name: 'Before and after', about: 'Two pictures or clips side by side', duration: 4, shop: true,
+    content: { before: 'Before', after: 'After', title: '' } },
+  { id: 'greeting', name: 'Festival greeting', about: 'A greeting with turning ornaments and sparkles', duration: 3.5, shop: true,
+    content: { small: 'Wishing you a', title: 'Happy Diwali', from: 'Sharma Sarees' } },
+  { id: 'number', name: 'Big number', about: 'One number that counts up, with a few words', duration: 3, shop: true,
+    content: { value: 500, prefix: '', suffix: '+', label: 'happy customers' } },
+  { id: 'contact', name: 'Shop contact', about: 'What to do now, shop name, phone, address and logo', duration: 4, shop: true,
+    content: { title: 'Order now', name: 'Sharma Sarees', phone: '98765 43210', whatsapp: '', address: 'MG Road, Jaipur', url: '', text: '' } },
 ];
 const BY_ID = new Map(SAAS_SCENES.map((s) => [s.id, s]));
 
 const RISE = [0.16, 1, 0.3, 1];
+/** A little past its size, then back. */
+const POP = [0.34, 1.56, 0.64, 1];
 const hex = (c) => /^#([0-9a-f]{6})$/i.exec(c || '')?.[1];
 /** A colour made darker (k < 0) or lighter. */
 function shade(c, k) {
@@ -54,6 +78,16 @@ function inkOn(c) {
   if (!h) return '#ffffff';
   const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
   return r * 0.299 + g * 0.587 + b * 0.114 > 170 ? '#0f172a' : '#ffffff';
+}
+
+/** The accent as ink on a white card: made darker until it can be read. */
+function contrast(c) {
+  const h = hex(c);
+  if (!h) return c;
+  const light = (x) => { const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex(x).slice(i, i + 2), 16)); return r * 0.299 + g * 0.587 + b * 0.114; };
+  let out = c;
+  for (let i = 0; i < 8 && light(out) > 125; i++) out = shade(out, -0.18);
+  return out;
 }
 
 /** What the builders draw with: layers over a background, each rising into its place. */
@@ -85,7 +119,7 @@ function stage(doc, scene, o) {
     W, H: 1080, theme, accent: o.accent, onCard: theme.onCard || theme, tall: W < 900,
     side: Math.min(W * 0.88, 1680), nested, add, at, rise, doc, o,
     background() {
-      const fill = theme.bg || { type: 'linear', angle: 135, center: [0.5, 0.5], stops: [{ pos: 0, color: shade(o.accent, 0.12) }, { pos: 1, color: shade(o.accent, -0.35) }] };
+      const fill = (theme.bg2 && { type: 'radial', angle: 0, center: [0.5, 0.42], stops: [{ pos: 0, color: theme.bg2 }, { pos: 1, color: theme.bg }] }) || theme.bg || { type: 'linear', angle: 135, center: [0.5, 0.5], stops: [{ pos: 0, color: shade(o.accent, 0.12) }, { pos: 1, color: shade(o.accent, -0.35) }] };
       add(makeClip('color', { name: 'Background', duration: o.duration, fill }));
     },
     /** Words in a box w x h around (x, y). hook: its name, to change it from outside. */
@@ -104,6 +138,54 @@ function stage(doc, scene, o) {
         shape: { type: 'rect', w, h, fill, stroke: stroke || '#ffffff', strokeWidth: stroke ? 2 : 0, anim: 'none' },
       }), x, y), delay, by));
     },
+    /** Bigger than life for a moment, then its own size: prices and badges. */
+    pop(clip, delay = 0) {
+      const { y: _y, ...rest } = clip.keyframes || {};
+      clip.keyframes = {
+        ...rest,
+        scale: [{ t: delay, v: 0.3, ease: POP }, { t: delay + 0.45, v: 1, ease: 'linear' }],
+        opacity: [{ t: delay, v: 0, ease: 'easeOut' }, { t: delay + 0.15, v: 1, ease: 'linear' }],
+      };
+      return clip;
+    },
+    /** A picture or clip of the project filling (or inside) a box, slowly growing; without one, a drop area. */
+    picture(media, { x = 0, y = 0, w, h, r = 28, delay = 0, fit = 'cover', hook = 'Picture', grow = 1.06 }) {
+      const kind = media ? media.type : 'placeholder';
+      const long = kind === 'video' && media.duration > 0 ? Math.min(media.duration, o.duration) : o.duration;
+      const clip = makeClip(kind, {
+        name: hook, duration: long, fit, ...(media ? { mediaId: media.id, in: media.from || 0 } : {}), corners: { tl: r, tr: r, br: r, bl: r },
+        box: { x: 0.5 + (x - w / 2) / W, y: 0.5 + (y - h / 2) / 1080, w: w / W, h: h / 1080 },
+      });
+      clip.audio = { ...clip.audio, volume: 0 };
+      if (grow !== 1 && r === 0) clip.keyframes.scale = [{ t: 0, v: 1, ease: 'linear' }, { t: o.duration, v: grow, ease: 'linear' }];
+      if (delay !== null) rise(clip, delay);
+      add(clip);
+      createHook(nested, [], clip.id, { label: hook });
+      return clip;
+    },
+    /** A price, large, and the old one beside or under it with a line through. Returns its width. */
+    price(now, was, { x = 0, y = 0, size, color, soft, delay = 0, align = 'center', pop = true }) {
+      const wide = (t, z) => [...str(t)].length * z * 0.62;
+      const small = size * 0.52, gap = was ? size * 0.28 : 0;
+      const nw = wide(now, size), ww = was ? wide(was, small) : 0, all = nw + gap + ww;
+      const left = align === 'left' ? x : x - all / 2;
+      const main = s.text(now, { x: left + nw / 2, y, w: nw + 20, h: size * 1.3, size, weight: 900, color, delay, hook: s.hookName('Price') });
+      if (pop) s.pop(main, delay);
+      if (was) {
+        const wx = left + nw + gap + ww / 2, wy = y + size * 0.12;
+        s.text(was, { x: wx, y: wy, w: ww + 14, h: small * 1.3, size: small, weight: 600, color: soft, delay: delay + 0.1, hook: s.hookName('Old price') });
+        const line = s.rect({ x: wx, y: wy, w: ww + 8, h: Math.max(4, small * 0.09), r: 2, fill: s.accentOn, delay: delay + 0.35, name: 'Line through', by: 0 });
+        line.transform.rotation = -6;
+      }
+      return all;
+    },
+    /** "Price", then "Price 2": hooks keep names of their own. */
+    hookName(name) {
+      const n = nested.essentials?.filter((e) => e.label === name || e.label.startsWith(`${name} `)).length || 0;
+      return n ? `${name} ${n + 1}` : name;
+    },
+    /** The accent where it can be seen: on a background of the accent, white. */
+    accentOn: theme.bg ? o.accent : '#ffffff',
     graphic(type, settings, { x = 0, y = 0, scale = 1, delay = 0 }) {
       const g = MOTION_GRAPHICS.find((m) => m.id === type);
       const clip = at(makeClip('motion', { name: g.name, duration: Math.max(0.5, o.duration - delay), motion: { type, ...structuredClone(g.defaults), font: o.font, ...settings } }), x, y);
@@ -286,6 +368,181 @@ const BUILD = {
   },
 };
 
+// ---- shops ---
+
+Object.assign(BUILD, {
+  product(s, c) {
+    const pic = s.o.media?.[0] || null, tall = s.W < 1250;
+    const w = s.side, h = tall ? Math.min(920, 1080 - 120) : 820;
+    const ph = tall ? h * 0.6 : h, pw = tall ? w : Math.min(h * 1.05, w * 0.5);
+    s.rect({ w, h, r: 44, name: 'Card' });
+    const px = tall ? 0 : -w / 2 + pw / 2, py = tall ? -h / 2 + ph / 2 : 0;
+    // the photo on white, whole: a shop's photo must not lose its edges
+    s.rect({ x: px, y: py, w: pw - 28, h: ph - 28, r: 32, fill: '#ffffff', delay: 0.05, name: 'Photo back' });
+    s.picture(pic, { x: px, y: py, w: pw - 28, h: ph - 28, r: 32, delay: 0.05, fit: pic?.whole === false ? 'cover' : 'contain', hook: 'Photo' });
+    const left = tall ? -w / 2 + 48 : px + pw / 2 + 50, iw = tall ? w - 96 : w / 2 - left - 40, cx = left + iw / 2;
+    const top = tall ? -h / 2 + ph + 6 : -h * 0.3, room = tall ? h - ph - 30 : h * 0.6;
+    const side = tall ? 'center' : 'left', lines = [c.name && 0.34, c.text && 0.2, c.price && 0.46].filter(Boolean), k = room / Math.max(0.8, lines.reduce((a, b) => a + b, 0));
+    let y = top;
+    if (c.name) { const lh = 0.34 * k; s.text(c.name, { x: cx, y: y + lh / 2, w: iw, h: lh, size: tall ? 62 : 84, weight: 800, align: side, color: s.onCard.text, delay: 0.2, line: 1.05, hook: 'Name' }); y += lh; }
+    if (c.text) { const lh = 0.2 * k; s.text(c.text, { x: cx, y: y + lh / 2, w: iw, h: lh * 0.8, size: 36, weight: 500, align: side, color: s.onCard.sub, delay: 0.3, hook: 'Line' }); y += lh; }
+    if (c.price) {
+      const lh = 0.46 * k, most = iw / (([...str(c.price)].length + (c.was ? 0.45 + [...str(c.was)].length * 0.52 : 0)) * 0.62 || 1);
+      const size = Math.min(tall ? 118 : 150, lh * 0.72, most);
+      s.price(c.price, c.was, { x: tall ? 0 : left, y: y + lh / 2, size, align: side, color: s.theme.onCard || s.o.theme === 'light' ? s.priceInk : s.accent, soft: s.onCard.sub, delay: 0.45 });
+    }
+    if (c.badge) badge(s, String(c.badge), { x: px + pw / 2 - 105, y: py - ph / 2 + 105, d: 190, delay: 0.7 });
+  },
+
+  products(s, c) {
+    const items = c.items.slice(0, 6), n = items.length, pics = s.o.media || [];
+    const from = s.heading(c.title);
+    const cols = s.W < 1250 ? (n <= 2 ? 1 : 2) : n <= 3 ? n : n === 4 ? 4 : 3, rows = Math.ceil(n / cols), gap = 26;
+    const w = Math.min(s.W < 1250 ? s.side : 520, (s.side - gap * (cols - 1)) / cols);
+    const room = 540 - 80 - from, h = Math.min(620, (room - gap * (rows - 1)) / rows);
+    const y0 = from + (room - (h * rows + gap * (rows - 1))) / 2;
+    items.forEach((it, i) => {
+      const r = Math.floor(i / cols), inRow = Math.min(cols, n - r * cols);
+      const x = (i - r * cols - (inRow - 1) / 2) * (w + gap), y = y0 + r * (h + gap) + h / 2, delay = 0.2 + i * 0.13;
+      s.rect({ x, y, w, h, r: 30, delay, name: `Card ${i + 1}` });
+      const ph = h * 0.62, th = h - ph;
+      s.rect({ x, y: y - h / 2 + ph / 2, w: w - 18, h: ph - 18, r: 22, fill: '#ffffff', delay, name: 'Photo back' });
+      s.picture(pics[i] || null, { x, y: y - h / 2 + ph / 2, w: w - 18, h: ph - 18, r: 22, delay, fit: 'contain', hook: `Photo ${i + 1}` });
+      s.text(it.name, { x, y: y - h / 2 + ph + th * 0.24, w: w - 36, h: th * 0.36, size: 38, weight: 700, color: s.onCard.text, delay: delay + 0.06, hook: `Name ${i + 1}` });
+      if (it.price) {
+        const most = (w - 36) / (([...str(it.price)].length + (it.was ? 0.45 + [...str(it.was)].length * 0.52 : 0)) * 0.62 || 1);
+        s.price(it.price, it.was, { x, y: y - h / 2 + ph + th * 0.68, size: Math.min(68, th * 0.42, most), color: s.priceInk, soft: s.onCard.sub, delay: delay + 0.12 });
+      }
+    });
+  },
+
+  price(s, c) {
+    const size = 104, count = [...str(c.price)].length + (c.was ? 0.45 + [...str(c.was)].length * 0.52 : 0);
+    const fit = Math.min(size, (s.side - 110) / (count * 0.62 || 1));
+    const w = Math.min(s.side, Math.max(count * fit * 0.62 + 100, 360)), h = c.label ? 232 : 170;
+    // the lower third, above the buttons of the apps
+    const y = s.o.at?.y ?? (s.tall ? 175 : 300), x = s.o.at?.x ?? (s.W > 1250 ? -s.W / 2 + w / 2 + 110 : 0);
+    const back = s.accent, ink = inkOn(back);
+    s.pop(s.rect({ x, y, w, h, r: 36, fill: back, name: 'Tag', by: 0 }));
+    if (c.label) s.text(c.label, { x, y: y - h / 2 + 50, w: w - 60, h: 50, size: 36, weight: 700, color: ink, delay: 0.15, hook: 'Label' });
+    s.accentOn = ink;
+    s.price(c.price, c.was, { x, y: c.label ? y + 32 : y, size: fit, color: ink, soft: ink === '#ffffff' ? 'rgba(255,255,255,0.8)' : 'rgba(15,23,42,0.7)', delay: 0.2 });
+  },
+
+  badge(s, c) {
+    const d = s.tall ? 230 : 250;
+    badge(s, [c.top, c.bottom].filter(Boolean).join('\n'), { x: s.o.at?.x ?? s.W / 2 - d / 2 - (s.tall ? 60 : 90), y: s.o.at?.y ?? -540 + d / 2 + (s.tall ? 130 : 80), d, delay: 0 });
+  },
+
+  offer(s, c) {
+    rays(s);
+    const y = -40;
+    if (c.small) s.text(c.small, { y: y - 235, w: s.side, h: 80, size: 54, weight: 700, color: s.theme.sub, hook: 'Small line' });
+    s.pop(s.text(c.big, { y, w: s.side, h: 340, size: 300, weight: 900, color: s.theme.text, delay: 0.12, line: 0.98, hook: 'Offer' }), 0.12);
+    if (c.text) s.text(c.text, { y: y + 235, w: s.side * 0.94, h: 110, size: 54, weight: 700, delay: 0.35, hook: 'Text' });
+    if (c.until) {
+      const w = Math.min(s.side, Math.max(320, [...str(c.until)].length * 24 + 90));
+      s.rect({ y: y + 350, w, h: 78, r: 39, fill: s.theme.bg ? s.accent : '#ffffff', delay: 0.5, name: 'Date back' });
+      s.text(c.until, { y: y + 350, w: w - 40, h: 70, size: 38, weight: 800, color: inkOn(s.theme.bg ? s.accent : '#ffffff'), delay: 0.5, hook: 'End date' });
+    }
+  },
+
+  compare(s, c) {
+    const [a, b] = s.o.media || [], across = s.W >= 1000, gap = 10;
+    const w = across ? (s.W - gap) / 2 : s.W, h = across ? 1080 : (1080 - gap) / 2;
+    [[a, c.before, -1, 'Before'], [b, c.after, 1, 'After']].forEach(([media, label, side, hook], i) => {
+      const x = across ? side * (w + gap) / 2 : 0, y = across ? 0 : side * (h + gap) / 2;
+      s.picture(media || null, { x, y, w, h, r: 0, delay: null, grow: 1, hook: `${hook} picture` }).keyframes = {
+        [across ? 'x' : 'y']: [{ t: i * 0.35, v: side * 0.5, ease: RISE }, { t: i * 0.35 + 0.7, v: 0, ease: 'linear' }],
+        opacity: [{ t: i * 0.35, v: 0, ease: 'easeOut' }, { t: i * 0.35 + 0.25, v: 1, ease: 'linear' }],
+      };
+      if (!label) return;
+      const lw = Math.max(210, [...str(label)].length * 32 + 80), ly = y + h / 2 - (across ? 230 : 90);
+      s.rect({ x, y: ly, w: lw, h: 84, r: 42, fill: i ? s.accent : 'rgba(0,0,0,0.72)', delay: 0.5 + i * 0.35, name: `${hook} back` });
+      s.text(label, { x, y: ly, w: lw - 30, h: 76, size: 44, weight: 800, color: i ? inkOn(s.accent) : '#ffffff', delay: 0.5 + i * 0.35, hook });
+    });
+    if (c.title) {
+      s.text(c.title, { y: -540 + 190, w: s.side, h: 130, size: 72, weight: 800, color: '#ffffff', hook: 'Title' }).text.shadow = true;
+    }
+  },
+
+  greeting(s, c) {
+    // two rings of petals that turn against each other, and lamps' light
+    for (const [n, r, turn, petal] of [[16, 400, 14, 120], [10, 270, -20, 92]]) {
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2, clip = makeClip('shape', { name: 'Petal', duration: s.o.duration, shape: { type: 'circle', w: petal * 0.42, h: petal, fill: s.accent, stroke: '#ffffff', strokeWidth: 0, anim: 'none' } });
+        const spot = (t) => a + ((turn * Math.PI) / 180) * (t / s.o.duration) * 1.4;
+        clip.transform = { ...clip.transform, opacity: 0.2 };
+        const steps = [0, 1, 2, 3, 4].map((k) => (k / 4) * s.o.duration);
+        clip.keyframes = {
+          x: steps.map((t) => ({ t, v: (Math.sin(spot(t)) * r) / s.W, ease: 'linear' })),
+          y: steps.map((t) => ({ t, v: (-Math.cos(spot(t)) * r) / 1080, ease: 'linear' })),
+          rotation: steps.map((t) => ({ t, v: (spot(t) * 180) / Math.PI, ease: 'linear' })),
+          opacity: [{ t: 0, v: 0, ease: 'easeOut' }, { t: 0.5 + i * 0.03, v: 0.22, ease: 'linear' }],
+        };
+        s.add(clip);
+      }
+    }
+    if (c.small) s.text(c.small, { y: -165, w: s.side, h: 70, size: 48, weight: 500, color: s.theme.sub, hook: 'Small line' });
+    s.text(c.title, { y: 0, w: s.side, h: 250, size: 170, weight: 800, delay: 0.15, line: 1.02, hook: 'Greeting' });
+    if (c.from) s.text(c.from, { y: 175, w: s.side, h: 70, size: 50, weight: 600, color: s.theme.sub, delay: 0.4, hook: 'From' });
+  },
+
+  number(s, c) {
+    s.graphic('counter', { from: 0, to: Number(c.value) || 0, prefix: str(c.prefix), suffix: str(c.suffix), color: s.theme.bg ? s.accent : s.theme.text }, { y: -40, scale: s.tall ? 0.9 : 1.2 });
+    if (c.label) s.text(c.label, { y: 160, w: s.side, h: 150, size: 62, weight: 700, delay: 0.3, hook: 'Label' });
+  },
+
+  contact(s, c) {
+    const logo = s.o.media?.[0], lines = [c.phone && ['Phone', `☎  ${c.phone}`], c.whatsapp && c.whatsapp !== c.phone && ['WhatsApp', `WhatsApp  ${c.whatsapp}`], c.address && ['Address', c.address], c.url && ['Address on the web', c.url]].filter(Boolean);
+    const lh = 78, block = (logo ? 200 : 0) + (c.name ? 100 : 0) + 190 + (c.text ? 80 : 0) + (lines.length ? 40 + lines.length * lh : 0);
+    let y = -block / 2 - (s.tall ? 40 : 0);
+    if (logo) {
+      const lw = Math.min(300, s.side * 0.5);
+      s.rect({ y: y + 85, w: lw, h: 170, r: 30, fill: '#ffffff', name: 'Logo back' });
+      s.picture(logo, { y: y + 85, w: lw - 40, h: 134, r: 0, grow: 1, fit: 'contain', delay: 0, hook: 'Logo' });
+      y += 200;
+    }
+    if (c.name) { s.text(c.name, { y: y + 45, w: s.side, h: 84, size: 62, weight: 800, delay: 0.08, hook: 'Shop name' }); y += 100; }
+    if (c.title) {
+      const fill = s.theme.bg ? s.accent : '#ffffff', bw = Math.min(s.side, Math.max(420, [...str(c.title)].length * 44 + 120));
+      const beat = [[1.1, 1], [1.25, 1.06], [1.5, 1], [2.3, 1], [2.45, 1.06], [2.7, 1]].filter(([t]) => t < s.o.duration);
+      const button = [
+        s.rect({ y: y + 85, w: bw, h: 136, r: 68, fill, delay: 0.2, name: 'Button' }),
+        s.text(c.title, { y: y + 85, w: bw - 70, h: 120, size: 68, weight: 900, color: inkOn(fill), delay: 0.2, hook: 'Button' }),
+      ];
+      for (const b of button) b.keyframes.scale = beat.map(([t, v]) => ({ t, v, ease: 'easeInOut' }));
+    }
+    y += 190;
+    if (c.text) { s.text(c.text, { y: y + 30, w: s.side * 0.94, h: 66, size: 40, weight: 500, color: s.theme.sub, delay: 0.3, hook: 'Text' }); y += 80; }
+    y += 20;
+    lines.forEach(([hook, line], i) => {
+      s.text(line, { y: y + lh / 2, w: s.side * 0.94, h: lh - 8, size: 50, weight: 700, delay: 0.4 + i * 0.1, hook });
+      y += lh;
+    });
+  },
+});
+
+/** A round badge with a toothed edge, a little askew. */
+function badge(s, words, { x, y, d, delay }) {
+  const back = s.o.theme === 'color' ? '#ffd400' : s.accent, ink = inkOn(back);
+  const star = s.add(s.at(makeClip('shape', { name: 'Badge', duration: s.o.duration, shape: { type: 'burst', w: d * 1.12, h: d * 1.12, fill: back, stroke: '#ffffff', strokeWidth: 0, anim: 'none' } }), x, y));
+  s.pop(star, delay);
+  star.keyframes.rotation = [{ t: delay, v: -30, ease: 'easeOut' }, { t: delay + 0.5, v: -8, ease: 'linear' }, { t: s.o.duration, v: 6, ease: 'linear' }];
+  const text = s.text(words.replace(/\s+(?=\S+$)/, '\n'), { x, y, w: d * 0.7, h: d * 0.62, size: d * 0.29, weight: 900, color: ink, line: 0.98, delay, hook: s.hookName('Badge') });
+  s.pop(text, delay + 0.05);
+  text.transform.rotation = -8;
+}
+
+/** Slow rays of light behind a big offer. */
+function rays(s) {
+  for (let i = 0; i < 8; i++) {
+    const clip = makeClip('shape', { name: 'Ray', duration: s.o.duration, shape: { type: 'rect', w: 90, h: 2600, fill: 'rgba(255,255,255,0.07)', stroke: '#ffffff', strokeWidth: 0, anim: 'none' } });
+    clip.keyframes = { rotation: [{ t: 0, v: i * 22.5, ease: 'linear' }, { t: s.o.duration, v: i * 22.5 + 14, ease: 'linear' }] };
+    s.add(clip);
+  }
+}
+
 /** The words of a scene: the example's where nothing is given; '' or [] leaves a part out. */
 export function sceneContent(id, given = {}) {
   const base = BY_ID.get(id).content;
@@ -294,14 +551,16 @@ export function sceneContent(id, given = {}) {
 
 /**
  * A scene as a clip, ready to be placed; its composition joins the library.
- * opts: { theme, accent, font, duration, media: [the project's media to show], name }.
+ * opts: { theme, accent, font, duration, media: [the project's media to show], name, at: { x, y } (px, for the
+ * ones that lie on a clip) }.
  */
 export function makeScene(doc, id, content = {}, opts = {}) {
   const scene = BY_ID.get(id);
   if (!scene) return null;
   const o = { ...SCENE_DEFAULTS, duration: scene.duration, ...Object.fromEntries(Object.entries(opts).filter(([, v]) => v !== undefined && v !== null)) };
   const s = stage(doc, scene, o);
-  s.background();
+  s.priceInk = s.o.theme === 'luxury' || s.o.theme === 'dark' ? s.accent : s.o.theme === 'festive' ? '#b3122b' : contrast(s.accent);
+  if (!scene.overlay) s.background();
   BUILD[id](s, sceneContent(id, content));
   const clip = makeClip('compound', { name: opts.name || scene.name, duration: o.duration, nested: s.nested });
   addToLibrary(doc, clip);

@@ -32,11 +32,12 @@ const TABS = [
   ['#assistants', 'AI assistants', MessageSquare],
 ];
 
-export function FeatureBar() {
+export function FeatureBar({ aiEditor }) {
+  const tabs = aiEditor ? [['#ai-editor', 'AI Editor', Wand2], ...TABS] : TABS;
   return (
     <nav aria-label="Features" id="features" className="scroll-mt-20 px-4 pb-4">
-      <ul className="mx-auto max-w-3xl grid grid-cols-3 sm:grid-cols-6 gap-1 p-1.5 rounded-[24px] glass">
-        {TABS.map(([href, label, Icon]) => (
+      <ul className={cn('mx-auto max-w-3xl grid gap-1', aiEditor ? 'grid-cols-4 sm:grid-cols-7' : 'grid-cols-3 sm:grid-cols-6', ' p-1.5 rounded-[24px] glass')}>
+        {tabs.map(([href, label, Icon]) => (
           <li key={href}>
             <a href={href} className="h-[68px] rounded-[18px] flex flex-col items-center justify-center gap-1.5 text-[13px] font-medium text-white/70 hover:text-white hover:bg-white/[0.07] transition-colors">
               <Icon className="w-5 h-5 text-brand-soft" />
@@ -79,6 +80,27 @@ function Feature({ id, eyebrow, title, text, facts, children, link }) {
         </Link>
       )}
     </section>
+  );
+}
+
+export function AiEditorFeature() {
+  return (
+    <Feature
+      id="ai-editor"
+      eyebrow="New: AI Editor"
+      title="Upload your photos or clips. Get a finished video."
+      text="Say what you want in one line, or let it choose. The AI looks at your files, finds the products and prices, and shows you a plan before it makes anything."
+      facts={[
+        ['Made for selling', 'Price tags, old prices, offers and your phone number, taken from your own photos and words.'],
+        ['Styles for every idea', 'Promotion, festival offer, catalogue, talking video, explainer, reel and more. Or describe your own.'],
+        ['Yours to change', 'It opens as a normal project. Edit any clip yourself, or type what should be different.'],
+      ]}
+      link={['/features/ai-editor', 'See how the AI Editor works']}
+    >
+      <Frame>
+        <Screen name="ai-editor" phone="ai-editor-phone" alt="The AI Editor in Framity: a plan with scenes, the products and prices it found, and a button to make the video" />
+      </Frame>
+    </Feature>
   );
 }
 

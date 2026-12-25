@@ -47,6 +47,18 @@ export const FAQS = [
   },
 ];
 
+// Added on the FAQ page once the AI Editor is open to everyone. Its upload page links here.
+export const AI_EDITOR_FAQS = [
+  {
+    q: 'What does the AI Editor do with my files?',
+    a: 'Your files are stored in your Framity account, like any other upload. To understand them, the AI Editor sends small copies of your photos and videos, and the text of what you wrote and said, to Google\u2019s Gemini service. The copies are removed from there after they have been looked at. Only upload files you have the right to use.',
+  },
+  {
+    q: 'What does a video by the AI Editor cost?',
+    a: 'It uses AI minutes from your plan. Planning is free, and the exact number is shown on the button before you confirm. Other versions and later changes by text cost less than a new video.',
+  },
+];
+
 // More questions, shown on the FAQ page under the main ones
 export const MORE_FAQS = [
   {

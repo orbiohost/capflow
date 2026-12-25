@@ -123,8 +123,25 @@ button{border:0;border-radius:12px;padding:11px 20px;font:600 14px Inter,system-
   return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
 }
 
+/** Files shared to Framity from the phone's gallery (share_target in the manifest): kept until the AI Editor takes them. */
+async function takeShared(request) {
+  try {
+    const files = (await request.formData()).getAll('files').filter((f) => f && f.size).slice(0, 20);
+    await caches.delete('framity-shared');
+    const cache = await caches.open('framity-shared');
+    await Promise.all(files.map((f, i) => cache.put(`/shared/${i}`, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || `file ${i + 1}`) } }))));
+  } catch {
+    // too large to keep: the page opens without them
+  }
+  return Response.redirect('/ai-editor', 303);
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
+  if (request.method === 'POST' && new URL(request.url).pathname === '/ai-editor/share') {
+    event.respondWith(takeShared(request));
+    return;
+  }
   if (request.method !== 'GET') return;
   // video seeking etc.: let the browser handle partial content itself
   if (request.headers.has('range')) return;

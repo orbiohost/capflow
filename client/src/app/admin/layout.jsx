@@ -21,6 +21,7 @@ import {
   Receipt,
   Settings,
   Users,
+  WandSparkles,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
@@ -50,6 +51,7 @@ const SECTIONS = [
     title: 'Operations',
     items: [
       { href: '/admin/jobs', label: 'Jobs', icon: Activity },
+      { href: '/admin/ai-editor', label: 'AI Editor', icon: WandSparkles },
       { href: '/admin/transcription', label: 'Transcription', icon: AudioLines },
       { href: '/admin/device', label: 'On-device processing', icon: Laptop },
       { href: '/admin/downloader', label: 'Video downloader', icon: Download },

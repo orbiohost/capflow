@@ -69,6 +69,22 @@ def claim_next_job(exclude_ids=()):
     return _to_document(raw)
 
 
+def claim_ai_edit():
+    """The oldest AI Editor video whose files are waiting to be prepared (jobs/ai_prepare.py), or None."""
+    stale_before = _now() - timedelta(minutes=JOB_STALE_MINUTES)
+    raw = get_db()["AiEdit"].find_one_and_update(
+        {"$or": [{"prepStatus": "queued"}, {"prepStatus": "processing", "prepAt": {"$lt": stale_before}}]},
+        {"$set": {"prepStatus": "processing", "prepAt": _now()}, "$inc": {"prepTries": 1}},
+        sort=[("createdAt", 1)],
+        return_document=ReturnDocument.AFTER,
+    )
+    return _to_document(raw)
+
+
+def update_ai_edit(edit_id, **fields):
+    get_db()["AiEdit"].update_one({"_id": edit_id}, {"$set": {**fields, "prepAt": _now()}})
+
+
 def requeue_job(job_id):
     """Hand a job back to the queue (used on shutdown) without counting it as an attempt."""
     get_db()["Job"].update_one(

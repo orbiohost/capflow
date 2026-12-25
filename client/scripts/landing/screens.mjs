@@ -1,6 +1,7 @@
 // Takes the app screens of the landing page from the real editor. See README.md
 //   node screens.mjs build            makes the demo projects (once), keeps their ids in <work>/ids.json
 //   node screens.mjs shots [names]    pictures  -> client/public/landing/*.webp
+//   node screens.mjs ai <plan> <result>   the AI Editor: ids of a video that waits for its OK and of a finished one
 //   node screens.mjs loops [names]    short silent videos -> client/public/landing/*.mp4 and their first picture
 import fs from 'node:fs';
 import path from 'node:path';
@@ -192,7 +193,19 @@ if (job === 'build') {
   fs.writeFileSync(`${WORK}/ids.json`, JSON.stringify(ids));
   console.log(ids);
 }
-const ids = job === 'build' ? null : JSON.parse(fs.readFileSync(`${WORK}/ids.json`));
+/** The AI Editor's page without the menu around it. */
+async function aiShot(name, edit, view) {
+  const page = await open(`/ai-editor?v=${edit}`, view);
+  await page.waitForSelector('.aie-scene, .aie-video', { timeout: 60_000 });
+  await wait(4000);
+  await page.screenshot({ path: `${WORK}/${name}.png` });
+  await page.browserContext().close();
+  await save(`${WORK}/${name}.png`, name);
+}
+if (job === 'ai') {
+  await some([['ai-editor', only], ['ai-editor-phone', only, { width: 390, height: 800, phone: true }], ['ai-result', process.argv[4]]], 2, (x) => aiShot(...x));
+}
+const ids = job === 'build' || job === 'ai' ? null : JSON.parse(fs.readFileSync(`${WORK}/ids.json`));
 if (job === 'shots') await some(Object.keys(SHOTS).filter(wanted), 4, (name) => shot(ids, name));
 if (job === 'loops') await some(Object.keys(LOOPS).filter(wanted), 2, (name) => loop(ids, name));
 if (Object.keys(sizes).length) {

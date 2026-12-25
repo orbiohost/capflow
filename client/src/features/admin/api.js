@@ -34,6 +34,8 @@ export const adminApi = {
   saveBilling: (body) => api('/api/admin/settings/billing', { method: 'PUT', body }),
   saveCosts: (body) => api('/api/admin/settings/costs', { method: 'PUT', body }),
 
+  aiEditor: () => api('/api/admin/ai'),
+  saveAiEditor: (settings) => api('/api/admin/ai', { method: 'PUT', body: settings }),
   transcription: () => api('/api/admin/transcription'),
   downloader: (q = '') => api(`/api/admin/downloader${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   saveDownloader: (settings) => api('/api/admin/downloader', { method: 'PUT', body: settings }),

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowRightLeft, Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, X } from 'lucide-react';
+import { ArrowRightLeft, Clapperboard, Download, FolderOpen, HardDrive, Home, Menu, Palette, PanelLeft, Plug, Search, Sparkles, WandSparkles, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { useAuth } from './AuthProvider';
 import { Brand } from './Brand';
@@ -19,6 +19,7 @@ const SECTIONS = [
     title: 'Workspace',
     items: [
       { href: '/dashboard', label: 'Home', icon: Home, exact: true },
+      { href: '/ai-editor', label: 'AI Editor', icon: WandSparkles, feature: 'aiEditor' },
       { href: '/projects', label: 'Projects', icon: FolderOpen },
       { href: '/storage', label: 'Storage', icon: HardDrive },
     ],

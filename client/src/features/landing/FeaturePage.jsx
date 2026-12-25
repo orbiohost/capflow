@@ -1,6 +1,6 @@
 // The parts of the pages at /features. Drawn on the server, from featurePages.js.
 import Link from 'next/link';
-import { ArrowRight, ChevronRight, FileVideo, MessageSquare, Mic, BarChart3, Scissors, Sparkles } from 'lucide-react';
+import { ArrowRight, ChevronRight, FileVideo, MessageSquare, Mic, BarChart3, Scissors, Sparkles, Wand2 } from 'lucide-react';
 import { VOICES } from '@framity/shared/studio/voices';
 import { findUseCase } from '@/features/seo/useCases';
 import { cn } from '@/lib/cn';
@@ -13,6 +13,7 @@ import { Faq, FinalCta, Footer, PageHero } from './sections';
 const WRAP = 'max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 w-full';
 const H2 = 'text-[28px] sm:text-[40px] leading-[1.08] font-bold tracking-[-0.035em] text-white text-balance';
 export const ICONS = {
+  'ai-editor': Wand2,
   'video-editor': Scissors, 'ai-voice': Mic, 'motion-graphics': BarChart3, 'transitions-effects': Sparkles, 'ai-assistants': MessageSquare, 'media-converter': FileVideo,
 };
 const VOICE_LIST = VOICES.map((v) => v.slice(0, 3));

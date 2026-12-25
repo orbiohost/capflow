@@ -28,6 +28,11 @@ export default function manifest() {
       { src: '/icons/maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
       { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
     ],
+    // Framity in the phone's share menu: public/sw.js keeps the files, the AI Editor takes them
+    share_target: {
+      action: '/ai-editor/share', method: 'POST', enctype: 'multipart/form-data',
+      params: { title: 'title', text: 'text', files: [{ name: 'files', accept: ['video/*', 'audio/*', 'image/jpeg', 'image/png', 'image/webp'] }] },
+    },
     // right-click the taskbar icon / long-press the home screen icon
     shortcuts: [
       {

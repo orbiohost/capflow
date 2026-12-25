@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { getBilling, getSite } from '../lib/settings.js';
+import { hasGemini } from '../lib/ai/gemini.js';
+import { getAiEditor, getBilling, getSite } from '../lib/settings.js';
 
 const router = Router();
 
@@ -7,8 +8,9 @@ const router = Router();
 router.get('/', async (_req, res) => {
   res.set('Cache-Control', 'public, max-age=60');
   // the business email / phone from Admin -> Settings (already printed on every invoice), for "Contact sales"
-  const [site, billing] = await Promise.all([getSite(), getBilling()]);
-  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' } } });
+  // aiEditor: whether the pages may show it (Admin -> AI Editor)
+  const [site, billing, ai] = await Promise.all([getSite(), getBilling(), getAiEditor()]);
+  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' }, aiEditor: ai.enabled && hasGemini() } });
 });
 
 export default router;

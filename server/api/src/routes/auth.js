@@ -8,7 +8,8 @@ import { downloaderAllowed } from '../lib/imports.js';
 import { currentUsage, storageUsage, trialEndFor } from '../lib/plans.js';
 import { hit, rateLimit } from '../lib/rate-limit.js';
 import { endSession, startSession } from '../lib/session.js';
-import { getSite } from '../lib/settings.js';
+import { getAiEditor, getSite } from '../lib/settings.js';
+import { hasGemini } from '../lib/ai/gemini.js';
 
 const router = Router();
 
@@ -43,7 +44,7 @@ router.get('/me', async (req, res) => {
   const storage = usage && (await storageUsage(req.user.id, usage.plan)); // bytes, for the sidebar meter
   res.json({
     // tools switched on for this account (Tools in the sidebar)
-    user: { ...toPublic(req.user), features: { downloader: await downloaderAllowed(req.user, null, req).catch(() => false) } },
+    user: { ...toPublic(req.user), features: { downloader: await downloaderAllowed(req.user, null, req).catch(() => false), aiEditor: hasGemini() && (req.user.role === 'admin' || (await getAiEditor()).enabled) } },
     usage: usage && {
       used: usage.used,
       limit: usage.limit,

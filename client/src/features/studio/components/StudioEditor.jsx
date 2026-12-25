@@ -90,7 +90,7 @@ const TOOLS = [
   ['captions', 'Captions', Captions],
   ['motion', 'Motion', Orbit],
   ['record', 'Record', CircleDot],
-  ['ai', 'AI tools', Bot],
+  ['ai', 'Assistant', Bot],
   ['templates', 'Templates', LayoutTemplate],
   ['brand', 'Brand', Palette],
   ['comments', 'Comments', MessageCircle],
@@ -822,6 +822,12 @@ function Workspace() {
       useStudio.getState().notify('Your AI assistant asked to export this video. Check the settings and press Export.');
     };
     window.addEventListener('studio:export-request', ask);
+    // "Export" on the AI Editor's page comes here with ?export=1
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('export')) {
+      window.history.replaceState(null, '', window.location.pathname);
+      setModal('export');
+    }
     return () => window.removeEventListener('studio:export-request', ask);
   }, []);
   // Ctrl / ⌘ + K opens the command palette from anywhere, even while typing

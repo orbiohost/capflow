@@ -599,3 +599,62 @@ model ImportJob {
   @@index([userId, createdAt])
   @@index([userId, studioId])
 }
+
+// A video made by the AI Editor (/ai-editor): the user's files and wish, what the AI found, its plan
+// and how far it is. The API takes the steps (lib/ai/runner.js), the worker prepares the files
+// (jobs/ai_prepare.py), and the result is an ordinary Studio project. Status:
+//   draft (files are being chosen) -> working -> check (the user looks at the plan) -> working -> ready
+//   or failed (error says why in plain words) / cancelled
+model AiEdit {
+  id         String    @id @default(uuid()) @map("_id")
+  userId     String
+  projectId  String // StudioProject.clientId; its files are uploaded under it from the start
+  status     String    @default("draft")
+  step       String? // lib/ai/runner.js STEPS
+  progress   Float     @default(0.0) // of this step, 0..1
+  note       String? // what it does now, in a few words
+  title      String?
+  language   String    @default("auto") // of the speech, for the worker
+  input      String // JSON: { wish, style, files: [{ id, name, kind, role, … }], options, link }
+  prepFiles  String? // JSON for the worker: [{ id, key, kind, role }]
+  prepStatus String? // queued | processing | done | failed
+  prepAt     DateTime?
+  prepTries  Int       @default(0)
+  prepDone   Float     @default(0.0)
+  prep       String? // JSON from the worker: length, size, picture changes, words, beat
+  facts      String? // JSON: what is in the files (lib/ai/facts.js)
+  plan       String? // JSON: the scenes (lib/ai/plan.js)
+  result     String? // JSON: { caption, hashtags, checks, previewId, … }
+  error      String?
+  cost       Float     @default(0.0) // dollars paid to Google
+  minutes    Float     @default(0.0) // AI minutes it costs the user
+  charged    Boolean   @default(false)
+  free       Boolean   @default(false) // the account's free try
+  parentId   String? // the video it is another version of
+  batchId    String? // made together from a list of products
+  claimedAt  DateTime? // the API working on it; an old one means it stopped
+  tries      Int       @default(0)
+  hidden     Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status, updatedAt])
+  @@index([prepStatus, createdAt])
+  @@index([userId, createdAt])
+}
+
+// What the AI cost on one day (UTC), for the daily limit and Admin -> AI Editor.
+model AiSpend {
+  id      String @id @map("_id") // 2027-01-15
+  dollars Float  @default(0.0)
+  calls   Int    @default(0)
+  videos  Int    @default(0)
+}
+
+// What the AI Editor remembers of a user: their shop details and the styles they saved.
+model AiProfile {
+  id        String   @id @map("_id") // the user's id
+  shop      String? // JSON: { name, phone, whatsapp, address, website, kitId, priceStyle }
+  styles    String? // JSON: [{ id, name, base, … }]
+  updatedAt DateTime @updatedAt
+}

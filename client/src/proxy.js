@@ -12,5 +12,5 @@ export function proxy(request) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/projects/:path*', '/storage/:path*', '/tools/:path*', '/connectors/:path*', '/editor/:path*', '/studio/open/:path*', '/studio/join/:path*', '/admin/:path*', '/billing/:path*', '/account/:path*', '/usage/:path*'],
+  matcher: ['/dashboard/:path*', '/ai-editor/:path*', '/projects/:path*', '/storage/:path*', '/tools/:path*', '/connectors/:path*', '/editor/:path*', '/studio/open/:path*', '/studio/join/:path*', '/admin/:path*', '/billing/:path*', '/account/:path*', '/usage/:path*'],
 };

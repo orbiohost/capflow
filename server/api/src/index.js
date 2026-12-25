@@ -1,6 +1,7 @@
 import { config } from './config.js';
 import { createApp } from './app.js';
 import { prisma } from './db.js';
+import { startRunner } from './lib/ai/runner.js';
 import { scheduleCleanup } from './lib/cleanup.js';
 import { scheduleImports } from './lib/imports.js';
 import { migrate } from './lib/migrate.js';
@@ -20,6 +21,7 @@ server.headersTimeout = 60 * 1000;
 
 scheduleCleanup();
 scheduleImports();
+startRunner(); // AI videos that were being made go on
 migrate().catch((err) => console.error('migrate failed:', err.message));
 
 function shutdown() {

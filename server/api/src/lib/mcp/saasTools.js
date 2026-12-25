@@ -290,6 +290,15 @@ const SCENE_ABOUT = {
   dashboard: '{ title, stats: [{ label, value (number), prefix, suffix, change }] up to 4, chart: { title, values: [numbers], labels, prefix, suffix } or null }',
   testimonial: '{ quote, name, role }. media_ids[0] is the person\'s photo',
   cta: '{ title, subtitle, button, url }',
+  product: '{ name, text, price, was (the old price, crossed out), badge } with prices as text: "₹899". media_ids[0] is the photo',
+  products: '{ title, items: [{ name, price, was }] } 2..6. media_ids: their photos in the same order',
+  price: '{ label, price, was }: a tag on top of a clip, no background of its own',
+  badge: '{ top, bottom }: a round badge on top of a clip, e.g. "30%" and "OFF"',
+  offer: '{ small, big, text, until }',
+  compare: '{ before, after, title }. media_ids: the before picture, then the after picture',
+  greeting: '{ small, title, from }',
+  number: '{ value (number), prefix, suffix, label }',
+  contact: '{ title, name, phone, whatsapp, address, url, text }. media_ids[0] is the logo',
 };
 /** Checked content of a scene: only what it takes, words as words, lists as lists. */
 function contentOf(id, given) {
@@ -306,7 +315,7 @@ function contentOf(id, given) {
     }
     if (!v || typeof v !== 'object') throw badRequest(`${what} must be an object`);
     return Object.fromEntries(Object.entries(v).map(([k, x]) => {
-      const m = model[k] ?? { prefix: '', suffix: '', highlight: true, period: '', button: '', icon: '', text: '', change: '' }[k];
+      const m = model[k] ?? { prefix: '', suffix: '', highlight: true, period: '', button: '', icon: '', text: '', change: '', was: '', price: '' }[k];
       if (m === undefined) throw badRequest(`${what} has no "${k}". It takes ${Object.keys(model).join(', ')}`);
       return [k, like(x, m, `${what} ${k}`)];
     }));
@@ -327,14 +336,14 @@ function contentOf(id, given) {
 const sceneTool = {
   name: 'add_scene',
   title: 'Add a ready-made product scene',
-  description: `A finished, animated scene for a product or SaaS video, with your words: ${SAAS_SCENES.map((s) => `${s.id} (${s.about.toLowerCase()})`).join('; ')}. It fits any aspect ratio. Each is one composition clip that covers the frame: words and pictures are hooks (get_hooks, set_hook), and comp_id lets you change any layer inside. Use the same theme, accent and font for all scenes of a video. Several scenes: give start one after the other, then set_transition between them.`,
+  description: `A finished, animated scene for a product, shop or SaaS video, with your words: ${SAAS_SCENES.map((s) => `${s.id} (${s.about.toLowerCase()})`).join('; ')}. It fits any aspect ratio. Each is one composition clip that covers the frame: words and pictures are hooks (get_hooks, set_hook), and comp_id lets you change any layer inside. Use the same theme, accent and font for all scenes of a video. Several scenes: give start one after the other, then set_transition between them.`,
   scope: 'write',
   inputSchema: obj({
     ...P, ...BASE,
     scene: { type: 'string', enum: SAAS_SCENES.map((s) => s.id) },
     content: { type: 'object', description: `Its words. What you leave out shows an example text, so give all of it; null leaves a part out. ${Object.entries(SCENE_ABOUT).map(([k, v]) => `${k}: ${v}`).join('. ')}` },
     media_ids: { type: 'array', items: { type: 'string' }, description: 'Pictures or videos of the project to show in it' },
-    theme: { type: 'string', enum: Object.keys(SCENE_THEMES), description: 'light (default), dark, or color (the accent as the background)' },
+    theme: { type: 'string', enum: Object.keys(SCENE_THEMES), description: 'light (default), dark, color (the accent as the background), festive (dark red and gold) or luxury (black and warm grey)' },
     accent: { type: 'string', description: 'The brand colour as #rrggbb' },
     font: { type: 'string', description: 'A font from list_catalog kind "fonts"' },
     name: { type: 'string' }, ...TIME, start: { type: 'number', description: 'Timeline seconds, default: after the last clip' },

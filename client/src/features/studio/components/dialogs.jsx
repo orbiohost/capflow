@@ -139,6 +139,8 @@ export function ExportDialog({ onClose, defaults = null }) {
   const still = useStill();
   const full = frameSize(doc.settings);
   const total = projectDuration(doc);
+  // a video of the AI Editor knows until when its offer is good
+  const ended = doc.ai?.until && doc.ai.until < new Date().toISOString().slice(0, 10) ? doc.ai.until : null;
   const [preset, setPreset] = useState('custom');
   const [name, setName] = useState(() => safeName(doc.name));
   // an AI assistant's export request (MCP) may pick the format
@@ -329,6 +331,7 @@ export function ExportDialog({ onClose, defaults = null }) {
           <div className="min-w-0">
             <h2>{running ? t('Exporting') : t('Export')}</h2>
             <p>{doc.name}</p>
+            {ended && <p style={{ color: '#ffd148' }}>The offer in this video ended on {new Date(`${ended}T12:00`).toLocaleDateString([], { day: 'numeric', month: 'long' })}. Change it before you post.</p>}
           </div>
           <Btn variant="ghost" icon size="sm" onClick={onClose} title="Close (Esc)"><X className="w-4 h-4" /></Btn>
         </header>

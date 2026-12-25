@@ -221,8 +221,9 @@ const planned = new Map(); // userId -> minutes of voices being made now
 /**
  * Say every line. lines: from cleanLine(). Resolves to { sounds: [{ id, file, seconds }], minutes }:
  * minutes is what this call took from the user's AI minutes. If one line fails, nothing is taken.
+ * included: the voice is part of something else that is paid for (an AI video), so it takes none.
  */
-export async function speak(user, lines, { projectId = null, title = null, report } = {}) {
+export async function speak(user, lines, { projectId = null, title = null, report, included = false } = {}) {
   if (!hasVoice()) {
     console.error('speech: CUEITO_API_KEY is not set in server/.env');
     throw new HttpError(503, AWAY);
@@ -232,7 +233,7 @@ export async function speak(user, lines, { projectId = null, title = null, repor
   const keys = lines.map((l) => keyOf(user.id, l));
   const fresh = new Map(lines.map((l, i) => [keys[i], l]).filter(([k]) => !kept.get(k)?.paid));
   const need = [...fresh.values()].reduce((sum, l) => sum + voiceMinutes(l.text), 0);
-  if (need > 0 && role !== 'admin') {
+  if (need > 0 && role !== 'admin' && !included) {
     const { remaining } = await assertCanProcess(user.id);
     const left = remaining - (planned.get(user.id) || 0);
     if (need > left + 1e-9) throw new HttpError(402, `This voice needs ${need.toFixed(2)} AI minutes and you have ${Math.max(0, left).toFixed(2)} left. Use a shorter text, or get more minutes on the Billing page.`, { code: 'MINUTES' });
@@ -260,12 +261,12 @@ export async function speak(user, lines, { projectId = null, title = null, repor
     const minutes = bill.reduce((sum, e) => sum + e.minutes, 0);
     bill.forEach((e) => (e.paid = true)); // first, so two calls at once can't both pay
     try {
-      await charge(user.id, minutes, { projectId, title, kind: 'voice' });
+      if (!included) await charge(user.id, minutes, { projectId, title, kind: 'voice' });
     } catch (err) {
       bill.forEach((e) => (e.paid = false));
       throw err;
     }
-    return { sounds: entries.map(({ id, file, seconds }) => ({ id, file, seconds })), minutes: Math.round(minutes * 100) / 100 };
+    return { sounds: entries.map(({ id, file, seconds }) => ({ id, file, seconds })), minutes: included ? 0 : Math.round(minutes * 100) / 100 };
   } finally {
     const rest = (planned.get(user.id) || 0) - need;
     if (rest > 1e-9) planned.set(user.id, rest);

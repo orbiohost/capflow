@@ -120,21 +120,22 @@ function nameFor(asked, found, ext) {
 }
 
 /**
- * Files on this server's disk become media of the project, all in one edit: one undo for the user,
- * and if anything fails, nothing of it stays. files: [{ mediaId, file, name?, found?, origin?, extra? }]
- * (extra: more fields for the media entry). place(doc, media[]) may put them on the timeline, each as
- * often as it likes; what it returns goes to the assistant.
+ * Files on this server's disk become files of a project, which need not exist yet: stored, counted,
+ * and described as the project's media list wants them. files: [{ mediaId, file, name?, found?, origin?, extra? }]
+ * (extra: more fields for the media entry). Returns { media, infos, undo() }.
  */
-export async function storeMany(user, { id, files, place }) {
-  if (!files.length) throw badRequest('There is nothing to save');
+export async function addFiles(userId, { id, files }) {
   const infos = [];
   for (const f of files) infos.push(await probeMedia(f.file));
-  const { plan } = await currentUsage(user.id);
-  await assertStorageFor(user.id, plan, infos.reduce((sum, i) => sum + i.size, 0));
-  assertRunning(user.id, id);
+  const { plan } = await currentUsage(userId);
+  await assertStorageFor(userId, plan, infos.reduce((sum, i) => sum + i.size, 0));
 
-  const keys = infos.map((i) => userKey(user.id, 'uploads', `studio_${crypto.randomUUID()}${i.ext}`));
+  const keys = infos.map((i) => userKey(userId, 'uploads', `studio_${crypto.randomUUID()}${i.ext}`));
   const rows = [];
+  const undo = async () => {
+    for (const row of rows) await prisma.studioMedia.delete({ where: { id: row.id } }).catch(() => {});
+    await deleteKeys(keys).catch((e) => console.warn('mcp: could not delete files that were not used', keys.join(', '), e.message));
+  };
   try {
     for (let i = 0; i < files.length; i += UPLOADS_AT_ONCE) {
       // all of a group end before a failure is passed on, so the clean-up below misses nothing
@@ -143,33 +144,50 @@ export async function storeMany(user, { id, files, place }) {
       if (bad) throw bad.reason;
     }
     for (const [i, f] of files.entries()) {
-      rows.push(await prisma.studioMedia.create({ data: { userId: user.id, projectId: id, mediaId: f.mediaId, key: keys[i], size: infos[i].size } }).catch((err) => {
+      rows.push(await prisma.studioMedia.create({ data: { userId, projectId: id, mediaId: f.mediaId, key: keys[i], size: infos[i].size } }).catch((err) => {
         if (err.code === 'P2002') throw new HttpError(409, 'This upload link was already used. Ask for a new one with get_upload_link.');
         throw err;
       }));
     }
-    const media = files.map((f, i) => {
-      const info = infos[i];
-      return {
-        id: f.mediaId,
-        name: nameFor(f.name, f.found, info.ext),
-        type: info.type,
-        mime: info.mime,
-        size: info.size,
-        folder: '',
-        createdAt: Date.now(),
-        proxy: 'none',
-        hasAudio: info.hasAudio,
-        duration: info.duration,
-        ...(info.width ? { width: info.width, height: info.height } : {}),
-        ...(info.fps ? { fps: info.fps } : {}),
-        ...(f.origin ? { origin: f.origin } : {}),
-        ...f.extra,
-        // the first editor that has the file adds what only a browser can: its thumbnail, and
-        // whether this browser can play it (client actions.js finishMedia)
-        unseen: true,
-      };
-    });
+  } catch (err) {
+    await undo();
+    throw err;
+  }
+  const media = files.map((f, i) => mediaEntry({ id: f.mediaId, name: nameFor(f.name, f.found, infos[i].ext), origin: f.origin }, infos[i], f.extra));
+  return { media, infos, undo };
+}
+
+/** A file as the project's media list has it. info: from probeMedia(), or the same facts from elsewhere. */
+export const mediaEntry = ({ id, name, origin }, info, extra) => ({
+  id,
+  name,
+  type: info.type,
+  mime: info.mime,
+  size: info.size,
+  folder: '',
+  createdAt: Date.now(),
+  proxy: 'none',
+  hasAudio: info.hasAudio,
+  duration: info.duration,
+  ...(info.width ? { width: info.width, height: info.height } : {}),
+  ...(info.fps ? { fps: info.fps } : {}),
+  ...(origin ? { origin } : {}),
+  ...extra,
+  // the first editor that has the file adds what only a browser can: its thumbnail, and
+  // whether this browser can play it (client actions.js finishMedia)
+  unseen: true,
+});
+
+/**
+ * Files on this server's disk become media of the project, all in one edit: one undo for the user,
+ * and if anything fails, nothing of it stays. files: as for addFiles(). place(doc, media[]) may put
+ * them on the timeline, each as often as it likes; what it returns goes to the assistant.
+ */
+export async function storeMany(user, { id, files, place }) {
+  if (!files.length) throw badRequest('There is nothing to save');
+  assertRunning(user.id, id);
+  const { media, infos, undo } = await addFiles(user.id, { id, files });
+  try {
     assertRunning(user.id, id);
     const out = await edit(user, { project_id: id }, (doc) => {
       const added = media.map((m) => structuredClone(m)); // a save that is tried again starts clean
@@ -178,8 +196,7 @@ export async function storeMany(user, { id, files, place }) {
     }, { attempts: 8 });
     return { media, infos, out };
   } catch (err) {
-    for (const row of rows) await prisma.studioMedia.delete({ where: { id: row.id } }).catch(() => {});
-    await deleteKeys(keys).catch((e) => console.warn('mcp: could not delete files that were not used', keys.join(', '), e.message));
+    await undo();
     throw err;
   }
 }

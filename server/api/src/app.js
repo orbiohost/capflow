@@ -9,6 +9,7 @@ import { sameOrigin } from './middleware/same-origin.js';
 import { compressedFont } from './lib/fontFiles.js';
 import { rateLimit } from './lib/rate-limit.js';
 
+import aiRoutes from './routes/ai.js';
 import accountRoutes from './routes/account.js';
 import adminRoutes from './routes/admin/index.js';
 import authRoutes from './routes/auth.js';
@@ -120,6 +121,7 @@ export function createApp() {
   app.use('/api/media', requireUser, mediaRoutes);
   app.use('/api/studio', requireUser, studioRoutes);
   app.use('/api/brand', requireUser, brandRoutes);
+  app.use('/api/ai', requireUser, aiRoutes);
   app.use('/api/admin', requireAdmin, adminRoutes);
 
   app.use(notFoundHandler);
