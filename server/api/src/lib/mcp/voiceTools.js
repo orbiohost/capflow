@@ -2,7 +2,9 @@
 // have to be open. It can take a minute or two, so it goes on in the background (check_work).
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_VOICE, MAX_VOICE_HINT, MAX_VOICE_TEXT, VOICES, VOICE_MOODS, VOICE_PITCH, VOICE_SPEED } from '@framity/shared/studio/voices';
+import {
+  DEFAULT_VOICE, EMOTION_IDS, MAX_VOICE_HINT, MAX_VOICE_SEED, MAX_VOICE_TEXT, STYLE_IDS, VOICES, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, spokenWords,
+} from '@framity/shared/studio/voices';
 import { clipEnd, uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { HttpError, badRequest } from '../errors.js';
@@ -18,11 +20,15 @@ const PER_HOUR = 60;
 const MAX_LINES = 30;
 const MAX_TEXT = 20_000; // characters in one call
 const GAP = 0.3;
-const nameOf = (text) => `Voice: ${text.replace(/\s+/g, ' ').slice(0, 40)}`;
-const HOW = { type: 'string', maxLength: MAX_VOICE_HINT, description: 'How to say it, in plain words: "excited, like an advert", "slow and calm"' };
+const nameOf = (text) => `Voice: ${spokenWords(text).replace(/\s+/g, ' ').slice(0, 40)}`;
+const HOW = { type: 'string', maxLength: MAX_VOICE_HINT, description: 'How to say it in plain words, for what emotion and style have no word for: "like telling a secret to a friend"' };
 const VOICE = { type: 'string', enum: VOICES.map(([id]) => id), description: `Default ${DEFAULT_VOICE}. list_catalog kind "voices" says how each sounds` };
 const SPEED = { type: 'number', minimum: VOICE_SPEED.min, maximum: VOICE_SPEED.max, description: 'How fast: 1 = normal, 1.15 = lively, 0.85 = slow. Exact, unlike a pace in instructions' };
 const PITCH = { type: 'number', minimum: VOICE_PITCH.min, maximum: VOICE_PITCH.max, description: 'Semitones: 0 = the voice\'s own, below 0 deeper, above 0 higher' };
+const EMOTION = { type: 'string', enum: ['none', ...EMOTION_IDS], description: 'The feeling. Inside a text, a word in square brackets changes it from there on: "[happy] It worked! [whisper] Don\'t tell anyone."' };
+const STYLE = { type: 'string', enum: ['none', ...STYLE_IDS], description: 'What the recording is for. Goes together with emotion' };
+const STRENGTH = { type: 'number', minimum: VOICE_STRENGTH.min, maximum: VOICE_STRENGTH.max, description: `How closely emotion, style and instructions are followed: 0 = subtle, 1 = strong. Default ${VOICE_STRENGTH.rest}` };
+const SEED = { type: 'integer', minimum: 0, maximum: MAX_VOICE_SEED, description: 'Another number gives another take of the same line' };
 
 /** Make the lines, save them, and place them: files on disk only while they are being saved. */
 async function record(user, id, lines, { words, place }) {
@@ -53,6 +59,7 @@ async function record(user, id, lines, { words, place }) {
   return answerFor(work, id);
 }
 
+const CAN_CHANGE = ['text', 'voice', 'instructions', 'emotion', 'style', 'strength', 'speed', 'pitch', 'seed'];
 const wordsAt = (clip, list) => (list?.length ? { words: list.map((w) => ({ text: w.text, start: round(clip.start + w.start), end: round(clip.start + w.end) })) } : { words_note: 'The word times could not be found. The voice itself is fine.' });
 
 export const VOICE_TOOLS = [
@@ -67,15 +74,19 @@ export const VOICE_TOOLS = [
         text: { type: 'string', description: `The words to say, up to ${MAX_VOICE_TEXT} characters` }, start: { type: 'number', minimum: 0, description: `Timeline seconds. Default: ${GAP} s after the line before it (the first: 0)` },
         voice: { ...VOICE, description: 'Another voice for this line, for a dialogue' },
         speed: { ...SPEED, description: 'Another speed for this line' }, pitch: { ...PITCH, description: 'Another pitch for this line' },
+        emotion: { ...EMOTION, description: 'Another emotion for this line' }, style: { ...STYLE, description: 'Another style for this line' },
       }, required: ['text'], additionalProperties: false } },
-      voice: VOICE, instructions: HOW, speed: SPEED, pitch: PITCH, volume: { type: 'number', minimum: 0, maximum: 4, description: '1 = the right level for a voice (default)' },
+      voice: VOICE, emotion: EMOTION, style: STYLE, strength: STRENGTH, instructions: HOW, speed: SPEED, pitch: PITCH, volume: { type: 'number', minimum: 0, maximum: 4, description: '1 = the right level for a voice (default)' },
       word_times: { type: 'boolean', description: 'Also give the time of every word, for text that appears with the speech. The words are spelled as they were heard: on screen, show your own words at these times. Uses minutes for the length of the sound' },
     }, ['project_id', 'lines']),
     run: async (user, a) => {
       const id = projectId(a);
       if (!Array.isArray(a.lines) || !a.lines.length) throw badRequest('lines must list at least one: [{ "text": "Hello" }]');
       if (a.lines.length > MAX_LINES) throw badRequest(`At most ${MAX_LINES} lines per call`);
-      const lines = a.lines.map((l, i) => cleanLine({ text: l?.text, voice: l?.voice || a.voice, instructions: a.instructions, speed: l?.speed ?? a.speed, pitch: l?.pitch ?? a.pitch }, `lines[${i}].text`));
+      const lines = a.lines.map((l, i) => cleanLine({
+        text: l?.text, voice: l?.voice || a.voice, instructions: a.instructions, speed: l?.speed ?? a.speed, pitch: l?.pitch ?? a.pitch,
+        emotion: l?.emotion ?? a.emotion, style: l?.style ?? a.style, strength: a.strength,
+      }, `lines[${i}].text`));
       if (lines.reduce((sum, l) => sum + l.text.length, 0) > MAX_TEXT) throw badRequest(`At most ${MAX_TEXT} characters per call. Send the rest in another call`);
       const starts = a.lines.map((l, i) => (l.start === undefined ? null : num(l.start, `lines[${i}].start`, { min: 0, max: LATEST })));
       const volume = volumeOf(a);
@@ -106,17 +117,17 @@ export const VOICE_TOOLS = [
   {
     name: 'update_voiceover',
     title: 'Change a voiceover',
-    description: 'Says a voiceover line again with other words, another voice, speed or pitch, or another way of speaking. The clip stays: same place, volume, fades and effects; only its sound and length change. Give only what changes. Works on clips made with add_voiceover or in the Sound panel (not on recordings). Uses the user\'s AI minutes like a new line.',
+    description: 'Says a voiceover line again with other words, another voice, emotion, style, speed or pitch, or as another take (seed). The clip stays: same place, volume, fades and effects; only its sound and length change. Give only what changes. Works on clips made with add_voiceover or in the Sound panel (not on recordings). Uses the user\'s AI minutes like a new line.',
     scope: 'write',
-    inputSchema: obj({ ...P, clip_id: { type: 'string' }, text: { type: 'string', description: 'The new words' }, voice: VOICE, instructions: { ...HOW, description: `${HOW.description}. "" for none` }, speed: SPEED, pitch: PITCH }, ['project_id', 'clip_id']),
+    inputSchema: obj({ ...P, clip_id: { type: 'string' }, text: { type: 'string', description: 'The new words' }, voice: VOICE, instructions: { ...HOW, description: `${HOW.description}. "" for none` }, emotion: EMOTION, style: STYLE, strength: STRENGTH, speed: SPEED, pitch: PITCH, seed: SEED }, ['project_id', 'clip_id']),
     run: async (user, a) => {
       const id = projectId(a);
       const clipId = str(a.clip_id, 'clip_id', 80);
       const { doc: now } = await loadProject(user.id, id);
       const made = now.media.find((m) => m.id === clipOf(now, clipId).mediaId)?.made;
       if (made?.tool !== 'voice') throw badRequest('That clip was not made from text, so its words can\'t be changed. Use add_voiceover for a new one');
-      if (['text', 'voice', 'instructions', 'speed', 'pitch'].every((k) => a[k] === undefined)) throw badRequest('Give the new text, voice, speed, pitch or instructions');
-      const line = cleanLine({ text: a.text ?? made.text, voice: a.voice ?? made.voice, instructions: a.instructions ?? made.instructions, speed: a.speed ?? made.speed, pitch: a.pitch ?? made.pitch });
+      if (CAN_CHANGE.every((k) => a[k] === undefined)) throw badRequest('Give the new text, voice, emotion, style, strength, speed, pitch, instructions or seed');
+      const line = cleanLine(Object.fromEntries(CAN_CHANGE.map((k) => [k, a[k] ?? made[k]])));
       return record(user, id, [line], { place: (doc, [media]) => remake(doc, clipId, media) });
     },
   },
@@ -136,7 +147,9 @@ export function remake(doc, clipId, media) {
 
 export const voiceCatalog = () => ({
   voices: VOICES.map(([id, , about, sex]) => ({ id, about, voice: sex === 'w' ? 'female' : 'male' })),
-  ways_to_say_it: VOICE_MOODS.filter(([, , how]) => how).map(([, , how]) => how),
+  emotions: EMOTION_IDS,
+  styles: STYLE_IDS,
+  inside_the_text: '"[excited] It is here! [calm] Let me show you.": an emotion or style in square brackets changes the voice from there on',
   speed: 'speed 0.5 to 2 (1 = normal), pitch -6 to 6 semitones (0 = the voice\'s own)',
   note: 'Every voice speaks every language: Hindi, English, Hinglish, Bengali, Tamil, Telugu, Marathi and more.',
   use: 'add_voiceover',

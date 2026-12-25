@@ -328,3 +328,18 @@ postMessage({ type: 'sound', left: kit.left, right: kit.right }, [kit.left.buffe
 - Checked in the real editor: voice, music, effects, code sound, a 9:16 copy, review with ideas, and old saved
   layouts in Basic and Advanced. Checked with the real Cueito: 18 voice samples, and Hindi lines through `add_voiceover`.
 - The live server needs `CUEITO_API_KEY` for voices. A saved `wapi-v1` model name is read as `wapi-core`.
+
+## Cueito update (2026-12-25)
+
+Checked against https://cueito.com/docs and with the real API.
+
+- **Voices:** 12 new ones (32 now). Priya, Rohan, Zara and Emma have new descriptions, and new samples to match.
+- **Delivery:** `emotion` (26), `style` (15), `strength`, and "Another take" (`seed`) replace the six moods, in the Sound
+  panel, `add_voiceover` and `update_voiceover`. `[happy]` or `[whisper]` inside a text changes the voice from there on;
+  a text cut into pieces keeps its direction. Clips made before keep their old mood as "own words".
+- **The same seed gave two different readings** in our test, although the docs say it repeats. So the app only uses it to
+  ask for another take, never promises the same one.
+- **Hinglish captions** ask for `language=hinglish`. Before, "service center" could come back as "sarvis sentar". When
+  Cueito refuses it (400), the old way (Hindi with a prompt) is used.
+- **Not used:** speaker labels, async jobs, Kiwi (photo cutout, $0.005 a picture), and the fields that still answer
+  `feature_unavailable` (vocabulary, smart mode, translation).

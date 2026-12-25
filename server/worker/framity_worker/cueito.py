@@ -67,6 +67,10 @@ class CueitoError(RuntimeError):
     """Cueito could not produce a transcript; the caller should fall back to Modal."""
 
 
+class CueitoRefused(CueitoError):
+    """HTTP 400: Cueito does not take the request as it is."""
+
+
 def enabled():
     return bool(CUEITO_API_KEY)
 
@@ -102,7 +106,8 @@ def transcribe(audio_path, language, on_progress=None, model=None, parallel=1):
     audio_path: 16 kHz mono WAV. language: "auto", "hi", "en", ... or "hinglish".
     model: Cueito model id (default CUEITO_MODEL). parallel: pieces sent at once (1-8).
     on_progress(seconds_done) after each piece. Returns (segments, detected_language).
-    Hinglish romanization is left to the caller.
+    Hinglish comes back with English words in English ("service center") and Hindi in Devanagari;
+    romanization is left to the caller.
 
     Speed: the recording is cut into pieces at pauses up front, and with parallel > 1 they are
     transcribed side by side (a 10 min video is ~5 pieces of 2 min, all at once, instead of
@@ -387,6 +392,18 @@ def _headers():
 
 
 def _transcribe_chunk(chunk_path, language, previous_text="", model=None):
+    if language != "hinglish":
+        return _send_chunk(chunk_path, language, PROMPTS.get(language, ""), previous_text, model)
+    # Cueito's own Hinglish keeps English words in English. As plain Hindi they often come back in
+    # Devanagari, and romanized that reads "sarvis sentar"
+    try:
+        return _send_chunk(chunk_path, "hinglish", "", previous_text, model)
+    except CueitoRefused as e:
+        print(f"[Cueito] Hinglish was refused, transcribing as Hindi: {e}")
+        return _send_chunk(chunk_path, "hi", PROMPTS["hinglish"], previous_text, model)
+
+
+def _send_chunk(chunk_path, language, prompt, previous_text, model):
     data = [
         ("model", model or CUEITO_MODEL),
         ("response_format", "verbose_json"),
@@ -394,10 +411,9 @@ def _transcribe_chunk(chunk_path, language, previous_text="", model=None):
         ("timestamp_granularities[]", "segment"),
         ("timestamp_granularities[]", "word"),
     ]
-    api_language = "hi" if language == "hinglish" else language
-    if api_language and api_language != "auto":
-        data.append(("language", api_language))
-    prompt = " ".join(p for p in (PROMPTS.get(language, ""), previous_text.strip()) if p)
+    if language and language != "auto":
+        data.append(("language", language))
+    prompt = " ".join(p for p in (prompt, previous_text.strip()) if p)
     if prompt:
         data.append(("prompt", prompt[-2000:]))  # Cueito's prompt limit
 
@@ -428,6 +444,8 @@ def _transcribe_chunk(chunk_path, language, previous_text="", model=None):
                 except ValueError as e:
                     raise CueitoError("Cueito returned a response that is not JSON") from e
             last_error = _describe_error(response)
+            if response.status_code == 400:
+                raise CueitoRefused(last_error)
             if response.status_code not in RETRYABLE_STATUS:
                 raise CueitoError(last_error)
             if attempt < MAX_ATTEMPTS:

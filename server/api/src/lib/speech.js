@@ -4,7 +4,9 @@
 // A voice uses the plan's AI minutes (CHARS_PER_MINUTE), taken once the sound is there and only once:
 // what was made is kept for a while per user, and asking for the same again is free.
 import crypto from 'node:crypto';
-import { DEFAULT_VOICE, MAX_VOICE_HINT, MAX_VOICE_TEXT, VOICE_IDS, VOICE_PITCH, VOICE_SPEED, voiceMinutes } from '@framity/shared/studio/voices';
+import {
+  DEFAULT_VOICE, EMOTION_IDS, MAX_VOICE_HINT, MAX_VOICE_SEED, MAX_VOICE_TEXT, STYLE_IDS, VOICE_IDS, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, spokenWords, voiceMinutes, voiceTags,
+} from '@framity/shared/studio/voices';
 import { level } from '@framity/shared/studio/loudnessMeter';
 import { prisma } from '../db.js';
 import { cueitoKey, cueitoUrl, defaultSpeechModel } from './cueito.js';
@@ -18,6 +20,7 @@ const TRIES = 3;
 const AT_ONCE = 2; // for the whole server
 const KEEP_MS = 60 * 60_000;
 const KEEP_BYTES = 96 * 1024 * 1024;
+const HAS_WORDS = /[\p{L}\p{N}]/u;
 const PAUSE = 0.25; // seconds between the pieces of a long text
 const LATE = 'The voice took too long to wake up. Please try again in a minute.';
 const AWAY = 'Text to voice is not available right now. Please try again later.';
@@ -110,6 +113,23 @@ export function splitText(text, max = PER_CALL) {
   return out;
 }
 
+/**
+ * The pieces of a long text, each starting with the [emotion] and [style] in force where it was cut:
+ * Cueito hears every piece on its own.
+ */
+export function voicePieces(text, max = PER_CALL) {
+  if (!voiceTags(text).length) return splitText(text, max);
+  let emotion = '', style = '';
+  return splitText(text, max - 40).flatMap((piece) => { // room for the two words
+    const before = [emotion, style].filter(Boolean).map((x) => `[${x}] `).join('');
+    for (const tag of voiceTags(piece)) {
+      if (EMOTION_IDS.includes(tag)) emotion = tag;
+      else style = tag;
+    }
+    return HAS_WORDS.test(spokenWords(piece)) ? [before + piece] : [];
+  });
+}
+
 // ---- Cueito ---
 
 let busy = 0;
@@ -157,12 +177,12 @@ async function request(path, init, { wait = WAIT_MS } = {}) {
   }
 }
 
-async function make({ text, voice, instructions, speed, pitch }, onWait) {
-  const parts = await Promise.all(splitText(text).map((input) => turn(async () => {
+async function make({ text, voice, instructions, ...how }, onWait) {
+  const parts = await Promise.all(voicePieces(text).map((input) => turn(async () => {
     onWait?.();
     const wav = await request('/audio/speech', () => ({
       headers: { Authorization: `Bearer ${cueitoKey()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: MODEL, input, voice, response_format: 'wav', ...(instructions ? { instructions } : {}), speed, pitch }), // (what is not set is left out)
+      body: JSON.stringify({ model: MODEL, input, voice, response_format: 'wav', ...(instructions ? { instructions } : {}), ...how }), // how: speed, pitch, emotion, style, strength, seed, when set
     }));
     try {
       return trim(readWav(wav));
@@ -202,9 +222,17 @@ function dial(value, name, { min, max, rest }) {
   return n === rest ? undefined : n;
 }
 
-/** The text, voice, hint, speed and pitch of a line, checked. */
-export function cleanLine({ text, voice, instructions, speed, pitch }, what = 'text') {
-  if (typeof text !== 'string' || !/[\p{L}\p{N}]/u.test(text)) throw badRequest(`${what}: write the words to say`);
+/** An emotion or style: undefined when there is none. */
+function direction(value, name, ids) {
+  if (value === undefined || value === null || value === '' || value === 'none') return undefined;
+  const id = String(value).trim().toLowerCase();
+  if (!ids.includes(id)) throw badRequest(`There is no ${name} "${String(value).slice(0, 40)}". Use one of: ${ids.join(', ')}`);
+  return id;
+}
+
+/** The text, voice and way of speaking of a line, checked. What is not set is left out. */
+export function cleanLine({ text, voice, instructions, speed, pitch, emotion, style, strength, seed }, what = 'text') {
+  if (typeof text !== 'string' || !HAS_WORDS.test(spokenWords(text))) throw badRequest(`${what}: write the words to say`);
   const words = text.replace(/\r/g, '').trim();
   if (words.length > MAX_VOICE_TEXT) throw badRequest(`${what} is ${words.length} characters, at most ${MAX_VOICE_TEXT}. Split it into several lines`);
   const who = voice ? String(voice).trim().toLowerCase() : DEFAULT_VOICE;
@@ -212,10 +240,16 @@ export function cleanLine({ text, voice, instructions, speed, pitch }, what = 't
   const how = instructions ? String(instructions).trim() : '';
   if (how.length > MAX_VOICE_HINT) throw badRequest(`The way to say it is over ${MAX_VOICE_HINT} characters`);
   const pace = dial(speed, 'speed', VOICE_SPEED), tone = dial(pitch, 'pitch', VOICE_PITCH);
-  return { text: words, voice: who, instructions: how, ...(pace === undefined ? {} : { speed: pace }), ...(tone === undefined ? {} : { pitch: tone }) };
+  const feeling = direction(emotion, 'emotion', EMOTION_IDS), kind = direction(style, 'style', STYLE_IDS);
+  const force = dial(strength, 'strength', VOICE_STRENGTH);
+  const take = seed === undefined || seed === null || seed === '' ? undefined : seed;
+  if (take !== undefined && !(Number.isInteger(take) && take >= 0 && take <= MAX_VOICE_SEED)) throw badRequest(`The seed of a voice is a whole number from 0 to ${MAX_VOICE_SEED}`);
+  const directed = how || feeling || kind || voiceTags(words).length; // else there is nothing to follow
+  const set = { speed: pace, pitch: tone, emotion: feeling, style: kind, strength: directed ? force : undefined, seed: take };
+  return { text: words, voice: who, instructions: how, ...Object.fromEntries(Object.entries(set).filter(([, v]) => v !== undefined)) };
 }
 
-const keyOf = (userId, l) => `${userId}:${crypto.createHash('sha256').update(JSON.stringify([l.text, l.voice, l.instructions, l.speed, l.pitch])).digest('hex')}`;
+const keyOf = (userId, l) => `${userId}:${crypto.createHash('sha256').update(JSON.stringify([l.text, l.voice, l.instructions, l.speed, l.pitch, l.emotion, l.style, l.strength, l.seed])).digest('hex')}`;
 const planned = new Map(); // userId -> minutes of voices being made now
 
 /**

@@ -3,14 +3,17 @@
  * page loses nothing, and other places can open it ready: a command, "Change and make again".
  */
 import { create } from 'zustand';
-import { DEFAULT_VOICE, VOICE_MOODS } from '@framity/shared/studio/voices';
+import { DEFAULT_VOICE, VOICE_STRENGTH } from '@framity/shared/studio/voices';
 import { KIT_EXAMPLE } from '@framity/shared/studio/soundKit';
 import { MUSIC } from '../engine/catalog';
+
+/** A voice speaking its own way. hint: in the user's own words; seed: which take, null = the first. */
+const PLAIN = { emotion: '', style: '', strength: VOICE_STRENGTH.rest, hint: '', speed: 1, pitch: 0, seed: null };
 
 export const useSound = create(() => ({
   tab: 'voice', // voice | music | effects | code
   editing: null, // { projectId, clipId, name }: the next "add" gives this clip a new sound instead
-  voice: { how: 'write', text: '', lines: null, id: DEFAULT_VOICE, mood: 'normal', hint: '', speed: 1, pitch: 0, show: 'all' }, // lines: captions, each at its own time
+  voice: { how: 'write', text: '', lines: null, id: DEFAULT_VOICE, ...PLAIN, show: 'all' }, // lines: captions, each at its own time
   music: { style: MUSIC[0][0], bpm: MUSIC[0][2], length: 'end', duck: true },
   effects: { peak: false },
   code: { code: KIT_EXAMPLE, duration: 1.6, seed: 1, role: 'sfx' },
@@ -21,9 +24,8 @@ export const setSound = (page, change) => useSound.setState((s) => ({ [page]: { 
 /** Open the panel's page for a sound and fill in how it was made. */
 export function fillFrom(made) {
   if (made.tool === 'voice') {
-    const mood = VOICE_MOODS.find(([, , how]) => how === (made.instructions || ''))?.[0];
     useSound.setState({ tab: 'voice' });
-    setSound('voice', { how: 'write', lines: null, text: made.text, id: made.voice, mood: mood || 'own', hint: mood ? '' : made.instructions, speed: made.speed ?? 1, pitch: made.pitch ?? 0 });
+    setSound('voice', { how: 'write', lines: null, text: made.text, id: made.voice, hint: made.instructions || '', ...Object.fromEntries(Object.entries(PLAIN).filter(([k]) => k !== 'hint').map(([k, usual]) => [k, made[k] ?? usual])) });
   } else if (made.tool === 'music') {
     useSound.setState({ tab: 'music' });
     setSound('music', { style: made.style, bpm: made.bpm, length: made.seconds });

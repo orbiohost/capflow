@@ -112,7 +112,7 @@ export const FEATURE_PAGES = [
     parts: [
       {
         title: 'Say it your way',
-        text: `Every voice can speak normally, cheerfully, calmly, like the news, like a story or like an advert. You can also describe the way it should speak in your own words, and set the speed and the pitch.`,
+        text: `Choose from ${n.voiceEmotions} emotions, from excited to whisper, and ${n.voiceStyles} styles, like reel, advert, story or news. Change the emotion in the middle of a sentence, describe it in your own words, and set the speed and the pitch.`,
         screen: { name: 'panel-sound', narrow: true, alt: 'Text to speech in Framity: the text, how many AI minutes it uses, and the voices Asha and Kabir' },
       },
     ],
@@ -126,7 +126,7 @@ export const FEATURE_PAGES = [
     ],
     steps: [
       ['Write your script', 'Type or paste it. Hindi in Devanagari, Hinglish in Roman letters and English all work.'],
-      ['Choose a voice', 'Listen to the samples, then set mood, speed and pitch.'],
+      ['Choose a voice', 'Listen to the samples, then set emotion, style, speed and pitch.'],
       ['Add it to the timeline', 'It lands at the playhead, ready to line up with your pictures.'],
     ],
     faqs: [

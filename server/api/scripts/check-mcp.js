@@ -65,8 +65,8 @@ function misfits(schema, v, at) {
 }
 const { checkCueito, currentModel } = await import('../src/lib/cueito.js');
 const { s3 } = await import('../src/lib/s3.js');
-const { charge, cleanLine, readWav, setPauseUnit, speak, splitText, writeWav } = await import('../src/lib/speech.js');
-const { VOICES, VOICE_IDS, voiceMinutes } = await import('@framity/shared/studio/voices');
+const { charge, cleanLine, readWav, setPauseUnit, speak, splitText, voicePieces, writeWav } = await import('../src/lib/speech.js');
+const { EMOTION_IDS, STYLE_IDS, VOICES, VOICE_IDS, spokenWords, voiceMinutes, voiceTags } = await import('@framity/shared/studio/voices');
 
 const rows = new Map();
 const account = { id: 'u', status: 'active', plan: 'free', monthlyUsageMinutes: 0, topupMinutes: 0, createdAt: new Date() };
@@ -1270,12 +1270,25 @@ await check('text to voice: cutting long text, joining sound, wrong input', () =
   assert.deepEqual(splitText(' Hi '), ['Hi']);
   const { rate, samples } = readWav(wav(0.5, 24000));
   assert.deepEqual([rate, samples.length, readWav(writeWav({ rate, samples })).samples.length], [24000, 12000, 12000]);
-  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [20, 20, 0.5, 0.01]);
+  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [32, 32, 0.5, 0.01]);
+  assert.deepEqual([new Set(EMOTION_IDS).size, new Set(STYLE_IDS).size], [26, 15]);
   assert.deepEqual(cleanLine({ text: ' नमस्ते ', voice: 'Kabir' }), { text: 'नमस्ते', voice: 'kabir', instructions: '' });
   // speed and pitch: kept when they differ from the voice's own, else as if they were never there
   assert.deepEqual(cleanLine({ text: 'a', speed: 1.25, pitch: -2 }), { text: 'a', voice: 'asha', instructions: '', speed: 1.25, pitch: -2 });
   assert.deepEqual(cleanLine({ text: 'a', speed: 1, pitch: 0 }), { text: 'a', voice: 'asha', instructions: '' });
-  for (const wrong of [{ speed: 0.4 }, { speed: 2.1 }, { speed: 'fast' }, { pitch: 7 }, { pitch: -6.5 }]) assert.throws(() => cleanLine({ text: 'a', ...wrong }), /goes from/);
+  for (const wrong of [{ speed: 0.4 }, { speed: 2.1 }, { speed: 'fast' }, { pitch: 7 }, { pitch: -6.5 }, { emotion: 'happy', strength: 1.1 }]) assert.throws(() => cleanLine({ text: 'a', ...wrong }), /goes from/);
+  // emotion, style, strength and seed: left out when not set; strength needs something to follow
+  assert.deepEqual(cleanLine({ text: 'a', emotion: 'Happy', style: 'reel', strength: 0.8, seed: 0 }), { text: 'a', voice: 'asha', instructions: '', emotion: 'happy', style: 'reel', strength: 0.8, seed: 0 });
+  assert.deepEqual(cleanLine({ text: 'a', emotion: 'none', style: '', strength: 0.8, seed: null }), { text: 'a', voice: 'asha', instructions: '' });
+  assert.equal(cleanLine({ text: '[sad] a', strength: 1 }).strength, 1);
+  for (const [wrong, why] of [[{ emotion: 'reel' }, /no emotion/], [{ style: 'happy' }, /no style/], [{ seed: 1.5 }, /whole number/], [{ seed: -1 }, /whole number/], [{ text: '[happy] [whisper]' }, /words/]]) assert.throws(() => cleanLine({ text: 'a', ...wrong }), why);
+  // words in brackets that are no direction are text
+  assert.deepEqual([voiceTags('[Happy] Hi [music] there [whisper] you'), spokenWords('[Happy] Hi [music] there [whisper] you')], [['happy', 'whisper'], 'Hi [music] there you']);
+  // a long text keeps its direction in every piece
+  const told = voicePieces(`[happy] [reel] ${long} [whisper] ${long}`);
+  assert.ok(told.length > 2 && told.every((p) => p.length <= 2000));
+  assert.ok(told[1].startsWith('[happy] [reel] ') && told.at(-1).startsWith('[whisper] [reel] '));
+  assert.deepEqual(voicePieces(long), parts);
   for (const [line, why] of [[{ text: '...' }, /words/], [{ text: 5 }, /words/], [{ text: 'x', voice: 'zoe' }, /asha, kabir/], [{ text: 'x'.repeat(5001) }, /5000/], [{ text: 'x', instructions: 'x'.repeat(301) }, /300/]]) assert.throws(() => cleanLine(line), why);
 });
 await check('text to voice: minutes are taken once, plan first, then packs; never on failure', async () => {
@@ -1335,6 +1348,16 @@ await check('add_voiceover and update_voiceover: one undo, right times, clear re
     assert.deepEqual([calls.at(-1).speed, calls.at(-1).pitch, madeNow().speed, madeNow().pitch], [1.2, -3, 1.2, -3]);
     await tool('update_voiceover', { clip_id: id, voice: 'veer', speed: 1 });
     assert.deepEqual([calls.at(-1).voice, 'speed' in calls.at(-1), calls.at(-1).pitch, madeNow().speed], ['veer', false, -3, undefined]);
+
+    // so do emotion, style and strength; a seed alone is another take
+    await tool('update_voiceover', { clip_id: id, emotion: 'excited', style: 'reel', strength: 0.9 });
+    await tool('update_voiceover', { clip_id: id, seed: 7 });
+    assert.deepEqual(['emotion', 'style', 'strength', 'seed', 'pitch'].map((k) => [calls.at(-1)[k], madeNow()[k]]), [['excited', 'excited'], ['reel', 'reel'], [0.9, 0.9], [7, 7], [-3, -3]]);
+    await tool('update_voiceover', { clip_id: id, emotion: 'none', style: 'none' });
+    assert.ok(!['emotion', 'style', 'strength'].some((k) => k in calls.at(-1) || k in madeNow()));
+    const two = await tool('add_voiceover', { emotion: 'calm', lines: [{ text: '[happy] Bracket words', start: 90 }, { text: 'Second', emotion: 'sad' }] });
+    assert.deepEqual(calls.slice(-2).map((c) => c.emotion).sort(), ['calm', 'sad']);
+    assert.equal(now().clips.find((c) => c.id === two.lines[0].clip_id).name, 'Voice: Bracket words');
 
     const v = version(), taken = charges.length;
     for (const [name, args, why] of [

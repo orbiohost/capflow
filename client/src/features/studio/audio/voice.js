@@ -38,8 +38,8 @@ export async function sayLines(lines, opts = {}) {
   return { buffers, minutes };
 }
 
-async function sayBatch(lines, { voice, instructions, speed, pitch, title, onProgress, signal }) {
-  let r = await api('/api/studio/voice', { method: 'POST', body: { lines: lines.map((text) => ({ text })), voice, instructions, speed, pitch, title }, signal });
+async function sayBatch(lines, { onProgress, signal, ...how }) { // how: voice, emotion, style, … and title, as the server takes them
+  let r = await api('/api/studio/voice', { method: 'POST', body: { ...how, lines: lines.map((text) => ({ text })) }, signal });
   while (r.running) {
     stopped(signal);
     onProgress?.((r.progress || 0) / 100, r.step);

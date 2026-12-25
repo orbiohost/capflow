@@ -27,6 +27,8 @@
 .sp-play:hover { color: var(--s-text); border-color: var(--s-line-strong); }
 .sp-play[aria-pressed='true'] { background: var(--s-accent); color: #fff; }
 .sp-voices { display: flex; flex-direction: column; gap: 2px; }
+/* the voices scroll on their own, so how to say it stays near */
+.sp-voices[data-long] { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
 .sp-voice { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px 4px 6px; border-radius: 8px; border: 1px solid transparent; }
 .sp-voice:hover { background: var(--s-hover); }
 .sp-voice[data-on] { background: var(--s-accent-soft); border-color: var(--s-accent); }

@@ -4,7 +4,7 @@ import { TEMPLATES } from '@framity/shared';
 import { TRANSITIONS } from '@framity/shared/studio/catalog';
 import { LAYER_EFFECTS, MOTION_GRAPHICS } from '@framity/shared/studio/layerCatalog';
 import { SOUND_EFFECTS } from '@framity/shared/studio/soundEffects';
-import { VOICES } from '@framity/shared/studio/voices';
+import { VOICES, VOICE_EMOTIONS, VOICE_STYLES } from '@framity/shared/studio/voices';
 
 const down = (n) => `${Math.floor(n / 10) * 10}+`; // 281 -> "280+"
 
@@ -14,6 +14,8 @@ export const NUMBERS = {
   effects: down(LAYER_EFFECTS.length),
   motion: MOTION_GRAPHICS.length,
   voices: VOICES.length,
+  voiceEmotions: VOICE_EMOTIONS.length,
+  voiceStyles: VOICE_STYLES.length,
   sounds: SOUND_EFFECTS.length,
 };
 

@@ -50,7 +50,7 @@ Every feature section has the same parts: a heading people search for, one or tw
 | 15 | Last call | Make your next video here | Start for free |
 
 Real numbers, read from the code so they never get old: 67 caption templates, 281 transitions, 192 layer effects,
-20 AI voices, 100 sound effects, 32 motion graphics.
+32 AI voices, 100 sound effects, 32 motion graphics.
 No invented reviews, user counts or "number one" claims. Sections 8 and 12 name only what is
 tested and can be downloaded on the day it goes live; each plan's limits are said honestly (free: 720p, watermark).
 
