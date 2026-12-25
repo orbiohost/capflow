@@ -45,7 +45,7 @@ export async function saveFile(blob, fileName) {
   const { uri, path } = await toCache(blob, fileName);
   try {
     const saved = await P().Framity.saveToGallery({ path: uri, name: fileName, mime: blob.type || 'application/octet-stream' });
-    return { name: saved.name || fileName, path: saved.uri, where: saved.where };
+    return { name: saved.name || fileName, path: saved.uri, where: saved.where, written: true };
   } finally {
     dropCache(path);
   }

@@ -115,7 +115,7 @@ async function converter(s) {
   ]);
   await picker.accept(s.files.map((n) => `${CLIPS}/${n}.mp4`));
   await wait(2500);
-  await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent.trim().startsWith('WhatsApp'))?.click());
+  await page.evaluate(() => window.__converter.change('video', { format: 'mp4', codec: 'avc', quality: 'size', targetMb: 16 }));
   await wait(2500);
   return { page, part: page };
 }

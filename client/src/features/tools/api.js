@@ -27,7 +27,8 @@ export const MOVING = new Set(['checking', 'queued', 'downloading', 'joining', '
 
 /**
  * Studio projects to add a video to: this device's (some may not be synced yet) and the
- * account's, newest first. [{ id, name, updatedAt }]
+ * account's, newest first. [{ id, name, updatedAt }]. Not the ones others shared: a file goes
+ * into a folder of this account, which the owner's project never looks at.
  */
 export async function studioProjects() {
   const { db } = await import('@/features/studio/db');
@@ -38,7 +39,8 @@ export async function studioProjects() {
       .catch(() => []),
   ]);
   const byId = new Map();
-  for (const p of [...remote, ...local]) byId.set(p.id, { id: p.id, name: p.name || 'Untitled project', updatedAt: p.updatedAt || 0 });
+  const theirs = new Set(remote.filter((p) => p.shared).map((p) => p.id));
+  for (const p of [...remote, ...local].filter((x) => !theirs.has(x.id))) byId.set(p.id, { id: p.id, name: p.name || 'Untitled project', updatedAt: p.updatedAt || 0 });
   return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 

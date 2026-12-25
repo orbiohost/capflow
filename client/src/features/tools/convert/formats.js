@@ -50,5 +50,5 @@ export const PRESETS = [
   ['sound', 'Only the sound', 'MP3 from a video', { format: 'mp3' }],
 ];
 
-export const SHAPES = [['keep', 'As it is'], ['9:16', '9:16 Reels, Shorts'], ['4:5', '4:5 Instagram post'], ['1:1', '1:1 Square'], ['16:9', '16:9 YouTube'], ['4:3', '4:3'], ['21:9', '21:9 Cinema']];
-export const QUALITIES = [['same', 'Same as the original'], ['high', 'High'], ['medium', 'Medium'], ['small', 'Small file'], ['size', 'Fit a size in MB']];
+export const SHAPES = [['keep', 'Same as original'], ['9:16', '9:16 Reels, Shorts'], ['4:5', '4:5 Instagram post'], ['1:1', '1:1 Square'], ['16:9', '16:9 YouTube'], ['4:3', '4:3'], ['21:9', '21:9 Cinema']];
+export const QUALITIES = [['same', 'Same as original'], ['high', 'High'], ['medium', 'Medium'], ['small', 'Small file'], ['size', 'Fit a size in MB']];

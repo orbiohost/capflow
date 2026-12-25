@@ -646,6 +646,27 @@ function proxyBudget() {
 const PIECES_FROM = 15; // seconds
 const TEMP_DIR = 'studio-optimize';
 /**
+ * Delete the temporary files nobody uses any more: left behind by a tab that was closed or crashed.
+ * Every file in use is held by a lock, which the browser drops together with the tab.
+ */
+export async function sweepTemp() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle(TEMP_DIR);
+    const names = [];
+    for await (const name of dir.keys()) names.push(name);
+    const held = navigator.locks ? new Set((await navigator.locks.query()).held.map((l) => l.name)) : null;
+    // (files made without a lock: a day old, another tab may be writing one now)
+    for (const name of names) if (held && name.includes(LOCKED) ? !held.has(lockOf(name)) : Date.now() - Number.parseInt(name, 10) > 864e5) await dir.removeEntry(name).catch(() => {});
+  } catch {} // no private storage here, or nothing in it
+}
+const LOCKED = '_held_', lockOf = (name) => `framity:temp:${name}`;
+/** Hold a file until the returned function is called. */
+const hold = (name) => new Promise((resolve, reject) => {
+  navigator.locks.request(lockOf(name), () => new Promise((release) => { resolve(release); })).catch(reject);
+});
+
+/**
  * A file in the browser's private storage to write a copy into, so a long one never has to fit in
  * memory. null where the browser can't (older Safari, private windows): it is built in memory there.
  */
@@ -653,9 +674,10 @@ export async function tempFile(ext = 'mp4', mime = 'video/mp4') {
   try {
     const root = await navigator.storage.getDirectory();
     const dir = await root.getDirectoryHandle(TEMP_DIR, { create: true });
-    // left behind by a tab that closed half way (a day old: another tab may be writing one now)
-    for await (const name of dir.keys()) if (Date.now() - Number.parseInt(name, 10) > 864e5) await dir.removeEntry(name).catch(() => {});
-    const name = `${Date.now()}_${uid('o_')}.${ext}`;
+    await sweepTemp();
+    const name = `${Date.now()}_${navigator.locks ? `${LOCKED.slice(1)}` : ''}${uid('o_')}.${ext}`;
+    // (held before it exists, so no other tab can take it for a leftover)
+    const release = navigator.locks ? await hold(name) : () => {};
     const handle = await dir.getFileHandle(name, { create: true });
     const file = await handle.createWritable();
     // (a stream of our own in between: the output keeps hold of the one it is given, also after a cancel)
@@ -669,6 +691,7 @@ export async function tempFile(ext = 'mp4', mime = 'video/mp4') {
       remove: async () => {
         await file.abort().catch(() => {}); // still open after a cancel or an error
         await dir.removeEntry(name).catch(() => {});
+        release();
       },
     };
   } catch {

@@ -82,7 +82,7 @@ export async function chooseSaveTarget(fileName, { types = [] } = {}) {
     path,
     async write(blob) {
       await writePath(path, blob);
-      return { name: baseName(path), path };
+      return { name: baseName(path), path, written: true };
     },
   };
 }

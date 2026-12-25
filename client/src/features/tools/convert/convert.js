@@ -231,8 +231,9 @@ async function media(file, f, { info, settings: s, trim, signal, onProgress }) {
 const kept = new Map(); // result -> its file in the browser's private storage
 /** A result is no longer needed: free the room it took. */
 export function forget(blob) {
-  kept.get(blob)?.remove();
+  const temp = kept.get(blob);
   kept.delete(blob);
+  return temp?.remove();
 }
 
 export const MAX_GIF = 60; // seconds

@@ -265,7 +265,7 @@ export function AssistantsFeature() {
 }
 
 const TOOLS = [
-  [FileVideo, 'Media converter', 'MOV to MP4, video to MP3, smaller files for WhatsApp. It runs on your device, so nothing is uploaded.', '/features/media-converter'],
+  [FileVideo, 'Media converter', 'MOV to MP4, video to MP3, smaller files for WhatsApp. It runs on your device, and saves to your project if you like.', '/features/media-converter'],
   [UserRound, 'Background removal', 'Cut a person out of a video without a green screen.'],
   [Palette, 'Brand kit', 'Your logo, colours and fonts, one click away in every project.'],
   [LayoutTemplate, 'Reel templates', 'Start from a finished reel and put your own clips in.'],

@@ -1,7 +1,16 @@
 import { api } from '@/lib/api';
 
+const cancelled = () => new DOMException('Upload cancelled', 'AbortError');
+const stopWith = (signal, xhr, reject) => {
+  xhr.onabort = () => reject(cancelled());
+  if (signal?.aborted) return reject(cancelled());
+  const stop = () => xhr.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  xhr.onloadend = () => signal?.removeEventListener('abort', stop);
+};
+
 // POST a file to the signed S3 form. XHR rather than fetch(), because fetch has no upload progress.
-export function sendToS3({ url, fields }, file, onProgress) {
+export function sendToS3({ url, fields }, file, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     for (const [name, value] of Object.entries(fields)) form.append(name, value);
@@ -17,7 +26,8 @@ export function sendToS3({ url, fields }, file, onProgress) {
         ? resolve()
         : reject(new Error(`Upload to storage failed (${xhr.status}). Please try again.`));
     xhr.onerror = () => reject(new Error('Upload failed. Check your connection and try again.'));
-    xhr.send(form);
+    stopWith(signal, xhr, reject);
+    if (!signal?.aborted) xhr.send(form);
   });
 }
 
@@ -33,7 +43,7 @@ const URL_BATCH = 20;
 export class StorageBlockedError extends Error {}
 
 /** PUT one part; resolves with its ETag. Reports bytes sent through onBytes. */
-function putPart(url, blob, onBytes) {
+function putPart(url, blob, onBytes, signal) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', url);
@@ -50,7 +60,8 @@ function putPart(url, blob, onBytes) {
     };
     // status 0: the network dropped, or the bucket's CORS rule doesn't allow PUT
     xhr.onerror = () => reject(Object.assign(new Error('Network error'), { status: 0 }));
-    xhr.send(blob);
+    stopWith(signal, xhr, reject);
+    if (!signal?.aborted) xhr.send(blob);
   });
 }
 
@@ -62,7 +73,7 @@ function putPart(url, blob, onBytes) {
  * onComplete() once S3 has put the file together, and on failure the upload is left open on S3
  * (not aborted) so a later call can carry on.
  */
-export async function sendMultipart({ partSize, partCount }, token, file, onProgress, { base = '/api/upload', concurrency = PART_CONCURRENCY, resume = null } = {}) {
+export async function sendMultipart({ partSize, partCount }, token, file, onProgress, { base = '/api/upload', concurrency = PART_CONCURRENCY, resume = null, signal = null } = {}) {
   const urls = new Map();
   const sent = new Array(partCount + 1).fill(0);
   const etags = new Array(partCount + 1);
@@ -96,12 +107,13 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
   const uploadPart = async (part) => {
     const blob = file.slice((part - 1) * partSize, Math.min(file.size, part * partSize));
     for (let attempt = 1; ; attempt++) {
+      if (signal?.aborted) throw cancelled();
       try {
         const url = await urlFor(part, attempt > 1);
         etags[part] = await putPart(url, blob, (bytes) => {
           sent[part] = bytes;
           report();
-        });
+        }, signal);
         sent[part] = blob.size;
         anyPartDone = true;
         resume?.onPart?.(part, etags[part]);
@@ -109,6 +121,7 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
         return;
       } catch (err) {
         sent[part] = 0;
+        if (err.name === 'AbortError') throw err;
         // the very first part failing at the network level is almost always the bucket refusing PUT
         if (err instanceof StorageBlockedError || (err.status === 0 && !anyPartDone && attempt >= 2)) {
           throw new StorageBlockedError(err.message);
@@ -134,8 +147,8 @@ export async function sendMultipart({ partSize, partCount }, token, file, onProg
   } catch (err) {
     stopped = true;
     // resumable: keep the parts on S3 for the next try (unless the bucket refuses parts at all)
-    if (!resume || err instanceof StorageBlockedError) api(`${base}/abort`, { method: 'POST', body: { token } }).catch(() => {});
-    if (err instanceof StorageBlockedError) throw err;
+    if (!resume || err instanceof StorageBlockedError || err.name === 'AbortError') api(`${base}/abort`, { method: 'POST', body: { token } }).catch(() => {});
+    if (err instanceof StorageBlockedError || err.name === 'AbortError') throw err;
     const error = new Error(err.message?.startsWith('Part upload') || err.status === 0
       ? 'The upload was interrupted. Check your connection and try again.'
       : err.message);
@@ -198,14 +211,15 @@ let partsBlocked = false;
  * already has it). start(parts) asks the server how to send it (POST .../start). `base` is the
  * API folder for /parts, /complete and /abort. `resumeKey` names this upload in localStorage:
  * a multipart upload under the same key carries on where it stopped. Call clearResume(resumeKey)
- * after /finish succeeds.
+ * after /finish succeeds. Aborting `signal` gives the upload up: the parts already sent are thrown away.
  */
-export async function sendResumable({ resumeKey, file, start, base, onProgress, concurrency = PART_CONCURRENCY }) {
+export async function sendResumable({ resumeKey, file, start, base, onProgress, concurrency = PART_CONCURRENCY, signal }) {
   const sendParts = async (state) => {
     if (!state.completed) {
       await sendMultipart(state.upload, state.token, file, onProgress, {
         base,
         concurrency,
+        signal,
         resume: {
           etags: state.etags,
           onPart: (n, etag) => {
@@ -228,6 +242,10 @@ export async function sendResumable({ resumeKey, file, start, base, onProgress, 
     try {
       return await sendParts(saved);
     } catch (e) {
+      if (e.name === 'AbortError') {
+        writeResume(resumeKey, null);
+        throw e;
+      }
       if (e instanceof StorageBlockedError) partsBlocked = true;
       else if (!uploadIsDead(e)) throw e; // still resumable: the next try carries on
       writeResume(resumeKey, null);
@@ -244,7 +262,7 @@ export async function sendResumable({ resumeKey, file, start, base, onProgress, 
       return await sendParts(state);
     } catch (e) {
       if (!(e instanceof StorageBlockedError)) {
-        if (uploadIsDead(e)) writeResume(resumeKey, null);
+        if (uploadIsDead(e) || e.name === 'AbortError') writeResume(resumeKey, null);
         throw e;
       }
       writeResume(resumeKey, null);
@@ -255,7 +273,7 @@ export async function sendResumable({ resumeKey, file, start, base, onProgress, 
       if (started.upload.method === 'multipart') throw e;
     }
   }
-  await sendToS3(started.upload, file, onProgress);
+  await sendToS3(started.upload, file, onProgress, signal);
   return { token: started.token };
 }
 

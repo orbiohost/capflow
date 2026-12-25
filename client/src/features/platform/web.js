@@ -38,7 +38,8 @@ export function download(blob, name) {
 
 /**
  * Ask where to save before the slow part (the browser only allows the dialog straight after a
- * click). Resolves { name, write(blob) → { name, path? } }, or null when the user cancels.
+ * click). Resolves { name, write(blob) → { name, path?, written? } }, or null when the user cancels.
+ * written: the file is on the disk; without it a download only started, and the blob is still being read.
  * types: [{ description, mime, ext: '.mp4' }]
  */
 export async function chooseSaveTarget(fileName, { types = [] } = {}) {
@@ -55,7 +56,7 @@ export async function chooseSaveTarget(fileName, { types = [] } = {}) {
         const out = await handle.createWritable();
         await out.write(blob);
         await out.close();
-        return { name: handle.name };
+        return { name: handle.name, written: true };
       },
     };
   } catch (e) {
