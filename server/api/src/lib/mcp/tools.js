@@ -39,6 +39,8 @@ import { PHOTO_TOOLS } from './photoTools.js';
 import { VOICE_TOOLS, voiceCatalog } from './voiceTools.js';
 import { hardToReshape, reshape } from './reshape.js';
 import { copyProject } from './copyProject.js';
+import { ACCOUNT_TOOLS } from './accountTools.js';
+import { skillTools } from './skillTools.js';
 import { findTools } from './findTools.js';
 import { describeTool } from './about.js';
 import { EFFECT_ABOUT, FILTER_ABOUT, FONT_ABOUT, LOOP_ANIM_ABOUT, TEXT_ANIM_ABOUT, TEXT_STYLE_ABOUT, TRANSITION_ABOUT } from './catalogAbout.js';
@@ -809,6 +811,8 @@ export const TOOLS = [
   ...SOUND_TOOLS,
   ...VOICE_TOOLS,
   ...PHOTO_TOOLS,
+  ...ACCOUNT_TOOLS,
+  ...skillTools(() => TOOLS_BY_NAME),
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

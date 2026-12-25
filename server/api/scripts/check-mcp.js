@@ -68,6 +68,8 @@ const { s3 } = await import('../src/lib/s3.js');
 const { charge, cleanLine, readWav, setPauseUnit, speak, splitText, voicePieces, writeWav } = await import('../src/lib/speech.js');
 const { EMOTION_IDS, STYLE_IDS, VOICES, VOICE_IDS, spokenWords, voiceCredits, voiceTags } = await import('@framity/shared/studio/voices');
 
+const { memoryDb } = await import('./memory-db.js');
+const memory = memoryDb(); // brand kits, Storage, templates and skills
 const rows = new Map();
 const account = { id: 'u', status: 'active', plan: 'free', creditsUsed: 0, topupCredits: 0, createdAt: new Date() };
 const charges = []; // UsageEvent rows
@@ -86,7 +88,7 @@ const TABLES = {
   },
   usageEvent: { create: async ({ data }) => charges.push(data) },
   plan: { count: async () => 1, findMany: async () => [{ code: 'free', name: 'Free', storageMb: 3, creditsPerMonth: 50 }] },
-  project: { findMany: async () => [] }, storageFile: { findMany: async () => [] }, brandAsset: { aggregate: async () => ({ _sum: { size: 0 } }) },
+  project: { findMany: async () => [] }, storageFile: memory.table('storageFile'), brandAsset: memory.table('brandAsset'), brandKit: memory.table('brandKit'), reelTemplate: memory.table('reelTemplate'), aiSkill: memory.table('aiSkill'), setting: memory.table('setting'),
   studioMedia: {
     findMany: async () => [...mediaRows.values()],
     create: async ({ data }) => {
@@ -103,7 +105,7 @@ const TABLES = {
     update: ({ where, data }) => { const row = { ...rows.get(keyOf(where)), ...data }; rows.set(keyOf(where), row); return later(row); },
   },
   studioCheckpoint: { findFirst: async () => ({ id: 'c' }) },
-  folder: {}, file: {},
+  folder: memory.table('folder'), file: {},
 };
 for (const [name, value] of Object.entries(TABLES)) Object.defineProperty(prisma, name, { value });
 
@@ -1542,6 +1544,86 @@ await check('review ideas: said for a plain video, not for a lively one, and nev
   });
   doc.clips.push(makeClip('audio', { trackId, start: 0, duration: 25 }), makeClip('audio', { trackId, start: 5, duration: 1 }));
   assert.deepEqual(ideasFor(doc, 0, 25), []);
+});
+await check('brand kit: fonts, colours and logo go on the video, footage and greys stay', async () => {
+  const add = (name, data) => memory.table(name).create({ data });
+  await add('brandAsset', { id: 'as_logo', userId: 'u', key: 'users/u/brand/logo.png', name: 'Mark.png', kind: 'logo', mime: 'image/png', size: 900, width: 400, height: 200 });
+  await add('brandAsset', { id: 'as_font', userId: 'u', key: 'users/u/brand/own.ttf', name: 'Own.ttf', kind: 'font', mime: 'font/ttf', size: 800 });
+  await add('brandAsset', { id: 'as_other', userId: 'someone', key: 'users/someone/brand/x.png', name: 'Theirs.png', kind: 'logo', mime: 'image/png', size: 900 });
+  await add('brandKit', { id: 'k1', userId: 'u', name: 'Sharma Sweets', data: JSON.stringify({ colors: [{ name: 'Red', hex: '#d0021b' }, { name: 'Gold', hex: '#f5a623' }, { name: 'White', hex: '#ffffff' }], fonts: [{ family: 'Own', role: 'heading', kind: 'custom', assetId: 'as_font' }, { family: 'Poppins', role: 'body', kind: 'google' }], logos: ['as_logo', 'as_other'], texts: [{ label: 'Phone', value: '98765' }] }) });
+  await add('brandKit', { id: 'k2', userId: 'someone', name: 'Not yours', data: '{}' });
+  const text = (start, style) => makeClip('text', { start, duration: 3, text: { content: 'Sale', ...style } });
+  await withStorage('Brand', async (project_id, now) => {
+    const kits = await call('get_brand_kit', {});
+    assert.deepEqual(kits.kits.map((k) => [k.kit, k.logos]), [['Sharma Sweets', ['Mark.png']]]);
+    const done = await call('apply_brand_kit', { project_id, logo: 'top right' });
+    assert.equal(done.error, null);
+    const [big, small] = now().clips.filter((c) => c.kind === 'text');
+    assert.deepEqual([big.text.font, small.text.font, big.text.color, small.text.color], ['Own', 'Poppins', '#d0021b', '#ffffff']);
+    const font = now().fonts.find((f) => f.family === 'Own'), logo = now().clips.find((c) => c.kind === 'image');
+    assert.ok(font.mediaId && [...mediaRows.values()].some((m) => m.mediaId === font.mediaId && m.key.endsWith('own.ttf')));
+    assert.ok(logo.transform.x > 0 && logo.transform.y < 0 && logo.start === 0);
+    assert.match((await call('apply_brand_kit', { project_id, kit: 'Not yours' })).error, /No brand kit/);
+    assert.match((await call('apply_brand_kit', { project_id, logo: 'top left', logo_name: 'Theirs' })).error, /No logo/);
+  }, [text(0, { size: 120, color: '#00ff88' }), text(4, { size: 40, color: '#ffffff' })]);
+});
+await check('Storage: finds and adds the user\'s own files, never somebody else\'s', async () => {
+  const add = (name, data) => memory.table(name).create({ data });
+  await add('folder', { id: 'f1', userId: 'u', name: 'Shop videos' });
+  const file = (id, userId, name, more) => add('storageFile', { id, userId, name, folderId: 'f1', type: 'video', mime: 'video/mp4', size: 5e6, duration: 12, width: 1080, height: 1920, key: `users/${userId}/uploads/${id}.mp4`, ...more });
+  await file('s1', 'u', 'Tour of the shop.mp4');
+  await file('s2', 'someone', 'Secret tour.mp4');
+  await file('s3', 'u', 'notes.pdf', { type: 'other' });
+  await withStorage('Storage', async (project_id, now) => {
+    assert.deepEqual((await call('search_storage', { words: 'tour' })).files.map((f) => f.file_id), ['s1']);
+    assert.deepEqual((await call('search_storage', { words: 'shop videos' })).files.map((f) => f.name), ['Tour of the shop.mp4']);
+    const added = await call('add_storage_file', { project_id, file_id: 's1', place: {} });
+    assert.equal(added.error, null);
+    assert.equal(now().clips.length, 1);
+    assert.equal([...mediaRows.values()][0].key, 'users/u/uploads/s1.mp4'); // the same file, not a copy
+    assert.match((await call('add_storage_file', { project_id, file_id: 's2' })).error, /not in the user's Storage/);
+    assert.match((await call('add_storage_file', { project_id, file_id: 's3' })).error, /can't be used/);
+    assert.equal(mediaRows.size, 1);
+  });
+});
+await check('use_skill: a whole piece in one call and one undo, and without fill it changes nothing', async () => {
+  await withStorage('Skill', async (project_id, now) => {
+    const how = await call('use_skill', { project_id, skill: 'product-offer' });
+    assert.equal(how.error, null);
+    assert.ok(how.unchanged && how.how && how.fill.some((f) => f.startsWith('name (needed)')));
+    const v = (await call('get_project', { project_id })).version;
+    const done = await call('use_skill', { project_id, skill: 'product-offer', fill: { name: 'Kurta', price: '₹899', was: '₹1,299', shop: 'Sharma', phone: '98200', music: 'none', colour: 'x' } });
+    assert.equal(done.error, null);
+    assert.deepEqual([done.version, now().clips.length, done.made.length], [v + 1, 3, 3]); // (the clip that was there, the product, the contact)
+    assert.match(done.ignored, /colour/);
+    assert.ok(JSON.stringify(now()).includes('#d0021b')); // the colour of the brand kit
+    assert.match((await call('use_skill', { project_id, skill: 'product-offer', fill: { price: '₹899' } })).error, /"name"/);
+    assert.match((await call('use_skill', { project_id, skill: 'nope', fill: {} })).error, /no skill "nope"/);
+    assert.match((await call('use_skill', { project_id, skill: 'talking-reel', fill: { x: 1 } })).error, /no ready-made steps/);
+  }, [makeClip('text', { start: 0, duration: 2 })]);
+});
+await check('find_tools gives the skill of a whole job', async () => {
+  const found = await call('find_tools', { goal: 'make a diwali offer reel' });
+  assert.match(JSON.stringify(found.steps), /festival-offer/);
+});
+await check('reel templates: only published ones, with their places and words', async () => {
+  const doc = reel(), track = doc.tracks[0].id;
+  doc.clips.push(makeClip('placeholder', { trackId: track, name: 'Your shop', duration: 3 }), makeClip('text', { trackId: track, start: 0, duration: 3, text: { content: 'YOUR TITLE' } }));
+  const copy = JSON.stringify({ doc, media: {} });
+  for (const [id, status] of [['t1', 'published'], ['t2', 'draft']]) await memory.table('reelTemplate').create({ data: { id, name: id, description: 'A tour', status, published: status === 'published' ? copy : null, draft: copy, sortOrder: 0, mediaKeys: [] } });
+  await withStorage('Template', async (project_id, now) => {
+    assert.deepEqual((await call('list_reel_templates', {})).templates.map((t) => [t.template_id, t.clips_needed]), [['t1', 1]]);
+    const added = await call('add_reel_template', { project_id, template_id: 't1' });
+    assert.equal(added.error, null);
+    assert.deepEqual([added.places.length, added.texts[0].text], [1, 'YOUR TITLE']);
+    const words = await call('update_clip', { project_id, comp_id: added.comp_id, clip_id: added.texts[0].clip_id, text: { content: 'Diwali sale' } });
+    assert.equal(words.error, null);
+    assert.ok(JSON.stringify(now()).includes('Diwali sale'));
+    assert.match((await call('add_reel_template', { project_id, template_id: 't2' })).error, /No such template/);
+    // a second one gets clips of its own
+    const again = await call('add_reel_template', { project_id, template_id: 't1' });
+    assert.notEqual(again.places[0].clip_id, added.places[0].clip_id);
+  });
 });
 await check('the guides name only tools and styles there are', () => {
   const bad = [];

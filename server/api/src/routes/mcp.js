@@ -197,10 +197,10 @@ async function handle(auth, msg, request, short) {
       return found ? rpcResult(msg.id, found) : rpcError(msg.id, -32002, 'Resource not found');
     }
     case 'prompts/list':
-      return rpcResult(msg.id, { prompts: promptList() });
+      return rpcResult(msg.id, { prompts: await promptList() });
     case 'prompts/get':
       try {
-        return rpcResult(msg.id, getPrompt(msg.params?.name, msg.params?.arguments));
+        return rpcResult(msg.id, await getPrompt(msg.params?.name, msg.params?.arguments));
       } catch (err) {
         return rpcError(msg.id, -32602, err.message);
       }

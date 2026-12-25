@@ -51,9 +51,10 @@ const PLACE = {
   duration: { type: 'number' },
   ...pick(CLIP_CHANGES, ['transform', 'audio']),
 };
+export const MEDIA_PLACE = PLACE;
 const PLACE_KEYS = Object.keys(PLACE);
 
-function placeMedia(doc, media, a) {
+export function placeMedia(doc, media, a) {
   const clip = ops.clipFromMedia(media);
   if (a.source_in !== undefined) clip.in = num(a.source_in, 'source_in', { min: 0, max: media.duration || Infinity });
   // a picture can stay as long as you like; footage and sound end where the file ends
@@ -224,7 +225,7 @@ const originOf = (a, url) => {
 };
 
 /** `place` as given, tried on a copy of the project first: a typo fails now, not after a download. */
-async function checkPlace(user, id, place) {
+export async function checkPlace(user, id, place) {
   const { doc } = await loadProject(user.id, id);
   if (place === undefined || place === null) return null;
   if (typeof place !== 'object' || Array.isArray(place)) throw badRequest('place must be an object, e.g. { "start": 2, "on_top": true }');

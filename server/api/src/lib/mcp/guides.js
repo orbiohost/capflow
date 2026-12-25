@@ -76,13 +76,19 @@ What suits what: whoosh, whooshFast or whooshSoft for things flying in and trans
   many_edits: { about: 'Many similar or calculated changes', text: `Up to 100 edits: batch_edit; "$1.clip_id" is the clip the first edit made. Grids, staggered movement, hundreds of layers, text timed to words: one run_script. Copies of one layer: set_cloner. One value that drives many layers: set_control and set_expression. Numbers from a table: set_data.` },
 };
 export const GUIDE_TOPICS = Object.keys(GUIDES);
+export const guideText = (topic) => GUIDES[topic];
 
-export function guide(topic, style) {
-  if (!topic) return { topics: GUIDE_TOPICS.map((t) => ({ topic: t, about: GUIDES[t].about })), start_with: ['start', 'creative', 'style'] };
-  if (topic !== 'style') return { topic, about: GUIDES[topic].about, guide: GUIDES[topic].text, more: GUIDE_TOPICS.filter((t) => t !== topic) };
-  const one = style && STYLES.find((s) => s.id === style);
+/** changed: what Admin -> AI skills says instead (findTools.js), Map id -> { text, about, name, parts } or null when it was switched off. */
+export function guide(topic, style, changed = new Map()) {
+  const off = (id) => changed.has(id) && !changed.get(id), of = (t) => changed.get(`guide-${t}`) || GUIDES[t];
+  if (!topic) return { topics: GUIDE_TOPICS.filter((t) => !off(`guide-${t}`)).map((t) => ({ topic: t, about: of(t).about })), start_with: ['start', 'creative', 'style'] };
+  const more = GUIDE_TOPICS.filter((t) => t !== topic && !off(`guide-${t}`));
+  if (off(`guide-${topic}`)) return { topic, guide: 'This guide is not in use at the moment.', more };
+  if (topic !== 'style') return { topic, about: of(topic).about, guide: of(topic).text, more };
+  const styles = STYLES.filter((s) => !off(`style-${s.id}`)).map((s) => { const c = changed.get(`style-${s.id}`); return c ? { id: s.id, name: c.name, suits: c.about, ...c.parts } : s; });
+  const one = style && styles.find((s) => s.id === style);
   return {
     topic, use: 'Pick one that suits the video and its viewers, tell the user in a sentence, and keep to it. The user\'s own brand fonts and colours come first. Sizes are px of a 1080-high frame.',
-    directions: one ? [one] : STYLES,
+    directions: one ? [one] : styles,
   };
 }

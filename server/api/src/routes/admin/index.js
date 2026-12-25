@@ -27,6 +27,7 @@ import {
   saveTranscription,
 } from '../../lib/settings.js';
 import aiRoutes from './ai.js';
+import aiSkillRoutes from './aiSkills.js';
 import billingRoutes from './billing.js';
 import designRoutes from './designs.js';
 import planRoutes from './plans.js';
@@ -37,6 +38,7 @@ const router = Router();
 
 router.use('/users', userRoutes);
 router.use('/ai', aiRoutes);
+router.use('/ai-skills', aiSkillRoutes);
 router.use('/plans', planRoutes);
 router.use('/designs', designRoutes);
 router.use('/reel-templates', reelTemplateRoutes);

@@ -1,6 +1,11 @@
 // Everyday requests as people write them, and the tool (or one of the tools) that has to be among the
 // first three find_tools gives. Used by check-mcp.js.
 export const REQUESTS = [
+  ['apply my brand kit', 'apply_brand_kit'],
+  ['use my brand colours and fonts', 'apply_brand_kit', 'get_brand_kit'],
+  ['put my logo in the corner', 'apply_brand_kit'],
+  ['use the file from my storage', 'search_storage', 'add_storage_file'],
+  ['use a reel template', 'add_reel_template', 'list_reel_templates'],
   ['make the logo pop on the beat', 'detect_beats', 'set_keyframes'],
   ['add a voiceover in Hindi', 'add_voiceover'],
   ['remove the background of this product photo', 'cut_out_photo'],

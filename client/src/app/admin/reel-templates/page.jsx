@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, Clapperboard, Eye, EyeOff, ImageUp, Loader2, Pencil, Plus, SquarePen, Trash2, Upload } from 'lucide-react';
-import { Badge, Button, Drawer, Empty, ErrorNote, Field, Input, PageHeader, Spinner, Textarea } from '@/features/admin/components/ui';
+import { Badge, Button, Popup, Empty, ErrorNote, Field, Input, PageHeader, Spinner, Textarea } from '@/features/admin/components/ui';
 import { adminApi } from '@/features/admin/api';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
 import { projectFromTemplate } from '@/features/reelTemplates/api';
@@ -22,7 +22,7 @@ function StatusBadges({ t }) {
 }
 
 /** Name, description, hashtag and cover. */
-function DetailsDrawer({ template, onClose, onSaved }) {
+function DetailsPopup({ template, onClose, onSaved }) {
   const [form, setForm] = useState({ name: template.name, description: template.description, tag: template.tag, cover: template.cover });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -42,7 +42,7 @@ function DetailsDrawer({ template, onClose, onSaved }) {
   };
 
   return (
-    <Drawer
+    <Popup
       title="Template details"
       onClose={onClose}
       footer={
@@ -98,7 +98,7 @@ function DetailsDrawer({ template, onClose, onSaved }) {
       <Field label="Hashtag">
         <Input value={form.tag} maxLength={40} onChange={set('tag')} placeholder="#2026recap" />
       </Field>
-    </Drawer>
+    </Popup>
   );
 }
 
@@ -269,7 +269,7 @@ export default function ReelTemplatesAdminPage() {
         </div>
       )}
 
-      {editing && <DetailsDrawer template={editing} onClose={() => setEditing(null)} onSaved={replace} />}
+      {editing && <DetailsPopup template={editing} onClose={() => setEditing(null)} onSaved={replace} />}
     </>
   );
 }

@@ -6,6 +6,13 @@
 // scripts/check-mcp.js fails when a tool has no entry here or an example does not fit its arguments.
 
 export const ABOUT = {
+  use_skill: { for: 'Ready-made pieces: offer reel, price drop, menu, festival greeting, tips list, SaaS promo, invitation, before and after', also: 'ready made skill recipe template whole reel at once', not: 'add_scene for one scene only', eg: { skill: 'price-drop', fill: { price: '₹899', was: '₹1,299' } } },
+  get_brand_kit: { for: 'The user\'s brand kit: brand colours, brand fonts, logos, handle, website, phone', also: 'my brand company identity logo list meri brand', eg: {} },
+  apply_brand_kit: { for: 'Use my brand: brand colours, brand fonts and logo on the whole video', also: 'apply brand kit company look rebrand on-brand logo corner watermark my logo and brand font brand lagao', not: 'get_brand_kit to only read the colours', eg: { logo: 'top right' } },
+  search_storage: { for: 'Find a file the user has in Storage: uploads, downloads, converted files, files of other projects', also: 'my files folder saved file from my storage library meri file drive', eg: { words: 'shop tour', type: 'video' } },
+  add_storage_file: { for: 'Use a file from Storage in this video', also: 'import my saved file from my storage put in project', not: 'add_media for a link on the internet', eg: { file_id: '…', place: {} } },
+  list_reel_templates: { for: 'Which reel templates there are', also: 'trend trending template design ready reel', eg: {} },
+  add_reel_template: { for: 'Use a reel template or trending design with the user\'s clips and words', also: 'trend reel template lagao ready made reel', not: 'add_scene for a single product scene', eg: { template_id: '…' } },
   list_projects: { for: 'Find a video project by name, see all projects', also: 'which open my videos last edited start', eg: {} },
   get_project: { for: 'Look inside a project: timeline, clips, layers, media, ids', also: 'read timeline structure what is in it tracks', eg: {} },
   list_catalog: { for: 'Browse styles, looks, fonts, transitions, effects, animations, sounds and voices, with what each one suits', also: 'options presets available ids which fonts choices', eg: { kind: 'transitions' } },

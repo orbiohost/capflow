@@ -36,6 +36,10 @@ export const adminApi = {
 
   aiEditor: () => api('/api/admin/ai'),
   saveAiEditor: (settings) => api('/api/admin/ai', { method: 'PUT', body: settings }),
+  aiSkills: () => api('/api/admin/ai-skills'),
+  aiSkill: (id) => api(`/api/admin/ai-skills/${id}`).then((d) => d.skill),
+  /** aiSkillCall('hook/publish', 'POST') and the like: the routes are listed in routes/admin/aiSkills.js. */
+  aiSkillCall: (path, method = 'GET', body) => api(`/api/admin/ai-skills/${path}`, { method, ...(body ? { body } : {}) }),
   transcription: () => api('/api/admin/transcription'),
   downloader: (q = '') => api(`/api/admin/downloader${q ? `?q=${encodeURIComponent(q)}` : ''}`),
   saveDownloader: (settings) => api('/api/admin/downloader', { method: 'PUT', body: settings }),

@@ -666,6 +666,7 @@ model AiEdit {
   claimedAt  DateTime? // the API working on it; an old one means it stopped
   tries      Int       @default(0)
   hidden     Boolean   @default(false)
+  skills     String[] // ids of the AI skills its plan was made with
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
 
@@ -687,6 +688,25 @@ model AiProfile {
   id        String   @id @map("_id") // the user's id
   shop      String? // JSON: { name, phone, whatsapp, address, website, kitId, priceStyle }
   styles    String? // JSON: [{ id, name, base, … }]
+  updatedAt DateTime @updatedAt
+}
+
+// What an admin changed or added in Admin -> AI skills. Our own skills are in the code
+// (lib/ai/skills/own.js): they have a row here only when something about them was changed.
+model AiSkill {
+  id        String   @id @map("_id")
+  kind      String // own | admin | library
+  enabled   Boolean  @default(true)
+  sortOrder Int?
+  content   String? // JSON: what users get; null = never published (or, for our own, as in the code)
+  draft     String? // JSON: being worked on
+  version   Int      @default(0)
+  versions  String? // JSON: [{ version, at, by, content }], newest first
+  source    String? // JSON: { url, repo, path, branch, commit, author, licence, notice, permission, … }
+  original  String? // the text of the library as it was fetched
+  update    String? // JSON: { commit, at, text }: a newer original that was found
+  trials    String? // JSON: tests with and without it, newest first
+  createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
@@ -715,6 +735,8 @@ model AiRequest {
   free       Boolean  @default(false) // one of the account's free requests
   undone     Boolean  @default(false)
   hidden     Boolean  @default(false) // the user started a new conversation
+  skills     String[] // ids of the AI skills that went along
+  trial      Boolean  @default(false) // an admin's test of a skill (Admin -> AI skills)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 

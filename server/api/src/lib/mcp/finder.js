@@ -5,14 +5,14 @@ import { JOBS } from './guides.js';
 
 const STOP = new Set('a an and the to of in on at for with my me i it is are this that some can you please want need how do does make add put get have be as so then when from into by or all more very like would could should will video clip project framity ko ka ki ke mein me hai karo kar do'.split(' '));
 /** "zooming" and "zooms" are "zoom": enough for short lists of words. */
-const stem = (w) => {
+export const stem = (w) => {
   if (w.length > 5 && w.endsWith('ing')) w = w.slice(0, -3).replace(/(.)\1$/, '$1');
   else if (w.length > 4 && w.endsWith('ed')) w = w.slice(0, -2);
   else if (w.length > 4 && w.endsWith('es')) w = w.slice(0, -2);
   else if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) w = w.slice(0, -1);
   return w.length > 4 && w.endsWith('e') ? w.slice(0, -1) : w;
 };
-const wordsOf = (s) => (String(s).toLowerCase().replace(/voice[- ]over/g, 'voiceover').replace(/colou?r/g, 'color').replace(/b-roll/g, 'broll').match(/[\p{L}\p{M}\p{N}]+/gu) || []);
+export const wordsOf = (s) => (String(s).toLowerCase().replace(/voice[- ]over/g, 'voiceover').replace(/colou?r/g, 'color').replace(/b-roll/g, 'broll').match(/[\p{L}\p{M}\p{N}]+/gu) || []);
 const keysOf = (s) => wordsOf(s).filter((w) => !STOP.has(w)).map(stem);
 
 const WEIGHTS = [['name', 4], ['for', 4], ['also', 3], ['title', 2], ['does', 1]];
@@ -53,7 +53,7 @@ export function searchTools(tools, goal, limit = 6) {
   return found.filter((f) => f.score > 0).sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
-/** The job whose words fit the goal best, or null. */
+/** (Kept for the check: find_tools uses the skills, which hold these jobs too.) The job whose words fit the goal best, or null. */
 export function jobFor(goal) {
   const text = ` ${wordsOf(goal).join(' ')} `;
   let best = null, most = 0;

@@ -209,7 +209,7 @@ const STEPS = {
     if (!edit.plan) {
       s.report(0.1, 'Thinking about the best way to show this');
       const plan = await makePlan(contextOf(edit), { ...plannerOf(s.settings, edit.input), job: s.job, change: edit.input.change, previous: edit.input.previous });
-      await s.save({ plan, title: plan.title });
+      await s.save({ plan, title: plan.title, skills: s.job.skills || [] });
     }
     const { plan, input } = s.edit;
     const doubt = plan.questions.length || plan.facts.products.some((p) => p.check);

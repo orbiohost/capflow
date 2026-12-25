@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, RotateCcw } from 'lucide-react';
 import { adminApi, fmtDateTime } from '@/features/admin/api';
-import { Button, Card, Drawer, ErrorNote, PageHeader, Select, Spinner, StatusBadge, Table } from '@/features/admin/components/ui';
+import { Button, Card, Popup, ErrorNote, PageHeader, Select, Spinner, StatusBadge, Table } from '@/features/admin/components/ui';
 import { toast } from '@/components/ui/dialogs';
 
 export default function AdminJobsPage() {
@@ -114,7 +114,7 @@ export default function AdminJobsPage() {
       </Card>
 
       {open && (
-        <Drawer
+        <Popup
           wide
           title={`${open.type} job`}
           onClose={() => setOpen(null)}
@@ -143,7 +143,7 @@ export default function AdminJobsPage() {
               {open.log || 'No log.'}
             </pre>
           </div>
-        </Drawer>
+        </Popup>
       )}
     </div>
   );

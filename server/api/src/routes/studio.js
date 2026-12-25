@@ -48,17 +48,17 @@ import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
-import { deleteCheckpoint, deleteCheckpoints, listCheckpoints, readCheckpoint, saveCheckpoint } from '../lib/checkpoints.js';
+import { deleteCheckpoint, listCheckpoints, readCheckpoint, saveCheckpoint } from '../lib/checkpoints.js';
 import { deleteKeys, objectSize, ownerFromKey, userKey } from '../lib/s3.js';
-import { deleteUnusedKeys, removeStudioFolder } from '../lib/storage.js';
+import { deleteProject } from '../lib/removeProject.js';
 import { hiddenFailed } from '../lib/mcp/hidden.js';
-import { dropPreviews, previewProgress, receivePreview } from '../lib/mcp/previews.js';
+import { previewProgress, receivePreview } from '../lib/mcp/previews.js';
 import { serverWork, startWork } from '../lib/mcp/serverWork.js';
 import { receiveSound } from '../lib/mcp/sounds.js';
 import { cutOutPhoto, cutoutFile } from '../lib/photoCutout.js';
 import { cleanLine, hasVoice, speak, spokenFile } from '../lib/speech.js';
 import { answerRequest, isPaused, setPaused } from '../lib/mcp/editorLink.js';
-import { accessTo, addComment, changeComment, cleanClient, deleteComment, deleteSharing, enter, joinWith, listComments, makeLink, moved, removeLink, removeMember, setRole, sharedWith, sharingOf } from '../lib/sharing.js';
+import { accessTo, addComment, changeComment, cleanClient, deleteComment, enter, joinWith, listComments, makeLink, moved, removeLink, removeMember, setRole, sharedWith, sharingOf } from '../lib/sharing.js';
 import { SUMMARY_FIELDS, cleanId, loadProject, onProjectEvent, parseJson, saveProject, summary } from '../lib/studioProjects.js';
 
 const router = Router();
@@ -348,15 +348,7 @@ router.delete('/projects/:id', async (req, res) => {
     await removeMember(ownerId, clientId, req.user.id);
     return res.json({ ok: true, left: true });
   }
-  const media = await prisma.studioMedia.findMany({ where: { userId: req.user.id, projectId: clientId }, select: { key: true } });
-  await prisma.studioMedia.deleteMany({ where: { userId: req.user.id, projectId: clientId } });
-  await prisma.studioProject.deleteMany({ where: { userId: req.user.id, clientId } });
-  await deleteCheckpoints(req.user.id, clientId);
-  await deleteSharing(req.user.id, clientId);
-  dropPreviews(req.user.id, clientId);
-  const folderKeys = await removeStudioFolder(req.user.id, clientId);
-  // files shared with Storage or a caption project stay while those still use them
-  await deleteUnusedKeys([...media.map((m) => m.key), ...folderKeys]);
+  await deleteProject(req.user.id, clientId);
   res.json({ ok: true });
 });
 

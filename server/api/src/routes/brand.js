@@ -19,7 +19,8 @@ import { prisma } from '../db.js';
 import { badRequest, notFound } from '../lib/errors.js';
 import { assertStorageFor, currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
-import { deleteKeys, objectSize, signedUploadForm, userKey } from '../lib/s3.js';
+import { deleteUnusedKeys } from '../lib/storage.js';
+import { objectSize, signedUploadForm, userKey } from '../lib/s3.js';
 
 const router = Router();
 
@@ -199,7 +200,7 @@ router.delete('/assets/:id', async (req, res) => {
     }
   }
   await prisma.brandAsset.delete({ where: { id: asset.id } });
-  await deleteKeys([asset.key]);
+  await deleteUnusedKeys([asset.key]); // a project that uses the logo keeps it
   res.json({ ok: true });
 });
 

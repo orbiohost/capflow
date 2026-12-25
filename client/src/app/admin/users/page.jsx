@@ -9,7 +9,7 @@ import {
   Badge,
   Button,
   Card,
-  Drawer,
+  Popup,
   ErrorNote,
   Field,
   Input,
@@ -26,7 +26,7 @@ import { confirmDialog, toast } from '@/components/ui/dialogs';
 // <input type="date"> wants yyyy-mm-dd
 const toDateInput = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
-function UserDrawer({ userId, plans, onClose, onChanged }) {
+function UserPopup({ userId, plans, onClose, onChanged }) {
   const [data, setData] = useState(null);
   const [form, setForm] = useState(null);
   const [error, setError] = useState('');
@@ -103,10 +103,10 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
 
   if (!data || !form) {
     return (
-      <Drawer title="User" onClose={onClose}>
+      <Popup title="User" onClose={onClose}>
         <ErrorNote>{error}</ErrorNote>
         {!error && <Spinner />}
-      </Drawer>
+      </Popup>
     );
   }
 
@@ -114,7 +114,7 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
   const pct = data.usage.limit ? Math.min((data.usage.used / data.usage.limit) * 100, 100) : 0;
 
   return (
-    <Drawer
+    <Popup
       title={u.email}
       onClose={onClose}
       footer={
@@ -317,7 +317,7 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
           </Button>
         </div>
       </div>
-    </Drawer>
+    </Popup>
   );
 }
 
@@ -472,7 +472,7 @@ export default function AdminUsersPage() {
         )}
       </Card>
 
-      {openId && <UserDrawer userId={openId} plans={plans} onClose={() => setOpenId(null)} onChanged={load} />}
+      {openId && <UserPopup userId={openId} plans={plans} onClose={() => setOpenId(null)} onChanged={load} />}
     </div>
   );
 }

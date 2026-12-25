@@ -25,6 +25,7 @@
     "check:ai-editor": "node api/scripts/check-ai-editor.js",
     "check:assistant": "node api/scripts/check-assistant.js",
     "check:mcp": "node api/scripts/check-mcp.js",
+    "check:skills": "node api/scripts/check-skills.js",
     "check:sharing": "node api/scripts/check-sharing.js",
     "check:accounts": "node api/scripts/check-accounts.js",
     "move-storage-to-s3": "node api/scripts/move-storage-to-s3.js",

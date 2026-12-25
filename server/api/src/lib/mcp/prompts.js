@@ -1,6 +1,8 @@
 // Ready-made jobs (MCP prompts): apps show them in a menu ("/" in Claude) and send the text to the
 // assistant as if the user wrote it.
+import { skillsFor } from '../ai/skills/store.js';
 import { badRequest } from '../errors.js';
+import { blanksOf } from './skillTools.js';
 
 const PROJECT = { name: 'project', description: 'Name of the project (default: the last one edited)', required: false };
 const which = (a) => (a.project ? `the Framity project "${a.project}"` : 'my Framity project (the one I edited last: tell me its name first)');
@@ -120,10 +122,20 @@ ${END}`,
   },
 ];
 
-export const promptList = () => PROMPTS.map(({ text, ...p }) => p);
+/** The skills of Admin -> AI skills, as jobs of the menu. */
+const fromSkill = (s) => ({
+  name: `skill_${s.id.replace(/-/g, '_')}`, title: s.name, description: s.about, arguments: [PROJECT, { name: 'details', description: 'What it is about: names, prices, dates, wishes', required: false }],
+  text: (a) => `${s.name} in ${which(a)}.${a.details ? ` Details: ${a.details}` : ''}
+How to do it well:
+${s.text}${s.recipe ? `
+Ready-made: one call of use_skill with skill "${s.id}" makes it. fill: ${blanksOf(s.recipe).join('; ')}. Fill in only what I gave you; ask me for what is needed and missing.` : ''}
+${END}`,
+});
+const all = async () => [...PROMPTS, ...(await skillsFor('apps')).filter((s) => s.type === 'skill').map(fromSkill)];
+export const promptList = async () => (await all()).map(({ text, ...p }) => p);
 
-export function getPrompt(name, args) {
-  const p = PROMPTS.find((x) => x.name === name);
+export async function getPrompt(name, args) {
+  const p = (await all()).find((x) => x.name === name);
   if (!p) throw badRequest(`Unknown prompt "${String(name).slice(0, 60)}"`);
   const given = {};
   for (const arg of p.arguments) {

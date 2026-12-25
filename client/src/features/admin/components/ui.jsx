@@ -182,7 +182,7 @@ export function Segmented({ value, onChange, options }) {
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            'h-8 px-3 rounded-[9px] text-[12.5px] font-medium transition-colors',
+            'h-8 px-3 rounded-[9px] text-[12.5px] font-medium whitespace-nowrap transition-colors',
             value === v ? 'bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]' : 'text-white/55 hover:text-white',
           )}
         >
@@ -193,29 +193,47 @@ export function Segmented({ value, onChange, options }) {
   );
 }
 
-// Right-hand slide-over panel
-export function Drawer({ title, onClose, children, footer, wide = false }) {
+/**
+ * Popup in the middle of the page. The title and the footer stay in place while the middle scrolls.
+ * wide: more room. tall: keeps its height, for popups with tabs, so that it doesn't jump.
+ */
+export function Popup({ title, onClose, children, footer, wide = false, tall = false }) {
+  const box = React.useRef(null);
   React.useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose?.();
+    const before = document.activeElement;
+    if (!box.current?.contains(before)) box.current?.focus({ preventScroll: true });
+    return () => before?.focus?.({ preventScroll: true });
+  }, []);
+  React.useEffect(() => {
+    // (a question on top of it takes Escape for itself)
+    const onKey = (e) => e.key === 'Escape' && ![...document.querySelectorAll('[aria-modal="true"]')].some((d) => d !== box.current) && onClose?.();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm animate-in fade-in-0" onClick={onClose}>
+    // pressed, not clicked: selecting text and letting go outside must not close it
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-in fade-in-0" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
       <div
+        ref={box}
         role="dialog"
         aria-modal="true"
-        className={cn('h-full w-full flex flex-col bg-[#171311] border-l border-white/[0.08] shadow-2xl animate-in slide-in-from-right duration-300 ease-apple', wide ? 'max-w-2xl' : 'max-w-lg')}
-        onClick={(e) => e.stopPropagation()}
+        aria-label={typeof title === 'string' ? title : undefined}
+        tabIndex={-1}
+        className={cn(
+          'w-full flex flex-col overflow-hidden rounded-[20px] bg-[#171311] border border-white/[0.09] shadow-2xl outline-none animate-in fade-in-0 zoom-in-[0.97] duration-200',
+          'max-h-[calc(100dvh-1.5rem)] sm:max-h-[calc(100dvh-3rem)]',
+          wide ? 'max-w-3xl' : 'max-w-xl',
+          tall && 'h-[860px]',
+        )}
       >
-        <div className="flex items-center justify-between px-5 h-14 border-b border-white/[0.07]">
-          <h2 className="text-[15px] font-semibold text-white truncate">{title}</h2>
-          <button onClick={onClose} aria-label="Close" className="p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.07]">
+        <div className="shrink-0 flex items-center justify-between gap-3 px-5 h-14 border-b border-white/[0.07]">
+          <h2 className="min-w-0 text-[15px] font-semibold text-white truncate">{title}</h2>
+          <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.07]">
             <X className="w-[18px] h-[18px]" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">{children}</div>
-        {footer && <div className="px-5 py-3.5 border-t border-white/[0.07] flex justify-end gap-2">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">{children}</div>
+        {footer && <div className="shrink-0 px-5 py-3.5 border-t border-white/[0.07] flex flex-wrap justify-end gap-2">{footer}</div>}
       </div>
     </div>
   );

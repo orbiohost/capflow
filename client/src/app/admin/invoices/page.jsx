@@ -9,7 +9,7 @@ import { adminApi, downloadCsv, fmtDate, inr } from '@/features/admin/api';
 import {
   Button,
   Card,
-  Drawer,
+  Popup,
   ErrorNote,
   Field,
   Input,
@@ -159,7 +159,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
   };
 
   return (
-    <Drawer
+    <Popup
       wide
       title="New GST invoice"
       onClose={onClose}
@@ -306,7 +306,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
           </p>
         </div>
       )}
-    </Drawer>
+    </Popup>
   );
 }
 

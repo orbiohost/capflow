@@ -2,9 +2,18 @@
 import { badRequest } from '../errors.js';
 import { ABOUT } from './about.js';
 import { didYouMean } from './closest.js';
-import { jobFor, searchTools } from './finder.js';
+import { searchTools } from './finder.js';
 import { GUIDE_TOPICS, STYLES, guide } from './guides.js';
 import { obj, oneOf, str } from './helpers.js';
+import { jobSteps, styleParts } from '../ai/skills/own.js';
+import { changedTexts, skillsForRequest, skillsFor } from '../ai/skills/store.js';
+import { blanksOf } from './skillTools.js';
+
+/** The skill for a whole job: steps with their tools, or how it is done well. */
+const jobOf = (s) => {
+  const steps = s.type === 'job' ? jobSteps(s.text) : null;
+  return { job: s.name, ...(steps ? { in_order: steps } : { how: s.text }), ...(s.recipe ? { ready_made: `One call of use_skill makes it: skill "${s.id}", fill: ${blanksOf(s.recipe).join('; ')}` } : {}) };
+};
 
 export const findTools = (allTools) => {
   const listed = () => allTools().filter((t) => t.name !== 'use_tool' && t.name !== 'find_tools');
@@ -19,9 +28,9 @@ export const findTools = (allTools) => {
       run: async (_u, a) => {
         const goal = str(a.goal, 'goal', 500);
         const found = searchTools(listed(), goal);
-        const job = jobFor(goal);
+        const [job] = await skillsForRequest(goal, 'apps', 1);
         return {
-          ...(job ? { steps: { job: job.title, in_order: job.steps.map(([tool, why]) => ({ tool, why })) } } : {}),
+          ...(job ? { steps: jobOf(job) } : {}),
           tools: found.map(({ tool }) => ({
             tool: tool.name, for: ABOUT[tool.name]?.for, does: firstPart(tool.plain ?? tool.description), needs: tool.inputSchema.required || [],
             ...(ABOUT[tool.name]?.not ? { use_instead: ABOUT[tool.name].not } : {}), ...(ABOUT[tool.name]?.eg ? { example: ABOUT[tool.name].eg } : {}),
@@ -38,7 +47,11 @@ export const findTools = (allTools) => {
       scope: 'read',
       inputSchema: obj({ topic: { type: 'string', enum: GUIDE_TOPICS }, style: { type: 'string', enum: STYLES.map((s) => s.id), description: 'With topic "style": only this direction' } }),
       annotations: { readOnlyHint: true },
-      run: async (_u, a) => guide(a.topic === undefined ? undefined : oneOf(a.topic, GUIDE_TOPICS, 'topic'), a.style === undefined ? undefined : oneOf(a.style, STYLES.map((s) => s.id), 'style')),
+      run: async (_u, a) => {
+        const topic = a.topic === undefined ? undefined : oneOf(a.topic, GUIDE_TOPICS, 'topic'), style = a.style === undefined ? undefined : oneOf(a.style, STYLES.map((s) => s.id), 'style');
+        const changed = new Map([...(await changedTexts())].map(([id, c]) => [id, c && { ...c, parts: styleParts(c.text) }]));
+        return { ...guide(topic, style, changed), ...(topic ? {} : { ready_made: (await skillsFor('apps')).filter((s) => s.recipe).map((s) => ({ skill: s.id, about: s.about })) }) };
+      },
     },
     {
       name: 'use_tool',

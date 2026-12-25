@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   Activity,
   AudioLines,
+  BookOpenCheck,
   Calculator,
   Clapperboard,
   Download,
@@ -52,6 +53,7 @@ const SECTIONS = [
     items: [
       { href: '/admin/jobs', label: 'Jobs', icon: Activity },
       { href: '/admin/ai-editor', label: 'AI Editor', icon: WandSparkles },
+      { href: '/admin/ai-skills', label: 'AI skills', icon: BookOpenCheck },
       { href: '/admin/transcription', label: 'Transcription', icon: AudioLines },
       { href: '/admin/device', label: 'On-device processing', icon: Laptop },
       { href: '/admin/downloader', label: 'Video downloader', icon: Download },

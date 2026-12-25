@@ -8,7 +8,7 @@ import { PAYMENT_METHODS } from '@framity/shared';
 import { adminInvoicePdfUrl } from '@/features/billing/api';
 import { InvoiceSheet } from '@/features/billing/InvoiceSheet';
 import { adminApi, fmtDate, inr } from '@/features/admin/api';
-import { Button, Drawer, ErrorNote, Field, Input, Select, Spinner, StatusBadge, Toggle } from '@/features/admin/components/ui';
+import { Button, Popup, ErrorNote, Field, Input, Select, Spinner, StatusBadge, Toggle } from '@/features/admin/components/ui';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
 
 function MarkPaid({ invoice, onClose, onDone }) {
@@ -26,7 +26,7 @@ function MarkPaid({ invoice, onClose, onDone }) {
   };
 
   return (
-    <Drawer
+    <Popup
       title={`Mark ${invoice.number} as paid`}
       onClose={onClose}
       footer={
@@ -56,7 +56,7 @@ function MarkPaid({ invoice, onClose, onDone }) {
           The customer moves to <b className="text-white">{invoice.planName}</b> until {fmtDate(invoice.periodEnd)}.
         </p>
       )}
-    </Drawer>
+    </Popup>
   );
 }
 

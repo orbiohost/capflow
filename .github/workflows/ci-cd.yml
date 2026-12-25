@@ -112,6 +112,9 @@ jobs:
       - name: Test the AI assistant tools
         run: npm run check:mcp
         working-directory: server
+      - name: Test the AI skills
+        run: npm run check:skills
+        working-directory: server
       - name: Test project sharing
         run: npm run check:sharing
         working-directory: server

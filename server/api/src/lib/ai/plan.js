@@ -8,6 +8,7 @@ import { AI_LIMITS, AI_SCENES, AI_SCENE_IDS, AI_STYLES, CUTOUT_STYLES, languageN
 import { MUSIC, MUSIC_ABOUT } from '@framity/shared/studio/catalog';
 import { AiBusy, generate } from './gemini.js';
 import { askLune, LUNE } from './lune.js';
+import { skillsForRequest } from './skills/store.js';
 
 const S = { type: 'string' }, N = { type: 'number' }, B = { type: 'boolean' };
 const list = (items, description) => ({ type: 'array', items, ...(description ? { description } : {}) });
@@ -101,7 +102,7 @@ export function paceOf(files, prep, seen) {
   return { seconds: n2(Math.min(8, Math.max(0.8, p.duration / (cuts.length + 1)))), length: n2(p.duration), titles: (seen[like.id]?.words || []).length, order: (seen[like.id]?.shots || []).slice(0, 12).map((s) => s.what) };
 }
 
-function request({ files, prep, seen, wish, options, shop, link, styles = [], change, previous }) {
+function request({ files, prep, seen, wish, options, shop, link, styles = [], change, previous, skills = [] }) {
   const own = files.some((f) => f.role === 'voice');
   const speaks = prep.some((p) => p.kind === 'video' && p.segments?.length);
   const asked = styleOf(options.style), mine = styles.find((s) => s.id === options.style);
@@ -114,6 +115,7 @@ function request({ files, prep, seen, wish, options, shop, link, styles = [], ch
     mine ? `Style: the user's own style "${mine.name}". ${mine.recipe}` : options.style === 'auto'
       ? `Style: choose the one that fits best.\n${AI_STYLES.filter((s) => s.id !== 'auto').map((s) => `- ${s.id}: ${s.recipe}`).join('\n')}\nHow to choose: mostly someone speaking to the camera: talking. Photos and a price: promo, or catalogue from 3 products up. A voice recording without a video of the speaker: voice. Footage without speech: reel, or cinematic when it is calm. A festival, a home or restaurant, a before and after, a review: that style. Use "own" only when the wish describes a video none of them fits.`
       : `Style: ${asked.id}. ${asked.recipe}`,
+    skills.length ? `How our editors make this kind of video (the wish and the facts in the files come first):\n${skills.map((s) => `- ${s.name}: ${s.plan}`).join('\n')}` : '',
     `Today is ${new Date().toISOString().slice(0, 10)}.`,
     `Shape: ${options.shape}. Length: ${options.seconds ? `${options.seconds} seconds (within 15%)` : 'what suits it: a promotion 15 to 30 seconds, speech as long as what is worth keeping, others 20 to 45'}.`,
     `Language on screen: ${options.language === 'auto' ? 'the language of the speech in the files, else of the wish, else English' : languageName(options.language)}.`,
@@ -163,6 +165,9 @@ function reminder(ctx, previous) {
 /** Ask for a plan. ctx: { files, prep, seen, wish, options, shop, link, styles }. */
 export async function makePlan(ctx, { model, job, change, previous, lite }) {
   if (lite) ctx = { ...ctx, strict: true };
+  const skills = (await skillsForRequest(`${ctx.wish || ''} ${change || ''}`, 'editor', 2)).filter((s) => s.plan);
+  ctx = { ...ctx, skills };
+  if (job) job.skills = skills.map((s) => s.id);
   const { json } = await write({ model, job, schema: PLAN, system: SYSTEM, input: [{ type: 'text', text: request({ ...ctx, change, previous }) + (lite ? reminder(ctx, previous) : '') }], thinking: 'medium', maxTokens: 32_000, timeout: 75_000 });
   if (!previous?.products) return cleanPlan(json, ctx);
   const known = numbersIn(ctx), said = numbersOf(change);

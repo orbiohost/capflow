@@ -44,7 +44,7 @@ await import('./load-env.js');
 
 const { prisma } = await import('../src/db.js');
 const { tables, table } = memoryDb();
-for (const name of ['user', 'plan', 'appSetting', 'setting', 'aiEdit', 'aiRequest', 'aiSpend', 'usageEvent', 'studioProject', 'studioCheckpoint', 'studioMedia', 'storageFile', 'project', 'folder', 'file']) Object.defineProperty(prisma, name, { value: table(name), configurable: true });
+for (const name of ['user', 'plan', 'appSetting', 'setting', 'aiEdit', 'aiRequest', 'aiSpend', 'usageEvent', 'studioProject', 'studioCheckpoint', 'studioMedia', 'storageFile', 'project', 'folder', 'file', 'aiSkill', 'brandKit', 'brandAsset', 'reelTemplate', 'studioShare', 'studioMember', 'studioComment', 'job']) Object.defineProperty(prisma, name, { value: table(name), configurable: true });
 // what the database fills in by itself
 const requests = prisma.aiRequest;
 Object.defineProperty(prisma, 'aiRequest', { value: { ...requests, create: (q) => requests.create({ data: { status: 'working', hidden: false, undone: false, changed: 0, credits: 0, cost: 0, updatedAt: new Date(), ...q.data } }) } });
@@ -63,6 +63,8 @@ const { LITE_TOOLS } = await import('../src/lib/ai/lite.js');
 const { costOf } = await import('../src/lib/ai/spend.js');
 const { DEFAULT_AI_EDITOR, GOOGLE_MODEL, getAiEditor, saveAiEditor } = await import('../src/lib/settings.js');
 const { TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
+const { startTrial, trialNow } = await import('../src/lib/ai/skills/trial.js');
+const { ownSkill } = await import('../src/lib/ai/skills/store.js');
 
 for (const p of DEFAULT_PLANS) await prisma.plan.create({ data: p });
 let n = 0;
@@ -360,6 +362,54 @@ async function checks() {
       assert.ok(good(docOf(u, d.id)), asked[1]?.messages.at(-1).content);
     });
   }
+  const FEST = 'Make a festival offer for Diwali, flat 30% off';
+  await check('a skill goes along with the words of the user, never with the rules or the tools', async () => {
+    const u = await person('pro27'), d = await project(u);
+    script = [{ text: 'ok' }];
+    await until(u, (await ask(u, d.id, 'Title bigger', HIGH)).id);
+    const plain = asked[0];
+    asked.length = 0;
+    script = [{ text: 'ok' }];
+    const j = await until(u, (await ask(u, d.id, FEST, HIGH)).id);
+    assert.deepEqual([asked[0].system_instruction, asked[0].tools], [plain.system_instruction, plain.tools]); // (or Google's discount is gone)
+    assert.match(JSON.stringify(asked[0].input), /Festival offer.*festival \(needed\)/);
+    assert.ok(!JSON.stringify(plain.input).includes('How our editors'));
+
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual(tables.aiRequest.find((r) => r.id === j.id).skills, ['festival-offer']);
+  });
+  await check('with ready-made steps the cheap model does the whole job in one call', async () => {
+    const u = await person('pro27'), d = await project(u);
+    script = [{ calls: [['use_skill', { skill: 'festival-offer', fill: { festival: 'Happy Diwali', offer: 'Flat 30% off', shop: 'Sharma', music: 'none' } }]] }, { text: 'Done.' }];
+    const j = await until(u, (await ask(u, d.id, FEST)).id);
+    assert.deepEqual([j.status, j.model], ['done', 'lite'], j.error);
+    assert.equal(docOf(u, d.id).clips.length, 11, asked[1]?.messages.at(-1).content);
+    assert.ok(JSON.stringify(docOf(u, d.id)).includes('Flat 30% off'));
+    assert.ok(asked[0].tools.length < LITE_TOOLS.length, `${asked[0].tools.length} tools`);
+  });
+  await check('use_skill needs a skill that came along', async () => {
+    const u = await person('pro27'), d = await project(u);
+    script = [{ calls: [['use_skill', { skill: 'menu', fill: {} }]] }, { text: 'ok' }];
+    await until(u, (await ask(u, d.id, 'Title bigger', HIGH)).id);
+    assert.match(JSON.stringify(asked[1].input), /No skill came with this request/);
+  });
+  await check('an admin\'s test runs with and without the skill, costs nobody credits, and leaves nothing behind', async () => {
+    const u = await person('pro27'), d = await project(u), before = JSON.stringify(docOf(u, d.id)), projectsBefore = tables.studioProject.length;
+    const step = (q) => (JSON.stringify(q.messages).includes('"tool_calls"') ? { text: 'ok' } : small);
+    script = [step, step, step, step];
+    let t = await startTrial(u, { skill: { ...ownSkill('hook'), lite: 'A DRAFT TEXT' }, text: 'Stronger hook', mode: 'lite', projectId: d.id });
+    await assert.rejects(startTrial(u, { skill: ownSkill('hook'), text: 'x', mode: 'lite', projectId: d.id }), /running already/);
+    for (const end = Date.now() + 20_000; t.status === 'working' && Date.now() < end;) { await new Promise((r) => setTimeout(r, 50)); t = trialNow(t.id); }
+    assert.equal(t.status, 'done', t.error);
+    assert.deepEqual([t.with.changed, t.without.changed, t.with.credits > 0, usedBy(u)], [1, 1, true, 0]);
+    assert.equal(asked.filter((a) => JSON.stringify(a.messages).includes('A DRAFT TEXT')).length, 2); // both steps of one side
+    assert.equal(JSON.stringify(docOf(u, d.id)), before);
+    assert.equal(tables.studioProject.length, projectsBefore);
+    assert.equal((await talkOf(u.id, d.id)).length, 0);
+    assert.equal(tables.aiRequest.filter((r) => r.userId === u.id && r.trial).length, 2);
+    assert.equal(JSON.parse(tables.aiSkill.find((r) => r.id === 'hook').trials).length, 1);
+    assert.equal(tables.usageEvent.filter((e) => e.userId === u.id).length, 0);
+  });
   await check('one user has a limit for the day', async () => {
     const u = await person('pro27'), d = await project(u);
     await prisma.aiRequest.create({ data: { userId: u.id, projectId: d.id, status: 'done', text: 'x', cost: DEFAULT_AI_EDITOR.userDailyDollars, hidden: true } });

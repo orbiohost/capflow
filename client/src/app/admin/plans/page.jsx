@@ -7,7 +7,7 @@ import { adminApi, inr } from '@/features/admin/api';
 import {
   Badge,
   Button,
-  Drawer,
+  Popup,
   ErrorNote,
   Field,
   Input,
@@ -152,7 +152,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
   };
 
   return (
-    <Drawer
+    <Popup
       wide
       title={isNew ? 'New plan' : `Edit ${plan.name}`}
       onClose={onClose}
@@ -234,7 +234,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
         <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 mb-2">Live economics (per subscriber / month)</h3>
         <Economics plan={payload()} costs={costs} />
       </div>
-    </Drawer>
+    </Popup>
   );
 }
 

@@ -113,6 +113,13 @@ const LABELS = {
   delete_markers: 'Deleting markers',
   batch_edit: 'Editing',
   request_export: 'Opening Export',
+  get_brand_kit: 'Looking at your brand kit',
+  apply_brand_kit: 'Putting your brand on it',
+  search_storage: 'Looking in Storage',
+  add_storage_file: 'Adding a file from Storage',
+  list_reel_templates: 'Looking at the templates',
+  add_reel_template: 'Adding a template',
+  use_skill: 'Making it, step by step',
 };
 
 const short = (s, n = 40) => {
