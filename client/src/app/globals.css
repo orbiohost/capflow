@@ -6,7 +6,7 @@
    Coral -> hot pink, with caption-yellow for highlighted words. Change these to re-theme the app. */
 :root {
   --brand: 255 107 53; /* #FF6B35 */
-  --brand-pink: 255 51 119; /* #FF3377 */
+  --brand-pink: 255 57 112; /* #FF3970, the logo's */
   --brand-amber: 255 209 72; /* #FFD148 */
   --brand-soft: 255 150 110; /* #FF966E, readable brand text on dark */
 }

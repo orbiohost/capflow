@@ -87,7 +87,7 @@ export function FinalCta() {
           Make your next <span className="text-brand-gradient">video here.</span>
         </h2>
         <p className="mt-5 text-[17px] text-white/65 max-w-xl mx-auto">
-          Start free with 2 AI minutes for captions and voices. No credit card required.
+          Start free with 50 credits for captions, voices and AI editing. No credit card required.
         </p>
         <Link
           href="/register"

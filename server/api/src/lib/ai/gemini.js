@@ -22,8 +22,10 @@ export const setPauseUnit = (ms) => (pauseUnit = ms); // (tests don't wait)
 
 /** The AI can't be reached or is over its limit: worth trying again later. */
 export class AiBusy extends HttpError {
-  constructor(message = AWAY) {
+  /** spent: the spending cap at Google is reached, which counts for every model. */
+  constructor(message = AWAY, spent = false) {
     super(503, message);
+    this.spent = spent;
   }
 }
 
@@ -43,15 +45,15 @@ async function send(url, init, { timeout = 120_000, tries = TRIES } = {}) {
     } catch (err) {
       why = err.message;
     }
+    // a limit per day or per month (also the spending cap set in AI Studio), or no room for minutes: waiting here is no use
+    if (res?.status === 429 && /per day|retry in \d+[hm]|spending cap/i.test(why)) {
+      console.error(`gemini: over the limit: ${why.slice(0, 220)}`);
+      throw new AiBusy(AWAY, /spending cap/i.test(why));
+    }
     const again = !res || [408, 429, 500, 502, 503, 504].includes(res.status);
     if (!again || i >= tries) {
       console.error(`gemini: ${new URL(url).pathname} answered ${res?.status || 'nothing'}: ${why}`);
       if (res && !again && res.status === 400) throw new HttpError(422, 'The AI could not work with this. Try other files, or other words.');
-      throw new AiBusy();
-    }
-    // a limit per day, or no room for minutes: waiting here is no use
-    if (res?.status === 429 && /per day|retry in \d+[hm]/i.test(why)) {
-      console.error(`gemini: over the limit: ${why.slice(0, 220)}`);
       throw new AiBusy();
     }
     const after = Number(res?.headers.get('retry-after'));
@@ -72,7 +74,7 @@ export async function generate(ask) {
     try {
       return await generateWith(ask.model === watchModel ? ask : { timeout: 75_000, tries: 2, ...ask });
     } catch (err) {
-      if (!(err instanceof AiBusy) || ask.model === watchModel) throw err;
+      if (!(err instanceof AiBusy) || err.spent || ask.model === watchModel) throw err;
       // the better model is full (it happens at busy hours): the quick one does this, for a few minutes
       restUntil.set(ask.model, Date.now() + 5 * 60_000);
       console.warn(`gemini: ${ask.model} is not available, ${watchModel} takes over`);
@@ -81,6 +83,7 @@ export async function generate(ask) {
   return generateWith({ ...ask, model: watchModel, timeout: undefined, thinking: ask.thinking === 'low' ? 'medium' : ask.thinking });
 }
 const restUntil = new Map(); // model -> when to ask it again
+export const wakeGemini = () => restUntil.clear(); // (for tests)
 
 async function generateWith({ model, input, system, schema, tools, thinking = 'low', maxTokens = 16_000, job, timeout, tries }) {
   const res = await send(`${root()}/v1beta/interactions`, () => ({

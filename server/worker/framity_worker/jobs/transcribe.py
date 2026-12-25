@@ -1,4 +1,5 @@
 """Transcription job: video or audio -> 16 kHz WAV -> speech provider -> transcript saved on the project."""
+import math
 import json
 import threading
 import time
@@ -51,17 +52,18 @@ def _run(job, project, work):
     info = probe(video_path)
     kind = "video" if info.has_video else "audio"
 
-    # check before spending GPU time: a long recording must not overrun the plan's minutes
-    video_minutes = info.duration / 60.0
-    left = db.minutes_left(project["userId"])
-    if video_minutes > left + 0.05:
-        if left < 0.1:
+    # check before spending GPU time: a long recording must not take more credits than there are.
+    # (half a credit of grace: lengths are measured a little differently in the browser)
+    need = db.caption_credits(info.duration)
+    left = db.credits_left(project["userId"])
+    if need > left + 0.5:
+        if left < 1:
             raise db.QuotaError(
-                "You have no caption minutes left. Choose a plan, or buy extra minutes if you're on one, on the Billing page."
+                "You have no credits left. Choose a plan, or buy extra credits if you're on one, on the Billing page."
             )
         raise db.QuotaError(
-            f"This {kind} is {video_minutes:.1f} min long but you only have {left:.1f} min left. "
-            "Trim it, or upgrade your plan or buy extra minutes on the Billing page."
+            f"Captions for this {kind} take {need} credits and you have {math.floor(left)} left. "
+            "Trim it, or upgrade your plan or buy extra credits on the Billing page."
         )
 
     # The editor's light preview copy is encoded on the CPU while the speech provider works
@@ -103,7 +105,7 @@ def _run(job, project, work):
     title = generate_title(segments, project["title"])
     transcript = {"segments": segments, "language": detected_language, "duration": info.duration}
 
-    db.add_usage_minutes(project["userId"], info.duration / 60.0, project_id=project_id, project_title=title)
+    db.add_usage(project["userId"], info.duration, project_id=project_id, project_title=title)
     # "English translation" picked at upload: translate straight away. The project goes from
     # transcribing to translating, so the editor follows on without showing untranslated captions.
     translate_to = project.get("translateTo")

@@ -114,9 +114,9 @@ export default function AdminOverviewPage() {
             <Stat
               icon={Clock}
               tone="indigo"
-              label="Minutes processed"
-              value={Math.round(data.usage.minutes).toLocaleString('en-IN')}
-              hint={`${Math.round(data.usage.freeMinutes)} by free users · ${inr(data.usage.perMinute, 2)}/min`}
+              label="Credits used"
+              value={Math.round(data.usage.credits).toLocaleString('en-IN')}
+              hint={`${Math.round(data.usage.freeCredits)} by free users · about ${inr(data.usage.perCredit, 2)} each`}
             />
             <Stat
               icon={AlertTriangle}
@@ -156,10 +156,10 @@ export default function AdminOverviewPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card title="This month's running cost">
               <div className="p-5 space-y-2.5 text-sm">
-                <Row label="Processing (GPU + S3)" value={inr(data.usage.variableCost - data.usage.ai.cost)} />
-                <Row label={`AI (Google), ${Math.round(data.usage.ai.minutes)} minutes`} value={inr(data.usage.ai.cost)} />
+                <Row label="Captions, voices and S3" value={inr(data.usage.variableCost - data.usage.ai.cost)} />
+                <Row label={`AI (Lune Lite and High), ${Math.round(data.usage.ai.credits)} credits`} value={inr(data.usage.ai.cost)} />
                 <Row label="Fixed (VPS, DB, other)" value={inr(data.usage.fixedCost)} />
-                <Row label="Free-user minutes cost" value={inr(data.usage.freeMinutes * data.usage.perMinute)} muted />
+                <Row label="Free-user credits cost" value={inr(data.usage.freeCredits * data.usage.perCredit)} muted />
                 <div className="pt-2.5 border-t border-white/[0.07]">
                   <Row label="Total" value={inr(data.usage.variableCost + data.usage.fixedCost)} strong />
                 </div>

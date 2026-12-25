@@ -10,10 +10,10 @@ router.get('/', async (req, res) => {
   res.set({ 'Cache-Control': req.user ? 'private, max-age=60' : 'public, max-age=60', Vary: 'Cookie' });
   // the business email / phone from Admin -> Settings (already printed on every invoice), for "Contact sales"
   // aiEditor: whether the pages may show it to everybody (Admin -> AI Editor)
-  // ai: what it takes in AI minutes, for whoever has it
+  // ai: what it takes in credits, for whoever has it
   const [site, billing, ai] = await Promise.all([getSite(), getBilling(), getAiEditor()]);
   const mine = hasGemini() && (ai.enabled || aiEditorFor(req.user, ai));
-  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' }, aiEditor: ai.enabled && hasGemini(), ai: mine ? { video: ai.videoMinutes, version: ai.versionMinutes, freeVideos: ai.freeVideos, freeChanges: ai.freeRequests, asksAt: ai.askMinutes } : null } });
+  res.json({ site: { ...site, contact: { email: billing.email || '', phone: billing.phone || '' }, aiEditor: ai.enabled && hasGemini(), ai: mine ? { requestMax: ai.requestCredits, liteMax: ai.liteCredits, video: ai.videoCredits, version: ai.versionCredits, freeVideos: ai.freeVideos, asksAt: ai.askCredits } : null } });
 });
 
 export default router;

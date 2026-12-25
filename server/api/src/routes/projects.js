@@ -181,7 +181,7 @@ router.post('/:id/retry', async (req, res) => {
 
 router.post('/:id/translate', async (req, res) => {
   const project = await findAccessibleProject(req.params.id, req.user);
-  if (req.user.role !== 'admin') await assertCanProcess(req.user.id, { needMinutes: false });
+  if (req.user.role !== 'admin') await assertCanProcess(req.user.id, { needCredits: false });
   const { target } = req.body ?? {};
 
   if (!translationTargets.includes(target)) throw badRequest('Unsupported language');

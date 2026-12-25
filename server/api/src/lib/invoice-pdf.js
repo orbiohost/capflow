@@ -3,6 +3,7 @@
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
 import { amountInWords, stateName } from '@framity/shared';
+import { LOGO } from '@framity/shared/brand';
 import { config } from '../config.js';
 
 const A4_WIDTH = 595.28;
@@ -36,8 +37,16 @@ export function writeInvoicePdf(invoice, out) {
   doc.registerFont('Rupee', path.join(config.fontsDir, 'Inter-Bold.ttf'));
   doc.pipe(out);
 
+  // --- the logo
+  const size = 84 / LOGO.width; // points for each unit of its outline
+  const flow = doc.linearGradient(0, 5.75, LOGO.markWidth, 5.75).stop(0, LOGO.from).stop(1, LOGO.to);
+  doc.save().translate(M, M - 3).scale(size);
+  doc.path(LOGO.mark).fill(flow);
+  doc.path(LOGO.word).fill('#17120f');
+  doc.restore();
+
   // --- header: seller on the left, invoice meta on the right
-  const top = M;
+  const top = M + 32;
   doc.fillColor(INK).font('Helvetica-Bold').fontSize(17).text(s.legalName || '', M, top, { width: W * 0.58 });
   doc.font('Helvetica').fontSize(9).fillColor(MUTED);
   if (s.tradeName) doc.text(s.tradeName, { width: W * 0.58 });

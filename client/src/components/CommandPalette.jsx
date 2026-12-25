@@ -37,7 +37,7 @@ const PAGES = [
   { href: '/tools/converter', label: 'Media converter', icon: ArrowRightLeft, keywords: 'tools convert mov mp4 webm mkv gif mp3 wav heic jpg png compress smaller resize trim whatsapp format' },
   { href: '/tools/downloader', label: 'Video downloader', icon: Download, feature: 'downloader', keywords: 'tools download link instagram reel save import' },
   { href: '/connectors', label: 'AI connectors', icon: Plug, keywords: 'mcp claude chatgpt antigravity cursor ai assistant token integration' },
-  { href: '/usage', label: 'Usage', icon: BarChart3, keywords: 'minutes credits quota' },
+  { href: '/usage', label: 'Usage', icon: BarChart3, keywords: 'credits quota minutes' },
   { href: '/billing', label: 'Plan & billing', icon: CreditCard, keywords: 'subscription upgrade renew gst' },
   { href: '/billing/invoices', label: 'Invoices', icon: Receipt, keywords: 'pdf download receipt tax' },
   { href: '/account', label: 'Account settings', icon: Settings, keywords: 'profile password name delete' },
@@ -134,8 +134,8 @@ export function CommandPaletteProvider({ children }) {
             <Item icon={Plus} value="new project upload video" onSelect={() => (studio ? (setOpen(false), studio.openUpload()) : go('/dashboard?new=1'))}>
               New project
             </Item>
-            <Item icon={Zap} value="upgrade plan buy minutes" onSelect={() => go('/billing')}>
-              Upgrade or buy more minutes
+            <Item icon={Zap} value="upgrade plan buy credits" onSelect={() => go('/billing')}>
+              Upgrade or buy more credits
             </Item>
           </Command.Group>
 

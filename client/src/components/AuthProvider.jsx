@@ -9,13 +9,13 @@ const AuthContext = createContext(null);
 
 const USAGE_EVENT = 'capflow:usage-changed';
 
-/** Call after something used (or may have used) minutes, e.g. a transcription finished.
- *  Every header / menu showing minutes reloads them from the server. */
+/** Call after something used (or may have used) credits, e.g. a transcription finished.
+ *  Every header / menu showing credits reloads them from the server. */
 export function notifyUsageChanged() {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(USAGE_EVENT));
 }
 
-// Holds the signed-in user and their minutes. The session itself is an httpOnly cookie set by
+// Holds the signed-in user and their credits. The session itself is an httpOnly cookie set by
 // the API server, so the browser never sees the token, we only ask the server who we are.
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
@@ -41,9 +41,9 @@ export function AuthProvider({ children }) {
     refresh();
   }, [refresh]);
 
-  // Minutes change when a video finishes transcribing. Look again when the tab comes back, when
+  // Credits change when a video finishes transcribing. Look again when the tab comes back, when
   // some part of the app says usage changed (notifyUsageChanged), and on every page change, so
-  // headers like the landing page's minutes pill never show a stale count.
+  // headers like the landing page's credits pill never show a stale count.
   const signedIn = status === 'signed-in';
   useEffect(() => {
     if (!signedIn) return undefined;
@@ -104,7 +104,7 @@ export function useAuth() {
   return ctx;
 }
 
-// Minutes left, % used and a short label, from the usage the auth context holds
+// Credits left, % used and a short label, from the usage the auth context holds
 export function creditsOf(usage) {
   if (!usage) return null;
   const limit = Math.max(usage.limit || 0, 0);

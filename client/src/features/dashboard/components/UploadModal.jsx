@@ -14,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  captionCredits,
+  creditsInWords,
   DEFAULT_ENGINE,
   ENGINES,
   engineSupportsLanguage,
@@ -63,7 +65,7 @@ const formatDuration = (seconds) => {
   const s = Math.round(seconds);
   return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`;
 };
-const formatMinutes = (minutes) => (minutes < 10 ? minutes.toFixed(1) : Math.round(minutes)).toString();
+const whole = (n) => Math.max(0, Math.floor(n + 1e-6)).toLocaleString('en-IN');
 
 /** Two steps: choose a video, then say how it should be captioned. initialFile skips step one. */
 export function UploadModal({ onClose, initialFile = null }) {
@@ -154,10 +156,10 @@ export function UploadModal({ onClose, initialFile = null }) {
   const engineOk = engineSupportsLanguage(engine, engineLanguage);
   const effectiveEngine = engineOk ? engine : 'studio';
 
-  // Minutes this clip will use vs. what's left on the plan
-  const clipMinutes = media?.duration ? media.duration / 60 : null;
-  const notEnoughMinutes = plan && clipMinutes !== null && clipMinutes > plan.minutesLeft + 0.05;
-  const blocked = plan?.trialExpired || notEnoughMinutes;
+  // Credits this clip will use vs. what's left on the plan
+  const clipCredits = media?.duration ? captionCredits(media.duration) : null;
+  const notEnough = plan && clipCredits !== null && clipCredits > plan.creditsLeft + 0.5;
+  const blocked = plan?.trialExpired || notEnough;
 
   const submit = async () => {
     if (!file || uploading || blocked) return;
@@ -209,11 +211,11 @@ export function UploadModal({ onClose, initialFile = null }) {
       {plan?.trialExpired && (
         <ErrorBanner error={{ message: 'Your free trial has ended.', upgrade: 'Choose a plan to keep creating captions' }} />
       )}
-      {notEnoughMinutes && !plan.trialExpired && (
+      {notEnough && !plan.trialExpired && (
         <ErrorBanner
           error={{
-            message: `This file is ${formatMinutes(clipMinutes)} min long, but your ${plan.planName} plan has ${formatMinutes(plan.minutesLeft)} min left.`,
-            upgrade: 'Get more minutes',
+            message: `Captions for this file take ${whole(clipCredits)} credits, but your ${plan.planName} plan has ${whole(plan.creditsLeft)} left.`,
+            upgrade: 'Get more credits',
           }}
         />
       )}
@@ -221,7 +223,7 @@ export function UploadModal({ onClose, initialFile = null }) {
         <UploadProgress progress={progress} startedAt={startedAt.current} />
       ) : (
         <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-3">
-          <PlanLine plan={plan} clipMinutes={clipMinutes} className="flex-1 sm:text-left" />
+          <PlanLine plan={plan} clipCredits={clipCredits} className="flex-1 sm:text-left" />
           <button
             type="button"
             onClick={submit}
@@ -587,13 +589,13 @@ function ChosenTemplate({ template, onRemove, disabled }) {
 }
 
 // ── Footer ─────────────────────────────────────────────────────────────────────────────
-function PlanLine({ plan, clipMinutes = null, className = '' }) {
+function PlanLine({ plan, clipCredits = null, className = '' }) {
   if (plan === undefined) return <p className={`text-[12px] text-white/30 text-center ${className}`}>Checking your plan…</p>;
   if (!plan) return null;
   const parts = [
     plan.planName,
-    `${formatMinutes(plan.minutesLeft)} min left`,
-    clipMinutes !== null ? `this video uses ≈${formatMinutes(Math.max(0.1, clipMinutes))} min` : null,
+    `${whole(plan.creditsLeft)} credits left`,
+    clipCredits !== null ? `this video uses ${creditsInWords(clipCredits)}` : null,
   ].filter(Boolean);
   return <p className={`text-[12px] text-white/40 text-center ${className}`}>{parts.join(' · ')}</p>;
 }

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Check, CheckCircle2, ChevronRight, Download, Loader2, Minus, Pencil, ShieldCheck, Zap } from 'lucide-react';
-import { aiInWords, aiWorth, formatMb, GST_STATES, isValidGstin, planAi, stateName } from '@framity/shared';
+import { creditsWorth, formatMb, hasLuneHigh, GST_STATES, isValidGstin, planWorth, stateName, worthInWords } from '@framity/shared';
 import { billingApi, invoicePdfUrl } from '@/features/billing/api';
 import { PaymentsOffNote } from '@/features/billing/PaymentsOffNote';
 import { useCheckout } from '@/features/billing/useCheckout';
@@ -39,17 +39,19 @@ function MiniMeter({ label, used, total, pct }) {
 
 function CurrentPlan({ data }) {
   const { plan, usage, storage, trial } = data;
-  const minutesPct = usage.limit ? (usage.used / usage.limit) * 100 : 100;
+  const creditsPct = usage.limit ? (usage.used / usage.limit) * 100 : 100;
   const left = Math.max(usage.limit - usage.used, 0);
   const note = trial
     ? trial.expired
       ? 'Trial ended'
       : `Trial · ${trial.daysLeft} day${trial.daysLeft === 1 ? '' : 's'} left`
     : usage.oneTime
-      ? 'One-time free minutes'
+      ? 'Free credits from sign-up'
       : plan.expiresAt
-        ? `${plan.cycle === 'yearly' ? 'Yearly' : 'Monthly'} · renews ${fmtDate(plan.expiresAt)}`
-        : 'Minutes reset on the 1st';
+        ? !plan.onSale
+          ? `Not sold any more · yours until ${fmtDate(plan.expiresAt)}`
+          : `${plan.cycle === 'yearly' ? 'Yearly' : 'Monthly'} · renews ${fmtDate(plan.expiresAt)}`
+        : 'Credits reset on the 1st';
 
   return (
     <section className="flex flex-wrap items-center gap-x-10 gap-y-4 py-5 border-y border-white/[0.07]">
@@ -62,37 +64,37 @@ function CurrentPlan({ data }) {
       </div>
       <div>
         <MiniMeter
-          label="AI minutes left"
-          used={left < 10 ? (Math.round(left * 10) / 10).toString() : Math.round(left).toString()}
-          total={`${Math.round(usage.limit)} min`}
-          pct={minutesPct}
+          label="Credits left"
+          used={fmtCredits(left)}
+          total={fmtCredits(usage.limit)}
+          pct={creditsPct}
         />
-        {usage.topup > 0 && <div className="mt-1 text-[11px] text-white/40 tabular-nums">incl. {fmtMinutes(usage.topup)} min bought · never expire</div>}
+        {usage.topup > 0 && <div className="mt-1 text-[11px] text-white/40 tabular-nums">incl. {fmtCredits(usage.topup)} bought · never expire</div>}
       </div>
       {storage && <MiniMeter label="Storage used" used={formatMb(storage.used / MB)} total={formatMb(storage.limit / MB)} pct={storage.limit ? (storage.used / storage.limit) * 100 : 100} />}
     </section>
   );
 }
 
-const fmtMinutes = (m) => (m < 10 ? Math.round(m * 10) / 10 : Math.round(m));
+const fmtCredits = (n) => Math.floor(n + 1e-6).toLocaleString('en-IN');
 
-// --- extra minutes --------------------------------------------------------------------
+// --- extra credits --------------------------------------------------------------------
 
-/** One-time AI-minute packs on top of a paid plan. Shown to everyone, buyable by subscribers. */
-function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
+/** One-time credit packs on top of a paid plan. Shown to everyone, buyable by subscribers. */
+function CreditPacks({ packs, canBuy, gst, payments, busy, onBuy }) {
   const ai = useSite()?.ai;
   if (!packs?.length) return null;
-  const perMinute = (p) => p.price / p.minutes;
+  const perCredit = (p) => p.price / p.credits;
   return (
-    <section id="minutes" className="mt-9 scroll-mt-6">
+    <section id="credits" className="mt-9 scroll-mt-6">
       <div className="mb-3">
         <h2 className="text-[17px] font-semibold text-white flex items-center gap-2">
-          <Zap className="w-4 h-4 text-brand-soft" /> Need more minutes?
+          <Zap className="w-4 h-4 text-brand-soft" /> Need more credits?
         </h2>
         <p className="text-[12.5px] text-white/45 mt-0.5">
           {canBuy
-            ? 'Top up your plan with extra AI minutes. They never expire and are used only after your monthly minutes run out.'
-            : 'Extra AI minutes are available with any paid plan. Choose a plan below first.'}
+            ? 'Top up your plan with extra credits. They never expire and are used only after your monthly credits run out.'
+            : 'Extra credits are available with any paid plan. Choose a plan below first.'}
         </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -109,15 +111,15 @@ function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
             >
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[20px] font-semibold tracking-[-0.02em] text-white tabular-nums">
-                  {p.minutes} <span className="text-[13px] font-normal text-white/50">min</span>
+                  {p.credits} <span className="text-[13px] font-normal text-white/50">credits</span>
                 </span>
                 {p.isFeatured && <span className="text-[10.5px] font-semibold text-brand-soft">Popular</span>}
               </div>
               <div className="mt-1 flex items-baseline gap-1.5">
                 <span className="text-[15px] font-semibold text-white tabular-nums">{inr(p.price)}</span>
-                <span className="text-[11.5px] text-white/40 tabular-nums">{inr(perMinute(p), 2)}/min</span>
+                <span className="text-[11.5px] text-white/40 tabular-nums">{inr(perCredit(p) * 100)} per 100</span>
               </div>
-              {ai && <div className="mt-1 text-[12px] text-white/55">{aiInWords(aiWorth(p.minutes, ai))}</div>}
+              <div className="mt-1 text-[12px] leading-snug text-white/55">{worthInWords(creditsWorth(p.credits, ai))}</div>
               <div className="text-[11px] text-white/35 tabular-nums">{gst ? `${inr(p.price * (1 + gst / 100), 2)} incl. GST · one-time` : 'One-time'}</div>
               <button
                 type="button"
@@ -127,7 +129,7 @@ function MinutePacks({ packs, canBuy, gst, payments, busy, onBuy }) {
                 className={cn(buyBtn(p.isFeatured, disabled), 'mt-3')}
               >
                 {busy === p.code && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Buy {p.minutes} min
+                Buy {p.credits} credits
               </button>
             </div>
           );
@@ -144,9 +146,11 @@ const no = <Minus className="w-4 h-4 text-white/20" aria-label="Not included" />
 
 // [table label, short label for the phone cards, value]
 const rowsOf = (ai) => [
-  ['AI minutes', 'Minutes', (p) => `${p.minutesPerMonth} / month`],
-  // the same minutes, spent on one thing or the other
-  ...(ai ? [['or AI videos', 'or AI videos', (p) => `up to ${planAi(p, ai).videos}`], ['or small Assistant changes', 'or AI changes', (p) => `up to ${planAi(p, ai).changes}`]] : []),
+  ['Credits', 'Credits', (p) => `${p.creditsPerMonth.toLocaleString('en-IN')} / month`],
+  // the same credits, spent on one thing or the other
+  ['for captions', 'for captions', (p) => `up to ${planWorth(p, ai).captionMinutes} min`],
+  ...(ai ? [['or small AI changes', 'or AI changes', (p) => `up to ${planWorth(p, ai).liteChanges}`], ['or AI videos', 'or AI videos', (p) => `up to ${planWorth(p, ai).videos}`]] : []),
+  ['AI models', 'AI models', (p) => (hasLuneHigh(p) ? 'Lune Lite and High' : 'Lune Lite')],
   ['Storage', 'Storage', (p) => formatMb(p.storageMb)],
   ['Export quality', 'Export', (p) => RES[p.maxResolution] || p.maxResolution],
   ['No watermark', 'No watermark', (p) => (p.watermark ? no : yes)],
@@ -449,7 +453,7 @@ export default function BillingPage() {
   const [data, setData] = useState(null);
   const [plans, setPlans] = useState([]);
   const [cycle, setCycle] = useState('monthly');
-  const { buy: checkout, buyMinutes: checkoutMinutes, busy, sheet } = useCheckout(); // same checkout as the upgrade dialog
+  const { buy: checkout, buyCredits: checkoutCredits, busy, sheet } = useCheckout(); // same checkout as the upgrade dialog
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -464,10 +468,10 @@ export default function BillingPage() {
     load().catch((e) => setError(e.message));
   }, [load]);
 
-  // /billing#minutes (from the Usage page) lands on the minute packs once the page has loaded
+  // /billing#credits (from the Usage page) lands on the credit packs once the page has loaded
   const loaded = !!data;
   useEffect(() => {
-    if (loaded && window.location.hash === '#minutes') document.getElementById('minutes')?.scrollIntoView({ behavior: 'smooth' });
+    if (loaded && window.location.hash === '#credits') document.getElementById('credits')?.scrollIntoView({ behavior: 'smooth' });
   }, [loaded]);
 
   // runs a checkout once the customer's state (which decides the GST) is filled in
@@ -491,7 +495,7 @@ export default function BillingPage() {
     }
   };
   const buy = (plan) => pay(() => checkout(plan, cycle));
-  const buyPack = (pack) => pay(() => checkoutMinutes(pack));
+  const buyPack = (pack) => pay(() => checkoutCredits(pack));
 
   if (!data) {
     return (
@@ -516,8 +520,8 @@ export default function BillingPage() {
       {success && (
         <div className="mt-5 px-4 py-3 rounded-[12px] bg-ios-green/10 border border-ios-green/25 text-ios-green text-[13px] flex flex-wrap items-center gap-2">
           <CheckCircle2 className="w-4 h-4" />
-          {success.kind === 'minutes'
-            ? `Payment received. ${success.minutes} AI minutes were added to your balance.`
+          {success.kind === 'credits'
+            ? `Payment received. ${success.credits} credits were added to your balance.`
             : `Payment received. You're on ${success.plan} now.`}
           <Link href={`/billing/invoices/${success.invoice.id}`} className="underline font-semibold">
             View invoice {success.invoice.number}
@@ -526,10 +530,10 @@ export default function BillingPage() {
       )}
       {error && <div className="mt-5 px-4 py-3 rounded-[12px] bg-ios-red/10 border border-ios-red/25 text-ios-red text-[13px]">{error}</div>}
 
-      {data.minutePacks && (
-        <MinutePacks
-          packs={data.minutePacks.packs}
-          canBuy={data.minutePacks.canBuy}
+      {data.creditPacks && (
+        <CreditPacks
+          packs={data.creditPacks.packs}
+          canBuy={data.creditPacks.canBuy}
           gst={gst}
           payments={data.payments}
           busy={busy}

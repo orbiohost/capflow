@@ -7,6 +7,7 @@
  * in features/captions/captions.css, sampled at the exact time with a paused hidden element, so
  * there is one definition of every animation.
  */
+import { LOGO } from '@framity/shared/brand';
 import { canvasPaint, isGradient } from './paint';
 import {
   captionFontStack, captionFontWeight, containsDevanagari, effectiveCaptionFont, fontLineHeight, getActiveWordIndex,
@@ -302,8 +303,25 @@ export function drawCaption(ctx, style, caption, activeWordIndex, lines, t, W, H
   return { x0: left - boxPadding, y0: top, x1: left + blockW + boxPadding, y1: top + blockH };
 }
 
-/** Free-plan watermark, placed like the old server render (top right, 40 px / 60 px in). */
+let outline = null; // the logo as one shape
+
+/** Free-plan watermark: the logo in see-through white, top right. */
 export function drawWatermark(ctx, text, W, H) {
+  if (typeof Path2D !== 'undefined') {
+    outline ??= new Path2D(`${LOGO.mark}${LOGO.word}`);
+    const k = Math.max(0.6, Math.min(W, H) / 1080), size = (170 * k) / LOGO.width;
+    ctx.save();
+    ctx.translate(W - 40 * k - LOGO.width * size, 40 * k);
+    ctx.scale(size, size);
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5 * (k / size);
+    ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillStyle = 'rgba(255,255,255,0.62)';
+    ctx.stroke(outline);
+    ctx.fill(outline);
+    ctx.restore();
+    return;
+  }
   const k = H / 1080;
   ctx.save();
   ctx.font = `400 ${Math.round(32 * Math.max(0.6, k))}px Inter, sans-serif`;

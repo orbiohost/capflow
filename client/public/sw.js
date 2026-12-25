@@ -12,7 +12,7 @@
  * (next-pwa, @serwist/next) don't support. Bump VERSION to drop the old runtime caches.
  * The editor's own video cache (capflow-editor-video-*) is left alone.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const PREFIX = 'capflow-app-';
 const STATIC_CACHE = `${PREFIX}static-${VERSION}`; // hashed app code: cache-first
 const ASSET_CACHE = `${PREFIX}assets-${VERSION}`; // fonts, icons, AI runtime/models
@@ -21,7 +21,7 @@ const KEEP = [STATIC_CACHE, ASSET_CACHE, PAGE_CACHE];
 
 const LIMITS = { [STATIC_CACHE]: 600, [ASSET_CACHE]: 120, [PAGE_CACHE]: 30 };
 
-const PRECACHE = ['/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/manifest.webmanifest'];
+const PRECACHE = ['/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png', '/logo/framity.svg', '/logo/framity-mark.svg', '/manifest.webmanifest'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -117,7 +117,7 @@ function offlinePage() {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b0908"><title>Framity · Offline</title>
 <style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#0b0908;color:#fafaf9;font:15px/1.5 Inter,system-ui,-apple-system,sans-serif;text-align:center;padding:24px;box-sizing:border-box}
 img{width:64px;height:64px;border-radius:16px;margin-bottom:18px}h1{font-size:20px;margin:0 0 6px}p{margin:0 0 22px;color:rgba(255,255,255,.55)}
-button{border:0;border-radius:12px;padding:11px 20px;font:600 14px Inter,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#ff6b35,#ff3377);cursor:pointer}</style></head>
+button{border:0;border-radius:12px;padding:11px 20px;font:600 14px Inter,system-ui,sans-serif;color:#fff;background:linear-gradient(135deg,#ff6b35,#ff3970);cursor:pointer}</style></head>
 <body><div><img src="/icons/icon-192.png" alt=""><h1>You're offline</h1><p>Framity will pick up where you left off as soon as you're back online.</p><button onclick="location.reload()">Try again</button></div>
 <script>addEventListener('online',()=>location.reload())</script></body></html>`;
   return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });

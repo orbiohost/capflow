@@ -1,4 +1,4 @@
-import { DEFAULT_PLANS, formatMb, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@framity/shared';
+import { creditsInWords, DEFAULT_PLANS, formatMb, S3_MAX_OBJECT_MB, TRIAL_PLAN } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { HttpError } from './errors.js';
@@ -58,56 +58,57 @@ function trialState(account, plan) {
   return { endsAt, expired: msLeft <= 0, daysLeft: Math.max(Math.ceil(msLeft / DAY), 0), days: plan.trialDays };
 }
 
-const usageFields = { plan: true, monthlyUsageMinutes: true, bonusMinutes: true, topupMinutes: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
+const usageFields = { plan: true, creditsUsed: true, bonusCredits: true, topupCredits: true, usageResetAt: true, trialEndsAt: true, createdAt: true };
 
 // Paid plans reset on the 1st of each month, lazily, the first time we look in a new month.
-// Trial minutes and the free plan's sign-up minutes never reset, and neither do bought minute
-// packs (topupMinutes): the worker takes what it spends from a pack straight off that balance,
-// so `used` only ever counts the plan's own minutes and `limit` includes what is left of packs.
+// Trial credits and the free plan's sign-up credits never reset, and neither do bought
+// packs (topupCredits): what is spent from a pack comes straight off that balance,
+// so `used` only ever counts the plan's own credits and `limit` includes what is left of packs.
 export async function currentUsage(userId) {
   let account = await prisma.user.findUnique({ where: { id: userId }, select: usageFields });
   if (!account) return null;
   const plan = await getPlan(account.plan);
   const trial = trialState(account, plan);
 
-  // the free plan's minutes are a one-time credit given at sign-up: they never reset
+  // the free plan's credits are given once, at sign-up: they never reset
   const oneTime = plan.code === TRIAL_PLAN;
   const now = new Date();
   if (!trial && !oneTime && (!account.usageResetAt || !sameMonth(new Date(account.usageResetAt), now))) {
     account = await prisma.user.update({
       where: { id: userId },
-      data: { monthlyUsageMinutes: 0, bonusMinutes: 0, usageResetAt: now },
+      data: { creditsUsed: 0, bonusCredits: 0, usageResetAt: now },
       select: usageFields,
     });
   }
 
-  const topup = Math.max(account.topupMinutes || 0, 0);
-  const limit = plan.minutesPerMonth + (account.bonusMinutes || 0) + topup;
+  const topup = Math.max(account.topupCredits || 0, 0);
+  const used = account.creditsUsed || 0;
+  const limit = (plan.creditsPerMonth || 0) + (account.bonusCredits || 0) + topup;
   return {
     plan,
     trial,
     oneTime,
     topup,
-    used: account.monthlyUsageMinutes,
+    used,
     limit,
-    remaining: Math.max(limit - account.monthlyUsageMinutes, 0),
+    remaining: Math.max(limit - used, 0),
   };
 }
 
 // Throws the message the user should see when they can't start new work.
-// needMinutes: false for things that don't use speech minutes (renders, translations).
-export async function assertCanProcess(userId, { needMinutes = true } = {}) {
+// needCredits: false for things that don't use credits (renders, translations).
+export async function assertCanProcess(userId, { needCredits = true } = {}) {
   const usage = await currentUsage(userId);
   if (usage.trial?.expired) {
     throw new HttpError(402, `Your ${usage.trial.days}-day free trial has ended. Choose a plan to keep creating captions.`);
   }
-  if (needMinutes && usage.used >= usage.limit) {
+  if (needCredits && usage.used >= usage.limit) {
     const message = usage.trial
-      ? `You've used all ${Math.round(usage.limit)} trial minutes. Choose a plan to keep going.`
+      ? `You've used all ${creditsInWords(usage.limit)} of your trial. Choose a plan to keep going.`
       : usage.oneTime
-        ? `You've used your ${Math.round(usage.limit)} free minutes. Choose a plan to keep creating captions.`
-        : `You've used all ${Math.round(usage.limit)} minutes of your ${usage.plan.name} plan this month. Buy extra minutes on the Billing page, or wait for the reset on the 1st.`;
-    throw new HttpError(402, message);
+        ? `You've used your ${creditsInWords(usage.limit)}. Choose a plan to keep going.`
+        : `You've used all ${creditsInWords(usage.limit)} of your ${usage.plan.name} plan this month. Buy extra credits on the Billing page, or wait for the reset on the 1st.`;
+    throw new HttpError(402, message, { code: 'CREDITS' });
   }
   return usage;
 }

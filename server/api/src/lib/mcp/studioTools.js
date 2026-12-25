@@ -503,7 +503,7 @@ const LANGS = SPOKEN_LANGUAGES.map((l) => l.code);
 const captionsTool = {
   name: 'make_captions',
   title: 'Make captions from speech',
-  description: 'Listens to a video or audio file of the project and makes its captions with the timing of each word. It uses the user\'s transcription minutes, so do it only when they want captions or a transcript. Then: get_transcript to edit by the words, update_captions for their look (template) and their words. Made before: they are replaced, with the user\'s corrections, so ask first.',
+  description: 'Listens to a video or audio file of the project and makes its captions with the timing of each word. It uses the user\'s credits (10 for each minute of sound), so do it only when they want captions or a transcript. Then: get_transcript to edit by the words, update_captions for their look (template) and their words. Made before: they are replaced, with the user\'s corrections, so ask first.',
   scope: 'write',
   inputSchema: obj({ ...P, ...BASE, media_id: { type: 'string', description: 'The file (get_project media). Or give clip_id' }, clip_id: { type: 'string' }, language: { type: 'string', description: `Spoken language, default auto: ${LANGS.join(', ')}` }, writing: E(['native', 'roman', 'english'], 'native: in its own script; roman: Hinglish, in Latin letters; english: translated to English'), replace: { type: 'boolean', description: 'true: the file has captions already and they may be replaced' } }, ['project_id']),
   run: (user, a) => {

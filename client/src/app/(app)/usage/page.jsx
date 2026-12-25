@@ -11,10 +11,11 @@ import { cn } from '@/lib/cn';
 
 const RANGES = [7, 30, 90];
 const MB = 1024 * 1024;
-const fmtMin = (m) => {
+const fmtCredits = (m) => {
   const n = Number(m) || 0;
   return n >= 100 ? Math.round(n).toLocaleString('en-IN') : (Math.round(n * 10) / 10).toString();
 };
+const inCredits = (m) => `${fmtCredits(m)} ${fmtCredits(m) === '1' ? 'credit' : 'credits'}`;
 
 // "2026-11-26" is a local calendar day; new Date(str) would read it as UTC midnight
 const localDay = (key) => {
@@ -51,7 +52,7 @@ function Meter({ label, used, limit, value, detail, warnAt = 80 }) {
 
 function DailyChart({ daily }) {
   const [hover, setHover] = useState(null);
-  const peak = Math.max(...daily.map((d) => d.minutes), 0);
+  const peak = Math.max(...daily.map((d) => d.credits), 0);
   const top = niceMax(peak);
   const ticks = [top, top / 2, 0];
   const empty = peak === 0;
@@ -68,7 +69,7 @@ function DailyChart({ daily }) {
           {!empty &&
             ticks.map((t) => (
               <span key={t} className="absolute right-2 -translate-y-1/2" style={{ top: `${(1 - t / top) * 100}%` }}>
-                {fmtMin(t)}
+                {fmtCredits(t)}
               </span>
             ))}
         </div>
@@ -85,13 +86,13 @@ function DailyChart({ daily }) {
 
           <div className="absolute inset-0 flex items-end" style={{ gap }} onMouseLeave={() => setHover(null)}>
             {daily.map((d, i) => {
-              const h = (d.minutes / top) * 100;
+              const h = (d.credits / top) * 100;
               const on = hover === i;
               return (
                 // the whole column is the hover target, not just the bar
                 <div key={d.date} className="relative flex-1 h-full flex items-end cursor-default" onMouseEnter={() => setHover(i)}>
                   {on && <div className="absolute inset-0 bg-white/[0.04] rounded-sm" />}
-                  {d.minutes > 0 && (
+                  {d.credits > 0 && (
                     <div
                       className={cn('relative w-full rounded-t-[4px] transition-colors', on ? 'bg-brand-soft' : 'bg-brand')}
                       style={{ height: `max(${h}%, 3px)` }}
@@ -111,12 +112,12 @@ function DailyChart({ daily }) {
               }}
             >
               <div className="text-[11.5px] text-white/50">{dayLabel(daily[hover].date, { weekday: 'short', day: 'numeric', month: 'short' })}</div>
-              <div className="text-[13px] font-semibold text-white tabular-nums">{fmtMin(daily[hover].minutes)} min</div>
+              <div className="text-[13px] font-semibold text-white tabular-nums">{inCredits(daily[hover].credits)}</div>
             </div>
           )}
 
           {empty && (
-            <div className="absolute inset-0 flex items-center justify-center text-[13px] text-white/40">No minutes used in this period</div>
+            <div className="absolute inset-0 flex items-center justify-center text-[13px] text-white/40">No credits used in this period</div>
           )}
         </div>
       </div>
@@ -168,8 +169,8 @@ export default function UsagePage() {
 
   const totals = useMemo(() => {
     if (!data) return null;
-    const total = data.daily.reduce((s, d) => s + d.minutes, 0);
-    const busiest = data.daily.reduce((b, d) => (d.minutes > (b?.minutes || 0) ? d : b), null);
+    const total = data.daily.reduce((s, d) => s + d.credits, 0);
+    const busiest = data.daily.reduce((b, d) => (d.credits > (b?.credits || 0) ? d : b), null);
     return { total, average: total / data.daily.length, busiest, count: data.eventCount ?? data.events.length };
   }, [data]);
 
@@ -183,10 +184,10 @@ export default function UsagePage() {
 
   const { usage, trial, plan, resetsAt, daily, events, oneTime, storage } = data;
   const period = trial ? 'trial' : oneTime ? 'free credit' : 'month';
-  let allowance = `Resets on ${fmtDate(resetsAt)}. Unused minutes don't carry over.`;
+  let allowance = `Resets on ${fmtDate(resetsAt)}. Unused credits don't carry over.`;
   if (trial) allowance = trial.expired ? 'Your trial has ended.' : `Trial ends ${fmtDate(trial.endsAt)} (${trial.daysLeft} day${trial.daysLeft === 1 ? '' : 's'} left).`;
-  else if (oneTime) allowance = 'One-time minutes from sign-up. They don’t reset.';
-  if (usage.topup > 0) allowance += ` Includes ${fmtMin(usage.topup)} bought min that never expire.`;
+  else if (oneTime) allowance = 'Free credits from sign-up. They don’t reset.';
+  if (usage.topup > 0) allowance += ` Includes ${fmtCredits(usage.topup)} bought credits that never expire.`;
   // subscribers can top up without changing plan; everyone else needs a plan first
   const subscribed = plan.code !== 'free' && !trial;
 
@@ -197,15 +198,15 @@ export default function UsagePage() {
         <div>
           <h1 className="text-[28px] font-semibold tracking-[-0.025em] text-white">Usage</h1>
           <p className="mt-1 text-[13.5px] text-white/45 max-w-xl">
-            Captions, AI voices, AI videos and the Assistant use minutes. Editing by hand, restyling and exporting don&apos;t use any.
+            Captions, AI voices, AI videos and the Assistant use credits. Editing by hand, restyling and exporting don&apos;t use any.
           </p>
         </div>
         <button
           type="button"
-          onClick={subscribed ? () => router.push('/billing#minutes') : openUpgrade}
+          onClick={subscribed ? () => router.push('/billing#credits') : openUpgrade}
           className="shrink-0 h-9 px-4 rounded-[10px] text-[13px] font-semibold bg-white text-black hover:bg-white/90"
         >
-          Get more minutes
+          Get more credits
         </button>
       </div>
 
@@ -215,7 +216,7 @@ export default function UsagePage() {
           <span className="text-white/55">
             <span className="font-semibold text-white">{plan.name}</span>
             {' · '}
-            {oneTime ? `${plan.minutesPerMonth} min at sign-up` : `${plan.minutesPerMonth} min per ${trial ? 'trial' : 'month'}`}
+            {oneTime ? `${plan.creditsPerMonth} credits at sign-up` : `${plan.creditsPerMonth} credits per ${trial ? 'trial' : 'month'}`}
           </span>
           <Link href="/billing" className="text-white/55 hover:text-white">
             Manage plan
@@ -223,15 +224,15 @@ export default function UsagePage() {
         </div>
         <div className="grid gap-8 sm:grid-cols-2 p-5 sm:p-6">
           <Meter
-            label={`AI minutes this ${period}`}
+            label={`Credits this ${period}`}
             used={usage.used}
             limit={usage.limit}
             value={
               <>
-                {fmtMin(usage.remaining)} <span className="text-[14px] font-normal text-white/45">min left</span>
+                {fmtCredits(usage.remaining)} <span className="text-[14px] font-normal text-white/45">credits left</span>
               </>
             }
-            detail={`${fmtMin(usage.used)} of ${fmtMin(usage.limit)} min used. ${allowance}`}
+            detail={`${fmtCredits(usage.used)} of ${fmtCredits(usage.limit)} credits used. ${allowance}`}
           />
           {storage && (
             <Meter
@@ -259,7 +260,7 @@ export default function UsagePage() {
       <section className="mt-6 rounded-[16px] border border-white/[0.08] bg-white/[0.02] p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h2 className="text-[15px] font-semibold text-white">Minutes used per day</h2>
+            <h2 className="text-[15px] font-semibold text-white">Credits used per day</h2>
             <p className="mt-0.5 text-[12.5px] text-white/45">Last {days} days, in your local time</p>
           </div>
           <div className="flex items-center gap-3">
@@ -283,9 +284,9 @@ export default function UsagePage() {
 
         <dl className="mt-5 mb-7 grid grid-cols-2 sm:grid-cols-4 gap-y-4 text-[12.5px]">
           {[
-            ['Total', `${fmtMin(totals.total)} min`],
-            ['Daily average', `${fmtMin(totals.average)} min`],
-            ['Busiest day', totals.busiest ? `${dayLabel(totals.busiest.date)} · ${fmtMin(totals.busiest.minutes)} min` : '—'],
+            ['Total', inCredits(totals.total)],
+            ['Daily average', inCredits(totals.average)],
+            ['Busiest day', totals.busiest ? `${dayLabel(totals.busiest.date)} · ${inCredits(totals.busiest.credits)}` : '—'],
             ['Times used', totals.count.toLocaleString('en-IN')],
           ].map(([k, v]) => (
             <div key={k} className="sm:border-l sm:border-white/[0.07] sm:pl-4 sm:first:border-l-0 sm:first:pl-0">
@@ -315,7 +316,7 @@ export default function UsagePage() {
                 <tr>
                   <th className="text-left font-medium px-5 sm:px-6 py-2.5">What</th>
                   <th className="text-left font-medium px-3 py-2.5 hidden sm:table-cell">Date</th>
-                  <th className="text-right font-medium px-5 sm:px-6 py-2.5">Minutes</th>
+                  <th className="text-right font-medium px-5 sm:px-6 py-2.5">Credits</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.05]">
@@ -327,19 +328,19 @@ export default function UsagePage() {
                           {e.projectTitle || 'Untitled project'}
                         </Link>
                       ) : (
-                        <span className="block truncate text-white/50">{USED_FOR[e.kind] ? `${USED_FOR[e.kind]}${e.projectTitle ? `: ${e.projectTitle}` : ''}` : e.projectTitle || 'Deleted project'}</span>
+                        <span className="block truncate text-white/50">{USED_FOR[e.kind] ? `${USED_FOR[e.kind]}${e.model ? ` (${e.model === 'high' ? 'Lune High' : 'Lune Lite'})` : ''}${e.projectTitle ? `: ${e.projectTitle}` : ''}` : e.projectTitle || 'Deleted project'}</span>
                       )}
                       <span className="sm:hidden text-[11.5px] text-white/40">{fmtDateTime(e.createdAt)}</span>
                     </td>
                     <td className="px-3 py-3 text-white/50 whitespace-nowrap hidden sm:table-cell">{fmtDateTime(e.createdAt)}</td>
-                    <td className="px-5 sm:px-6 py-3 text-right font-medium text-white tabular-nums whitespace-nowrap">{fmtMin(e.minutes)}</td>
+                    <td className="px-5 sm:px-6 py-3 text-right font-medium text-white tabular-nums whitespace-nowrap">{fmtCredits(e.credits)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         ) : (
-          <p className="px-6 py-10 text-center text-[13px] text-white/40">No minutes used in the last {days} days.</p>
+          <p className="px-6 py-10 text-center text-[13px] text-white/40">No credits used in the last {days} days.</p>
         )}
       </section>
     </div>

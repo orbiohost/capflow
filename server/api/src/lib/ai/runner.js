@@ -6,6 +6,7 @@
 //   look      Gemini looks at the small copies (facts.js), which are then deleted
 //   plan      Gemini fills in the plan (plan.js); the user looks at it, unless they asked not to
 //   voice     the AI voice, when the plan has one
+//   cutout    product photos without their background, for the cards (cutouts.js)
 //   build     the Studio project (build.js)
 //   check     a look at the pictures, and one round of corrections (review.js)
 //   sound     music and effects, made by an editor
@@ -28,15 +29,18 @@ import { addFiles, mediaEntry } from '../mcp/mediaTools.js';
 import { MAX_SECONDS, startPreview } from '../mcp/previews.js';
 import { serverWork } from '../mcp/serverWork.js';
 import { TOOLS_BY_NAME } from '../mcp/tools.js';
-import { deleteKeys, putFile, userKey } from '../s3.js';
+import { cutOutPhoto, hasCutout } from '../photoCutout.js';
+import { deleteKeys, getObject, putFile, userKey } from '../s3.js';
 import { getAiEditor } from '../settings.js';
 import { deleteUnusedKeys } from '../storage.js';
 import { charge, cleanLine, hasVoice, speak } from '../speech.js';
 import { loadProject, openEditors, parseJson, saveProject } from '../studioProjects.js';
 import { buildVideo } from './build.js';
+import { photosToCut, trimCutout } from './cutouts.js';
 import { lookAtFiles } from './facts.js';
 import { fill, makePlan } from './plan.js';
 import { fetchProduct } from './productLink.js';
+import { AiBusy } from './gemini.js';
 import { reviewVideo } from './review.js';
 import { addVideo } from './spend.js';
 
@@ -139,7 +143,7 @@ async function run(id, me) {
     if (!known) console.error('ai: video failed', id, edit.step, err);
     const row = await prisma.aiEdit.updateMany({
       where: { id, status: 'working' },
-      data: { status: 'failed', cost: job.cost, claimedAt: null, error: known ? err.message : 'Something went wrong on our side. Nothing was taken from your minutes. Please try again.' },
+      data: { status: 'failed', cost: job.cost, claimedAt: null, error: known ? err.message : 'Something went wrong on our side. Nothing was taken from your credits. Please try again.' },
     });
     if (row.count) await dropCopies(edit);
   } finally {
@@ -216,7 +220,7 @@ const STEPS = {
     const { edit } = s, { plan } = edit;
     const own = edit.input.files.some((f) => f.role === 'voice');
     const said = own ? [] : plan.scenes.map((x) => ({ id: x.id, text: fill(x.say, plan.facts) })).filter((x) => /[\p{L}\p{N}]/u.test(x.text));
-    if (!said.length || !hasVoice()) { await s.save({ facts: { ...edit.facts, voices: {} } }); return 'build'; }
+    if (!said.length || !hasVoice()) { await s.save({ facts: { ...edit.facts, voices: {} } }); return 'cutout'; }
     const [usual, how] = styleOf(plan.style).voice || [];
     const voice = edit.input.options.voice, who = ['auto', 'on'].includes(voice) ? usual || DEFAULT_VOICE : voice;
     const lines = said.map((x) => cleanLine({ text: x.text, voice: who, instructions: how }, 'The voice'));
@@ -242,6 +246,40 @@ const STEPS = {
       }
     }
     await s.save({ facts: { ...s.edit.facts, said: have, voices: Object.fromEntries(said.map((x, i) => [x.id, marks[i]])) } });
+    return 'cutout';
+  },
+
+  // A cutout makes a card look better, but a video is fine without: whatever goes wrong here, the
+  // card shows the photo as it is.
+  async cutout(s) {
+    const { edit } = s, { plan } = edit;
+    if (!plan.cutout || !hasCutout()) return 'build';
+    // a photo that was tried is not sent again: { media, stands }, or {} when it was no good
+    const have = { ...edit.facts.cut }, wanted = photosToCut(plan, contextOf(edit)), todo = wanted.filter((id) => !have[id]);
+    if (!todo.length) return 'build';
+    const rows = await prisma.studioMedia.findMany({ where: { userId: edit.userId, mediaId: { in: todo } } });
+    const note = `Cutting out ${todo.length === 1 ? 'the product photo' : `${todo.length} product photos`}`;
+    let done = 0;
+    s.report(0.05, note);
+    const ended = await Promise.allSettled(todo.map(async (id) => {
+      const row = rows.find((r) => r.mediaId === id), photo = edit.input.files.find((f) => f.id === id);
+      try {
+        if (!row) return;
+        const bytes = await (await getObject(row.key)).Body.transformToByteArray();
+        const { file } = await cutOutPhoto(s.user, Buffer.from(bytes), { included: true });
+        if (s.stopped()) return;
+        const good = await trimCutout(file);
+        have[id] = good ? { media: await keepCutout(edit, photo, good.file), stands: good.stands } : {};
+        await s.save({ facts: { ...s.edit.facts, cut: { ...have } } });
+      } catch (err) {
+        if (err instanceof Stopped) throw err;
+        console.warn('ai: photo not cut out', edit.id, err.message);
+      } finally {
+        s.report(0.05 + (++done / todo.length) * 0.9, note);
+      }
+    }));
+    if (s.stopped() || ended.some((r) => r.status === 'rejected')) throw new Stopped();
+    await s.save({ facts: { ...s.edit.facts, cut: have } });
     return 'build';
   },
 
@@ -282,9 +320,9 @@ const STEPS = {
     await addPreview(s);
     const { edit, settings, user } = s;
     if (!edit.charged) {
-      const minutes = edit.free ? 0 : edit.minutes || (edit.parentId ? settings.versionMinutes : settings.videoMinutes);
+      const credits = edit.free ? 0 : edit.credits || (edit.parentId ? settings.versionCredits : settings.videoCredits);
       await s.save({ charged: true }); // first, so a restart here can't take them twice
-      if (minutes > 0) await charge(user.id, minutes, { projectId: null, title: edit.plan.title, kind: 'ai-video' });
+      if (credits > 0) await charge(user.id, credits, { projectId: null, title: edit.plan.title, kind: 'ai-video' });
       await addVideo().catch(() => {});
     }
     const { plan } = edit;
@@ -295,6 +333,19 @@ const STEPS = {
     return null;
   },
 };
+
+/** The cutout as a file of the project. Trimmed, so the Studio doesn't lay it where the whole photo was. */
+async function keepCutout(edit, photo, bytes) {
+  const folder = await mkdtemp(path.join(os.tmpdir(), 'framity-ai-'));
+  try {
+    const file = path.join(folder, 'cutout.webp');
+    await writeFile(file, bytes);
+    const name = `${photo.name.replace(/\.[a-z0-9]{1,5}$/i, '')} cutout`;
+    return (await addFiles(edit.userId, { id: edit.projectId, files: [{ mediaId: uid('m_'), file, name, extra: { cutoutOf: photo.id, trimmed: true } }] })).media[0];
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => {});
+  }
+}
 
 /** The project from the plan, saved. Saving again replaces what was built before. */
 async function build(s) {
@@ -307,7 +358,9 @@ async function build(s) {
     media[f.id] = mediaEntry({ id: f.id, name: f.name, origin: f.origin }, { type: f.kind, mime: f.mime, size: f.size, hasAudio: f.kind === 'audio' || !!p.hasAudio, duration: p.duration, width: p.width, height: p.height, fps: p.fps });
   }
   for (const v of Object.values(voices)) media[v.media.id] = v.media;
-  const made = buildVideo(plan, { ...contextOf(edit), media }, { id: edit.projectId, voices, name: plan.title });
+  const cutouts = plan.cutout ? Object.fromEntries(Object.entries(facts.cut || {}).filter(([id, c]) => c.media && media[id])) : {};
+  for (const c of Object.values(cutouts)) media[c.media.id] = c.media;
+  const made = buildVideo(plan, { ...contextOf(edit), media }, { id: edit.projectId, voices, cutouts, name: plan.title });
   made.doc.ai = { edit: edit.id, ...(plan.facts.offer.date ? { until: plan.facts.offer.date } : {}) };
   await saveProject(edit.userId, edit.projectId, made.doc, { source: 'mcp', force: true });
   return { ...made, duration: Math.round(projectDuration(made.doc) * 100) / 100 };
@@ -344,6 +397,7 @@ async function withEditor(s, work) {
       if (asked) await s.save({ result: { ...s.edit.result, needsEditor: false } });
       return out;
     } catch (err) {
+      if (err instanceof AiBusy) throw err; // the editor is there, the AI is not: opening it again is no use
       if (!(err instanceof HttpError) || !AGAIN.includes(err.status)) throw err;
       if (Date.now() - t0 > OPEN_MS) {
         s.noEditor = true; // the steps after this one don't wait again

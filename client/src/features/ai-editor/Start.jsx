@@ -6,6 +6,7 @@ import { ArrowUp, FileSpreadsheet, Link2, Loader2, Mic, Paperclip, SlidersHorizo
 import { AI_LANGUAGES, AI_LENGTHS, AI_LIMITS, AI_SHAPES, AI_STYLES, rolesFor } from '@framity/shared/studio/aiEditor';
 import { VOICES } from '@framity/shared/studio/voices';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
+import { useUpgrade } from '@/features/billing/UpgradeDialog';
 import { AI_ACCEPT, aiApi } from './api';
 import { clock, KindIcon, Select, StyleIcon } from './parts';
 import { readProducts } from './productList';
@@ -80,14 +81,17 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
     if (found.length > AI_LIMITS.products) toast.info(`Only the first ${AI_LIMITS.products} products are used`);
     return set('products', found.slice(0, AI_LIMITS.products));
   };
-  const cost = home.free > 0 && !list ? 'Your first one is free' : `${home.minutes.video * (list ? products.length : 1)} AI minutes · you have ${home.minutes.left}`;
+  const { openUpgrade } = useUpgrade();
+  // AI videos are made with Lune High, which the Free plan does not have
+  const locked = home.high === false && !(home.free > 0);
+  const cost = home.free > 0 && !list ? 'Your first one is free' : locked ? 'AI videos come with every paid plan' : `${home.credits.video * (list ? products.length : 1)} credits · you have ${home.credits.left}`;
 
   return (
     <>
       <div className="aie-wish">
         <label className="sr-only" htmlFor="aie-wish">What should the video be?</label>
         <textarea id="aie-wish" ref={box} value={wish} maxLength={AI_LIMITS.wish} placeholder={example} onChange={(e) => set('wish', e.target.value)}
-          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !why && !busy) onStart(false); }} />
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !why && !busy && !locked) onStart(false); }} />
 
         {files.length > 0 && (
           <ul className="aie-fan" aria-label="Your files">
@@ -118,21 +122,21 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
           <button type="button" className="aie-btn !px-2.5" onClick={talk} disabled={hearing} aria-label={rec ? 'Stop recording' : 'Speak instead of typing'} title={rec ? 'Stop recording' : 'Speak instead of typing'}>
             {hearing ? <Loader2 className="w-4 h-4 animate-spin" /> : rec ? <Square className="w-4 h-4 fill-current text-brand" /> : <Mic className="w-4 h-4" />}
           </button>
-          <button type="button" className="aie-btn aie-main ml-auto !h-11 !px-5" disabled={!!why || busy} title={why || undefined} onClick={() => (list ? onBatch() : onStart(false))}>
-            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}{list ? `Make ${products.length} videos` : 'Plan my video'}
+          <button type="button" className="aie-btn aie-main ml-auto !h-11 !px-5" disabled={!locked && (!!why || busy)} title={(!locked && why) || undefined} onClick={() => (locked ? openUpgrade() : list ? onBatch() : onStart(false))}>
+            {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}{locked ? 'See the plans' : list ? `Make ${products.length} videos` : 'Plan my video'}
           </button>
         </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[12.5px] text-white/50">
-        <span>{why && !nothing ? why : cost}</span>
-        {!list && <button type="button" className="underline underline-offset-4 decoration-white/25 hover:text-white disabled:opacity-40" disabled={!!why || busy} onClick={() => onStart(true)}>Make it without showing me the plan</button>}
+        <span>{why && !nothing && !locked ? why : cost}</span>
+        {!list && !locked && <button type="button" className="underline underline-offset-4 decoration-white/25 hover:text-white disabled:opacity-40" disabled={!!why || busy} onClick={() => onStart(true)}>Make it without showing me the plan</button>}
       </div>
 
       {files.length > 0 && (
         <label className="mt-3 flex items-start gap-2.5 text-[12.5px] leading-relaxed text-white/60 cursor-pointer">
           <input type="checkbox" className="mt-[3px] accent-[rgb(255,107,53)] w-4 h-4 shrink-0" checked={rights} onChange={(e) => set('rights', e.target.checked)} />
-          <span>I may use these files. To understand them, Framity sends them to Google&apos;s Gemini AI. <Link href="/faq" target="_blank" className="underline underline-offset-2">Questions and answers</Link></span>
+          <span>I may use these files. To understand them, Framity sends them to Google&apos;s Gemini AI (Lune High){home.hasCutout && ', and product photos to Cueito when their background is removed'}. <Link href="/faq" target="_blank" className="underline underline-offset-2">Questions and answers</Link></span>
         </label>
       )}
 
@@ -173,6 +177,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
             <Select label="Captions" value={options.captions} onChange={option('captions')} options={[['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]} />
             {home.hasVoice && <Select label="AI voice" value={options.voice} onChange={option('voice')} options={[['auto', 'Auto'], ['off', 'Off'], ['on', 'On'], ...VOICES.map(([id, name]) => [id, name])]} />}
             <Select label="Music" value={options.music} onChange={option('music')} options={[['auto', 'Auto'], ['off', 'Off']]} />
+            {home.hasCutout && <Select label="Product photos" value={options.cutout || 'auto'} onChange={option('cutout')} options={[['auto', 'Auto'], ['on', 'Remove background'], ['off', 'Keep as they are']]} />}
           </div>
         )}
         {listOpen && (

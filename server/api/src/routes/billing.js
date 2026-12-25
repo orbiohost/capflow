@@ -1,7 +1,7 @@
 // The signed-in user's own billing: current plan, GST details, Razorpay checkout, invoices.
 import { Router } from 'express';
 import { z } from 'zod';
-import { BILLING_CYCLES, findMinutePack, GST_STATES, isValidGstin, MINUTE_PACKS } from '@framity/shared';
+import { BILLING_CYCLES, findCreditPack, GST_STATES, isValidGstin, CREDIT_PACKS } from '@framity/shared';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { badRequest, HttpError, notFound } from '../lib/errors.js';
@@ -44,10 +44,10 @@ router.get('/', async (req, res) => {
   const storage = await storageUsage(req.user.id, usage.plan);
 
   res.json({
-    plan: { code: usage.plan.code, name: usage.plan.name, expiresAt: planExpiresAt, cycle: billingCycle, uploadLimitMb: uploadLimitMb(usage.plan) },
+    plan: { code: usage.plan.code, name: usage.plan.name, onSale: usage.plan.isActive !== false, expiresAt: planExpiresAt, cycle: billingCycle, uploadLimitMb: uploadLimitMb(usage.plan) },
     usage: { used: usage.used, limit: usage.limit, oneTime: usage.oneTime, topup: usage.topup },
-    // extra AI-minute packs: on sale only while a paid plan is active
-    minutePacks: { packs: MINUTE_PACKS, canBuy: hasActivePaidPlan({ plan: usage.plan.code, planExpiresAt }) },
+    // extra credit packs: on sale only while a paid plan is active
+    creditPacks: { packs: CREDIT_PACKS, canBuy: hasActivePaidPlan({ plan: usage.plan.code, planExpiresAt }) },
     storage, // bytes: { used, limit, remaining }
     trial: usage.trial,
     // what the Studio's in-browser export applies (the same rules the server render used)
@@ -82,7 +82,7 @@ function paymentsStatus(billing, isAdmin) {
   };
 }
 
-// Minute packs top up a subscription; the free plan has to choose a plan first.
+// Credit packs top up a subscription; the free plan has to choose a plan first.
 // A paid plan with no end date (set by an admin) counts as active.
 function hasActivePaidPlan(user) {
   return user.plan !== 'free' && (!user.planExpiresAt || new Date(user.planExpiresAt) > new Date());
@@ -189,20 +189,20 @@ router.post(
   },
 );
 
-// Body: { packCode }. A one-off order for extra AI minutes (MINUTE_PACKS) on top of an active
+// Body: { packCode }. A one-off order for extra credits (CREDIT_PACKS) on top of an active
 // paid plan. Paid through the same verify / webhook path as a plan: fulfillPayment credits
-// User.topupMinutes instead of switching plans.
-router.post('/checkout-minutes', checkoutLimit, async (req, res) => {
+// User.topupCredits instead of switching plans.
+router.post('/checkout-credits', checkoutLimit, async (req, res) => {
   const { packCode } = z.object({ packCode: z.string().min(1) }).parse(req.body ?? {});
-  const pack = findMinutePack(packCode);
-  if (!pack) throw badRequest('This minute pack is not available');
+  const pack = findCreditPack(packCode);
+  if (!pack) throw badRequest('This credit pack is not available');
 
   const billing = await assertPaymentsOn();
   const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-  if (!hasActivePaidPlan(user)) throw badRequest('Extra minutes are for subscribers. Choose a plan first.');
+  if (!hasActivePaidPlan(user)) throw badRequest('Extra credits are for subscribers. Choose a plan first.');
 
   const customer = customerOf(user);
-  const name = `${pack.minutes} AI minutes`;
+  const name = `${pack.credits} credits`;
   const q = quote({
     user,
     plan: null,
@@ -216,17 +216,17 @@ router.post('/checkout-minutes', checkoutLimit, async (req, res) => {
   const order = await createOrder({
     amount: amountPaise,
     receipt: `cfm_${Date.now().toString(36)}_${user.id.slice(0, 8)}`,
-    notes: { userId: user.id, email: user.email, pack: pack.code, minutes: String(pack.minutes) },
+    notes: { userId: user.id, email: user.email, pack: pack.code, credits: String(pack.credits) },
   });
 
   await prisma.payment.create({
     data: {
       userId: user.id,
       orderId: order.id,
-      kind: 'minutes',
+      kind: 'credits',
       planCode: pack.code,
       cycle: 'once',
-      minutes: pack.minutes,
+      credits: pack.credits,
       amountPaise,
       quote: JSON.stringify({ ...q, customer, planName: name }),
     },
@@ -264,7 +264,7 @@ router.post(
     if (!validCheckoutSignature(orderId, paymentId, signature)) throw badRequest('Payment could not be verified');
 
     const invoice = await fulfillPayment(payment, paymentId);
-    res.json({ invoice: { id: invoice.id, number: invoice.number }, kind: payment.kind || 'plan', minutes: payment.minutes || 0 });
+    res.json({ invoice: { id: invoice.id, number: invoice.number }, kind: payment.kind === 'minutes' ? 'credits' : payment.kind || 'plan', credits: payment.credits || 0 });
   },
 );
 

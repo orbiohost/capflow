@@ -64,7 +64,7 @@ ${END}`,
     arguments: [PROJECT, { name: 'topic', description: 'What to explain, or your script', required: true }, { name: 'language', description: 'Language of the voice, e.g. Hindi, Hinglish, English', required: false }, { name: 'length', description: 'e.g. "45 seconds"', required: false }],
     text: (a) => `Make an explainer video in ${which(a)} about: ${a.topic}.${a.language ? ` The voice speaks ${a.language}.` : ''}
 1. ${CREATE} Read get_guide "voice_video" too.
-2. Write the script (${a.length || '40 to 60 seconds'}): a hook, the problem, the answer, a clear end. Only true facts. Show it to me with the voice you suggest and how many AI minutes it uses, and wait for my yes.
+2. Write the script (${a.length || '40 to 60 seconds'}): a hook, the problem, the answer, a clear end. Only true facts. Show it to me with the voice you suggest and how many credits it uses, and wait for my yes.
 3. add_voiceover, one line per scene. Build every scene on the times it gives back: drawings, graphics, maps, big words, each scene with its own layout, and something that moves all the time.
 4. add_music under it, add_sfx on the changes of topic, transitions only where the topic changes.
 5. Look at get_frames in the middle of every line.

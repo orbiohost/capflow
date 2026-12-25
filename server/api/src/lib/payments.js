@@ -6,8 +6,8 @@ import { capturePayment, fetchPayment } from './razorpay.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Turns a successful Razorpay payment into a paid invoice and an active plan (or, for a minute
-// pack, extra minutes on User.topupMinutes). Safe to call twice (browser verify + webhook):
+// Turns a successful Razorpay payment into a paid invoice and an active plan (or, for a credit
+// pack, extra credits on User.topupCredits). Safe to call twice (browser verify + webhook):
 // only the caller that flips the status does the work.
 export async function fulfillPayment(payment, paymentId) {
   const claimed = await prisma.payment.updateMany({
@@ -39,8 +39,9 @@ export async function fulfillPayment(payment, paymentId) {
 
     const q = JSON.parse(payment.quote);
 
-    if (payment.kind === 'minutes') {
-      // an AI-minutes pack: a plain line-item invoice, then the minutes go onto the balance
+    // ("minutes": a pack of the time before credits, paid for just now)
+    if (payment.kind === 'credits' || payment.kind === 'minutes') {
+      // a pack: a plain line-item invoice, then the credits go onto the balance
       const invoice = await issueInvoice({
         user,
         plan: null,
@@ -52,7 +53,7 @@ export async function fulfillPayment(payment, paymentId) {
         applyPlan: false,
         quoted: { ...q, periodStart: null, periodEnd: null },
       });
-      await prisma.user.update({ where: { id: user.id }, data: { topupMinutes: { increment: Number(payment.minutes) || 0 } } });
+      await prisma.user.update({ where: { id: user.id }, data: { topupCredits: { increment: Number(payment.credits) || 0 } } });
       await prisma.payment.update({ where: { id: payment.id }, data: { status: 'paid', invoiceId: invoice.id, error: null } });
       return invoice;
     }

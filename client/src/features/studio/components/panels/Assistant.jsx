@@ -35,20 +35,23 @@ const IDEAS = {
   comp: ['Make everything in here move in one after the other', 'Give this composition a cleaner look', 'Change the colours in here to match the video'],
 };
 const kindOf = (clip) => (clip.kind === 'text' ? 'text' : clip.kind === 'audio' ? 'sound' : ['video', 'image', 'gif'].includes(clip.kind) ? 'footage' : 'layer');
-const MODES = [['auto', 'Auto', 'The right one for each request'], ['quick', 'Quick', 'Small changes, uses the fewest minutes'], ['smart', 'Smart', 'Large or difficult changes, uses more minutes']];
-const minutes = (n, t) => `${Math.round(n * 10) / 10} ${t(n === 1 ? 'minute' : 'minutes')}`;
+const MODES = [['auto', 'Auto', 'The right one for each request'], ['lite', 'Lune Lite', 'Everyday changes, uses the fewest credits'], ['high', 'Lune High', 'Large or difficult changes. It looks at the picture and uses more credits']];
+const credits = (n, t) => `${Math.round(n)} ${t(n === 1 ? 'credit' : 'credits')}`;
+const MODEL = { lite: 'Lune Lite', high: 'Lune High' };
 const isOver = (r) => r.status !== 'working' && r.status !== 'ask';
 const drafts = new Map(); // what was typed, per project, while the panel is closed
 
 export function Assistant() {
   const t = useT();
   const id = useStudio((s) => s.doc?.id);
-  const lang = useStudio((s) => s.prefs.assistantMode || 'auto');
+  const saved = useStudio((s) => s.prefs.assistantMode || 'auto');
   const [talk, setTalk] = useState(null), [home, setHome] = useState(null), [problem, setProblem] = useState('');
   const [text, setText] = useState(() => drafts.get(id) || ''), [busy, setBusy] = useState(false), [failed, setFailed] = useState(null);
   const [rec, setRec] = useState(null), [hearing, setHearing] = useState(false), [level, setLevel] = useState(0);
   const end = useRef(null), box = useRef(null), here = useRef(true);
   const about = useAbout();
+  // Free has Lune Lite only (the server checks it too); the names of before 2026-12 still count
+  const named = { quick: 'lite', smart: 'high' }[saved] || saved, mode = home?.high === false ? 'lite' : named;
   const running = talk?.find((r) => !isOver(r));
 
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
@@ -78,7 +81,7 @@ export function Assistant() {
         misses = 0;
         put(request);
         if (isOver(request)) {
-          if (request.minutes) notifyUsageChanged();
+          if (request.credits) notifyUsageChanged();
           api(`/api/ai/assist?project=${encodeURIComponent(id)}`).then(({ talk: _t, ...rest }) => here.current && setHome(rest)).catch(() => {});
           return;
         }
@@ -92,7 +95,7 @@ export function Assistant() {
     return () => { live = false; clearTimeout(timer); };
   }, [watching, id, put]);
 
-  const send = async (wish) => {
+  const send = async (wish, how = mode) => {
     const ask = wish.trim();
     if (!ask || running || busy || !home) return;
     setBusy(true);
@@ -101,10 +104,10 @@ export function Assistant() {
     try {
       S().flushEdits();
       await syncCurrent({ auto: true }); // it works on the server's copy: that has to be this one
-      const { request } = await api('/api/ai/assist', { method: 'POST', body: { projectId: id, text: ask, mode: lang, selected: about.ids, time: Open().time, comp: about.comp?.id, range: about.range } });
+      const { request } = await api('/api/ai/assist', { method: 'POST', body: { projectId: id, text: ask, mode: how, selected: about.ids, time: Open().time, comp: about.comp?.id, range: about.range } });
       put(request);
     } catch (e) {
-      setFailed({ text: ask, error: e.message, minutes: e.code === 'MINUTES' || e.status === 402 });
+      setFailed({ text: ask, error: e.message, more: e.code === 'CREDITS' || e.status === 402 ? 'Get more credits' : e.code === 'UPGRADE' ? 'See the plans' : '' });
       setText(ask);
     } finally { setBusy(false); }
   };
@@ -161,7 +164,7 @@ export function Assistant() {
   if (problem) return <div className="st-as"><div className="st-as-hi"><p>{problem}</p><button type="button" className="st-as-idea" onClick={load}>{t('Try again')}</button></div></div>;
   const last = talk?.findLast((r) => isOver(r) && r.changed > 0 && r.checkpoint && !r.undone);
   const canUndo = last && !talk.slice(talk.indexOf(last) + 1).some((r) => r.changed > 0 && !r.undone);
-  const left = !home ? '' : home.unlimited ? '' : home.free > 0 && lang !== 'smart' ? `${home.free} ${t(home.free === 1 ? 'free request left' : 'free requests left')}` : `${home.left} ${t('AI minutes left')}`;
+  const left = !home ? '' : home.unlimited ? '' : credits(home.left, t) + ` ${t('left')}`;
 
   return (
     <div className="st-as">
@@ -174,12 +177,12 @@ export function Assistant() {
           </div>
         )}
         {talk?.map((r) => (
-          <Exchange key={r.id} r={r} t={t} show={show} onStop={() => api(`/api/ai/assist/${r.id}`, { method: 'DELETE' }).catch((e) => S().notify(e.message, 'error'))}
+          <Exchange key={r.id} r={r} t={t} show={show} high={home?.high} onHigh={() => send(r.text, 'high')} onStop={() => api(`/api/ai/assist/${r.id}`, { method: 'DELETE' }).catch((e) => S().notify(e.message, 'error'))}
             onGo={() => { put({ ...r, status: 'working' }); api(`/api/ai/assist/${r.id}/go-on`, { method: 'POST' }).catch((e) => S().notify(e.message, 'error')); }}
             undo={canUndo && r === last ? <button type="button" className="st-as-undo" disabled={busy || !!running} onClick={() => undo(r)}><RotateCcw className="w-3 h-3" />{t('Undo all of this')}</button> : null} />
         ))}
         {busy && !running && text === '' && <div className="st-as-work"><Orb size={26} mood="think" /><span>{t('Saving your project')}…</span></div>}
-        {failed && <div className="st-as-msg" data-who="ai" data-bad>{failed.error}{failed.minutes && <Link href="/billing" className="st-as-undo">{t('Get more minutes')}</Link>}</div>}
+        {failed && <div className="st-as-msg" data-who="ai" data-bad>{failed.error}{failed.more && <Link href="/billing" className="st-as-undo">{t(failed.more)}</Link>}</div>}
         <span ref={end} />
       </div>
 
@@ -198,10 +201,10 @@ export function Assistant() {
         <textarea ref={box} value={text} rows={1} maxLength={1000} placeholder={rec ? t('Listening…') : t('Make the price bigger…')} aria-label={t('What should change?')} onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(text); } }} />
         <div className="st-as-row">
-          <select value={lang} aria-label={t('How it works')} title={t(MODES.find(([v]) => v === lang)[2])} onChange={(e) => S().setPref('assistantMode', e.target.value)}>
-            {MODES.map(([v, l, tip]) => <option key={v} value={v} title={t(tip)}>{t(l)}</option>)}
+          <select value={mode} aria-label={t('AI model')} title={t(MODES.find(([v]) => v === mode)[2])} onChange={(e) => S().setPref('assistantMode', e.target.value)}>
+            {MODES.filter(([v]) => v !== 'auto' || home?.high !== false).map(([v, l, tip]) => { const locked = v === 'high' && home?.high === false; return <option key={v} value={v} disabled={locked} title={t(tip)}>{t(l)}{locked ? ` · ${t('paid plans')}` : ''}</option>; })}
           </select>
-          <span className="st-as-left" title={home && !home.unlimited ? t('A small change usually takes half a minute to one minute, a large one more.') : undefined}>{left}</span>
+          <span className="st-as-left" title={home && !home.unlimited ? `${t(home.high ? 'Lune Lite usually takes 1 to 5 credits, Lune High 15 to 40.' : 'A change usually takes 1 to 5 credits.')}${home.high ? ` ${t('It asks before it uses more than')} ${home.askAt}.` : ''}` : undefined}>{left}</span>
           {talk?.length > 0 && !running && <button type="button" className="st-btn ghost icon" aria-label={t('New conversation')} title={t('New conversation')} onClick={fresh}><SquarePen className="w-3.5 h-3.5" /></button>}
           <button type="button" className="st-btn ghost icon" data-rec={rec ? '' : undefined} style={rec ? { '--level': level } : undefined} disabled={hearing || !!running || !home} aria-label={rec ? t('Stop recording') : t('Speak instead of typing')} title={rec ? t('Stop recording') : t('Speak instead of typing')} onClick={speak}>
             {hearing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : rec ? <Square className="w-3.5 h-3.5 fill-current" /> : <Mic className="w-3.5 h-3.5" />}
@@ -213,8 +216,11 @@ export function Assistant() {
   );
 }
 
+/** After "this is a job for Lune High": do it with that, or see the plans that have it. */
+const NextStep = ({ high, t, onHigh }) => (high ? <button type="button" className="st-as-undo" onClick={onHigh}>{t('Do it with Lune High')}</button> : <Link href="/billing" className="st-as-undo">{t('See the plans')}</Link>);
+
 /** One request and what became of it. */
-function Exchange({ r, t, show, undo, onStop, onGo }) {
+function Exchange({ r, t, show, undo, onStop, onGo, high, onHigh }) {
   const [all, setAll] = useState(false);
   const works = r.status === 'working', done = r.steps.filter((s) => s.done), steps = works ? r.steps.slice(-4) : all ? done : done.slice(-3);
   return (
@@ -233,14 +239,14 @@ function Exchange({ r, t, show, undo, onStop, onGo }) {
       {works && <div className="st-as-work"><Orb size={26} mood="think" /><span>{r.steps.length ? t('Working on it') : t('Looking at your video')}…</span><button type="button" className="st-btn ghost sm" onClick={onStop}>{t('Stop')}</button></div>}
       {r.status === 'ask' && (
         <div className="st-as-msg st-as-ask" data-who="ai">
-          <p>{`${t('This is a bigger change. So far it has used')} ${minutes(r.ask.used, t)}. ${t('To finish it may take up to')} ${minutes(r.ask.most, t)} ${t('in total.')}`}</p>
+          <p>{`${t('This is a bigger change. So far it has used')} ${credits(r.ask.used, t)}. ${t('To finish it may take up to')} ${credits(r.ask.most, t)} ${t('in total.')}`}</p>
           <div><button type="button" className="st-btn primary sm" onClick={onGo}>{t('Go on')}</button><button type="button" className="st-btn sm" onClick={onStop}>{t('Stop here')}</button></div>
         </div>
       )}
       {isOver(r) && (
         <div className="st-as-msg" data-who="ai" data-bad={r.status === 'failed' || undefined}>
           {r.status === 'failed' ? r.error : r.reply}
-          <span className="st-as-foot">{r.undone ? <em>{t('Undone')}</em> : undo}{r.free ? <em>{t('Free')}</em> : r.minutes > 0 && <em title={t('Undo does not give minutes back')}>{minutes(r.minutes, t)}</em>}</span>
+          <span className="st-as-foot">{r.undone ? <em>{t('Undone')}</em> : undo}{r.needsHigh && <NextStep high={high} t={t} onHigh={onHigh} />}{r.credits > 0 && <em title={t('Undo does not give credits back')}>{`${MODEL[r.model] || ''} · ${credits(r.credits, t)}`}</em>}</span>
         </div>
       )}
     </>

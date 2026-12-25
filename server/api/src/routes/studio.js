@@ -249,18 +249,18 @@ router.post('/projects/:id/agent/previews/:previewId', (req, res) => {
 
 router.get('/voice', async (req, res) => {
   const usage = await currentUsage(req.user.id);
-  res.json({ available: hasVoice(), minutes: req.user.role === 'admin' ? null : usage.trial?.expired ? 0 : usage.remaining });
+  res.json({ available: hasVoice(), credits: req.user.role === 'admin' ? null : usage.trial?.expired ? 0 : usage.remaining });
 });
 
-// { lines: [{ text }], voice, instructions, speed, pitch, emotion, style, strength, seed, title } -> { sounds: [{ id, seconds }], minutes } or { running, work_id }
+// { lines: [{ text }], voice, instructions, speed, pitch, emotion, style, strength, seed, title } -> { sounds: [{ id, seconds }], credits } or { running, work_id }
 router.post('/voice', perUser('studio-voice', 120, 60 * 60 * 1000), async (req, res) => {
   const { lines, voice, instructions, speed, pitch, emotion, style, strength, seed, title } = req.body || {};
   if (!Array.isArray(lines) || !lines.length || lines.length > 100) throw badRequest('Write what to say (at most 100 lines at once)');
   const clean = lines.map((l) => cleanLine({ text: l?.text, voice, instructions, speed, pitch, emotion, style, strength, seed }));
   if (clean.reduce((sum, l) => sum + l.text.length, 0) > 20_000) throw badRequest('At most 20,000 characters at once');
   res.json(await startWork(req.user.id, 'voice', async (report) => {
-    const { sounds, minutes } = await speak(req.user, clean, { title: typeof title === 'string' ? title.slice(0, 120) : null, report });
-    return { sounds: sounds.map(({ id, seconds }) => ({ id, seconds })), minutes };
+    const { sounds, credits } = await speak(req.user, clean, { title: typeof title === 'string' ? title.slice(0, 120) : null, report });
+    return { sounds: sounds.map(({ id, seconds }) => ({ id, seconds })), credits };
   }, { wait: 20_000 }));
 });
 
@@ -274,14 +274,14 @@ router.get('/voice/:voiceId/file', (req, res) => {
   res.set({ 'Content-Type': 'audio/wav', 'Cache-Control': 'private, no-store' }).send(file);
 });
 
-// ---- a photo without its background: the photo is the body -> { id, minutes } or { running, work_id } ---
+// ---- a photo without its background: the photo is the body -> { id, credits } or { running, work_id } ---
 
 router.post('/cutout', perUser('studio-cutout', 120, 60 * 60 * 1000), express.raw({ type: 'image/*', limit: CUTOUT_MAX_BYTES }), async (req, res) => {
   if (!Buffer.isBuffer(req.body)) throw badRequest('Send a photo');
   const title = typeof req.query.title === 'string' && req.query.title ? req.query.title.slice(0, 120) : null;
   res.json(await startWork(req.user.id, 'cutout', async (report) => {
-    const { id, minutes } = await cutOutPhoto(req.user, req.body, { title, report });
-    return { id, minutes };
+    const { id, credits } = await cutOutPhoto(req.user, req.body, { title, report });
+    return { id, credits };
   }, { wait: 20_000 }));
 });
 

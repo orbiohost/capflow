@@ -178,6 +178,23 @@ A 30 to 60 second video from 5 minutes of footage:
 
 Captions and AI voice are extra and are charged as they are now.
 
+### Product photos without their background (added 2026-12-25)
+On product cards and product lists the photo's own background is removed with Cueito Kiwi (`lib/ai/cutouts.js`, step
+`cutout` between the voice and the build). The product stands on a light tint of the video's colour with a soft shadow.
+
+- **When:** by itself in Promotion, Product showcase, Many products, Festival and Customer review. The user decides with
+  "Product photos" under More options, a switch on the plan page, or in words ("keep the background"). Full-screen photos
+  are never changed.
+- **Which:** only photos that show one thing that can stand alone. Not flyers, price lists, rooms, places or close-ups.
+- **Checked:** a cutout that is empty, unchanged, or cut off at the left, right or top is not used. Gemini's look at the
+  finished video can also put a photo back. If Cueito fails, the video is made with the photo.
+- **Price:** part of the video's price. It costs us ₹0.44 a photo, at most 8 photos (₹3.52). Another version uses the same
+  cutouts again. This is not in Gemini's daily limit.
+- **Files:** the cutout is trimmed to the product (`trimmed` on the media entry), so the Studio's own "Cut out a photo" does
+  not use it for a full photo. The photo stays in the project.
+- **Told to the user:** the page says that product photos go to Cueito. New versions of older videos, whose users were not
+  told, keep the photos as they are unless the user asks.
+
 ## 6. Styles (presets)
 
 A style is a recipe: scene order, pace, titles, transitions, sounds, music, captions. Not a fixed template.

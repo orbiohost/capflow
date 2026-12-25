@@ -18,15 +18,15 @@ export function TrialBanner() {
 
   if (!info?.trial) return null;
   const { trial, usage } = info;
-  const minutesLeft = Math.max(usage.limit - usage.used, 0);
-  const over = trial.expired || minutesLeft <= 0;
+  const creditsLeft = Math.max(usage.limit - usage.used, 0);
+  const over = trial.expired || creditsLeft <= 0;
 
   if (over) {
     return (
       <div className="mt-6 p-5 rounded-2xl glass-tile border-ios-red/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="font-bold text-white">
-            {trial.expired ? 'Your free trial has ended' : "You've used all your trial minutes"}
+            {trial.expired ? 'Your free trial has ended' : "You've used all your trial credits"}
           </div>
           <p className="text-sm text-white/70 mt-0.5">
             Your projects are safe. Choose a plan to upload new videos and export again.
@@ -45,7 +45,7 @@ export function TrialBanner() {
         <Sparkles className="w-5 h-5 text-brand-soft shrink-0" />
         <span className="text-white/85">
           <b className="text-white">Free trial:</b> {trial.daysLeft} day{trial.daysLeft === 1 ? '' : 's'} and{' '}
-          {minutesLeft.toFixed(1)} of {Math.round(usage.limit)} minutes left
+          {Math.floor(creditsLeft)} of {Math.round(usage.limit)} credits left
         </span>
         <span className="hidden md:flex items-center gap-1 text-xs text-white/40">
           <Clock className="w-3.5 h-3.5" /> ends {new Date(trial.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}

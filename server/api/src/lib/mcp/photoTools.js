@@ -2,7 +2,7 @@
 // not have to be open.
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CUTOUT_MAX_BYTES, CUTOUT_MINUTES, cutoutOf } from '@framity/shared/studio/photoCutout';
+import { CUTOUT_MAX_BYTES, CUTOUT_CREDITS, cutoutOf } from '@framity/shared/studio/photoCutout';
 import { uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { prisma } from '../../db.js';
@@ -32,7 +32,7 @@ function show(doc, clipId, media) {
 export const PHOTO_TOOLS = [{
   name: 'cut_out_photo',
   title: 'Cut out a photo',
-  description: `Removes the background of a photo with AI, whatever it shows: a product, a person, an animal, a car. Clean edges, also around hair, on a transparent background: put a colour, gradient, picture or shadow behind it. With clip_id the clip shows the cutout and keeps its place, size, keyframes and effects; with media_id the cutout is added to the project's media. The original stays in the media (replace_media brings it back). Uses ${CUTOUT_MINUTES} of the user's AI minutes per photo, nothing when the project already has the cutout. For a person in a video, update_clip remove_background is free.`,
+  description: `Removes the background of a photo with AI, whatever it shows: a product, a person, an animal, a car. Clean edges, also around hair, on a transparent background: put a colour, gradient, picture or shadow behind it. With clip_id the clip shows the cutout and keeps its place, size, keyframes and effects; with media_id the cutout is added to the project's media. The original stays in the media (replace_media brings it back). Uses ${CUTOUT_CREDITS} of the user's credits per photo, nothing when the project already has the cutout. For a person in a video, update_clip remove_background is free.`,
   scope: 'write',
   inputSchema: obj({ ...P, clip_id: { type: 'string', description: 'A clip that shows a photo' }, media_id: { type: 'string', description: 'Or a photo of the project\'s media' } }, ['project_id']),
   run: async (user, a) => {
@@ -47,7 +47,7 @@ export const PHOTO_TOOLS = [{
     if (photo.cutoutOf) throw badRequest('This is a cutout already');
     if (cutoutOf(now, mediaId)) {
       const out = await edit(user, { project_id: id }, (doc) => show(doc, clipId, cutoutOf(doc, mediaId)));
-      return { ...out, ai_minutes_used: 0 };
+      return { ...out, credits_used: 0 };
     }
     const row = await prisma.studioMedia.findFirst({ where: { userId: user.id, mediaId }, select: { key: true, size: true } });
     if (!row) throw new HttpError(409, 'This photo has not reached the server yet. Try again when the editor has uploaded it.');
@@ -56,13 +56,13 @@ export const PHOTO_TOOLS = [{
     const work = await startWork(user.id, id, (report) => withRoom(user.id, async (folder) => {
       report(0.05, 'Reading the photo');
       const got = await getObject(row.key);
-      const { file, minutes } = await cutOutPhoto(user, Buffer.from(await got.Body.transformToByteArray()), { projectId: project.id, title: project.name, report });
+      const { file, credits } = await cutOutPhoto(user, Buffer.from(await got.Body.transformToByteArray()), { projectId: project.id, title: project.name, report });
       report(0.9, 'Adding it to the project');
       const at = path.join(folder, 'cutout.webp');
       await writeFile(at, file);
       const name = `${photo.name.replace(/\.[a-z0-9]{1,5}$/i, '')} cutout`;
       const { out } = await storeMany(user, { id, files: [{ mediaId: uid('m_'), file: at, name, extra: { cutoutOf: mediaId, folder: photo.folder || '' } }], place: (doc, [m]) => show(doc, clipId, m) });
-      return { ...out, ai_minutes_used: minutes };
+      return { ...out, credits_used: credits };
     }));
     return answerFor(work, id);
   },

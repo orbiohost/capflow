@@ -10,7 +10,7 @@ import { CheckoutSheet } from './CheckoutSheet';
  * server order -> our own review sheet (GST breakdown, method) -> Razorpay window ->
  * server verify (signature + Razorpay lookup, invoice, plan switch) -> refresh.
  *
- * buyMinutes() is the same flow for an extra AI-minutes pack.
+ * buyCredits() is the same flow for an extra credit pack.
  *
  * buy() resolves { plan, invoice } on success, null when the customer backs out, and throws
  * only if the order could not be created. Callers must render `sheet`.
@@ -45,10 +45,10 @@ export function useCheckout() {
 
   const buy = (plan, cycle) => start({ ...plan, kind: 'plan' }, cycle, () => billingApi.checkout(plan.code, cycle));
 
-  // pack: one of MINUTE_PACKS. Resolves { kind: 'minutes', minutes, plan, invoice } once paid.
-  const buyMinutes = (pack) =>
-    start({ code: pack.code, name: `${pack.minutes} AI minutes`, kind: 'minutes', minutes: pack.minutes }, 'once', () =>
-      billingApi.checkoutMinutes(pack.code),
+  // pack: one of CREDIT_PACKS. Resolves { kind: 'credits', credits, plan, invoice } once paid.
+  const buyCredits = (pack) =>
+    start({ code: pack.code, name: `${pack.credits} credits`, kind: 'credits', credits: pack.credits }, 'once', () =>
+      billingApi.checkoutCredits(pack.code),
     );
 
   const verify = async (result) => {
@@ -56,7 +56,7 @@ export function useCheckout() {
     try {
       const { invoice } = await billingApi.verify(result);
       await refresh().catch(() => {});
-      finish({ kind: session.plan.kind, minutes: session.plan.minutes || 0, plan: session.plan.name, invoice });
+      finish({ kind: session.plan.kind, credits: session.plan.credits || 0, plan: session.plan.name, invoice });
     } catch (e) {
       // money may have moved: never offer to pay again here, only to re-check
       setSession((s) => ({ ...s, stage: 'unconfirmed', error: e.message }));
@@ -86,5 +86,5 @@ export function useCheckout() {
       })
     : null;
 
-  return { buy, buyMinutes, busy: session?.plan.code ?? null, sheet };
+  return { buy, buyCredits, busy: session?.plan.code ?? null, sheet };
 }

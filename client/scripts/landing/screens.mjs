@@ -198,6 +198,9 @@ async function aiShot(name, edit, view) {
   const page = await open(`/ai-editor?v=${edit}`, view);
   await page.waitForSelector('.aie-scene, .aie-video', { timeout: 60_000 });
   await wait(4000);
+  // the finished video: a product on screen, not the first frame
+  await page.evaluate(async () => { const v = document.querySelector('video'); if (v) await new Promise((r) => { v.onseeked = r; v.currentTime = 5; setTimeout(r, 5000); }); });
+  await wait(800);
   await page.screenshot({ path: `${WORK}/${name}.png` });
   await page.browserContext().close();
   await save(`${WORK}/${name}.png`, name);

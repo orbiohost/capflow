@@ -25,6 +25,7 @@ export function InvoiceSheet({ invoice }) {
 
       <div className="flex justify-between items-start gap-6 pb-5 border-b-2 border-slate-900">
         <div>
+          <img src="/logo/framity-dark.svg" alt="Framity" width={124} height={28} className="h-7 w-auto mb-3" />
           <div className="text-2xl font-extrabold">{s.legalName}</div>
           {s.tradeName && <div className="text-slate-600">{s.tradeName}</div>}
           <div className="whitespace-pre-line text-slate-700 mt-1">{s.address}</div>

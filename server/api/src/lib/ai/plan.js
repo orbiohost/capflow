@@ -4,7 +4,7 @@
 //     a corrected price is right everywhere
 //   - a price that is in no file and was not typed is marked, and the user has to look at it
 //   - "% off" is calculated (percentOff), never written by the AI
-import { AI_LIMITS, AI_SCENES, AI_SCENE_IDS, AI_STYLES, languageName, percentOff, priceText, styleOf } from '@framity/shared/studio/aiEditor';
+import { AI_LIMITS, AI_SCENES, AI_SCENE_IDS, AI_STYLES, CUTOUT_STYLES, languageName, percentOff, priceText, styleOf } from '@framity/shared/studio/aiEditor';
 import { MUSIC, MUSIC_ABOUT } from '@framity/shared/studio/catalog';
 import { generate } from './gemini.js';
 
@@ -46,6 +46,7 @@ const PLAN = obj({
   hooks: list(S, 'Three different opening lines for the first scene, 3 to 7 words each: a question, a bold statement, a benefit. The best first'),
   scenes: list(obj(SCENE)),
   music: oneOf([...MUSIC.map(([id]) => id), 'none', 'own']), captions: say(B, 'Show what is said as captions'),
+  cutout: oneOf(['auto', 'yes', 'no'], 'Background of product photos. "no" only when the user asks to keep the photos or their background as they are, "yes" only when they ask to remove it, else "auto"'),
   post: obj({ caption: say(S, 'A caption for the post with a call to action, 1 to 3 short lines, may contain the {…} words'), hashtags: list(S, '5 to 10, without #') }),
 });
 
@@ -137,7 +138,7 @@ export async function makePlan(ctx, { model, job, change, previous }) {
   if (!previous?.products) return cleanPlan(json, ctx);
   const known = numbersIn(ctx), said = numbersOf(change);
   for (const n of [...said, ...previous.products.flatMap((p) => [p.price, p.was]), previous.offer?.percent]) if (n) known.add(n);
-  const plan = cleanPlan(settled(json, previous, change), { ...ctx, known });
+  const plan = cleanPlan(settled(json, previous, change), { ...ctx, known, cutoutBefore: previous.cutout });
   for (const k of ['shop', 'phone', 'whatsapp', 'address', 'website']) if (previous[k] !== undefined && !asked(plan.facts[k], change)) plan.facts[k] = previous[k];
   return plan;
 }
@@ -355,6 +356,7 @@ export function cleanPlan(raw, ctx) {
   if (mine) plan.style = mine.base;
   else if (ctx.options.style !== 'auto' && AI_STYLES.some((s) => s.id === ctx.options.style)) plan.style = ctx.options.style;
   if (!ctx.files.some((f) => f.role === 'music') && plan.music === 'own') plan.music = styleOf(plan.style).music[0];
+  plan.cutout = wantsCutout(raw.cutout, plan.style, ctx);
   // two prices for one thing: the user decides, whatever else was asked
   const doubt = products.find((p) => p.other);
   if (doubt && !plan.questions.some((q) => q.about === `${doubt.id}.price`)) {
@@ -368,6 +370,14 @@ export function cleanPlan(raw, ctx) {
   if (!plan.scenes.length) plan.scenes = plainScenes(ctx, plan);
   plan.scenes = coverVoice(plan.scenes, ctx);
   return plan;
+}
+
+/** Cut product photos out? The option first, then the user's words, what the plan had before, and the style. */
+function wantsCutout(said, style, { options, cutoutBefore }) {
+  if (cutoutBefore === undefined && ['on', 'off'].includes(options.cutout)) return options.cutout === 'on';
+  if (said === 'yes' || said === 'no') return said === 'yes';
+  // (no option: a video from before there was one. Its user was not told that photos go to Cueito)
+  return cutoutBefore ?? (!!options.cutout && CUTOUT_STYLES.includes(style));
 }
 
 /** When nothing usable came back: every file once, in order, and the contact. */
@@ -423,6 +433,7 @@ export function editPlan(plan, change, ctx) {
   if (Number.isInteger(change.hook)) next.hook = Math.min(Math.max(0, change.hook), Math.max(0, next.hooks.length - 1));
   if (typeof change.title === 'string' && change.title.trim()) next.title = words(change.title, 80);
   if (typeof change.captions === 'boolean') next.captions = change.captions;
+  if (typeof change.cutout === 'boolean') next.cutout = change.cutout;
   if (typeof change.music === 'string' && (change.music === 'none' || MUSIC.some(([id]) => id === change.music) || (change.music === 'own' && ctx.files.some((x) => x.role === 'music')))) next.music = change.music;
   if (typeof change.post?.caption === 'string') next.post.caption = change.post.caption.slice(0, 1000);
   if (Array.isArray(change.scenes)) {

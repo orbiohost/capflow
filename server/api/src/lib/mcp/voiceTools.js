@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   DEFAULT_VOICE, EMOTION_IDS, MAX_VOICE_HINT, MAX_VOICE_SEED, MAX_VOICE_TEXT, STYLE_IDS, VOICES, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, spokenWords,
 } from '@framity/shared/studio/voices';
+import { captionCredits } from '@framity/shared';
 import { clipEnd, uid } from '@framity/shared/studio/model';
 import * as ops from '@framity/shared/studio/ops';
 import { HttpError, badRequest } from '../errors.js';
@@ -38,7 +39,7 @@ async function record(user, id, lines, { words, place }) {
     report(0.05, 'Waking up the voice');
     const { project } = await loadProject(user.id, id);
     const info = { title: project.name };
-    const { sounds, minutes } = await speak(user, lines, { ...info, report: (p, step) => report(0.05 + p * 0.7, step) });
+    const { sounds, credits } = await speak(user, lines, { ...info, report: (p, step) => report(0.05 + p * 0.7, step) });
     const times = [];
     if (words) {
       report(0.8, 'Finding the time of every word');
@@ -53,8 +54,8 @@ async function record(user, id, lines, { words, place }) {
     }
     const { out } = await storeMany(user, { id, files, place: (doc, media) => place(doc, media, times) });
     // listening for the word times is charged by the length of the sound
-    const heard = sounds.reduce((sum, s, i) => sum + (times[i]?.length ? s.seconds / 60 : 0), 0);
-    return { ...out, ai_minutes_used: Math.round((minutes + heard) * 1000) / 1000 };
+    const heard = sounds.reduce((sum, s, i) => sum + (times[i]?.length ? captionCredits(s.seconds) : 0), 0);
+    return { ...out, credits_used: credits + heard };
   }));
   return answerFor(work, id);
 }
@@ -66,7 +67,7 @@ export const VOICE_TOOLS = [
   {
     name: 'add_voiceover',
     title: 'Add a voiceover (text to speech)',
-    description: `Voiceover, narration, dialogue: turns text into natural speech in Hindi, Hinglish, English and about 30 languages, with ${VOICES.length} AI voices, and puts it on the timeline. Give the whole script as lines, one per sentence or scene, in one call; each comes back with its start and length, so scenes, titles and cuts can be timed to it (make the voice before the pictures). It uses the user's AI minutes (1,000 characters = 1 minute), so use it when they asked for a voice or agreed to one. Write text in the script of its language, numbers and short forms as they are said. For music under it use add_music (it gets quieter by itself); to change a line later, update_voiceover; for captions, make_captions.`,
+    description: `Voiceover, narration, dialogue: turns text into natural speech in Hindi, Hinglish, English and about 30 languages, with ${VOICES.length} AI voices, and puts it on the timeline. Give the whole script as lines, one per sentence or scene, in one call; each comes back with its start and length, so scenes, titles and cuts can be timed to it (make the voice before the pictures). It uses the user's credits (5 for 1,000 characters), so use it when they asked for a voice or agreed to one. Write text in the script of its language, numbers and short forms as they are said. For music under it use add_music (it gets quieter by itself); to change a line later, update_voiceover; for captions, make_captions.`,
     scope: 'write',
     inputSchema: obj({
       ...P,
@@ -77,7 +78,7 @@ export const VOICE_TOOLS = [
         emotion: { ...EMOTION, description: 'Another emotion for this line' }, style: { ...STYLE, description: 'Another style for this line' },
       }, required: ['text'], additionalProperties: false } },
       voice: VOICE, emotion: EMOTION, style: STYLE, strength: STRENGTH, instructions: HOW, speed: SPEED, pitch: PITCH, volume: { type: 'number', minimum: 0, maximum: 4, description: '1 = the right level for a voice (default)' },
-      word_times: { type: 'boolean', description: 'Also give the time of every word, for text that appears with the speech. The words are spelled as they were heard: on screen, show your own words at these times. Uses minutes for the length of the sound' },
+      word_times: { type: 'boolean', description: 'Also give the time of every word, for text that appears with the speech. The words are spelled as they were heard: on screen, show your own words at these times. Uses credits for the length of the sound (10 a minute)' },
     }, ['project_id', 'lines']),
     run: async (user, a) => {
       const id = projectId(a);
@@ -117,7 +118,7 @@ export const VOICE_TOOLS = [
   {
     name: 'update_voiceover',
     title: 'Change a voiceover',
-    description: 'Says a voiceover line again with other words, another voice, emotion, style, speed or pitch, or as another take (seed). The clip stays: same place, volume, fades and effects; only its sound and length change. Give only what changes. Works on clips made with add_voiceover or in the Sound panel (not on recordings). Uses the user\'s AI minutes like a new line.',
+    description: 'Says a voiceover line again with other words, another voice, emotion, style, speed or pitch, or as another take (seed). The clip stays: same place, volume, fades and effects; only its sound and length change. Give only what changes. Works on clips made with add_voiceover or in the Sound panel (not on recordings). Uses the user\'s credits like a new line.',
     scope: 'write',
     inputSchema: obj({ ...P, clip_id: { type: 'string' }, text: { type: 'string', description: 'The new words' }, voice: VOICE, instructions: { ...HOW, description: `${HOW.description}. "" for none` }, emotion: EMOTION, style: STYLE, strength: STRENGTH, speed: SPEED, pitch: PITCH, seed: SEED }, ['project_id', 'clip_id']),
     run: async (user, a) => {

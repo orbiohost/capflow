@@ -4,7 +4,7 @@
  */
 import { api } from '@/lib/api';
 
-/** { available, minutes }: minutes left, or null without a limit. */
+/** { available, credits }: credits left, or null without a limit. */
 export const voiceInfo = () => api('/api/studio/voice');
 
 const stopped = (signal) => {
@@ -26,16 +26,16 @@ function batches(lines) {
   return out;
 }
 
-/** Say every line. lines: ['words', ...]. Resolves to { buffers: AudioBuffer[], minutes }. */
+/** Say every line. lines: ['words', ...]. Resolves to { buffers: AudioBuffer[], credits }. */
 export async function sayLines(lines, opts = {}) {
   const buffers = [];
-  let minutes = 0;
+  let credits = 0;
   for (const part of batches(lines)) {
     const r = await sayBatch(part, opts);
     buffers.push(...r.buffers);
-    minutes += r.minutes;
+    credits += r.credits;
   }
-  return { buffers, minutes };
+  return { buffers, credits };
 }
 
 async function sayBatch(lines, { onProgress, signal, ...how }) { // how: voice, emotion, style, … and title, as the server takes them
@@ -52,5 +52,5 @@ async function sayBatch(lines, { onProgress, signal, ...how }) { // how: voice, 
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The voice could not be loaded');
     buffers.push(await ctx.decodeAudioData(await res.arrayBuffer()));
   }
-  return { buffers, minutes: r.minutes };
+  return { buffers, credits: r.credits };
 }

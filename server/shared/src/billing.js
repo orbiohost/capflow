@@ -30,15 +30,28 @@ export function formatMb(mb) {
   return `${value < 10 ? Math.round(value * 10) / 10 : Math.round(value)} MB`;
 }
 
+// ---- credits: what everything costs a user ---
+//
+// One balance for everything the AI does. Worked out in docs/CREDITS-AND-LUNE-PLAN.md: a credit may
+// cost us about 20 paise for AI and 23 paise for captions. What the AI Editor and the Assistant take
+// is set in Admin -> AI Editor (server/api/src/lib/settings.js DEFAULT_AI_EDITOR).
+
+/** Speech to text: 1 credit for every 6 seconds begun, 10 a minute. The worker has the same rule (framity_worker/db.py). */
+export const CAPTION_CREDITS_PER_MINUTE = 10;
+export const captionCredits = (seconds) => (seconds > 0 ? Math.max(1, Math.ceil((seconds * CAPTION_CREDITS_PER_MINUTE) / 60 - 1e-6)) : 0);
+/** AI voice: characters for one credit, 5 credits for 1,000. */
+export const VOICE_CHARS_PER_CREDIT = 200;
+/** AI minutes, the unit before credits (until 2026-12), became ten credits each. */
+export const CREDITS_PER_OLD_MINUTE = 10;
+
+export const creditsInWords = (n) => `${Math.round(n).toLocaleString('en-IN')} credit${Math.round(n) === 1 ? '' : 's'}`;
+
 // Prices are in INR and exclude GST. Yearly = 10x monthly (2 months free).
-// The free plan is free forever, with a one-time credit of minutesPerMonth at sign-up (it never
-// resets). Giving it trialDays turns it into a time-limited
-// trial again: trialDays from sign-up, minutesPerMonth for the whole trial.
+// The free plan is free forever, with creditsPerMonth given once at sign-up (it never resets).
+// Giving it trialDays turns it into a time-limited trial again: creditsPerMonth for the whole trial.
 // storageMb is how much video a user may keep in S3 at once (uploads + preview copies + Studio
 // media). retentionDays: 0 keeps files until the user deletes them, N deletes source videos after N days.
-// Minutes and storage were picked so each paid plan keeps ~40% margin even when a user burns the
-// whole quota and fills their storage, using DEFAULT_COSTS below (₹2.22 per video minute,
-// ₹2.20 per GB-month). Re-check them in Admin -> Costs when your bills change.
+// aiModels: "lite" = Lune Lite only, "all" = Lune High and AI videos too.
 export const DEFAULT_PLANS = [
   {
     // the code stays "free": it's what every account falls back to
@@ -48,7 +61,8 @@ export const DEFAULT_PLANS = [
     tagline: 'Try Framity on a few short clips',
     priceMonthly: 0,
     priceYearly: 0,
-    minutesPerMonth: 2, // a one-time credit at sign-up: never resets
+    creditsPerMonth: 50, // once, at sign-up: never resets
+    aiModels: 'lite',
     trialDays: null, // set a number of days here to turn the free plan back into a time-limited trial
     storageMb: 200,
     retentionDays: 7,
@@ -56,29 +70,27 @@ export const DEFAULT_PLANS = [
     maxResolution: '720p',
     watermark: true,
     transparentExport: false,
-    features: ['2 free minutes at sign-up', '200 MB storage', '720p HD export', 'All caption presets', 'No credit card required'],
+    features: ['50 free credits at sign-up', '200 MB storage', '720p HD export', 'All caption presets', 'No credit card required'],
     isActive: true,
     isFeatured: false,
     sortOrder: 0,
   },
   {
-    // the cheapest way to lose the watermark and get 1080p. At full use it costs us ~₹49
-    // (20 min x ₹2.22 + 2 GB x ₹2.20) against ₹96 left after the gateway: ~48% margin.
-    // Transparent export stays on Basic and up, so ₹199 is still worth the step up.
     code: 'mini',
     name: 'Mini',
     category: 'Hobby creators',
     tagline: 'For a reel or two every week',
     priceMonthly: 99,
     priceYearly: 990,
-    minutesPerMonth: 20,
+    creditsPerMonth: 200,
+    aiModels: 'all',
     storageMb: 2 * 1024,
     retentionDays: 0,
     maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: '1080p',
     watermark: false,
     transparentExport: false,
-    features: ['20 minutes / month', '2 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets'],
+    features: ['200 credits / month', '2 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets'],
     isActive: true,
     isFeatured: false,
     sortOrder: 1,
@@ -90,110 +102,109 @@ export const DEFAULT_PLANS = [
     tagline: 'For your first reels every week',
     priceMonthly: 199,
     priceYearly: 1990,
-    minutesPerMonth: 45,
+    creditsPerMonth: 450,
+    aiModels: 'all',
     storageMb: 5 * 1024,
     retentionDays: 0,
     maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: '1080p',
     watermark: false,
     transparentExport: true,
-    features: ['45 minutes / month', '5 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets', 'Transparent & green-screen export'],
+    features: ['450 credits / month', '5 GB storage', '1080p Full HD export', 'No watermark', 'All caption presets', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: false,
     sortOrder: 2,
   },
   {
-    code: 'starter',
+    // codes of their own: "starter" and "creator" are the old Plus and Pro, whose owners keep them
+    // until their paid time ends, and migrate.js once turned the code "pro" into "creator"
+    code: 'plus',
     name: 'Plus',
     category: 'Individual creators',
     tagline: 'For creators posting a few reels a week',
-    priceMonthly: 499,
-    priceYearly: 4990,
-    minutesPerMonth: 100,
-    storageMb: 20 * 1024,
+    priceMonthly: 399,
+    priceYearly: 3990,
+    creditsPerMonth: 950,
+    aiModels: 'all',
+    storageMb: 10 * 1024,
     retentionDays: 0,
     maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: 'original',
     watermark: false,
     transparentExport: true,
-    features: ['100 minutes / month', '20 GB storage', 'Up to 4K export', 'No watermark', 'Both speech engines', 'Hindi / Hinglish / English translation', 'Transparent & green-screen export'],
+    features: ['950 credits / month', '10 GB storage', 'Up to 4K export', 'No watermark', 'Hindi / Hinglish / English translation', 'Transparent & green-screen export'],
     isActive: true,
     isFeatured: true,
     sortOrder: 3,
   },
   {
-    code: 'creator',
+    code: 'pro27',
     name: 'Pro',
     category: 'Professional creators',
     tagline: 'For daily posting across channels',
-    priceMonthly: 1299,
-    priceYearly: 12990,
-    minutesPerMonth: 280,
-    storageMb: 50 * 1024,
+    priceMonthly: 799,
+    priceYearly: 7990,
+    creditsPerMonth: 2000,
+    aiModels: 'all',
+    storageMb: 25 * 1024,
     retentionDays: 0,
     maxUploadMb: UNLIMITED_UPLOAD,
     maxResolution: 'original',
     watermark: false,
     transparentExport: true,
-    features: ['280 minutes / month', '50 GB storage', 'Original resolution (up to 4K)', 'No watermark', 'Transparent WebM & green screen', 'Custom saved presets'],
+    features: ['2,000 credits / month', '25 GB storage', 'Original resolution (up to 4K)', 'No watermark', 'Transparent WebM & green screen', 'Custom saved presets', 'GST invoice'],
     isActive: true,
     isFeatured: false,
     sortOrder: 4,
   },
-  {
-    code: 'business',
-    name: 'Business',
-    category: 'Agencies & teams',
-    tagline: 'For agencies and teams editing for many clients',
-    priceMonthly: 4199,
-    priceYearly: 41990,
-    minutesPerMonth: 850,
-    storageMb: 200 * 1024,
-    retentionDays: 0,
-    maxUploadMb: UNLIMITED_UPLOAD,
-    maxResolution: 'original',
-    watermark: false,
-    transparentExport: true,
-    features: ['850 minutes / month', '200 GB storage', 'Original resolution (up to 4K)', 'Transparent WebM & green screen', 'GST invoice & priority support'],
-    isActive: true,
-    isFeatured: false,
-    sortOrder: 5,
-  },
 ];
 
-// Extra AI caption minutes a subscriber can buy on top of their plan (INR, excluding GST).
-// Only accounts with an active paid plan can buy them. They never expire and are spent only
-// after the plan's monthly minutes run out, so the monthly reset never touches them.
-// Priced close to cost on purpose (plans are ₹4.4-5/min): with DEFAULT_COSTS (₹2.22/min,
-// ~2.8% gateway) break-even is ~₹2.28/min, and a fully used pack leaves only ~12% / ~1% / ~1%.
-// Unused minutes are the real profit. If Admin -> Costs goes up, raise these or they lose money.
-export const MINUTE_PACKS = [
-  { code: 'min15', minutes: 15, price: 39 },
-  { code: 'min30', minutes: 30, price: 69, isFeatured: true },
-  { code: 'min60', minutes: 60, price: 139 },
+/** Plans that are no longer sold (2026-12). Whoever has one keeps it until the paid time ends. */
+export const RETIRED_PLANS = ['starter', 'creator', 'business'];
+
+/** May this plan use Lune High and make AI videos? A plan saved before the setting existed: all but Free. */
+export const hasLuneHigh = (plan) => (plan?.aiModels ? plan.aiModels === 'all' : !!plan && plan.code !== TRIAL_PLAN);
+
+// Extra credits a subscriber can buy on top of their plan (INR, excluding GST). They never expire and
+// are spent only after the plan's own credits, so the monthly reset never touches them.
+export const CREDIT_PACKS = [
+  { code: 'cr100', credits: 100, price: 49 },
+  { code: 'cr300', credits: 300, price: 129, isFeatured: true },
+  { code: 'cr700', credits: 700, price: 279 },
 ];
+export const findCreditPack = (code) => CREDIT_PACKS.find((p) => p.code === code) || null;
+
+/** What one change by the Assistant usually takes, for "enough for ..." (measured; the exact price follows the work). */
+export const USUAL_CHANGE = { lite: 4, high: 25 };
 
 /**
- * What a number of AI minutes is worth in AI videos and in small changes by the Assistant: one or
- * the other, they come from the same minutes. ai: prices in minutes, from GET /api/site (site.ai).
- * A small change was measured at half a minute to one minute; the whole one is promised.
+ * What a number of credits is worth when all of them go to one thing. ai: prices in credits, from
+ * GET /api/site (site.ai), or null while the AI Editor is off. high: may use Lune High.
  */
-export const aiWorth = (minutes, ai) => ({ videos: ai.video > 0 ? Math.floor(minutes / ai.video) : 0, changes: Math.floor(minutes) });
-
-/** The same for a plan. The Free plan gets a number of each on top of its minutes. */
-export const planAi = (plan, ai) => (plan.priceMonthly ? aiWorth(plan.minutesPerMonth, ai) : { videos: ai.freeVideos, changes: ai.freeChanges });
+export const creditsWorth = (credits, ai, high = true) => ({
+  captionMinutes: Math.floor(credits / CAPTION_CREDITS_PER_MINUTE),
+  voiceChars: Math.floor(credits) * VOICE_CHARS_PER_CREDIT,
+  cutouts: Math.floor(credits / 3),
+  liteChanges: ai ? Math.floor(credits / USUAL_CHANGE.lite) : 0,
+  highChanges: ai && high ? Math.floor(credits / USUAL_CHANGE.high) : 0,
+  videos: ai && high && ai.video > 0 ? Math.floor(credits / ai.video) : 0,
+});
+export const planWorth = (plan, ai) => creditsWorth(plan.creditsPerMonth, ai, hasLuneHigh(plan));
 
 const some = (n, one, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
-/** "12 AI videos or 100 small AI changes" */
-export function aiInWords({ videos, changes }, link = 'or') {
-  return [videos > 0 && some(videos, 'AI video'), changes > 0 && some(changes, 'small AI change')].filter(Boolean).join(` ${link} `);
+/** "95 minutes of captions, 237 small AI changes or 11 AI videos" */
+export function worthInWords({ captionMinutes, liteChanges, videos }) {
+  const parts = [some(captionMinutes, 'minute of captions', 'minutes of captions'), liteChanges > 0 && some(liteChanges, 'small AI change'), videos > 0 && some(videos, 'AI video')].filter(Boolean);
+  return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} or ${parts.at(-1)}` : parts[0];
 }
-
-export const findMinutePack = (code) => MINUTE_PACKS.find((p) => p.code === code) || null;
 
 // What one minute of video costs us. Every number here can be changed in Admin -> Costs.
 export const DEFAULT_COSTS = {
-  usdToInr: 88,
+  usdToInr: 96,
+
+  // Speech to text at Cueito (Wapi Core), and the share of minutes it does; the rest runs on Modal
+  cueitoPerMinuteUsd: 0.0043,
+  cueitoSharePct: 100,
 
   // Modal GPU (transcription). Studio runs on a T4 ($0.59/hr); Nova needs an L4 ($0.80/hr).
   gpuPerHourUsd: 0.59, // Studio engine GPU
@@ -243,7 +254,8 @@ export function minuteCost(input) {
   // blended hourly rate: most minutes go to Studio (T4), the rest to Nova (L4)
   const novaShare = Math.min(Math.max(c.novaSharePct, 0), 100) / 100;
   const gpuHourUsd = c.gpuPerHourUsd * (1 - novaShare) + c.novaGpuPerHourUsd * novaShare;
-  const gpu = (gpuSeconds / 3600) * gpuHourUsd * (1 + c.modalCpuMarkupPct / 100) * c.usdToInr;
+  const cueito = Math.min(Math.max(c.cueitoSharePct, 0), 100) / 100;
+  const gpu = (gpuSeconds / 3600) * gpuHourUsd * (1 + c.modalCpuMarkupPct / 100) * c.usdToInr * (1 - cueito) + c.cueitoPerMinuteUsd * c.usdToInr * cueito;
 
   const gb = c.mbPerMinute / 1024;
   const egress = gb * c.egressMultiplier * c.s3EgressPerGbUsd * c.usdToInr;
@@ -276,14 +288,14 @@ export function planEconomics(plan, input, cycle = 'monthly') {
   const c = withCostDefaults(input);
   const perMinute = minuteCost(c).total;
   const price = cycle === 'yearly' ? num(plan.priceYearly) / 12 : num(plan.priceMonthly);
-  const minutes = num(plan.minutesPerMonth);
+  const credits = num(plan.creditsPerMonth);
 
   const gst = price * (c.gstRate / 100);
   const gatewayFee = price * gatewayRate(c);
   const net = price - gatewayFee;
-  const minutesCost = minutes * perMinute;
+  const creditsCost = (credits / CAPTION_CREDITS_PER_MINUTE) * perMinute; // all on captions, the dearest use
   const storageCost = storageMonthlyCost(plan, c);
-  const maxCost = minutesCost + storageCost;
+  const maxCost = creditsCost + storageCost;
   const expectedCost = maxCost * (c.expectedUsagePct / 100);
 
   const profitMax = net - maxCost;
@@ -293,7 +305,7 @@ export function planEconomics(plan, input, cycle = 'monthly') {
 
   // price that still leaves targetMarginPct when the whole quota is used
   const divisor = 1 - gatewayRate(c) - c.targetMarginPct / 100;
-  const suggested = minutes > 0 && divisor > 0 ? Math.ceil(maxCost / divisor / 100) * 100 - 1 : 0;
+  const suggested = credits > 0 && divisor > 0 ? Math.ceil(maxCost / divisor / 100) * 100 - 1 : 0;
 
   return {
     price,
@@ -301,7 +313,7 @@ export function planEconomics(plan, input, cycle = 'monthly') {
     customerPays: price + gst,
     gatewayFee,
     net,
-    minutesCost,
+    creditsCost,
     storageCost,
     maxCost,
     expectedCost,
@@ -311,6 +323,7 @@ export function planEconomics(plan, input, cycle = 'monthly') {
     marginExpected,
     suggestedMonthly: Math.max(suggested, 0),
     perMinute,
+    perCredit: perMinute / CAPTION_CREDITS_PER_MINUTE,
   };
 }
 

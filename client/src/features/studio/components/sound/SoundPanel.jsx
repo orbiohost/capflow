@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Check, ChevronDown, ChevronRight, Code, Loader2, Mic, Music2, Pencil, Play, Plus, RefreshCw, Square, Star, Upload, Volume2, X, Zap } from 'lucide-react';
 import { KIT_HELP, MAX_CODE_SOUND, MAX_SOUND_CODE } from '@framity/shared/studio/soundKit';
 import {
-  MAX_VOICE_HINT, MAX_VOICE_SEED, VOICES, VOICE_EMOTIONS, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, VOICE_STYLES, spokenWords, voiceMinutes, voiceTags,
+  MAX_VOICE_HINT, MAX_VOICE_SEED, VOICES, VOICE_EMOTIONS, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, VOICE_STYLES, spokenWords, voiceCredits, voiceTags,
 } from '@framity/shared/studio/voices';
 import { useOpenStudio as useStudio } from '../../store';
 import { projectDuration } from '../../model';
@@ -179,7 +179,7 @@ function VoicePage() {
 
 function WriteVoice({ v, set }) {
   const t = useT();
-  const [info, setInfo] = useState(null); // { available, minutes } from the server, or { error }
+  const [info, setInfo] = useState(null); // { available, credits } from the server, or { error }
   const [busy, run] = useBusy();
   const [step, setStep] = useState('');
   const [late, setLate] = useState([]); // captions whose voice is longer than the time they have
@@ -202,7 +202,7 @@ function WriteVoice({ v, set }) {
   }, [v.id, v.show]);
 
   const lines = v.lines ? v.lines.map((l) => l.text) : v.text.trim() ? [v.text.trim()] : [];
-  const minutes = lines.reduce((sum, l) => sum + voiceMinutes(l), 0);
+  const credits = voiceCredits(lines);
   const count = lines.reduce((sum, l) => sum + [...l].length, 0);
   const said = lines.reduce((sum, l) => sum + [...spokenWords(l)].length, 0); // [happy] is not read out
   const instructions = v.hint.trim();
@@ -251,7 +251,7 @@ function WriteVoice({ v, set }) {
     else S().notify(t('The captions have no words yet'));
   };
   const shown = VOICES.filter(([, , , sex, tags]) => v.show === 'all' || v.show === sex || tags.includes(v.show));
-  const tooFew = info?.minutes != null && minutes > info.minutes + 1e-9 && kept.current?.key !== key;
+  const tooFew = info?.credits != null && credits > info.credits + 1e-9 && kept.current?.key !== key;
 
   return (
     <>
@@ -268,9 +268,9 @@ function WriteVoice({ v, set }) {
           <textarea className="st-textarea sp-text" rows={5} maxLength={5000} value={v.text} onChange={(e) => set({ text: e.target.value })} placeholder={t('Type or paste what to say, in any language…')} aria-label={t('What to say')} />
         )}
         <p className="sp-count" data-bad={tooFew || undefined}>
-          {count > 0 && <>{count.toLocaleString()} {t('characters')} · {t('about')} {plainLength(said / 15 / v.speed)} · {minutes.toFixed(2)} {t('AI minutes')}</>}
-          {count > 0 && info?.minutes != null && ' · '}
-          {info?.minutes != null && <>{info.minutes.toFixed(1)} {t('AI minutes left')}</>}
+          {count > 0 && <>{count.toLocaleString()} {t('characters')} · {t('about')} {plainLength(said / 15 / v.speed)} · {credits} {t(credits === 1 ? 'credit' : 'credits')}</>}
+          {count > 0 && info?.credits != null && ' · '}
+          {info?.credits != null && <>{Math.floor(info.credits)} {t('credits left')}</>}
         </p>
         <div className="flex flex-wrap gap-1.5">
           <Btn size="sm" disabled={!words} title={words ? '' : t('Select a text layer first')} onClick={() => set({ text: words, lines: null })}>{t('Use selected text')}</Btn>
@@ -310,13 +310,13 @@ function WriteVoice({ v, set }) {
         </div>
         <div className="flex flex-wrap gap-1.5">
           {(v.speed !== VOICE_SPEED.rest || v.pitch !== VOICE_PITCH.rest) && <Btn size="sm" variant="ghost" onClick={() => set({ speed: VOICE_SPEED.rest, pitch: VOICE_PITCH.rest })}>{t('Normal speed and pitch')}</Btn>}
-          <Btn size="sm" variant="ghost" title={t('Reads the same text in another way. Uses minutes like a new voice.')} onClick={() => set({ seed: Math.floor(Math.random() * MAX_VOICE_SEED) })}><RefreshCw className="w-3.5 h-3.5" />{t('Another take')}</Btn>
+          <Btn size="sm" variant="ghost" title={t('Reads the same text in another way. Uses credits like a new voice.')} onClick={() => set({ seed: Math.floor(Math.random() * MAX_VOICE_SEED) })}><RefreshCw className="w-3.5 h-3.5" />{t('Another take')}</Btn>
         </div>
       </Section>
-      <p className="sp-note px-3 py-2.5">{t('Listen and Add use your minutes once for the same text. Tell your viewers when a voice is made by AI.')}</p>
+      <p className="sp-note px-3 py-2.5">{t('Listen and Add use your credits once for the same text. Tell your viewers when a voice is made by AI.')}</p>
       <div className="sp-actions">
         {off && <p className="st-hint">{info.error || t('Text to voice is not available right now.')}</p>}
-        {tooFew && <p className="st-hint">{t('Not enough AI minutes for this text.')} <a href="/billing" target="_blank" rel="noreferrer">{t('Get more minutes')}</a></p>}
+        {tooFew && <p className="st-hint">{t('Not enough credits for this text.')} <a href="/billing" target="_blank" rel="noreferrer">{t('Get more credits')}</a></p>}
         {step && <p className="st-hint flex items-center gap-1.5"><Loader2 className="w-3.5 h-3.5 animate-spin" />{step}…</p>}
         <div className="flex gap-2">
           {!v.lines && <Btn disabled={!lines.length || off || tooFew || (!!busy && busy !== 'listen')} onClick={busy === 'listen' ? () => stop.current?.abort() : listen}>

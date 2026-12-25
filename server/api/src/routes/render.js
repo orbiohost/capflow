@@ -30,7 +30,7 @@ router.post(
     renderOptions.watermarkText = renderOptions.watermarkText.replace(/[{}\\\r\n]/g, '').slice(0, 40);
 
     // the plan decides watermark, top resolution and transparent exports, whatever the browser asked for
-    const { plan } = await assertCanProcess(req.user.id, { needMinutes: false });
+    const { plan } = await assertCanProcess(req.user.id, { needCredits: false });
     if (plan.watermark) renderOptions.watermark = true;
     if (plan.maxResolution === '720p') renderOptions.resolution = '720p';
     else if (plan.maxResolution === '1080p' && renderOptions.resolution === 'original') renderOptions.resolution = '1080p';

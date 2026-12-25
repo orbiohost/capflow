@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { fixedMonthlyCost, minuteCost, planEconomics } from '@framity/shared';
+import { fixedMonthlyCost, CAPTION_CREDITS_PER_MINUTE, minuteCost, planEconomics } from '@framity/shared';
 import { prisma } from '../../db.js';
 import { checkCueito, cueitoKey, defaultSpeechModel } from '../../lib/cueito.js';
 import { badRequest } from '../../lib/errors.js';
@@ -137,7 +137,7 @@ router.get('/overview', async (_req, res) => {
 
   const freeUsers = await prisma.user.count({ where: { role: 'user', plan: 'free' } });
 
-  const [plans, costs, userCount, newUsers, suspended, payingUsers, usageRows, paidInvoices, unpaidInvoices, jobGroups, recentUsers, aiDays, aiMinutes] =
+  const [plans, costs, userCount, newUsers, suspended, payingUsers, usageRows, paidInvoices, unpaidInvoices, jobGroups, recentUsers, aiDays, aiCredits] =
     await Promise.all([
       listPlans(),
       getCosts(),
@@ -146,8 +146,8 @@ router.get('/overview', async (_req, res) => {
       prisma.user.count({ where: { status: 'suspended' } }),
       prisma.user.findMany({ where: { role: 'user', plan: { not: 'free' } }, select: { plan: true, billingCycle: true } }),
       prisma.user.findMany({
-        where: { usageResetAt: { gte: monthStart }, monthlyUsageMinutes: { gt: 0 } },
-        select: { plan: true, monthlyUsageMinutes: true },
+        where: { usageResetAt: { gte: monthStart }, creditsUsed: { gt: 0 } },
+        select: { plan: true, creditsUsed: true },
       }),
       prisma.invoice.findMany({
         where: { status: 'paid', paidAt: { gte: sixMonthsAgo } },
@@ -162,7 +162,7 @@ router.get('/overview', async (_req, res) => {
         select: { id: true, email: true, name: true, plan: true, createdAt: true },
       }),
       prisma.aiSpend.aggregate({ where: { id: { gte: `${monthKey(now)}-01` } }, _sum: { dollars: true } }),
-      prisma.usageEvent.aggregate({ where: { createdAt: { gte: monthStart }, kind: { startsWith: 'ai-' } }, _sum: { minutes: true } }),
+      prisma.usageEvent.aggregate({ where: { createdAt: { gte: monthStart }, kind: { startsWith: 'ai-' } }, _sum: { credits: true } }),
     ]);
 
   const planByCode = Object.fromEntries(plans.map((p) => [p.code, p]));
@@ -198,12 +198,12 @@ router.get('/overview', async (_req, res) => {
   const thisMonth = months[months.length - 1];
 
   // what this month's processing has cost so far
-  const perMinute = minuteCost(costs).total;
-  const minutesUsed = usageRows.reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
-  const freeMinutes = usageRows.filter((u) => u.plan === 'free').reduce((sum, u) => sum + u.monthlyUsageMinutes, 0);
-  // minutes the AI used are not transcribed: they cost what Google asked for them
-  const ai = { minutes: aiMinutes._sum.minutes || 0, cost: (aiDays._sum.dollars || 0) * costs.usdToInr };
-  const variableCost = Math.max(0, minutesUsed - ai.minutes) * perMinute + ai.cost;
+  const perCredit = minuteCost(costs).total / CAPTION_CREDITS_PER_MINUTE;
+  const creditsUsed = usageRows.reduce((sum, u) => sum + (u.creditsUsed || 0), 0);
+  const freeCredits = usageRows.filter((u) => u.plan === 'free').reduce((sum, u) => sum + (u.creditsUsed || 0), 0);
+  // credits the AI used are not captions: they cost what Google asked for them
+  const ai = { credits: aiCredits._sum.credits || 0, cost: (aiDays._sum.dollars || 0) * costs.usdToInr };
+  const variableCost = Math.max(0, creditsUsed - ai.credits) * perCredit + ai.cost;
   const fixedCost = fixedMonthlyCost(costs);
 
   const jobs = Object.fromEntries(jobGroups.map((g) => [g.status, g._count._all]));
@@ -218,7 +218,7 @@ router.get('/overview', async (_req, res) => {
       unpaid: { count: unpaidInvoices._count, total: unpaidInvoices._sum.total || 0 },
       months,
       planBreakdown,
-      usage: { minutes: minutesUsed, freeMinutes, perMinute, variableCost, fixedCost, ai },
+      usage: { credits: creditsUsed, freeCredits, perCredit, variableCost, fixedCost, ai },
       profitThisMonth: thisMonth.revenue - variableCost - fixedCost,
       jobs,
       storageMb: await storageMb(),

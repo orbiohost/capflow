@@ -31,7 +31,7 @@ function Summary({ quote, plan, cycle }) {
               {cycle === 'once' ? 'One-time' : cycle}
             </span>
           </div>
-          {plan.kind === 'minutes' && <div className="mt-0.5 text-[12px] text-white/45">Added to your balance right away · never expire</div>}
+          {plan.kind === 'credits' && <div className="mt-0.5 text-[12px] text-white/45">Added to your balance right away · never expire</div>}
           {quote.periodStart && (
             <div className="mt-0.5 text-[12px] text-white/45 tabular-nums">
               {day(quote.periodStart)} → {day(quote.periodEnd)}
@@ -169,7 +169,7 @@ export function CheckoutSheet({ session, onMethod, onPay, onRecheck, onClose }) 
             body={error || 'Your payment is still being processed.'}
           >
             <p className="mt-2 text-[12px] text-white/40 max-w-[340px] mx-auto">
-              Don&apos;t pay again. If money left your account, your {plan.kind === 'minutes' ? 'minutes are added' : 'plan switches on'} automatically once
+              Don&apos;t pay again. If money left your account, your {plan.kind === 'credits' ? 'credits are added' : 'plan switches on'} automatically once
               Razorpay confirms it.
             </p>
             <div className="mt-6 flex justify-center gap-2">

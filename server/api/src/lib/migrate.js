@@ -1,13 +1,18 @@
-import { DEFAULT_PLANS } from '@framity/shared';
+import { CREDITS_PER_OLD_MINUTE, DEFAULT_PLANS, RETIRED_PLANS } from '@framity/shared';
+import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { clearPlanCache, listPlans, trialEndFor } from './plans.js';
 
 // Accounts created before plans/billing existed lack the new fields. Fill them in once at
 // startup so filters like status = "active" match them too. Cheap when nothing is missing.
 export async function migrate() {
+  // The change to credits may only be made by the released server, or on a database of this computer:
+  // a developer's API can be connected to the live database, whose server still counts in minutes.
+  const toCredits = config.isProd || /^mongodb:\/\/(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL || '');
+  if (toCredits) await minutesToCredits(); // first: everything below reads credits
   const steps = [
     prisma.user.updateMany({ where: { status: { isSet: false } }, data: { status: 'active' } }),
-    prisma.user.updateMany({ where: { bonusMinutes: { isSet: false } }, data: { bonusMinutes: 0 } }),
+    prisma.user.updateMany({ where: { bonusCredits: { isSet: false } }, data: { bonusCredits: 0 } }),
     // the old "pro" tier became Creator Pro
     prisma.user.updateMany({ where: { plan: 'pro' }, data: { plan: 'creator' } }),
   ];
@@ -26,13 +31,14 @@ export async function migrate() {
   await featurePlus();
   await removeUploadLimits();
   await addMiniPlan();
+  if (toCredits) await newPlans();
 
   // free accounts from before trials existed get a full trial from today instead of being cut off
   const trialEndsAt = await trialEndFor();
   if (trialEndsAt) {
     const given = await prisma.user.updateMany({
       where: { plan: 'free', trialEndsAt: { isSet: false } },
-      data: { trialEndsAt, monthlyUsageMinutes: 0, usageResetAt: new Date() },
+      data: { trialEndsAt, creditsUsed: 0, usageResetAt: new Date() },
     });
     if (given.count) console.log(`migrate: started a trial for ${given.count} existing free account(s)`);
   }
@@ -76,9 +82,9 @@ async function endFreeTrial() {
   if (!free || free.name !== 'Free Trial') return;
   const { code, ...spec } = DEFAULT_PLANS.find((p) => p.code === 'free');
   await prisma.plan.update({ where: { code: 'free' }, data: spec });
-  // minutes already used still count: the free minutes are a one-time credit, so nobody gets a top-up
+  // what was used already still counts: the free credits are a one-time credit, so nobody gets a top-up
   clearPlanCache();
-  console.log('migrate: free trial is now a free plan with one-time minutes');
+  console.log('migrate: free trial is now a free plan with one-time credits');
 }
 
 // Upload limits were raised (free 1 GB, starter 10 GB, creator & business unlimited). Plans still
@@ -91,8 +97,8 @@ async function raiseUploadLimits() {
   const plans = await prisma.plan.findMany({ where: { code: { in: Object.keys(OLD_UPLOAD_DEFAULTS) } } });
   let updated = 0;
   for (const plan of plans) {
-    if (plan.maxUploadMb !== OLD_UPLOAD_DEFAULTS[plan.code]) continue;
     const fresh = DEFAULT_PLANS.find((p) => p.code === plan.code);
+    if (!fresh || plan.maxUploadMb !== OLD_UPLOAD_DEFAULTS[plan.code]) continue;
     const line = fresh.features.find((f) => UPLOAD_FEATURE.test(f));
     const others = (plan.features || []).filter((f) => !UPLOAD_FEATURE.test(f));
     // the upload line goes second, right after the minutes
@@ -152,7 +158,7 @@ async function renamePlans() {
   let renamed = 0;
   for (const [code, [from, to]] of Object.entries(OLD_NAMES)) {
     const fresh = DEFAULT_PLANS.find((p) => p.code === code);
-    const { count } = await prisma.plan.updateMany({ where: { code, name: from }, data: { name: to, tagline: fresh.tagline } });
+    const { count } = await prisma.plan.updateMany({ where: { code, name: from }, data: { name: to, ...(fresh ? { tagline: fresh.tagline } : {}) } });
     renamed += count;
   }
   if (renamed) {
@@ -167,7 +173,7 @@ async function featurePlus() {
   const marker = 'migration:featured-plus';
   if (await prisma.setting.findUnique({ where: { id: marker } })) return;
   const plus = await prisma.plan.findUnique({ where: { code: 'starter' } });
-  if (plus) {
+  if (plus) { // (a fresh database has the new Plus, which is highlighted already)
     await prisma.plan.updateMany({ where: { isFeatured: true }, data: { isFeatured: false } });
     await prisma.plan.update({ where: { code: 'starter' }, data: { isFeatured: true } });
     clearPlanCache();
@@ -209,4 +215,53 @@ async function removeUploadLimits() {
     console.log(`migrate: removed the file size limit from ${updated} plan(s)`);
   }
   await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
+}
+
+// AI minutes became credits: ten for each (docs/CREDITS-AND-LUNE-PLAN.md). Documents get the new fields
+// next to the old ones, which nothing reads any more. Rounded in the user's favour. A document that has
+// the new field is left alone, so this may run at every start, and a second server can't do it twice.
+async function minutesToCredits() {
+  const times = (field, round) => ({ [round]: { $round: [{ $multiply: [{ $ifNull: [`$${field}`, 0] }, CREDITS_PER_OLD_MINUTE] }, 4] } });
+  const convert = async (collection, marker, fields) => {
+    const { nModified = 0 } = await prisma.$runCommandRaw({ update: collection, updates: [{ q: { [marker]: { $exists: false } }, u: [{ $set: fields }], multi: true }] });
+    if (nModified) console.log(`migrate: ${collection}: minutes of ${nModified} row(s) are credits now`);
+  };
+  await convert('User', 'creditsUsed', { creditsUsed: times('monthlyUsageMinutes', '$floor'), bonusCredits: times('bonusMinutes', '$ceil'), topupCredits: times('topupMinutes', '$ceil') });
+  await convert('Plan', 'creditsPerMonth', { creditsPerMonth: { $toInt: times('minutesPerMonth', '$ceil') } });
+  await convert('UsageEvent', 'credits', { credits: times('minutes', '$ceil') });
+  await convert('Payment', 'credits', { credits: times('minutes', '$ceil') });
+  await convert('AiEdit', 'credits', { credits: times('minutes', '$ceil') });
+  await convert('AiRequest', 'credits', { credits: times('minutes', '$ceil') });
+}
+
+const MINUTES_FEATURE = /\b(minutes?|min)\b/i;
+
+// The plans of 2027: Free, Mini and Basic in credits, new Plus (₹399) and Pro (₹799) with codes of their
+// own, the old Plus, Pro and Business no longer sold. Runs once (a Setting row marks it), so what an
+// admin changes afterwards stays.
+async function newPlans() {
+  const marker = 'migration:credit-plans';
+  if (await prisma.setting.findUnique({ where: { id: marker } })) return;
+  for (const spec of DEFAULT_PLANS) {
+    const old = await prisma.plan.findUnique({ where: { code: spec.code } });
+    if (!old) await prisma.plan.create({ data: spec });
+    else {
+      const line = spec.features.find((f) => /credits/i.test(f));
+      const features = [line, ...(old.features || []).filter((f) => !MINUTES_FEATURE.test(f) && !/credits/i.test(f))];
+      await prisma.plan.update({ where: { code: spec.code }, data: { creditsPerMonth: spec.creditsPerMonth, aiModels: spec.aiModels, priceMonthly: spec.priceMonthly, priceYearly: spec.priceYearly, sortOrder: spec.sortOrder, isFeatured: spec.isFeatured, isActive: true, features } });
+    }
+  }
+  for (const plan of await prisma.plan.findMany({ where: { code: { in: RETIRED_PLANS } } })) {
+    const features = [`${plan.creditsPerMonth.toLocaleString('en-IN')} credits / month`, ...(plan.features || []).filter((f) => !MINUTES_FEATURE.test(f))];
+    await prisma.plan.update({ where: { code: plan.code }, data: { isActive: false, isFeatured: false, aiModels: 'all', features } });
+  }
+  // the prices of the AI Editor are credits now (new names, so saved ones don't count), and nobody gets a free AI video
+  const read = async (id) => { const row = await prisma.setting.findUnique({ where: { id } }); try { return row && JSON.parse(row.value); } catch { return null; } };
+  const keep = (id, value) => prisma.setting.update({ where: { id }, data: { value: JSON.stringify(value) } });
+  const ai = await read('aiEditor'), costs = await read('costs');
+  if (ai) await keep('aiEditor', { ...ai, freeVideos: 0 });
+  if (Number(costs?.usdToInr) === 88) await keep('costs', { ...costs, usdToInr: 96 }); // the old default; the rupee was at 95.89 in September 2026
+  clearPlanCache();
+  await prisma.setting.create({ data: { id: marker, value: new Date().toISOString() } });
+  console.log('migrate: the plans are in credits, with the new Plus and Pro');
 }

@@ -3,12 +3,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { RotateCcw, Save } from 'lucide-react';
-import { DEFAULT_COSTS, breakEven, fixedMonthlyCost, formatMb, minuteCost, planEconomics } from '@framity/shared';
+import { CAPTION_CREDITS_PER_MINUTE, DEFAULT_COSTS, breakEven, fixedMonthlyCost, formatMb, minuteCost, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import { Badge, Button, Card, ErrorNote, Field, NumberInput, PageHeader, Spinner, Table } from '@/features/admin/components/ui';
 
 // Inputs grouped the way the bills arrive
 const GROUPS = [
+  {
+    title: 'Cueito (transcription)',
+    fields: [
+      ['cueitoPerMinuteUsd', 'Speech to text ($/minute)', 'Their price for one minute of sound'],
+      ['cueitoSharePct', 'Minutes done by Cueito (%)', 'The rest runs on Modal'],
+    ],
+  },
   {
     title: 'Modal GPU (transcription)',
     fields: [
@@ -169,7 +176,7 @@ export default function AdminCostsPage() {
               columns={[
                 { key: 'name', label: 'Plan', render: (p) => <span className="text-white font-medium">{p.name}</span> },
                 { key: 'price', label: 'Price', align: 'right', render: (p) => inr(p.priceMonthly) },
-                { key: 'min', label: 'Minutes', align: 'right', render: (p) => (p.trialDays ? `${p.minutesPerMonth} / trial` : p.minutesPerMonth) },
+                { key: 'min', label: 'Credits', align: 'right', render: (p) => (p.trialDays ? `${p.creditsPerMonth} / trial` : p.creditsPerMonth) },
                 {
                   key: 'store',
                   label: 'Storage',
@@ -255,22 +262,22 @@ export default function AdminCostsPage() {
   );
 }
 
-/** What Google asked in the last 30 days, and what a minute spent on AI costs next to one of captions. */
+/** What Google asked in the last 30 days, and what a credit spent on AI costs next to one of captions. */
 function AiCosts({ ai, costs, perMinute }) {
   const spent = ai.days.reduce((n, d) => n + d.dollars, 0) * costs.usdToInr;
-  const paid = ai.assistant.reduce((n, a) => n + a.paidDollars, 0) * costs.usdToInr, minutes = ai.assistant.reduce((n, a) => n + a.minutes, 0);
-  const videos = ai.recent.filter((r) => r.status === 'ready' && r.charged && r.minutes > 0), of = (k) => videos.reduce((n, r) => n + (r[k] || 0), 0);
+  const paid = ai.assistant.reduce((n, a) => n + a.paidDollars, 0) * costs.usdToInr, credits = ai.assistant.reduce((n, a) => n + a.credits, 0);
+  const videos = ai.recent.filter((r) => r.status === 'ready' && r.charged && r.credits > 0), of = (k) => videos.reduce((n, r) => n + (r[k] || 0), 0);
   return (
     <Card title="AI Editor and Assistant" actions={<Link href="/admin/ai-editor" className="text-xs text-brand">Prices and limits</Link>}>
       <div className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-        <Mini label="Google, 30 days" value={inr(spent)} />
-        <Mini label="Assistant, a minute" value={minutes ? inr(paid / minutes, 2) : '—'} />
-        <Mini label="AI videos, a minute" value={videos.length ? inr((of('cost') * costs.usdToInr) / of('minutes'), 2) : '—'} />
-        <Mini label="Captions, a minute" value={inr(perMinute, 2)} />
+        <Mini label="All AI, 30 days" value={inr(spent)} />
+        <Mini label="Assistant, a credit" value={credits ? inr(paid / credits, 2) : '—'} />
+        <Mini label="AI videos, a credit" value={videos.length ? inr((of('cost') * costs.usdToInr) / of('credits'), 2) : '—'} />
+        <Mini label="Captions, a credit" value={inr(perMinute / CAPTION_CREDITS_PER_MINUTE, 2)} />
       </div>
       <p className="px-5 pb-4 text-xs text-white/40">
-        The Assistant takes one minute for every {inr(ai.settings.rupeesPerMinute, 2)} it costs. AI videos: the latest {videos.length} that were paid for.
-        The plan table above counts every minute as a caption minute.
+        The Assistant takes one credit for every {inr(ai.settings.rupeesPerCredit, 2)} it costs. AI videos: the latest {videos.length} that were paid for.
+        The plan table above counts every credit as a caption credit.
       </p>
     </Card>
   );

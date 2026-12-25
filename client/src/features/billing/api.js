@@ -5,8 +5,8 @@ export const billingApi = {
   plans: () => api('/api/plans'),
   saveDetails: (body) => api('/api/billing/details', { method: 'PUT', body }),
   checkout: (planCode, cycle) => api('/api/billing/checkout', { method: 'POST', body: { planCode, cycle } }),
-  // an extra AI-minutes pack on top of an active plan
-  checkoutMinutes: (packCode) => api('/api/billing/checkout-minutes', { method: 'POST', body: { packCode } }),
+  // an extra credit pack on top of an active plan
+  checkoutCredits: (packCode) => api('/api/billing/checkout-credits', { method: 'POST', body: { packCode } }),
   verify: (body) => api('/api/billing/verify', { method: 'POST', body }),
   invoices: () => api('/api/billing/invoices'),
   invoice: (id) => api(`/api/billing/invoices/${id}`),
@@ -81,7 +81,7 @@ export async function payWithRazorpay(checkout, { method = 'upi' } = {}) {
       currency: checkout.currency,
       name: checkout.name,
       description: checkout.description,
-      image: `${window.location.origin}/icon.svg`,
+      image: `${window.location.origin}/icons/icon-192.png`,
       prefill: { ...checkout.prefill, method },
       readonly: { email: true },
       remember_customer: false,

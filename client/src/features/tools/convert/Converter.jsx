@@ -72,7 +72,7 @@ export function Converter() {
           </>
         )}
       </button>
-      <p className="mt-2.5 px-1 flex items-start gap-1.5 text-[12px] text-white/40"><Lock className="w-3.5 h-3.5 shrink-0 mt-px" /> Your files stay on this device. Nothing is uploaded, and it uses none of your storage or AI minutes.</p>
+      <p className="mt-2.5 px-1 flex items-start gap-1.5 text-[12px] text-white/40"><Lock className="w-3.5 h-3.5 shrink-0 mt-px" /> Your files stay on this device. Nothing is uploaded, and it uses none of your storage or credits.</p>
 
       {kinds.length > 0 && (
         <section className="mt-6 rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-4 sm:p-5" aria-label="Settings">

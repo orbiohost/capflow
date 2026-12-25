@@ -1,6 +1,6 @@
 'use client';
 
-import { CUTOUT_MINUTES, cutoutOf, photoOf } from '@framity/shared/studio/photoCutout';
+import { CUTOUT_CREDITS, cutoutOf, photoOf } from '@framity/shared/studio/photoCutout';
 import { useOpenStudio as useStudio } from '../store';
 import { findClip } from '../scope';
 import { useT } from '../i18n';
@@ -17,7 +17,7 @@ export function PhotoCutoutButton({ clipId, className = '' }) {
   });
   if (state === 'cut') return <button type="button" className={`st-btn sm ${className}`} onClick={() => putBackgroundBack(clipId)}>{t('Put background back')}</button>;
   return (
-    <button type="button" className={`st-btn sm ${className}`} title={state === 'photo' ? `${CUTOUT_MINUTES} ${t('AI minutes')}` : undefined} onClick={() => cutOutClip(clipId)}>
+    <button type="button" className={`st-btn sm ${className}`} title={state === 'photo' ? `${CUTOUT_CREDITS} ${t('credits')}` : undefined} onClick={() => cutOutClip(clipId)}>
       {t('Cut out')}
     </button>
   );

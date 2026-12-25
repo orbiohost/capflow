@@ -43,7 +43,7 @@ export default function RegisterPage() {
     <>
       <div className="mb-8">
         <div className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full bg-brand/10 border border-brand/25 text-[12px] font-medium text-brand-soft mb-5">
-          <Gift className="w-3.5 h-3.5" /> Free · 2 minutes · 200 MB storage
+          <Gift className="w-3.5 h-3.5" /> Free · 50 credits · 200 MB storage
         </div>
         <h1 className="text-[32px] leading-tight font-bold tracking-[-0.035em] text-white">Create your account</h1>
         <p className="mt-2 text-[15px] text-white/55">No credit card needed. You&apos;ll be captioning in a minute.</p>

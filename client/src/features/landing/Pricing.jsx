@@ -6,7 +6,8 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, Building2, Check, Mail, MessageCircle, Minus } from 'lucide-react';
-import { aiInWords, DEFAULT_PLANS, formatMb as formatMbSafe, planAi } from '@framity/shared';
+import { CAPTION_CREDITS_PER_MINUTE, DEFAULT_PLANS, formatMb as formatMbSafe, planWorth, VOICE_CHARS_PER_CREDIT, worthInWords } from '@framity/shared';
+import { CUTOUT_CREDITS } from '@framity/shared/studio/photoCutout';
 import { cn } from '@/lib/cn';
 import { compareGroups, CONTACT_PLANS, NO, YES, planCaveat, planPoints, rowDiffers } from './planCompare';
 import { useSite } from '@/lib/site';
@@ -147,8 +148,8 @@ function BusinessSection({ plan, cycle }) {
   const whatsapp = phone.length >= 10 ? `https://wa.me/${phone.length === 10 ? `91${phone}` : phone}?text=${subject}` : null;
   const from = cycle === 'yearly' ? Math.round(plan.priceYearly / 12) : plan.priceMonthly;
   const points = [
-    `${plan.minutesPerMonth}+ AI minutes a month, or a custom amount`,
-    site?.ai && `Enough for ${aiInWords(planAi(plan, site.ai))}`,
+    `${plan.creditsPerMonth}+ credits a month, or a custom amount`,
+    `Enough for ${worthInWords(planWorth(plan, site?.ai))}`,
     `${formatMbSafe(plan.storageMb)} cloud storage`,
     `${plan.maxResolution === 'original' ? 'Up to 4K' : plan.maxResolution} export${plan.transparentExport ? ', transparent & green screen' : ''}`,
     'GST invoice with your company GSTIN',
@@ -167,7 +168,7 @@ function BusinessSection({ plan, cycle }) {
             For agencies and teams
           </h3>
           <p className="mt-2 text-[14px] leading-relaxed text-white/55">
-            Editing for many clients, or need more minutes than Pro? Tell us what you make and we&apos;ll set up a plan that fits.
+            Editing for many clients, or need more credits than Pro? Tell us what you make and we&apos;ll set up a plan that fits.
           </p>
         </div>
         <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-2.5 text-[13.5px] text-white/75">
@@ -364,22 +365,23 @@ function CompareTwo({ plans, cycle, offerState, diffOnly, top, ai }) {
   );
 }
 
-/** What takes AI minutes, how many, and what takes none. */
-function MinutesGuide({ ai }) {
+/** What takes credits, how many, and what takes none. */
+function CreditsGuide({ ai }) {
   const rows = [
     ...(ai ? [
-      ['A finished AI video', `${ai.video} minutes`, 'With plan, titles, music and AI voice'],
-      ['Another version of it', `${ai.version} minutes`, 'Shorter, another shape or another language'],
-      ['A small change by the Assistant', '\u00bd to 1 minute', `Larger ones take more. It asks before it uses more than ${ai.asksAt}`],
+      ['A finished AI video', `${ai.video} credits`, 'With plan, titles, music and AI voice'],
+      ['Another version of it', `${ai.version} credits`, 'Shorter, another shape or another language'],
+      ['A change with Lune Lite', '1 to 5 credits', `Everyday changes in the Studio, on every plan. Never more than ${ai.liteMax}`],
+      ['A change with Lune High', '15 to 40 credits', `On paid plans. It follows the work, and it asks before it uses more than ${ai.asksAt}`],
     ] : []),
-    ['Captions', '1 minute', 'For each minute of video'],
-    ['An AI voice', '1 minute', 'For about 1,000 characters of text'],
-    ['A photo cutout', '\u00bc minute', 'The background of a product or any photo removed'],
+    ['Captions', `${CAPTION_CREDITS_PER_MINUTE} credits`, 'For each minute of video'],
+    ['An AI voice', '1 credit', `For every ${VOICE_CHARS_PER_CREDIT} characters of text`],
+    ['A photo cutout', `${CUTOUT_CREDITS} credits`, 'The background of a product or any photo removed'],
     ['Editing, effects, music, export', 'None', 'As much as you like, on every plan'],
   ];
   return (
-    <section className="mt-16" aria-labelledby="minutes-heading">
-      <h3 id="minutes-heading" className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-white">What AI minutes are for</h3>
+    <section className="mt-16" aria-labelledby="credits-heading">
+      <h3 id="credits-heading" className="text-[24px] sm:text-[28px] font-semibold tracking-[-0.02em] text-white">What credits are for</h3>
       <p className="mt-1 text-[14px] text-white/50">One balance for everything. Use it the way you like, and top it up on any paid plan.</p>
       <dl className="mt-6 grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
         {rows.map(([what, takes, note]) => (
@@ -440,7 +442,7 @@ export function Pricing({ heading = true, compare = false }) {
       {business && <BusinessSection plan={business} cycle={cycle} />}
       <p className="mt-6 text-center text-[12.5px] text-white/40">Pay with UPI, cards or netbanking via Razorpay. Every payment comes with a GST invoice.</p>
 
-      <MinutesGuide ai={ai} />
+      <CreditsGuide ai={ai} />
 
       <div id="compare" className="mt-20 scroll-mt-24">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-2">

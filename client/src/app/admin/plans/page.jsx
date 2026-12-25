@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Pencil, Plus, Star, Trash2 } from 'lucide-react';
-import { formatMb, RESOLUTIONS, planEconomics } from '@framity/shared';
+import { formatMb, hasLuneHigh, RESOLUTIONS, planEconomics } from '@framity/shared';
 import { adminApi, inr } from '@/features/admin/api';
 import {
   Badge,
@@ -27,7 +27,7 @@ const BLANK = {
   tagline: '',
   priceMonthly: 0,
   priceYearly: 0,
-  minutesPerMonth: 60,
+  creditsPerMonth: 60,
   maxUploadMb: 0,
   storageMb: 5120,
   retentionDays: 0,
@@ -54,7 +54,7 @@ function Economics({ plan, costs }) {
 
   return (
     <div className="rounded-xl bg-black/30 border border-white/[0.07] p-3.5 text-xs space-y-1.5">
-      <Line label={`AI + bandwidth (${plan.minutesPerMonth} min)`} value={inr(m.minutesCost)} />
+      <Line label={`AI + bandwidth (${plan.creditsPerMonth} credits)`} value={inr(m.creditsCost)} />
       <Line label={`Storage (${formatMb(plan.storageMb)}${plan.trialDays ? `, ${plan.trialDays} days` : ''})`} value={inr(m.storageCost)} />
       <Line label="Cost if quota fully used" value={inr(m.maxCost)} />
       <Line label={`Expected cost (${costs.expectedUsagePct}% use)`} value={inr(m.expectedCost)} />
@@ -83,7 +83,7 @@ function Economics({ plan, costs }) {
           </div>
           {m.marginMax !== null && m.marginMax < costs.targetMarginPct && (
             <p className="text-amber-400 pt-1">
-              Below your {costs.targetMarginPct}% target at full use. Try {inr(m.suggestedMonthly)}/mo or fewer minutes.
+              Below your {costs.targetMarginPct}% target at full use. Try {inr(m.suggestedMonthly)}/mo or fewer credits.
             </p>
           )}
         </>
@@ -92,7 +92,7 @@ function Economics({ plan, costs }) {
         <p className="text-white/40 pt-1">
           {plan.trialDays
             ? `Each trial sign-up costs you up to ${inr(m.maxCost)}, once.`
-            : `Each free sign-up costs you up to ${inr(m.minutesCost)} once for its minutes, plus ${inr(m.storageCost)} a month if it fills its storage.`}
+            : `Each free sign-up costs you up to ${inr(m.creditsCost)} once for its credits, plus ${inr(m.storageCost)} a month if it fills its storage.`}
         </p>
       )}
     </div>
@@ -122,7 +122,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
       ...rest,
       priceMonthly: Number(rest.priceMonthly) || 0,
       priceYearly: Number(rest.priceYearly) || 0,
-      minutesPerMonth: Math.round(Number(rest.minutesPerMonth) || 0),
+      creditsPerMonth: Math.round(Number(rest.creditsPerMonth) || 0),
       // free plan only: a number of days makes it a time-limited trial, empty or 0 = free forever
       trialDays: isFree && Number(rest.trialDays) > 0 ? Math.round(Number(rest.trialDays)) : null,
       // plans no longer limit the size of one file: only their storage stops an upload
@@ -185,8 +185,8 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
         <Field label="Yearly price (₹, excl. GST)" hint={form.priceMonthly ? `10× monthly = ${inr(form.priceMonthly * 10)}` : undefined}>
           <NumberInput value={form.priceYearly} onChange={set('priceYearly')} min={0} disabled={isFree} />
         </Field>
-        <Field label={isFree ? (Number(form.trialDays) > 0 ? 'Minutes for the whole trial' : 'Free minutes (once, at sign-up)') : 'Minutes per month'}>
-          <NumberInput value={form.minutesPerMonth} onChange={set('minutesPerMonth')} min={0} />
+        <Field label={isFree ? (Number(form.trialDays) > 0 ? 'Credits for the whole trial' : 'Free credits (once, at sign-up)') : 'Credits per month'}>
+          <NumberInput value={form.creditsPerMonth} onChange={set('creditsPerMonth')} min={0} />
         </Field>
         {isFree && (
           <Field label="Trial length (days)" hint="0 = free forever. A number makes Free a trial that ends that many days after sign-up.">
@@ -206,6 +206,12 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
                 {RES_LABEL[r]}
               </option>
             ))}
+          </Select>
+        </Field>
+        <Field label="AI models">
+          <Select value={hasLuneHigh(form) ? 'all' : 'lite'} onChange={set('aiModels')}>
+            <option value="lite">Lune Lite only</option>
+            <option value="all">Lune Lite and Lune High, AI videos</option>
           </Select>
         </Field>
         <Field label="Sort order" hint="Lower shows first on the pricing page">
@@ -300,7 +306,7 @@ export default function AdminPlansPage() {
                 {plan.priceYearly > 0 && <span className="text-xs text-white/40 ml-2">{inr(plan.priceYearly)}/yr</span>}
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <Spec label="Minutes" value={plan.code === 'free' ? `${plan.minutesPerMonth} once` : `${plan.minutesPerMonth}/mo`} />
+                <Spec label="Credits" value={plan.code === 'free' ? `${plan.creditsPerMonth} once` : `${plan.creditsPerMonth}/mo`} />
                 <Spec label="Storage" value={formatMb(plan.storageMb)} />
                 <Spec label="Export" value={plan.maxResolution} />
                 <Spec label="Keeps videos" value={plan.retentionDays ? `${plan.retentionDays} days` : 'until deleted'} />

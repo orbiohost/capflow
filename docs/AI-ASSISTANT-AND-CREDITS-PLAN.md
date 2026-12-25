@@ -114,7 +114,7 @@ costs ₹3.10, ₹4.30, ₹8.00 and ₹16.20.
 |---|---|---|
 | AI voice (Cueito), 1,000 characters | ₹0.93 | 1 minute |
 | Speech to text (Cueito), 1 minute | ₹0.40 | 1 minute |
-| Photo cutout (Cueito Kiwi), 1 photo | ₹0.44 | 0.25 minute |
+| Photo cutout (Cueito Kiwi), 1 photo | ₹0.44 | 0.25 minute; included in an AI video (at most 8) |
 | Speech to text (Modal), 1 minute with storage and transfer | ₹2.22 | 1 minute |
 | Remove silence, reframe, cut-out, beats, tracking | ₹0: runs on the user's device | Free |
 | Music, sound effects, export | ₹0: runs on the user's device | Free |

@@ -85,7 +85,7 @@ export const USE_CASES = [
     ],
     faqs: [
       { q: 'Can I upload Framity subtitles to YouTube?', a: 'Yes. Export SRT, WebVTT or YouTube SBV and upload it in YouTube Studio as a subtitle track.' },
-      { q: 'Do minutes get used when I re-export?', a: 'No. Minutes are only counted when a video is transcribed. Restyling and exporting again are free.' },
+      { q: 'Do credits get used when I re-export?', a: 'No. Captions take credits once, when the video is transcribed. Restyling and exporting again are free.' },
     ],
   },
   {
@@ -106,7 +106,7 @@ export const USE_CASES = [
     ],
     faqs: [
       { q: 'Does Framity work for TikTok videos?', a: 'Yes. TikTok, Reels and Shorts all use 9:16 vertical video, which is exactly what Framity is built for.' },
-      { q: 'Is there a free plan?', a: 'Yes. Every new account gets free minutes at sign-up, with no credit card required.' },
+      { q: 'Is there a free plan?', a: 'Yes. Every new account gets 50 free credits at sign-up, with no credit card required.' },
     ],
   },
   {

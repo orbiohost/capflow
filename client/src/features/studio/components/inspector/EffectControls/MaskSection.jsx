@@ -13,7 +13,7 @@ import { loadSegmenter, segmenterReady, trackFaces } from '../../../engine/ai';
 import { getPlayer } from '../../../engine/player';
 import { getImage } from '../../../media';
 import { useT } from '../../../i18n';
-import { CUTOUT_MINUTES } from '@framity/shared/studio/photoCutout';
+import { CUTOUT_CREDITS } from '@framity/shared/studio/photoCutout';
 import { PhotoCutoutButton } from '../../PhotoCutoutButton';
 import { Btn, ColorInput, InfoTip, Select, Slider, Toggle } from '../../ui';
 import { upd } from '../common';
@@ -164,7 +164,7 @@ export function MaskSection({ clip }) {
           <Sub>{t('Remove background')}</Sub>
           {clip.kind === 'image' && (
             <div className="st-row">
-              <span className="flex-1 min-w-0">{t('Cut out a photo')}<InfoTip>{`Products, people, animals, anything, with clean edges. Uses ${CUTOUT_MINUTES} AI minutes per photo.`}</InfoTip></span>
+              <span className="flex-1 min-w-0">{t('Cut out a photo')}<InfoTip>{`Products, people, animals, anything, with clean edges. Uses ${CUTOUT_CREDITS} credits per photo.`}</InfoTip></span>
               <PhotoCutoutButton clipId={clip.id} />
             </div>
           )}

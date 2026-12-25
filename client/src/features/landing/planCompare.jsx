@@ -1,6 +1,6 @@
 // Plan comparison data: what each plan includes, built from the limits the app enforces, so the
 // pricing page stays right when an admin changes a plan.
-import { aiInWords, formatMb, planAi } from '@framity/shared';
+import { formatMb, hasLuneHigh, planWorth, worthInWords } from '@framity/shared';
 
 const RES_LONG = { '720p': '720p HD', '1080p': '1080p Full HD', original: 'Up to 4K' };
 const RES_SHORT = { '720p': '720p', '1080p': '1080p', original: '4K' };
@@ -8,12 +8,13 @@ const RES_SHORT = { '720p': '720p', '1080p': '1080p', original: '4K' };
 export const YES = 'yes';
 export const NO = 'no';
 
-const minutes = (p) => (p.priceMonthly ? `${p.minutesPerMonth} / month` : `${p.minutesPerMonth}, one-time`);
-const many = (p, n) => (n ? (p.priceMonthly ? `Up to ${n} / month` : `${n} free, one-time`) : NO);
+const count = (n) => n.toLocaleString('en-IN');
+const credits = (p) => (p.priceMonthly ? `${count(p.creditsPerMonth)} / month` : `${count(p.creditsPerMonth)}, one-time`);
+const many = (p, n) => (n ? (p.priceMonthly ? `Up to ${count(n)} / month` : `Up to ${count(n)}, one-time`) : NO);
 const kept = (p) => (p.retentionDays ? `${p.retentionDays} days` : 'Until deleted');
 
 // admin-written feature lines the generated points already cover
-const COVERED = /minute|storage|upload|720p|1080p|4k|resolution|watermark|transparent|green|translat|caption preset|credit card|template|kept/i;
+const COVERED = /credits \/|free credits|minute|storage|upload|720p|1080p|4k|resolution|watermark|transparent|green|translat|caption preset|credit card|template|kept/i;
 
 // plans sold through a conversation, not a card: shown in their own section under the cards
 export const CONTACT_PLANS = ['business'];
@@ -23,10 +24,10 @@ export const CONTACT_PLANS = ['business'];
  * own feature lines that aren't about those limits. ai: site.ai, once the AI Editor is open.
  */
 export function planPoints(p, ai) {
-  const forAi = ai ? aiInWords(planAi(p, ai), p.priceMonthly ? 'or' : 'and') : '';
   const out = [
-    [String(p.minutesPerMonth), p.priceMonthly ? ' AI minutes a month' : ' free AI minutes'],
-    forAi ? ['', p.priceMonthly ? `Enough for ${forAi}` : `Plus ${forAi}, free`] : null,
+    [count(p.creditsPerMonth), p.priceMonthly ? ' credits a month' : ' free credits'],
+    ['', `Enough for ${worthInWords(planWorth(p, ai))}`],
+    ai ? ['', hasLuneHigh(p) ? 'AI editing with Lune Lite and Lune High' : 'AI editing with Lune Lite'] : null,
     [RES_LONG[p.maxResolution] || p.maxResolution, ' export'],
     p.watermark ? null : ['', 'No watermark'],
     p.transparentExport ? ['', 'Transparent & green-screen export'] : null,
@@ -49,10 +50,13 @@ export const compareGroups = (ai) => [
   {
     name: 'AI',
     rows: [
-      { label: 'AI minutes', value: minutes, short: (p) => (p.priceMonthly ? `${p.minutesPerMonth}/mo` : `${p.minutesPerMonth} once`), hint: 'Shared by captions, AI voices and everything the AI makes' },
+      { label: 'Credits', value: credits, short: (p) => (p.priceMonthly ? `${count(p.creditsPerMonth)}/mo` : `${count(p.creditsPerMonth)} once`), hint: 'One balance for captions, AI voices, photo cutouts and everything the AI makes' },
+      { label: 'Minutes of captions', value: (p) => many(p, planWorth(p, ai).captionMinutes), hint: 'When all credits go to captions: 10 credits a minute' },
       ...(ai ? [
-        { label: 'AI videos', value: (p) => many(p, planAi(p, ai).videos), hint: `When all minutes go to videos: ${ai.video} minutes each` },
-        { label: 'Small changes by the Assistant', value: (p) => many(p, planAi(p, ai).changes), hint: 'When all minutes go to changes: up to 1 minute each. Large changes take more' },
+        { label: 'Lune Lite', value: () => YES, hint: 'The AI for everyday changes in the Studio' },
+        { label: 'Lune High', value: (p) => (hasLuneHigh(p) ? YES : NO), hint: 'The AI for large changes. It also looks at the picture' },
+        { label: 'Small AI changes', value: (p) => many(p, planWorth(p, ai).liteChanges), hint: 'When all credits go to changes with Lune Lite, at about 4 credits each' },
+        { label: 'AI videos', value: (p) => many(p, planWorth(p, ai).videos), hint: `When all credits go to videos: ${ai.video} credits each` },
       ] : []),
     ],
   },

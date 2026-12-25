@@ -189,7 +189,7 @@ export function GuideArticle({ guide }) {
           )}
           <div className="rounded-2xl p-5 bg-brand-gradient">
             <div className="text-[16px] font-semibold text-white">Try it on your own video</div>
-            <p className="mt-1 text-[13.5px] text-white/85">2 free minutes. No credit card required.</p>
+            <p className="mt-1 text-[13.5px] text-white/85">50 free credits. No credit card required.</p>
             <Link href="/register" className="mt-4 inline-flex h-9 px-4 rounded-full bg-white text-black text-[13px] font-semibold items-center hover:bg-white/90">
               Start for free
             </Link>

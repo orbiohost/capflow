@@ -268,13 +268,13 @@ export const dashboardApi = {
 
   /**
    * What the upload dialog needs to know about the user's plan, or null if it couldn't be loaded:
-   * { planName, minutesLeft, storageFreeBytes, storageUsedBytes, storageLimitBytes, trialExpired }
+   * { planName, creditsLeft, storageFreeBytes, storageUsedBytes, storageLimitBytes, trialExpired }
    */
   uploadContext: () =>
     api('/api/billing')
       .then((d) => ({
         planName: d.plan?.name ?? '',
-        minutesLeft: Math.max(0, (d.usage?.limit ?? 0) - (d.usage?.used ?? 0)),
+        creditsLeft: Math.max(0, (d.usage?.limit ?? 0) - (d.usage?.used ?? 0)),
         // bytes of storage still free, or null when the server didn't say
         storageFreeBytes: d.storage ? Math.max(0, d.storage.remaining ?? d.storage.limit - d.storage.used) : null,
         storageUsedBytes: d.storage?.used ?? null,

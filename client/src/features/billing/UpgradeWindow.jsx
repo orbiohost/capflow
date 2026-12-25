@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Check, CheckCircle2, HardDrive, Loader2, Lock, Sparkles, X } from 'lucide-react';
 import ShinyText from '@/components/reactbits/ShinyText';
-import { aiInWords, formatMb, GST_STATES, planAi } from '@framity/shared';
+import { worthInWords, formatMb, GST_STATES, planWorth } from '@framity/shared';
 import { cn } from '@/lib/cn';
 import { useSite } from '@/lib/site';
 import { billingApi } from './api';
@@ -53,14 +53,14 @@ function StorageReason({ reason, fits, onClose }) {
 
 // the admin-edited feature list wins; older plans without one get it built from the limits
 function featuresOf(p, ai) {
-  const forAi = ai && p.priceMonthly ? aiInWords(planAi(p, ai)) : '';
+  const forAi = ai !== undefined && p.priceMonthly ? worthInWords(planWorth(p, ai)) : '';
   if (forAi) {
     const [first, ...rest] = featuresOf(p);
     return [first, `Enough for ${forAi}`, ...rest];
   }
   if (p.features?.length) return p.features;
   return [
-    `${p.minutesPerMonth} minutes / month`,
+    `${p.creditsPerMonth} credits / month`,
     `${formatMb(p.storageMb)} storage`,
     p.maxResolution === 'original' ? 'Original resolution (up to 4K)' : `${p.maxResolution} export`,
     ...(p.watermark ? [] : ['No watermark']),
@@ -242,7 +242,7 @@ export function UpgradeWindow({ onClose, onPaid, reason = null }) {
           <div className="px-6 py-16 text-center">
             <CheckCircle2 className="w-10 h-10 text-ios-green mx-auto" />
             <h3 className="mt-4 text-[18px] font-semibold">You&apos;re on {done.plan} now</h3>
-            <p className="mt-1 text-[13px] text-white/50">Your new minutes and storage are ready to use.</p>
+            <p className="mt-1 text-[13px] text-white/50">Your new credits and storage are ready to use.</p>
             <div className="mt-6 flex justify-center gap-2">
               <Link
                 href={`/billing/invoices/${done.invoice.id}`}
@@ -271,7 +271,7 @@ export function UpgradeWindow({ onClose, onPaid, reason = null }) {
                 {current ? `You're on the ${current.name} plan. ` : ''}
                 {reason?.reason === 'storage'
                   ? 'Upgrade for more room, or free up space.'
-                  : 'Upgrade for more AI minutes, more storage and watermark-free exports.'}
+                  : 'Upgrade for more credits, more storage and watermark-free exports.'}
               </p>
               {reason?.reason === 'storage' && <StorageReason reason={reason} fits={fits} onClose={onClose} />}
               <div role="radiogroup" aria-label="Billing cycle" className="mt-5 inline-flex p-[3px] rounded-full bg-white/[0.05] border border-white/[0.08] text-[12.5px] font-medium">

@@ -2,7 +2,7 @@
 // Keep in sync with the :root variables in app/globals.css.
 export const BRAND = {
   coral: '#FF6B35',
-  pink: '#FF3377',
+  pink: '#FF3970',
   amber: '#FFD148',
   soft: '#FF966E',
 };

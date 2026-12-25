@@ -78,8 +78,8 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
   const drop = () => { if (order.join() !== plan.scenes.map((s) => s.id).join()) change({ scenes: order.map((id) => ({ id })) }); };
   const check = facts.products.filter((p) => p.check);
   // the first ones are free
-  const priceOf = (kind) => { const m = home.minutes, [free, cost] = kind === 'plans' ? [m.freeReplans, m.replan] : [m.freeScenes, m.scene]; return (edit.again?.[kind] || 0) < free || !cost ? '' : `${cost} min`; };
-  const minutes = edit.parentId ? home.minutes.version : home.minutes.video;
+  const priceOf = (kind) => { const m = home.credits, [free, cost] = kind === 'plans' ? [m.freeReplans, m.replan] : [m.freeScenes, m.scene]; return (edit.again?.[kind] || 0) < free || !cost ? '' : `${cost} credits`; };
+  const credits = edit.parentId ? home.credits.version : home.credits.video;
 
   return (
     <div className="grid xl:grid-cols-[minmax(0,1fr)_330px] gap-6 items-start">
@@ -140,10 +140,17 @@ export function Plan({ edit, setEdit, thumbs, home, onCancel }) {
           <Lazy label="Phone" value={facts.phone} onSave={(phone) => change({ facts: { phone } })} />
         </div>
 
+        {plan.cutouts > 0 && (
+          <label className="aie-panel p-4 flex items-start gap-2.5 text-[13px] leading-relaxed cursor-pointer">
+            <input type="checkbox" className="mt-[3px] accent-[rgb(255,107,53)] w-4 h-4 shrink-0" checked={!!plan.cutout} disabled={!!busy} onChange={(e) => change({ cutout: e.target.checked })} />
+            <span><span className="font-medium">Remove the background of {plan.cutouts === 1 ? 'the product photo' : `${plan.cutouts} product photos`}</span><span className="block text-[12px] text-white/50">On the product cards. Included in the price.</span></span>
+          </label>
+        )}
+
         <button type="button" className="aie-btn aie-main w-full !h-12 !text-[15px]" disabled={!!busy || check.length > 0} onClick={() => run('make', () => aiApi.make(edit.id))}>
           {busy === 'make' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}Make this video
         </button>
-        <p className="text-center text-[12px] text-white/45">{check.length ? 'Check the marked price first' : edit.free ? 'Free: your first AI video' : `${minutes} AI minutes, only when it is ready`}</p>
+        <p className="text-center text-[12px] text-white/45">{check.length ? 'Check the marked price first' : edit.free ? 'Free: your first AI video' : `${credits} credits, only when it is ready`}</p>
         <button type="button" className="block mx-auto text-[12.5px] text-white/45 hover:text-white underline underline-offset-4 decoration-white/20" onClick={onCancel}>Start over</button>
       </aside>
     </div>

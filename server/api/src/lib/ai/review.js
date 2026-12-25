@@ -19,8 +19,9 @@ const FIXES = {
           text: { ...S, description: 'The same for the second line' },
           focus_x: { ...N, description: 'The main thing is cut off at the side: where it is in the original picture, 0 left to 1 right. Else -1' },
           tag: { type: 'string', enum: ['keep', 'off'], description: 'off: the price tag covers something important' },
+          photo: { type: 'string', enum: ['keep', 'original'], description: 'original: the background of the product photo in this card was removed badly: a part of the product is missing, or bits of the background are left' },
         },
-        required: ['scene', 'title', 'text', 'focus_x', 'tag'],
+        required: ['scene', 'title', 'text', 'focus_x', 'tag', 'photo'],
       },
     },
     cover: { ...N, description: 'The best second of the video for the cover picture: clear, attractive, with readable words' },
@@ -58,6 +59,7 @@ export async function reviewVideo(user, projectId, plan, scenes, { model, job })
     }
     if (f.focus_x >= 0 && f.focus_x <= 1 && ['clip', 'talk', 'title'].includes(s.type)) s.focus = { x: f.focus_x, y: 0.5 };
     if (f.tag === 'off') s.tag = false;
+    if (f.photo === 'original' && plan.cutout && ['product', 'products'].includes(s.type)) s.original = true;
     if (JSON.stringify(s) !== before) fixed++;
   }
   return { plan: fixed ? next : plan, fixed, cover: Number.isFinite(json.cover) ? json.cover : null, problems };

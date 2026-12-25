@@ -20,9 +20,9 @@ const listFields = {
   planExpiresAt: true,
   trialEndsAt: true,
   billingCycle: true,
-  monthlyUsageMinutes: true,
-  bonusMinutes: true,
-  topupMinutes: true,
+  creditsUsed: true,
+  bonusCredits: true,
+  topupCredits: true,
   usageResetAt: true,
   lastLoginAt: true,
   createdAt: true,
@@ -94,8 +94,8 @@ const updateSchema = z.object({
   role: z.enum(['user', 'admin']).optional(),
   status: z.enum(['active', 'suspended']).optional(),
   resetUsage: z.boolean().optional(),
-  bonusMinutes: z.number().min(0).max(100000).optional(),
-  topupMinutes: z.number().min(0).max(100000).optional(), // bought minute packs left
+  bonusCredits: z.number().min(0).max(100000).optional(),
+  topupCredits: z.number().min(0).max(100000).optional(), // bought credits left
   billingName: optionalText(120),
   billingGstin: optionalText(15),
   billingState: z.string().nullable().optional(),
@@ -114,7 +114,7 @@ router.patch('/:id', async (req, res) => {
   if (body.billingState && !stateCodes.includes(body.billingState)) throw badRequest('Unknown state');
 
   const data = {};
-  for (const key of ['name', 'role', 'status', 'billingCycle', 'billingName', 'billingAddress', 'phone', 'bonusMinutes', 'topupMinutes']) {
+  for (const key of ['name', 'role', 'status', 'billingCycle', 'billingName', 'billingAddress', 'phone', 'bonusCredits', 'topupCredits']) {
     if (body[key] !== undefined) data[key] = body[key] === '' ? null : body[key];
   }
   if (body.billingState !== undefined) data.billingState = body.billingState || null;
@@ -136,10 +136,10 @@ router.patch('/:id', async (req, res) => {
   if (body.trialEndsAt) data.trialEndsAt = new Date(body.trialEndsAt);
   if (body.plan && body.plan !== 'free') {
     const current = await prisma.user.findUnique({ where: { id: req.params.id }, select: { plan: true } });
-    if (current?.plan === 'free') body.resetUsage = true; // trial minutes don't carry over
+    if (current?.plan === 'free') body.resetUsage = true; // free credits don't carry over
   }
   if (body.resetUsage) {
-    data.monthlyUsageMinutes = 0;
+    data.creditsUsed = 0;
     data.usageResetAt = new Date();
   }
 

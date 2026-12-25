@@ -18,7 +18,7 @@ const PRINCIPLES = [
     icon: IndianRupee,
     tint: 'bg-ios-green',
     title: 'Honest, rupee pricing',
-    text: 'Plans in INR, paid by UPI or card, with a proper GST invoice every time. Your Usage page shows exactly where every minute went.',
+    text: 'Plans in INR, paid by UPI or card, with a proper GST invoice every time. Your Usage page shows exactly where every credit went.',
   },
   {
     icon: Eye,
@@ -96,7 +96,7 @@ export function About() {
         <div className="rounded-[26px] p-px bg-gradient-to-br from-brand via-brand-pink/50 to-white/10">
           <GlassSpotlight color={BRAND.coral} intensity={0.16} className="rounded-[25px] p-8 sm:p-12 bg-ink/85">
             <div className="grid md:grid-cols-[auto_1fr] gap-8 items-center">
-              <BrandMark className="w-20 h-20" />
+              <BrandMark className="w-28 h-auto" />
               <div>
                 <div className="text-[13px] font-semibold text-brand-soft">The company behind Framity</div>
                 <h2 className="mt-2 text-[30px] sm:text-[38px] leading-[1.08] font-bold tracking-[-0.035em] text-white">
@@ -115,7 +115,7 @@ export function About() {
       {/* CTA */}
       <section className="text-center">
         <h2 className="text-[32px] sm:text-[44px] leading-[1.05] font-bold tracking-[-0.035em] text-white">See it on your own video</h2>
-        <p className="mt-4 text-[17px] text-white/55">2 free minutes, no credit card required.</p>
+        <p className="mt-4 text-[17px] text-white/55">50 free credits, no credit card required.</p>
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
           <Link
             href="/register"

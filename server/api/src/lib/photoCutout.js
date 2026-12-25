@@ -1,8 +1,8 @@
 // The background of a photo removed by Cueito Kiwi (https://cueito.com/docs). Used by the editor
-// (routes/studio.js) and by the MCP tool cut_out_photo. It takes AI minutes once the cutout is there,
+// (routes/studio.js) and by the MCP tool cut_out_photo. It takes credits once the cutout is there,
 // and only once: a cutout is kept for a while per user, and the same photo again is free.
 import crypto from 'node:crypto';
-import { CUTOUT_MAX_BYTES, CUTOUT_MINUTES, CUTOUT_TYPES } from '@framity/shared/studio/photoCutout';
+import { CUTOUT_MAX_BYTES, CUTOUT_CREDITS, CUTOUT_TYPES } from '@framity/shared/studio/photoCutout';
 import { prisma } from '../db.js';
 import { cueitoKey } from './cueito.js';
 import { HttpError, badRequest } from './errors.js';
@@ -57,8 +57,11 @@ async function make(photo, mime, onStart) {
   });
 }
 
-/** photo: the file as a Buffer. Resolves to { id, file: a WebP with transparency, minutes: what this call took }. */
-export async function cutOutPhoto(user, photo, { projectId = null, title = null, report } = {}) {
+/**
+ * photo: the file as a Buffer. included: part of an AI video, which has its own price, so it takes no
+ * credits. Resolves to { id, file: a WebP with transparency, credits: what this call took }.
+ */
+export async function cutOutPhoto(user, photo, { projectId = null, title = null, included = false, report } = {}) {
   if (!cueitoKey()) {
     console.error('cutout: CUEITO_API_KEY is not set in server/.env');
     throw new HttpError(503, WORDS.away);
@@ -69,17 +72,17 @@ export async function cutOutPhoto(user, photo, { projectId = null, title = null,
   tidy();
   const key = `${user.id}:${crypto.createHash('sha256').update(photo).digest('hex')}`;
   let e = kept.get(key);
-  if (!e?.paid) {
+  if (!e?.paid && !included) {
     const { role } = (await prisma.user.findUnique({ where: { id: user.id }, select: { role: true } })) || {};
     if (role !== 'admin') {
       const { remaining } = await assertCanProcess(user.id);
-      const waiting = [...kept.values()].filter((x) => x.userId === user.id && !x.paid && x !== e).length;
-      if (remaining + 1e-9 < (waiting + 1) * CUTOUT_MINUTES) throw new HttpError(402, `A photo cutout needs ${CUTOUT_MINUTES} AI minutes and you have ${Math.max(0, remaining).toFixed(2)} left. Get more minutes on the Billing page.`, { code: 'MINUTES' });
+      const waiting = [...kept.values()].filter((x) => x.userId === user.id && !x.paid && !x.included && x !== e).length;
+      if (remaining + 1e-9 < (waiting + 1) * CUTOUT_CREDITS) throw new HttpError(402, `A photo cutout needs ${CUTOUT_CREDITS} credits and you have ${Math.max(0, Math.floor(remaining))} left. Get more credits on the Billing page.`, { code: 'CREDITS' });
     }
     e = kept.get(key); // the same photo may have been sent meanwhile
   }
   if (!e) {
-    e = { id: crypto.randomUUID(), userId: user.id, at: Date.now(), paid: false };
+    e = { id: crypto.randomUUID(), userId: user.id, at: Date.now(), paid: false, included };
     kept.set(key, e);
     e.making = make(photo, mime, () => report?.(0.2, 'Removing the background')).then(
       (file) => Object.assign(e, { file, making: null, at: Date.now() }),
@@ -88,16 +91,19 @@ export async function cutOutPhoto(user, photo, { projectId = null, title = null,
   }
   if (e.making) await e.making;
   e.at = Date.now();
-  if (e.paid) return { id: e.id, file: e.file, minutes: 0 };
+  if (e.paid) return { id: e.id, file: e.file, credits: 0 };
   e.paid = true; // first, so two calls at once can't both pay
+  if (included) return { id: e.id, file: e.file, credits: 0 };
   try {
-    await charge(user.id, CUTOUT_MINUTES, { projectId, title, kind: 'cutout' });
+    await charge(user.id, CUTOUT_CREDITS, { projectId, title, kind: 'cutout' });
   } catch (err) {
     kept.delete(key);
     throw err;
   }
-  return { id: e.id, file: e.file, minutes: CUTOUT_MINUTES };
+  return { id: e.id, file: e.file, credits: CUTOUT_CREDITS };
 }
+
+export const hasCutout = () => !!cueitoKey();
 
 /** The file of a cutout made a moment ago, by its id. */
 export const cutoutFile = (userId, id) => [...kept.values()].find((e) => e.id === id && e.userId === userId && e.paid)?.file || null;

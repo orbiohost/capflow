@@ -15,7 +15,7 @@ import { db } from '../../db';
 import { FILLER_WORDS } from '../../subtitles';
 import { timelineSegments } from '../../captions';
 import { silentRanges } from '../../engine/silence';
-import { CUTOUT_MINUTES } from '@framity/shared/studio/photoCutout';
+import { CUTOUT_CREDITS } from '@framity/shared/studio/photoCutout';
 import { useT } from '../../i18n';
 import { autoZoomTask } from '../../saas';
 import { PhotoCutoutButton } from '../PhotoCutoutButton';
@@ -378,7 +378,7 @@ function AiTools({ openTab }) {
 
       <Group title="Video">
         <ToolRow icon={Sparkles} title={t('Remove background')} hint="Cut out the person" action={<CutoutButton onClick={cutout} />} />
-        <ToolRow icon={ImageMinus} title={t('Cut out a photo')} hint="Products, people, animals, anything" info={`Clean edges, also around hair. Uses ${CUTOUT_MINUTES} AI minutes per photo; the original stays in your media.`} action={<PhotoCutoutAction />} />
+        <ToolRow icon={ImageMinus} title={t('Cut out a photo')} hint="Products, people, animals, anything" info={`Clean edges, also around hair. Uses ${CUTOUT_CREDITS} credits per photo; the original stays in your media.`} action={<PhotoCutoutAction />} />
         <ToolRow icon={Crop} title={t('Auto reframe')} hint={`Follow the face at ${reframeTo}`} info="Changes the project shape and keyframes each clip." action={run('Reframe', reframe)}>
           <Chips value={reframeTo} onChange={setReframeTo} options={[['9:16', '9:16'], ['1:1', '1:1'], ['4:5', '4:5'], ['16:9', '16:9']]} />
         </ToolRow>

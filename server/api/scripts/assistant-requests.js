@@ -70,7 +70,7 @@ export const REQUESTS = [
 
   ['advanced', 'Put the blue kurta video in a circle mask', (d, b) => has(diff(d, b, 'c_b'), /mask/i), { selected: ['c_b'], time: 7 }],
   ['advanced', 'Add a glow to the title', (d, b) => has(diff(d, b, 'c_title'), /glow/i), { selected: ['c_title'] }],
-  ['advanced', 'Make the title wiggle a little all the time', (d, b) => has(diff(d, b, 'c_title'), /wiggle|expression/i) || keys(clip(d, 'c_title')).length > 0, { selected: ['c_title'] }],
+  ['advanced', 'Make the title wiggle a little all the time', (d, b) => has(diff(d, b, 'c_title'), /wiggle|expression|loop (shake|float|swing|wave)/i) || keys(clip(d, 'c_title')).length > 0, { selected: ['c_title'] }],
   ['advanced', 'Fade the price in over one second with an ease', (d, b) => keys(clip(d, 'c_price')).includes('opacity') || has(diff(d, b, 'c_price'), /fade/i), { selected: ['c_price'] }],
   ['advanced', 'Draw a red rounded box behind the price', (d, b) => added(d, b).some((c) => c.kind === 'shape') || JSON.stringify(text(d, 'c_price')) !== JSON.stringify(text(b, 'c_price')), { selected: ['c_price'], time: 7 }],
   ['advanced', 'Parent the price to the name so they move together', (d, b) => has(diff(d, b, 'c_price'), /c_name/), {}],

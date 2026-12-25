@@ -163,17 +163,43 @@ function stage(doc, scene, o) {
       createHook(nested, [], clip.id, { label: hook });
       return clip;
     },
+    /**
+     * A product's photo on its panel. A photo lies on white, whole: a shop's photo must not lose its
+     * edges. A cutout (media.cut) stands on a light tint of the accent with a shadow under it, and one
+     * that was cut off at the bottom of its photo (media.stands) at the bottom of the panel. badge: one
+     * lies on the top right corner, so the thing is smaller and lower.
+     */
+    panel(media, { x, y, w, h, r, delay, hook, fit = 'contain', badge: under = false }) {
+      const cut = !!media?.cut && media.width > 0 && media.height > 0;
+      const tint = { type: 'radial', angle: 0, center: [0.5, 0.42], stops: [{ pos: 0, color: tinted(o.accent, 0.05) }, { pos: 1, color: tinted(o.accent, 0.3) }] };
+      s.rect({ x, y, w, h, r, fill: cut ? tint : '#ffffff', delay, name: 'Photo back' });
+      if (!cut) return s.picture(media, { x, y, w, h, r, delay, fit, hook });
+      const k = Math.min((w * (under ? 0.7 : 0.84)) / media.width, (h * (under ? 0.74 : media.stands ? 0.92 : 0.8)) / media.height);
+      const pw = media.width * k, ph = media.height * k, py = media.stands ? y + h / 2 - ph / 2 : y + h * (under ? 0.05 : -0.02);
+      if (!media.stands) {
+        // a round one pressed flat: a gradient is always round, also in a flat shape
+        const sw = pw * 0.96, sh = Math.min(h * 0.08, pw * 0.14);
+        const flat = at(makeClip('shape', {
+          name: 'Shadow', duration: o.duration,
+          shape: { type: 'circle', w: sw, h: sw, fill: { type: 'radial', angle: 0, center: [0.5, 0.5], stops: [{ pos: 0, color: 'rgba(15,23,42,0.34)' }, { pos: 0.7, color: 'rgba(15,23,42,0)' }] }, stroke: '#ffffff', strokeWidth: 0, anim: 'none' }, // (0.7: a gradient reaches the corners)
+        }), x, py + ph / 2);
+        flat.transform.scaleY = sh / sw;
+        add(rise(flat, delay));
+      }
+      return s.picture(media, { x, y: py, w: pw, h: ph, r: 0, grow: 1, delay, fit: 'contain', hook });
+    },
     /** A price, large, and the old one beside or under it with a line through. Returns its width. */
     price(now, was, { x = 0, y = 0, size, color, soft, delay = 0, align = 'center', pop = true }) {
       const wide = (t, z) => [...str(t)].length * z * 0.62;
       const small = size * 0.52, gap = was ? size * 0.28 : 0;
       const nw = wide(now, size), ww = was ? wide(was, small) : 0, all = nw + gap + ww;
       const left = align === 'left' ? x : x - all / 2;
-      const main = s.text(now, { x: left + nw / 2, y, w: nw + 20, h: size * 1.3, size, weight: 900, color, delay, hook: s.hookName('Price') });
+      // (the box is wider than the guess: a price that is a little wider would break into two lines)
+      const main = s.text(now, { x: left + nw / 2, y, w: nw * 1.12 + 20, h: size * 1.3, size, weight: 900, color, delay, hook: s.hookName('Price') });
       if (pop) s.pop(main, delay);
       if (was) {
         const wx = left + nw + gap + ww / 2, wy = y + size * 0.12;
-        s.text(was, { x: wx, y: wy, w: ww + 14, h: small * 1.3, size: small, weight: 600, color: soft, delay: delay + 0.1, hook: s.hookName('Old price') });
+        s.text(was, { x: wx, y: wy, w: ww * 1.12 + 14, h: small * 1.3, size: small, weight: 600, color: soft, delay: delay + 0.1, hook: s.hookName('Old price') });
         const line = s.rect({ x: wx, y: wy, w: ww + 8, h: Math.max(4, small * 0.09), r: 2, fill: s.accentOn, delay: delay + 0.35, name: 'Line through', by: 0 });
         line.transform.rotation = -6;
       }
@@ -203,6 +229,8 @@ function stage(doc, scene, o) {
   return s;
 }
 
+/** White with a little of a colour in it. */
+const tinted = (hex, k) => `#${[1, 3, 5].map((i) => Math.round(255 + (parseInt(hex.slice(i, i + 2), 16) - 255) * k).toString(16).padStart(2, '0')).join('')}`;
 const str = (v) => (v === undefined || v === null ? '' : String(v));
 
 const BUILD = {
@@ -377,9 +405,7 @@ Object.assign(BUILD, {
     const ph = tall ? h * 0.6 : h, pw = tall ? w : Math.min(h * 1.05, w * 0.5);
     s.rect({ w, h, r: 44, name: 'Card' });
     const px = tall ? 0 : -w / 2 + pw / 2, py = tall ? -h / 2 + ph / 2 : 0;
-    // the photo on white, whole: a shop's photo must not lose its edges
-    s.rect({ x: px, y: py, w: pw - 28, h: ph - 28, r: 32, fill: '#ffffff', delay: 0.05, name: 'Photo back' });
-    s.picture(pic, { x: px, y: py, w: pw - 28, h: ph - 28, r: 32, delay: 0.05, fit: pic?.whole === false ? 'cover' : 'contain', hook: 'Photo' });
+    s.panel(pic, { x: px, y: py, w: pw - 28, h: ph - 28, r: 32, delay: 0.05, fit: pic?.whole === false ? 'cover' : 'contain', hook: 'Photo', badge: !!c.badge });
     const left = tall ? -w / 2 + 48 : px + pw / 2 + 50, iw = tall ? w - 96 : w / 2 - left - 40, cx = left + iw / 2;
     const top = tall ? -h / 2 + ph + 6 : -h * 0.3, room = tall ? h - ph - 30 : h * 0.6;
     const side = tall ? 'center' : 'left', lines = [c.name && 0.34, c.text && 0.2, c.price && 0.46].filter(Boolean), k = room / Math.max(0.8, lines.reduce((a, b) => a + b, 0));
@@ -406,8 +432,7 @@ Object.assign(BUILD, {
       const x = (i - r * cols - (inRow - 1) / 2) * (w + gap), y = y0 + r * (h + gap) + h / 2, delay = 0.2 + i * 0.13;
       s.rect({ x, y, w, h, r: 30, delay, name: `Card ${i + 1}` });
       const ph = h * 0.62, th = h - ph;
-      s.rect({ x, y: y - h / 2 + ph / 2, w: w - 18, h: ph - 18, r: 22, fill: '#ffffff', delay, name: 'Photo back' });
-      s.picture(pics[i] || null, { x, y: y - h / 2 + ph / 2, w: w - 18, h: ph - 18, r: 22, delay, fit: 'contain', hook: `Photo ${i + 1}` });
+      s.panel(pics[i] || null, { x, y: y - h / 2 + ph / 2, w: w - 18, h: ph - 18, r: 22, delay, hook: `Photo ${i + 1}` });
       s.text(it.name, { x, y: y - h / 2 + ph + th * 0.24, w: w - 36, h: th * 0.36, size: 38, weight: 700, color: s.onCard.text, delay: delay + 0.06, hook: `Name ${i + 1}` });
       if (it.price) {
         const most = (w - 36) / (([...str(it.price)].length + (it.was ? 0.45 + [...str(it.was)].length * 0.52 : 0)) * 0.62 || 1);

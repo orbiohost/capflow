@@ -103,26 +103,32 @@ export async function getTranscriptionStatus() {
 export const DEFAULT_AI_EDITOR = {
   enabled: false,
   emails: [], // accounts that have it while it is off for everybody
-  watchModel: 'gemini-3.5-flash-lite', // looks at the files
-  planModel: 'gemini-helium', // writes the plan, checks the pictures, makes changes
+  // The two models users see. Lune Lite is Cueito's "lune" (lib/ai/lune.js), or a Gemini model when
+  // another name is set here. Lune High is Google's (lib/ai/gemini.js), for plans with aiModels "all".
+  liteModel: 'lune',
+  planModel: 'gemini-helium', // Lune High: writes the plan of a video, checks the pictures, makes changes
+  watchModel: 'gemini-3.5-flash-lite', // looks at the files, and stands in when one of the two is away
   dailyDollars: 20, // no new videos for the rest of the day (UTC) once this much is spent
-  videoMinutes: 8, // AI minutes a video costs the user
-  versionMinutes: 5, // another version of it
-  replanMinutes: 4, // another plan, after the free ones
-  sceneMinutes: 1, // one scene of a plan again, after the free ones
+  // prices in credits
+  videoCredits: 80,
+  versionCredits: 50, // another version of a video
+  replanCredits: 40, // another plan, after the free ones
+  sceneCredits: 12, // one scene of a plan again, after the free ones
   freeReplans: 1, // per video
   freeScenes: 3, // per video
-  freeVideos: 1, // per account
+  freeVideos: 0, // per account, on every plan
   // the Assistant in the Studio is paid by use (lib/ai/credits.js)
-  rupeesPerMinute: 2, // what one AI minute may cost us. Plans are calculated with about 2.2
-  requestMinutes: 10, // the most one request takes
-  askMinutes: 4, // it asks before it takes more than this
-  freeRequests: 5, // small ones, for an account on the Free plan
+  rupeesPerCredit: 0.2, // what one credit may cost us
+  requestCredits: 100, // the most one request takes with Lune High
+  askCredits: 40, // it asks before it takes more than this
+  liteCredits: 8, // the most one request takes with Lune Lite
   userDailyDollars: 1.5, // the most one user's requests cost us in a day (UTC)
-  // Google's prices, dollars per million tokens: read, read again (Google's discount), written
+  // dollars per million tokens: read, read again (Google's discount; Cueito has none), written
+  liteIn: 0.2, liteAgain: 0.2, liteOut: 0.2,
   watchIn: 0.3, watchAgain: 0.03, watchOut: 2.5,
   planIn: 1.5, planAgain: 0.075, planOut: 7.5,
 };
+const AI_PRICES = ['liteIn', 'liteAgain', 'liteOut', 'watchIn', 'watchAgain', 'watchOut', 'planIn', 'planAgain', 'planOut'];
 
 export async function getAiEditor() {
   return cleanAiEditor(await read('aiEditor'));
@@ -135,13 +141,14 @@ function cleanAiEditor(values = {}) {
   return {
     enabled: v.enabled === true,
     emails: [...new Set((Array.isArray(v.emails) ? v.emails : String(v.emails || '').split(/[\s,;]+/)).map((e) => String(e).trim().toLowerCase()).filter((e) => e.includes('@')))].slice(0, 500),
-    watchModel: model('watchModel'), planModel: model('planModel'),
+    liteModel: model('liteModel'), watchModel: model('watchModel'), planModel: model('planModel'),
     dailyDollars: number('dailyDollars', 10_000),
-    videoMinutes: number('videoMinutes', 1000), versionMinutes: number('versionMinutes', 1000), replanMinutes: number('replanMinutes', 1000), sceneMinutes: number('sceneMinutes', 1000),
+    ...Object.fromEntries(['videoCredits', 'versionCredits', 'replanCredits', 'sceneCredits'].map((k) => [k, Math.round(number(k, 10_000))])),
     freeReplans: Math.round(number('freeReplans', 100)), freeScenes: Math.round(number('freeScenes', 100)), freeVideos: Math.round(number('freeVideos', 100)),
-    rupeesPerMinute: Math.max(0.1, number('rupeesPerMinute', 1000)), requestMinutes: Math.max(0.5, number('requestMinutes', 100)), askMinutes: number('askMinutes', 100),
-    freeRequests: Math.round(number('freeRequests', 1000)), userDailyDollars: number('userDailyDollars', 1000),
-    ...Object.fromEntries(['watchIn', 'watchAgain', 'watchOut', 'planIn', 'planAgain', 'planOut'].map((k) => [k, number(k, 1000)])),
+    rupeesPerCredit: Math.max(0.01, number('rupeesPerCredit', 100)),
+    ...Object.fromEntries(['requestCredits', 'askCredits', 'liteCredits'].map((k) => [k, Math.max(1, Math.round(number(k, 1000)))])),
+    userDailyDollars: number('userDailyDollars', 1000),
+    ...Object.fromEntries(AI_PRICES.map((k) => [k, number(k, 1000)])),
   };
 }
 

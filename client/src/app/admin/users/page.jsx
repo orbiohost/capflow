@@ -41,8 +41,8 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
       plan: u.plan,
       planExpiresAt: toDateInput(u.planExpiresAt),
       billingCycle: u.billingCycle || 'monthly',
-      bonusMinutes: u.bonusMinutes || 0,
-      topupMinutes: Math.round((u.topupMinutes || 0) * 10) / 10,
+      bonusCredits: u.bonusCredits || 0,
+      topupCredits: Math.round((u.topupCredits || 0) * 10) / 10,
       billingName: u.billingName || '',
       billingGstin: u.billingGstin || '',
       billingState: u.billingState || '',
@@ -76,8 +76,8 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
     patch({
       ...form,
       planExpiresAt: form.planExpiresAt ? new Date(`${form.planExpiresAt}T23:59:59`).toISOString() : null,
-      bonusMinutes: Number(form.bonusMinutes) || 0,
-      topupMinutes: Number(form.topupMinutes) || 0,
+      bonusCredits: Number(form.bonusCredits) || 0,
+      topupCredits: Number(form.topupCredits) || 0,
     });
 
   const extendTrial = (days) => {
@@ -138,9 +138,9 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
 
       <div className="p-4 rounded-xl bg-white/[0.03] border border-white/[0.07]">
         <div className="flex justify-between text-sm">
-          <span className="text-white/55">Minutes this month</span>
+          <span className="text-white/55">Credits this month</span>
           <span className="text-white font-semibold tabular-nums">
-            {data.usage.used.toFixed(1)} / {Math.round(data.usage.limit)}
+            {Math.round(data.usage.used)} / {Math.round(data.usage.limit)}
           </span>
         </div>
         <div className="h-1.5 mt-2 rounded-full bg-white/[0.07] overflow-hidden">
@@ -176,7 +176,7 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
               </Button>
             ))}
           </div>
-          <p className="text-[11px] text-white/40 mt-2">Extends from today if the trial already ended. Use Bonus minutes below to add trial minutes.</p>
+          <p className="text-[11px] text-white/40 mt-2">Extends from today if the trial already ended. Use Bonus credits below to add trial credits.</p>
         </div>
       )}
 
@@ -201,15 +201,15 @@ function UserDrawer({ userId, plans, onClose, onChanged }) {
           <Field label="Plan expires" hint="Empty = never. Drops to Free after this date.">
             <Input type="date" value={form.plan === 'free' ? '' : form.planExpiresAt} onChange={set('planExpiresAt')} disabled={form.plan === 'free'} />
           </Field>
-          <Field label="Bonus minutes" hint="Extra minutes for this month only">
-            <NumberInput value={form.bonusMinutes} onChange={set('bonusMinutes')} min={0} />
+          <Field label="Bonus credits" hint="Extra credits for this month only">
+            <NumberInput value={form.bonusCredits} onChange={set('bonusCredits')} min={0} />
           </Field>
-          <Field label="Bought minutes left" hint="From minute packs. Never expire">
-            <NumberInput value={form.topupMinutes} onChange={set('topupMinutes')} min={0} />
+          <Field label="Bought credits left" hint="From credit packs. Never expire">
+            <NumberInput value={form.topupCredits} onChange={set('topupCredits')} min={0} />
           </Field>
         </div>
         <p className="text-[11px] text-white/40 mt-2">
-          Moving someone from Free to a paid plan resets their minutes. Changing the plan here is a manual override. To charge for it, create an invoice instead: it applies the plan when paid.
+          Moving someone from Free to a paid plan resets their credits. Changing the plan here is a manual override. To charge for it, create an invoice instead: it applies the plan when paid.
         </p>
       </div>
 
@@ -357,7 +357,7 @@ export default function AdminUsersPage() {
 
   return (
     <div>
-      <PageHeader title="Users" subtitle="Search accounts, change plans, grant minutes, suspend or delete." />
+      <PageHeader title="Users" subtitle="Search accounts, change plans, grant credits, suspend or delete." />
       <ErrorNote>{error}</ErrorNote>
 
       <Card>
@@ -429,15 +429,15 @@ export default function AdminUsersPage() {
                 },
                 {
                   key: 'usage',
-                  label: 'Minutes used',
+                  label: 'Credits used',
                   align: 'right',
                   render: (u) => {
                     // usage resets lazily, so an old reset date means nothing used this month
                     const reset = u.usageResetAt && new Date(u.usageResetAt);
                     const now = new Date();
                     const thisMonth = reset && reset.getMonth() === now.getMonth() && reset.getFullYear() === now.getFullYear();
-                    // trial minutes never reset
-                    return thisMonth || u.plan === 'free' ? u.monthlyUsageMinutes.toFixed(1) : '0.0';
+                    // trial credits never reset
+                    return thisMonth || u.plan === 'free' ? Math.round(u.creditsUsed || 0) : 0;
                   },
                 },
                 { key: 'projects', label: 'Projects', align: 'right', render: (u) => u._count.projects },

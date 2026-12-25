@@ -123,7 +123,7 @@ function Sidebar({ pathname, collapsed, onToggle, onClose }) {
         ))}
       </nav>
 
-      {/* minutes left + the account menu live at the foot of the sidebar */}
+      {/* credits left + the account menu live at the foot of the sidebar */}
       <div className={cn('shrink-0 pt-3 pb-3 space-y-2', collapsed ? 'px-2' : 'px-3')}>
         {collapsed ? (
           <Tip label={creditsLabel(usage)} side="right">

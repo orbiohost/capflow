@@ -66,10 +66,10 @@ function misfits(schema, v, at) {
 const { checkCueito, currentModel } = await import('../src/lib/cueito.js');
 const { s3 } = await import('../src/lib/s3.js');
 const { charge, cleanLine, readWav, setPauseUnit, speak, splitText, voicePieces, writeWav } = await import('../src/lib/speech.js');
-const { EMOTION_IDS, STYLE_IDS, VOICES, VOICE_IDS, spokenWords, voiceMinutes, voiceTags } = await import('@framity/shared/studio/voices');
+const { EMOTION_IDS, STYLE_IDS, VOICES, VOICE_IDS, spokenWords, voiceCredits, voiceTags } = await import('@framity/shared/studio/voices');
 
 const rows = new Map();
-const account = { id: 'u', status: 'active', plan: 'free', monthlyUsageMinutes: 0, topupMinutes: 0, createdAt: new Date() };
+const account = { id: 'u', status: 'active', plan: 'free', creditsUsed: 0, topupCredits: 0, createdAt: new Date() };
 const charges = []; // UsageEvent rows
 const mediaRows = new Map();
 let brokenRow = 0; // the n-th media row can't be saved
@@ -85,7 +85,7 @@ const TABLES = {
     },
   },
   usageEvent: { create: async ({ data }) => charges.push(data) },
-  plan: { count: async () => 1, findMany: async () => [{ code: 'free', name: 'Free', storageMb: 3, minutesPerMonth: 2 }] },
+  plan: { count: async () => 1, findMany: async () => [{ code: 'free', name: 'Free', storageMb: 3, creditsPerMonth: 50 }] },
   project: { findMany: async () => [] }, storageFile: { findMany: async () => [] }, brandAsset: { aggregate: async () => ({ _sum: { size: 0 } }) },
   studioMedia: {
     findMany: async () => [...mediaRows.values()],
@@ -1257,7 +1257,7 @@ async function withCueito(say, fn) {
     console.error = error;
     for (const [k, v] of [['CUEITO_API_KEY', key], ['CUEITO_BASE_URL', base]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fake.close();
-    Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+    Object.assign(account, { creditsUsed: 0, topupCredits: 0 });
     charges.length = 0;
   }
 }
@@ -1270,7 +1270,7 @@ await check('text to voice: cutting long text, joining sound, wrong input', () =
   assert.deepEqual(splitText(' Hi '), ['Hi']);
   const { rate, samples } = readWav(wav(0.5, 24000));
   assert.deepEqual([rate, samples.length, readWav(writeWav({ rate, samples })).samples.length], [24000, 12000, 12000]);
-  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceMinutes('x'.repeat(500)), voiceMinutes('a')], [32, 32, 0.5, 0.01]);
+  assert.deepEqual([VOICES.length, new Set(VOICE_IDS).size, voiceCredits('x'.repeat(500)), voiceCredits('a'), voiceCredits(['a', 'b'])], [32, 32, 3, 1, 1]);
   assert.deepEqual([new Set(EMOTION_IDS).size, new Set(STYLE_IDS).size], [26, 15]);
   assert.deepEqual(cleanLine({ text: ' नमस्ते ', voice: 'Kabir' }), { text: 'नमस्ते', voice: 'kabir', instructions: '' });
   // speed and pitch: kept when they differ from the voice's own, else as if they were never there
@@ -1291,32 +1291,32 @@ await check('text to voice: cutting long text, joining sound, wrong input', () =
   assert.deepEqual(voicePieces(long), parts);
   for (const [line, why] of [[{ text: '...' }, /words/], [{ text: 5 }, /words/], [{ text: 'x', voice: 'zoe' }, /asha, kabir/], [{ text: 'x'.repeat(5001) }, /5000/], [{ text: 'x', instructions: 'x'.repeat(301) }, /300/]]) assert.throws(() => cleanLine(line), why);
 });
-await check('text to voice: minutes are taken once, plan first, then packs; never on failure', async () => {
+await check('text to voice: credits are taken once, plan first, then packs; never on failure', async () => {
   const user = { id: 'u' };
   const line = (text) => cleanLine({ text });
   await withCueito((ask, n) => (ask.input.startsWith('bad') ? { status: 402 } : ask.input.startsWith('busy') && n < 3 ? { status: 429, headers: { 'retry-after': '1' } } : ask.input.startsWith('html') ? { wav: Buffer.from('<html>') } : null), async (calls) => {
     // 429 twice, then good
     const one = await speak(user, [line('busy but good')], { title: 'My reel' });
-    assert.deepEqual([calls.length, one.minutes, one.sounds[0].seconds > 0.2, charges[0].kind, charges[0].projectTitle], [3, 0.02, true, 'voice', 'My reel']);
+    assert.deepEqual([calls.length, one.credits, one.sounds[0].seconds > 0.2, charges[0].kind, charges[0].projectTitle], [3, 1, true, 'voice', 'My reel']);
     // the same again: free, and Cueito is not asked
-    assert.equal((await speak(user, [line('busy but good')])).minutes, 0);
+    assert.equal((await speak(user, [line('busy but good')])).credits, 0);
     assert.deepEqual([calls.length, charges.length], [3, 1]);
     // the same line at the same time, twice: made and paid once
     const two = await Promise.all([speak(user, [line('twin')]), speak(user, [line('twin')])]);
-    assert.deepEqual([calls.length, charges.length, two[0].minutes + two[1].minutes], [4, 2, 0.01]);
+    assert.deepEqual([calls.length, charges.length, two[0].credits + two[1].credits], [4, 2, 1]);
     // one of the lines fails: nothing taken, no reason from Cueito in the words for the user
-    const used = account.monthlyUsageMinutes;
+    const used = account.creditsUsed;
     await assert.rejects(speak(user, [line('fine line'), line('bad line')]), (e) => e.status === 503 && !/secret/.test(e.message));
     await assert.rejects(speak(user, [line('html line')]), /not available/);
-    assert.equal(account.monthlyUsageMinutes, used);
-    // too few minutes: refused before anything is made
+    assert.equal(account.creditsUsed, used);
+    // too few credits: refused before anything is made
     const before = calls.length;
-    await assert.rejects(speak(user, [line('word '.repeat(600))]), (e) => e.status === 402 && /3\.00 AI minutes/.test(e.message));
+    await assert.rejects(speak(user, ['one ', 'two ', 'six '].map((w) => line(w.repeat(1250)))), (e) => e.status === 402 && /75 credits/.test(e.message));
     assert.equal(calls.length, before);
     // plan first, then the pack
-    Object.assign(account, { monthlyUsageMinutes: 1.9, topupMinutes: 5 });
-    await charge('u', 1);
-    assert.deepEqual([account.monthlyUsageMinutes.toFixed(2), account.topupMinutes.toFixed(2)], ['2.00', '4.10']);
+    Object.assign(account, { creditsUsed: 48, topupCredits: 5 });
+    await charge('u', 3);
+    assert.deepEqual([account.creditsUsed, account.topupCredits], [50, 4]);
   });
 });
 await check('add_voiceover and update_voiceover: one undo, right times, clear refusals', async () => {
@@ -1332,7 +1332,7 @@ await check('add_voiceover and update_voiceover: one undo, right times, clear re
     const media = now().media;
     assert.deepEqual(media.map((m) => m.made.voice), ['vikram', 'vikram', 'emma']);
     assert.ok(now().clips.every((c) => c.audio.role === 'voice'));
-    assert.ok(r.ai_minutes_used >= 0.06);
+    assert.ok(Number.isInteger(r.credits_used) && r.credits_used >= 2);
     assert.deepEqual([...new Set(charges.map((c) => c.kind))].sort(), ['transcription', 'voice']);
 
     const id = r.lines[0].clip_id;
@@ -1362,7 +1362,7 @@ await check('add_voiceover and update_voiceover: one undo, right times, clear re
     const v = version(), taken = charges.length;
     for (const [name, args, why] of [
       ['add_voiceover', { lines: [] }, /at least one/], ['add_voiceover', { lines: [{ text: 'x', voice: 'zoe' }] }, /asha, kabir/], ['add_voiceover', { lines: [{ text: '' }] }, /lines\[0\]/],
-      ['add_voiceover', { lines: Array(31).fill({ text: 'x' }) }, /30/], ['add_voiceover', { lines: Array(5).fill({ text: 'x'.repeat(4500) }) }, /20000/], ['add_voiceover', { lines: [{ text: 'word '.repeat(500) }] }, /minutes/],
+      ['add_voiceover', { lines: Array(31).fill({ text: 'x' }) }, /30/], ['add_voiceover', { lines: Array(5).fill({ text: 'x'.repeat(4500) }) }, /20000/], ['add_voiceover', { lines: ['one ', 'two ', 'six '].map((w) => ({ text: w.repeat(1200) })) }, /credits/],
       ['update_voiceover', { clip_id: id }, /Give the new/], ['update_voiceover', { clip_id: 'nope', text: 'x' }, /No clip/],
     ]) await assert.rejects(tool(name, args), why, name);
     assert.deepEqual([version(), charges.length], [v, taken]);
@@ -1390,7 +1390,7 @@ await check('cut_out_photo: the clip keeps everything, paid once, going back and
   setPauseUnit(1);
   const user = { id: 'u' };
   charges.length = 0;
-  Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+  Object.assign(account, { creditsUsed: 0, topupCredits: 0 });
   const clip = makeClip('image', { mediaId: 'm_photo', duration: 5, name: 'Bottle.jpg' });
   clip.transform = { ...clip.transform, x: 0.3, scale: 0.4 };
   clip.cutout = true;
@@ -1408,11 +1408,11 @@ await check('cut_out_photo: the clip keeps everything, paid once, going back and
         const r = await tool({ clip_id: clip.id });
         const c = now().clips.find((x) => x.id === clip.id), m = now().media.find((x) => x.id === r.media_id);
         assert.deepEqual([version(), c.mediaId, c.transform.x, c.transform.scale, c.cutout, c.duration], [2, m.id, 0.3, 0.4, false, 5]);
-        assert.deepEqual([m.cutoutOf, m.type, m.width, m.name, r.ai_minutes_used], ['m_photo', 'image', 640, 'Bottle cutout.webp', 0.25]);
-        assert.deepEqual(charges.map((x) => [x.kind, x.minutes]), [['cutout', 0.25]]);
+        assert.deepEqual([m.cutoutOf, m.type, m.width, m.name, r.credits_used], ['m_photo', 'image', 640, 'Bottle cutout.webp', 3]);
+        assert.deepEqual(charges.map((x) => [x.kind, x.credits]), [['cutout', 3]]);
         // the project has it already: free, and Cueito is not asked
         const again = await tool({ media_id: 'm_photo' });
-        assert.deepEqual([again.media_id, again.ai_minutes_used, asked, charges.length], [m.id, 0, 1, 1]);
+        assert.deepEqual([again.media_id, again.credits_used, asked, charges.length], [m.id, 0, 1, 1]);
         for (const [args, why] of [[{}, /clip_id or media_id/], [{ media_id: 'm_film' }, /Only photos/], [{ media_id: m.id }, /already/], [{ media_id: 'nope' }, /No media/], [{ clip_id: 'nope' }, /No clip/]]) await assert.rejects(tool(args), why);
       } finally {
         prisma.studioMedia.findFirst = find;
@@ -1421,7 +1421,7 @@ await check('cut_out_photo: the clip keeps everything, paid once, going back and
     }, [clip]);
     // twice at the same time: made and paid once
     const [a, b] = await Promise.all([cutOutPhoto(user, jpg(2)), cutOutPhoto(user, jpg(2))]);
-    assert.deepEqual([asked, a.minutes + b.minutes, charges.length, a.id === b.id], [2, 0.25, 2, true]);
+    assert.deepEqual([asked, a.credits + b.credits, charges.length, a.id === b.id], [2, 3, 2, true]);
     assert.ok(cutoutFile('u', a.id) && !cutoutFile('someone', a.id));
     // failures take nothing and say it in plain words
     for (const [status, body, why] of [[400, '{"error":{"message":"secret"}}', /could not be read/], [402, 'secret', /not available/], [200, '<html>', /not available/]]) {
@@ -1430,14 +1430,14 @@ await check('cut_out_photo: the clip keeps everything, paid once, going back and
     }
     await assert.rejects(cutOutPhoto(user, Buffer.alloc(200, 'GIF89a')), /JPG, PNG or WebP/);
     const before = asked;
-    account.monthlyUsageMinutes = 1.9;
-    await assert.rejects(cutOutPhoto(user, jpg(4)), (e) => e.status === 402 && /0\.25 AI minutes/.test(e.message));
+    account.creditsUsed = 48;
+    await assert.rejects(cutOutPhoto(user, jpg(4)), (e) => e.status === 402 && /3 credits/.test(e.message));
     assert.deepEqual([asked, charges.length], [before, 2]);
   } finally {
     console.error = error;
     for (const [k, v] of [['CUEITO_API_KEY', key], ['CUEITO_BASE_URL', base]]) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     fake.close();
-    Object.assign(account, { monthlyUsageMinutes: 0, topupMinutes: 0 });
+    Object.assign(account, { creditsUsed: 0, topupCredits: 0 });
     charges.length = 0;
   }
 });

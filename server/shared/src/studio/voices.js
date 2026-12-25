@@ -1,3 +1,5 @@
+import { VOICE_CHARS_PER_CREDIT } from '../billing.js';
+
 // The voices of "Text to voice" (Cueito Sona). Every voice speaks every language.
 // [id, name, how it sounds, 'w' | 'm', tags]
 export const VOICES = [
@@ -71,7 +73,11 @@ export const VOICE_PITCH = { min: -6, max: 6, rest: 0 };
 
 export const MAX_VOICE_TEXT = 5000; // characters in one line
 export const MAX_VOICE_HINT = 300;
-export const CHARS_PER_MINUTE = 1000; // how voices use the plan's AI minutes
 
-/** AI minutes a text uses. Characters are counted as people count them (Hindi signs join their letter only on screen). */
-export const voiceMinutes = (text) => Math.ceil(([...String(text).trim()].length / CHARS_PER_MINUTE) * 100) / 100;
+/** Characters as people count them (Hindi signs join their letter only on screen). */
+export const voiceChars = (text) => [...String(text).trim()].length;
+/** Credits for these texts said together, a text or a list. Rounded up once, so many short lines cost no more than one long one. */
+export function voiceCredits(texts) {
+  const chars = [].concat(texts).reduce((sum, t) => sum + voiceChars(t), 0);
+  return chars ? Math.max(1, Math.ceil(chars / VOICE_CHARS_PER_CREDIT)) : 0;
+}

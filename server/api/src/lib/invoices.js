@@ -62,8 +62,8 @@ export async function applyPlan(invoice) {
   const user = await prisma.user.findUnique({ where: { id: invoice.userId }, select: { id: true, plan: true } });
   if (user) {
     const data = { plan: invoice.planCode, billingCycle: invoice.cycle, planExpiresAt: invoice.periodEnd };
-    // free sign-up minutes don't count against the first paid month
-    if (user.plan === 'free') Object.assign(data, { monthlyUsageMinutes: 0, bonusMinutes: 0, usageResetAt: new Date() });
+    // free sign-up credits don't count against the first paid month
+    if (user.plan === 'free') Object.assign(data, { creditsUsed: 0, bonusCredits: 0, usageResetAt: new Date() });
     await prisma.user.update({ where: { id: user.id }, data });
   }
   await prisma.invoice.update({ where: { id: invoice.id }, data: { planApplied: true } });
@@ -73,7 +73,7 @@ export async function applyPlan(invoice) {
 export async function issueInvoice({
   user,
   plan,
-  itemName, // what the invoice lists show when there is no plan, e.g. "30 AI caption minutes"
+  itemName, // what the invoice lists show when there is no plan, e.g. "300 credits"
   cycle,
   amount,
   discount,

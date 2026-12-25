@@ -18,11 +18,13 @@ model User {
   planExpiresAt       DateTime? // paid plans drop back to free after this
   trialEndsAt         DateTime? // end of the free trial; set at sign-up
   billingCycle        String? // "monthly" | "yearly"
-  monthlyUsageMinutes Float     @default(0.0)
-  bonusMinutes        Float?     @default(0.0) // extra minutes an admin granted for this month
-  // bought minute packs left to spend. Never reset: the worker spends them only once the plan's
-  // monthly minutes (plus bonusMinutes) are used up, and takes what it spends off this balance.
-  topupMinutes        Float?     @default(0.0)
+  // credits (shared/src/billing.js). Until 2026-12 these were AI minutes: monthlyUsageMinutes,
+  // bonusMinutes and topupMinutes are still in old documents, lib/migrate.js made credits of them.
+  creditsUsed         Float?    @default(0.0) // of the plan's own, this month
+  bonusCredits        Float?    @default(0.0) // extra ones an admin granted for this month
+  // bought packs left to spend. Never reset: they are spent only once the plan's own credits (plus
+  // bonusCredits) are used up, and what is spent comes off this balance.
+  topupCredits        Float?    @default(0.0)
   usageResetAt        DateTime  @default(now())
   lastLoginAt         DateTime?
 
@@ -193,7 +195,8 @@ model Plan {
   tagline           String?
   priceMonthly      Float    @default(0) // INR, excluding GST
   priceYearly       Float    @default(0)
-  minutesPerMonth   Int      @default(0) // for a trial plan: minutes for the whole trial
+  creditsPerMonth   Int?     @default(0) // for a trial plan: credits for the whole trial
+  aiModels          String? // "lite" = Lune Lite only | "all" = Lune High and AI videos too
   trialDays         Int?     // set only on the trial (free) plan: how long it lasts
   maxUploadMb       Int      @default(200)
   storageMb         Int?     @default(200) // video a user may keep in S3 at once (MB)
@@ -255,8 +258,8 @@ model Invoice {
   @@index([issuedAt])
 }
 
-// One row each time speech minutes are charged (written by the worker). Only a history for
-// the customer's Usage page: the running total still lives on User.monthlyUsageMinutes.
+// One row each time credits are taken (by the worker for captions, by the API for the rest). Only a
+// history for the customer's Usage page: the running total still lives on User.creditsUsed.
 // projectTitle is copied in so the row still reads well after the project is deleted.
 model UsageEvent {
   id           String   @id @default(uuid()) @map("_id")
@@ -264,7 +267,8 @@ model UsageEvent {
   projectId    String?
   projectTitle String?
   kind         String   @default("transcription")
-  minutes      Float
+  model        String? // "lite" | "high" for a change by the Assistant
+  credits      Float?   @default(0.0)
   createdAt    DateTime @default(now())
 
   @@index([userId, createdAt])
@@ -291,10 +295,10 @@ model Payment {
   orderId     String    @unique // Razorpay order_...
   paymentId   String?   // Razorpay pay_...
   status      String    @default("created") // created | fulfilling | paid | failed
-  kind        String?   @default("plan") // "plan" | "minutes" (an AI-minutes pack, see MINUTE_PACKS)
-  planCode    String // the plan code, or the pack code for kind "minutes"
+  kind        String?   @default("plan") // "plan" | "credits" (a pack, see CREDIT_PACKS); "minutes" on old rows
+  planCode    String // the plan code, or the pack code for a pack
   cycle       String // monthly | yearly, or "once" for a pack
-  minutes     Float? // minutes a pack adds to User.topupMinutes
+  credits     Float? // what a pack adds to User.topupCredits
   amountPaise Int
   quote       String // JSON: GST split, period and customer, frozen at checkout
   invoiceId   String?
@@ -627,7 +631,7 @@ model AiEdit {
   result     String? // JSON: { caption, hashtags, checks, previewId, … }
   error      String?
   cost       Float     @default(0.0) // dollars paid to Google
-  minutes    Float     @default(0.0) // AI minutes it costs the user
+  credits    Float?    @default(0.0) // what it costs the user
   charged    Boolean   @default(false)
   free       Boolean   @default(false) // the account's free try
   parentId   String? // the video it is another version of
@@ -661,13 +665,13 @@ model AiProfile {
 
 // One request to the Assistant in the Studio (lib/ai/assistant.js): what was asked, what it did, what
 // it cost. The rows of a project are its conversation. Status:
-//   working -> ask (is it all right to use more minutes?) -> working -> done | stopped | failed
+//   working -> ask (is it all right to use more credits?) -> working -> done | stopped | failed
 model AiRequest {
   id         String   @id @default(uuid()) @map("_id")
   userId     String
   projectId  String // StudioProject.clientId
   status     String   @default("working")
-  mode       String   @default("auto") // what the user chose: auto | quick | smart
+  mode       String   @default("auto") // what the user chose: auto | lite | high
   model      String? // the one that did the work
   text       String
   reply      String?
@@ -680,7 +684,7 @@ model AiRequest {
   again      Int      @default(0) // of those, the ones Google still had
   written    Int      @default(0)
   cost       Float    @default(0.0) // dollars paid to Google
-  minutes    Float    @default(0.0) // AI minutes taken
+  credits    Float?   @default(0.0) // taken from the user
   free       Boolean  @default(false) // one of the account's free requests
   undone     Boolean  @default(false)
   hidden     Boolean  @default(false) // the user started a new conversation

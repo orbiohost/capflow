@@ -1,12 +1,13 @@
 // Text to voice with Cueito Sona (https://cueito.com/docs). Used by the Studio's Sound panel and by
 // the MCP tools. The key stays here; what goes wrong at Cueito is logged, and users read plain words.
 //
-// A voice uses the plan's AI minutes (CHARS_PER_MINUTE), taken once the sound is there and only once:
+// A voice uses the plan's credits (voiceCredits), taken once the sound is there and only once:
 // what was made is kept for a while per user, and asking for the same again is free.
 import crypto from 'node:crypto';
 import {
-  DEFAULT_VOICE, EMOTION_IDS, MAX_VOICE_HINT, MAX_VOICE_SEED, MAX_VOICE_TEXT, STYLE_IDS, VOICE_IDS, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, spokenWords, voiceMinutes, voiceTags,
+  DEFAULT_VOICE, EMOTION_IDS, MAX_VOICE_HINT, MAX_VOICE_SEED, MAX_VOICE_TEXT, STYLE_IDS, VOICE_IDS, VOICE_PITCH, VOICE_SPEED, VOICE_STRENGTH, spokenWords, voiceCredits, voiceTags,
 } from '@framity/shared/studio/voices';
+import { captionCredits, creditsInWords } from '@framity/shared';
 import { level } from '@framity/shared/studio/loudnessMeter';
 import { prisma } from '../db.js';
 import { cueitoKey, cueitoUrl, defaultSpeechModel } from './cueito.js';
@@ -209,7 +210,7 @@ async function make({ text, voice, instructions, ...how }, onWait) {
 
 // ---- what was made ---
 
-const kept = new Map(); // "user:hash" -> { id, userId, at, minutes, paid, making | file, seconds }
+const kept = new Map(); // "user:hash" -> { id, userId, at, text, paid, making | file, seconds }
 
 function tidy() {
   let bytes = 0;
@@ -257,11 +258,11 @@ export function cleanLine({ text, voice, instructions, speed, pitch, emotion, st
 }
 
 const keyOf = (userId, l) => `${userId}:${crypto.createHash('sha256').update(JSON.stringify([l.text, l.voice, l.instructions, l.speed, l.pitch, l.emotion, l.style, l.strength, l.seed])).digest('hex')}`;
-const planned = new Map(); // userId -> minutes of voices being made now
+const planned = new Map(); // userId -> credits of voices being made now
 
 /**
- * Say every line. lines: from cleanLine(). Resolves to { sounds: [{ id, file, seconds }], minutes }:
- * minutes is what this call took from the user's AI minutes. If one line fails, nothing is taken.
+ * Say every line. lines: from cleanLine(). Resolves to { sounds: [{ id, file, seconds }], credits }:
+ * credits is what this call took from the user's credits. If one line fails, nothing is taken.
  * included: the voice is part of something else that is paid for (an AI video), so it takes none.
  */
 export async function speak(user, lines, { projectId = null, title = null, report, included = false } = {}) {
@@ -273,11 +274,11 @@ export async function speak(user, lines, { projectId = null, title = null, repor
   const { role } = (await prisma.user.findUnique({ where: { id: user.id }, select: { role: true } })) || {};
   const keys = lines.map((l) => keyOf(user.id, l));
   const fresh = new Map(lines.map((l, i) => [keys[i], l]).filter(([k]) => !kept.get(k)?.paid));
-  const need = [...fresh.values()].reduce((sum, l) => sum + voiceMinutes(l.text), 0);
+  const need = voiceCredits([...fresh.values()].map((l) => l.text));
   if (need > 0 && role !== 'admin' && !included) {
     const { remaining } = await assertCanProcess(user.id);
     const left = remaining - (planned.get(user.id) || 0);
-    if (need > left + 1e-9) throw new HttpError(402, `This voice needs ${need.toFixed(2)} AI minutes and you have ${Math.max(0, left).toFixed(2)} left. Use a shorter text, or get more minutes on the Billing page.`, { code: 'MINUTES' });
+    if (need > left + 1e-9) throw new HttpError(402, `This voice needs ${creditsInWords(need)} and you have ${Math.max(0, Math.floor(left))} left. Use a shorter text, or get more credits on the Billing page.`, { code: 'CREDITS' });
   }
   planned.set(user.id, (planned.get(user.id) || 0) + need);
   try {
@@ -285,7 +286,7 @@ export async function speak(user, lines, { projectId = null, title = null, repor
     const entries = await Promise.all(lines.map(async (l, i) => {
       let e = kept.get(keys[i]);
       if (!e) {
-        e = { id: crypto.randomUUID(), userId: user.id, at: Date.now(), minutes: voiceMinutes(l.text), paid: false };
+        e = { id: crypto.randomUUID(), userId: user.id, at: Date.now(), text: l.text, paid: false };
         kept.set(keys[i], e);
         e.making = make(l, () => report?.(done / lines.length, lines.length > 1 ? `Recording the voice, ${done} of ${lines.length} ready` : 'Waking up the voice')).then(
           (r) => Object.assign(e, r, { making: null, at: Date.now() }),
@@ -299,15 +300,15 @@ export async function speak(user, lines, { projectId = null, title = null, repor
       return e;
     }));
     const bill = [...new Set(entries)].filter((e) => !e.paid);
-    const minutes = bill.reduce((sum, e) => sum + e.minutes, 0);
+    const credits = voiceCredits(bill.map((e) => e.text));
     bill.forEach((e) => (e.paid = true)); // first, so two calls at once can't both pay
     try {
-      if (!included) await charge(user.id, minutes, { projectId, title, kind: 'voice' });
+      if (!included) await charge(user.id, credits, { projectId, title, kind: 'voice' });
     } catch (err) {
       bill.forEach((e) => (e.paid = false));
       throw err;
     }
-    return { sounds: entries.map(({ id, file, seconds }) => ({ id, file, seconds })), minutes: included ? 0 : Math.round(minutes * 100) / 100 };
+    return { sounds: entries.map(({ id, file, seconds }) => ({ id, file, seconds })), credits: included ? 0 : credits };
   } finally {
     const rest = (planned.get(user.id) || 0) - need;
     if (rest > 1e-9) planned.set(user.id, rest);
@@ -319,25 +320,25 @@ export async function speak(user, lines, { projectId = null, title = null, repor
 export const spokenFile = (userId, id) => [...kept.values()].find((e) => e.id === id && e.userId === userId && e.paid)?.file || null;
 
 /**
- * Take AI minutes: the plan's own first, then bought packs, with a line on the Usage page.
- * The same rule as add_usage_minutes() in the worker (framity_worker/db.py).
+ * Take credits: the plan's own first, then bought packs, with a line on the Usage page.
+ * The same rule as add_usage() in the worker (framity_worker/db.py).
  */
-export async function charge(userId, minutes, { projectId = null, title = null, kind = 'voice' } = {}) {
-  if (!(minutes > 0)) return;
+export async function charge(userId, credits, { projectId = null, title = null, kind = 'voice', model = null } = {}) {
+  if (!(credits > 0)) return;
   const usage = await currentUsage(userId); // also starts a new month
   const { role } = (await prisma.user.findUnique({ where: { id: userId }, select: { role: true } })) || {};
   const own = Math.max(usage.limit - usage.topup - usage.used, 0);
-  const fromPack = role === 'admin' ? 0 : Math.min(Math.max(minutes - own, 0), usage.topup);
+  const fromPack = role === 'admin' ? 0 : Math.min(Math.max(credits - own, 0), usage.topup);
   await prisma.user.update({
     where: { id: userId },
-    data: { monthlyUsageMinutes: { increment: minutes - fromPack }, ...(fromPack > 0 ? { topupMinutes: { decrement: fromPack } } : {}) },
+    data: { creditsUsed: { increment: credits - fromPack }, ...(fromPack > 0 ? { topupCredits: { decrement: fromPack } } : {}) },
   });
-  await prisma.usageEvent.create({ data: { userId, projectId, projectTitle: title, kind, minutes } }).catch((err) => console.warn('usage event not saved:', err.message));
+  await prisma.usageEvent.create({ data: { userId, projectId, projectTitle: title, kind, model, credits } }).catch((err) => console.warn('usage event not saved:', err.message));
 }
 
 /**
  * When each word of a voice is said: [{ text, start, end }], in seconds of the sound. Cueito listens to
- * it, which uses minutes of its own (the length of the sound). Empty when that fails: the voice is fine.
+ * it, which uses credits of its own (the length of the sound). Empty when that fails: the voice is fine.
  */
 export async function wordTimes(user, { file, seconds }, info = {}) {
   try {
@@ -352,7 +353,7 @@ export async function wordTimes(user, { file, seconds }, info = {}) {
     }));
     const r = JSON.parse(body.toString('utf8'));
     const words = r.words?.length ? r.words : (r.segments || []).flatMap((s) => s.words || []);
-    await charge(user.id, seconds / 60, { ...info, kind: 'transcription' });
+    await charge(user.id, captionCredits(seconds), { ...info, kind: 'transcription' });
     return words.map((w) => ({ text: String(w.word ?? w.text ?? '').trim(), start: Math.round(w.start * 1000) / 1000, end: Math.round(w.end * 1000) / 1000 })).filter((w) => w.text && Number.isFinite(w.start) && Number.isFinite(w.end));
   } catch (err) {
     console.error('speech: no word times', err.message);

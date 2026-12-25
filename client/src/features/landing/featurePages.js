@@ -45,11 +45,11 @@ export const AI_EDITOR_PAGE = {
     ['Make and post', 'Watch the preview, change it by typing or in the Studio, then export.'],
   ],
   faqs: [
-    { q: 'What does an AI video cost?', a: 'It uses AI minutes from your plan. The exact number is shown on the button before you confirm, and the first plan is free.' },
+    { q: 'What does an AI video cost?', a: 'It uses credits from your plan, and AI videos come with every paid plan. The exact number is shown on the button before you confirm, and the first plan is free.' },
     { q: 'Can I edit the video afterwards?', a: 'Yes. It is an ordinary Framity project with clips, titles, voice and music on a timeline. Nothing is locked.' },
     { q: 'Will it make up prices or offers?', a: 'It only uses numbers from your files, your words and your product page. If a price is not certain, it is marked and you confirm it before the video is made.' },
     { q: 'Do I need video clips?', a: 'No. A few photos are enough, and with only an idea it makes a video from text, graphics, an AI voice and music.' },
-    { q: 'Where do my files go?', a: 'They are stored in your Framity account. To understand them, small copies are sent to Google\u2019s Gemini service and removed from there after they have been looked at.' },
+    { q: 'Where do my files go?', a: 'They are stored in your Framity account. To understand them, small copies are sent to Google\u2019s Gemini service (Lune High in Framity) and removed from there after they have been looked at. When the background of a product photo is removed, that photo is sent to Cueito, the service that does it.' },
   ],
   captions: ['instagram-reels', 'hindi'],
 };
@@ -94,7 +94,7 @@ export const FEATURE_PAGES = [
       { q: 'Is the video editor free?', a: 'Yes, you can start on the Free plan without a credit card. It has 200 MB of storage and exports in 720p with a small Framity watermark. Paid plans remove the watermark and export in higher resolution.' },
       { q: 'Can I edit videos without installing software?', a: 'Yes. Framity runs in your browser. Chrome and Edge work best. You can also install it from the browser as an app with its own window.' },
       { q: 'Can I export in 4K?', a: 'Yes, on the plans that include it. The Pricing page shows the export resolution of each plan.' },
-      { q: 'Does editing use my AI minutes?', a: 'No. Cutting, colour, effects and exporting use none. AI minutes are for captions, AI voices and what you ask the AI to do.' },
+      { q: 'Does editing use my credits?', a: 'No. Cutting, colour, effects and exporting use none. Credits are for captions, AI voices and what you ask the AI to do.' },
     ],
     captions: ['instagram-reels', 'youtube-shorts'],
   },
@@ -113,7 +113,7 @@ export const FEATURE_PAGES = [
       {
         title: 'Say it your way',
         text: `Choose from ${n.voiceEmotions} emotions, from excited to whisper, and ${n.voiceStyles} styles, like reel, advert, story or news. Change the emotion in the middle of a sentence, describe it in your own words, and set the speed and the pitch.`,
-        screen: { name: 'panel-sound', narrow: true, alt: 'Text to speech in Framity: the text, how many AI minutes it uses, and the voices Asha and Kabir' },
+        screen: { name: 'panel-sound', narrow: true, alt: 'Text to speech in Framity: the text, how many credits it uses, and the voices Asha and Kabir' },
       },
     ],
     points: [
@@ -131,7 +131,7 @@ export const FEATURE_PAGES = [
     ],
     faqs: [
       { q: 'Which languages can the AI voices speak?', a: 'Hindi, Hinglish, English and about 30 languages in total. Every voice can speak all of them.' },
-      { q: 'How many AI minutes does a voiceover use?', a: 'About 1 AI minute for every 1,000 characters of text. The panel shows the amount before you make the voice. New accounts start with 2 free AI minutes.' },
+      { q: 'How many credits does a voiceover use?', a: '1 credit for every 200 characters of text, about 15 seconds of speech. The panel shows the amount before you make the voice. New accounts start with 50 free credits.' },
       { q: 'Are there Indian voices?', a: 'Yes, more than half of them. Some sound young and lively for reels, others like a news anchor, a promo announcer or an elderly storyteller.' },
       { q: 'Can I record my own voice instead?', a: 'Yes. The Sound panel has a Record button, and you can import a recording as a file.' },
     ],
@@ -256,7 +256,7 @@ export const FEATURE_PAGES = [
     faqs: [
       { q: 'What is MCP?', a: 'The Model Context Protocol is an open standard that lets AI assistants use other apps. Framity has an MCP server, so any assistant that supports it can edit your projects.' },
       { q: 'Can ChatGPT really edit my video?', a: 'Yes. Once connected it uses the same tools as the editor: it adds and trims clips, writes titles and captions, makes voices and places graphics in your real project.' },
-      { q: 'Do I need a paid AI plan?', a: 'That depends on the assistant. Some only allow custom connectors on certain plans, so check the settings of yours. AI voices and captions use your Framity AI minutes as usual.' },
+      { q: 'Do I need a paid AI plan?', a: 'That depends on the assistant. Some only allow custom connectors on certain plans, so check the settings of yours. AI voices and captions use your Framity credits as usual.' },
       { q: 'Can an assistant delete my work?', a: 'It can remove clips inside a project, as you can. A checkpoint is saved before its first edit, and you can undo its changes or pause it.' },
     ],
     captions: ['auto-subtitles'],
@@ -266,7 +266,7 @@ export const FEATURE_PAGES = [
     nav: 'Media converter',
     about: 'MOV to MP4, video to MP3 or GIF, HEIC to JPG. Files stay on your device.',
     title: 'Free Video Converter: MOV to MP4, MP3 & GIF | Framity',
-    description: 'Convert MOV to MP4, video to MP3 or GIF, and HEIC to JPG in your browser. Nothing is uploaded, and it uses none of your AI minutes. Free account.',
+    description: 'Convert MOV to MP4, video to MP3 or GIF, and HEIC to JPG in your browser. Nothing is uploaded, and it uses none of your credits. Free account.',
     keywords: ['MOV to MP4', 'video converter online', 'video to MP3', 'MP4 to GIF', 'HEIC to JPG', 'compress video for WhatsApp', 'WebM to MP4', 'private video converter'],
     h1: 'A video converter that never uploads your files',
     intro: 'Turn MOV into MP4, a video into MP3 or GIF, or HEIC photos into JPG. Your own device does the work, so your files stay with you.',
@@ -293,7 +293,7 @@ export const FEATURE_PAGES = [
     ],
     faqs: [
       { q: 'How do I convert MOV to MP4?', a: 'Open the media converter, add your MOV file, choose MP4 and press Convert. If the video inside already suits MP4, it is copied without losing quality and takes only moments.' },
-      { q: 'Are my files uploaded?', a: 'No. Your browser converts them on your own device. The converter uses none of your storage and none of your AI minutes.' },
+      { q: 'Are my files uploaded?', a: 'No. Your browser converts them on your own device. The converter uses none of your storage and none of your credits.' },
       { q: 'Is the converter free?', a: 'Yes. It is part of every account, the Free plan included. You need to sign in to use it.' },
       { q: 'Which files can it not read?', a: 'Browsers cannot open some older formats, such as AVI, WMV and FLV. The converter tells you when a file is one of them.' },
     ],

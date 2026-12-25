@@ -1,4 +1,5 @@
 """MongoDB access. The web app owns the schema (Prisma); collections are User, Project, Job, Preset."""
+import math
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -120,35 +121,62 @@ def update_project(project_id, **fields):
     get_db()["Project"].update_one({"_id": project_id}, {"$set": {**fields, "updatedAt": _now()}})
 
 
-def add_usage_minutes(user_id, minutes, project_id=None, project_title=None):
+# Speech to text: 10 credits a minute. The same rule as captionCredits() in server/shared/src/billing.js.
+CAPTION_CREDITS_PER_MINUTE = 10
+
+
+def caption_credits(seconds):
+    """1 credit for every 6 seconds begun."""
+    if seconds <= 0:
+        return 0
+    return max(1, math.ceil(seconds * CAPTION_CREDITS_PER_MINUTE / 60.0 - 1e-6))
+
+
+def _credits(document, field, old_minutes, up=True):
+    """A number of credits, also from a document the API's lib/migrate.js has not converted yet (10 for each old minute)."""
+    if document.get(field) is not None:
+        return float(document[field])
+    credits = round(float(document.get(old_minutes) or 0) * 10, 4)
+    return float(math.ceil(credits) if up else math.floor(credits))
+
+
+def add_usage(user_id, seconds, project_id=None, project_title=None):
     """
-    Charge speech minutes. The plan's own minutes go first (monthlyUsageMinutes); whatever they
-    can't cover comes off the bought minute packs (topupMinutes), which never reset.
+    Take the credits for captions. The plan's own go first (creditsUsed); whatever they can't cover
+    comes off the bought packs (topupCredits), which never reset. Like charge() in the API's lib/speech.js.
     """
     database = get_db()
-    minutes = float(minutes)
-    inc = {"monthlyUsageMinutes": minutes}
+    credits = caption_credits(seconds)
+    inc = {"creditsUsed": credits}
     fields = {"updatedAt": _now()}
     user = database["User"].find_one({"_id": user_id})
+    if user and user.get("creditsUsed") is None:
+        # not converted yet: write what its old minutes are worth first, so nothing is lost
+        database["User"].update_one({"_id": user_id, "creditsUsed": {"$exists": False}}, {"$set": {
+            "creditsUsed": _credits(user, "creditsUsed", "monthlyUsageMinutes", up=False),
+            "bonusCredits": _credits(user, "bonusCredits", "bonusMinutes"),
+            "topupCredits": _credits(user, "topupCredits", "topupMinutes"),
+        }})
+        user = database["User"].find_one({"_id": user_id})
     if user and user.get("role") != "admin":
         allowance = _plan_allowance(database, user)
         if allowance["new_month"]:
             # a new month the API hasn't reset yet: reset it here the same way, or the API's lazy
             # reset would wipe this charge along with last month's usage
             inc = {}
-            fields.update({"monthlyUsageMinutes": 0.0, "bonusMinutes": 0.0, "usageResetAt": _now()})
-        from_topup = min(max(minutes - allowance["plan_left"], 0.0), allowance["topup"])
+            fields.update({"creditsUsed": 0.0, "bonusCredits": 0.0, "usageResetAt": _now()})
+        from_topup = min(max(credits - allowance["plan_left"], 0.0), allowance["topup"])
         if inc:
-            inc["monthlyUsageMinutes"] = minutes - from_topup
+            inc["creditsUsed"] = credits - from_topup
         else:
-            fields["monthlyUsageMinutes"] = minutes - from_topup
+            fields["creditsUsed"] = credits - from_topup
         if from_topup > 0:
-            inc["topupMinutes"] = -from_topup
+            inc["topupCredits"] = -from_topup
     update = {"$set": fields}
     if inc:
         update["$inc"] = inc
     database["User"].update_one({"_id": user_id}, update)
-    # one row per charge so the customer's Usage page can show where the minutes went.
+    # one row per charge so the customer's Usage page can show where the credits went.
     # It's only a history: a failed insert must never fail the transcription.
     try:
         database["UsageEvent"].insert_one({
@@ -157,7 +185,7 @@ def add_usage_minutes(user_id, minutes, project_id=None, project_title=None):
             "projectId": project_id,
             "projectTitle": project_title,
             "kind": "transcription",
-            "minutes": float(minutes),
+            "credits": float(credits),
             "createdAt": _now(),
         })
     except Exception as err:  # noqa: BLE001
@@ -165,25 +193,25 @@ def add_usage_minutes(user_id, minutes, project_id=None, project_title=None):
 
 
 class QuotaError(RuntimeError):
-    """The video is longer than the minutes the user has left. The message is shown as is."""
+    """The video needs more credits than the user has left. The message is shown as is."""
 
 
-# Same fallback as the API when the plan row is missing: the free plan's 2 one-time minutes
-_TRIAL_FALLBACK = {"minutesPerMonth": 2, "trialDays": None}
+# Same fallback as the API when the plan row is missing: the free plan's one-time credits
+_TRIAL_FALLBACK = {"creditsPerMonth": 50, "trialDays": None}
 
 
 def _plan_allowance(database, user):
     """
-    What the user can still spend, split the way it is charged: the plan's monthly minutes
-    (plus an admin's bonus) first, then bought minute packs. Mirrors currentUsage() in the API:
-    paid plans reset each calendar month, the free plan's minutes are a one-time sign-up credit,
-    and packs (topupMinutes) never reset.
+    What the user can still spend, split the way it is charged: the plan's monthly credits
+    (plus an admin's bonus) first, then bought packs. Mirrors currentUsage() in the API:
+    paid plans reset each calendar month, the free plan's credits are given once at sign-up,
+    and packs (topupCredits) never reset.
     """
     plan = database["Plan"].find_one({"code": user.get("plan") or "free"}) or _TRIAL_FALLBACK
 
-    used = float(user.get("monthlyUsageMinutes") or 0)
-    bonus = float(user.get("bonusMinutes") or 0)
-    # the free plan's minutes (trial or not) are a one-time credit given at sign-up: never reset
+    used = _credits(user, "creditsUsed", "monthlyUsageMinutes", up=False)
+    bonus = _credits(user, "bonusCredits", "bonusMinutes")
+    # the free plan's credits (trial or not) are given once at sign-up: never reset
     one_time = (user.get("plan") or "free") == "free"
     reset_at = user.get("usageResetAt")
     now = datetime.now(timezone.utc)
@@ -191,13 +219,13 @@ def _plan_allowance(database, user):
     if new_month:
         used, bonus = 0.0, 0.0  # a new month the API hasn't reset yet (the reset clears the bonus too)
 
-    plan_left = max(float(plan.get("minutesPerMonth") or 0) + bonus - used, 0.0)
-    topup = max(float(user.get("topupMinutes") or 0), 0.0)
+    plan_left = max(_credits(plan, "creditsPerMonth", "minutesPerMonth") + bonus - used, 0.0)
+    topup = max(_credits(user, "topupCredits", "topupMinutes"), 0.0)
     return {"plan_left": plan_left, "topup": topup, "new_month": new_month}
 
 
-def minutes_left(user_id):
-    """Speech minutes the user can still spend: the plan's minutes left plus bought minute packs."""
+def credits_left(user_id):
+    """Credits the user can still spend: the plan's own that are left plus bought packs."""
     database = get_db()
     user = database["User"].find_one({"_id": user_id})
     if not user:

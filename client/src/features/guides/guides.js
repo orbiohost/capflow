@@ -17,7 +17,7 @@ export const GUIDES = [
       { p: 'This walks through the whole flow once. Every step after this is just tweaking the look.' },
       {
         steps: [
-          'Create a free account. You get 2 free minutes straight away, with no card needed.',
+          'Create a free account. You get 50 free credits straight away, with no card needed.',
           'In Projects, click New Project and choose your video. 9:16, 1:1 and 16:9 all work.',
           'Pick the spoken language (or leave Auto-detect) and a speech engine. Framity Studio is the recommended default.',
           'Wait while Framity transcribes. You can leave the page; the project keeps processing and shows its progress on the card.',
@@ -159,15 +159,15 @@ export const GUIDES = [
     slug: 'minutes-plans-and-invoices',
     category: 'Account & billing',
     icon: 'receipt',
-    title: 'Minutes, plans and GST invoices',
-    summary: 'How minutes are counted, upgrading, and downloading invoice PDFs.',
+    title: 'Credits, plans and GST invoices',
+    summary: 'How credits are counted, upgrading, and downloading invoice PDFs.',
     minutes: 3,
     body: [
       {
         list: [
-          'Minutes come from the length of each video when it is transcribed. Editing, translating and exporting are free.',
-          'Your minutes left are always in the top bar. The Usage page shows a daily chart and every charge.',
-          'Paid plans reset on the 1st of each month. Unused minutes do not carry over.',
+          'Captions take 10 credits for each minute of video, an AI voice 1 credit for every 200 characters, a photo cutout 3. Changes by the Assistant are counted by how much work they are. Editing by hand, translating and exporting are free.',
+          'Your credits left are always in the top bar. The Usage page shows a daily chart and every charge.',
+          'Paid plans reset on the 1st of each month. Unused credits do not carry over, but credits you buy extra never expire.',
         ],
       },
       { h: 'Upgrade or renew' },

@@ -8,13 +8,13 @@ import Counter from '@/components/reactbits/Counter';
 import { cn } from '@/lib/cn';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 
-const fmtMin = (m) => (m >= 100 ? Math.round(m) : Math.round(m * 10) / 10);
+const fmtCredits = (m) => Math.floor(m + 1e-6);
 
 const tone = (c) => (c.blocked ? 'red' : c.low ? 'orange' : 'blue');
 const BAR = { red: 'bg-ios-red', orange: 'bg-ios-orange', blue: 'bg-brand' };
 const DOT = { red: 'bg-ios-red', orange: 'bg-ios-orange', blue: 'bg-ios-green' };
 
-// Small ring that fills as minutes are used, like Apple's activity rings
+// Small ring that fills as credits are used, like Apple's activity rings
 export function UsageRing({ pct, color = '#FF6B35', size = 18, stroke = 2.5 }) {
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
@@ -39,9 +39,9 @@ export function UsageRing({ pct, color = '#FF6B35', size = 18, stroke = 2.5 }) {
 
 const RING = { red: '#FF453A', orange: '#FF9F0A', blue: '#FF6B35' };
 
-// Minutes as odometer digits that roll when a transcription uses some up
+// Credits as odometer digits that roll when a transcription uses some up
 function Rolling({ value, suffix, intro = true }) {
-  return <Counter value={Number(fmtMin(value))} suffix={suffix} locale="en-IN" fontSize="inherit" fontWeight="inherit" intro={intro} duration={0.9} />;
+  return <Counter value={Number(fmtCredits(value))} suffix={suffix} locale="en-IN" fontSize="inherit" fontWeight="inherit" intro={intro} duration={0.9} />;
 }
 
 // "42 min left" chip for the header
@@ -54,12 +54,12 @@ export function CreditsPill() {
   return (
     <Link
       href="/usage"
-      title={`${fmtMin(c.used)} of ${Math.round(c.limit)} minutes used`}
+      title={`${fmtCredits(c.used)} of ${Math.round(c.limit)} credits used`}
       className="hidden sm:flex items-center gap-2 h-8 pl-2 pr-3 rounded-full bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.07] text-[12.5px] font-medium text-white/85 transition-colors"
     >
       <UsageRing pct={c.pct} color={RING[t]} />
       <span className="tabular-nums">
-        {c.trial?.expired ? 'Trial ended' : c.left <= 0 ? 'No minutes left' : <Rolling value={c.left} suffix=" min" intro={false} />}
+        {c.trial?.expired ? 'Trial ended' : c.left <= 0 ? 'No credits left' : <Rolling value={c.left} suffix=" credits" intro={false} />}
       </span>
       {c.trial && !c.trial.expired && <span className="text-white/40">· {c.trial.daysLeft}d left</span>}
     </Link>
@@ -75,7 +75,7 @@ export function CreditsRing() {
   return (
     <Link
       href="/usage"
-      aria-label={`${fmtMin(c.left)} minutes left`}
+      aria-label={`${fmtCredits(c.left)} credits left`}
       className="w-10 h-10 mx-auto flex items-center justify-center rounded-[10px] hover:bg-white/[0.06] transition-colors"
     >
       <UsageRing pct={c.pct} color={RING[tone(c)]} size={22} stroke={3} />
@@ -85,10 +85,10 @@ export function CreditsRing() {
 
 export function creditsLabel(usage) {
   const c = creditsOf(usage);
-  return c ? `${fmtMin(c.left)} of ${Math.round(c.limit)} min left` : 'Minutes';
+  return c ? `${fmtCredits(c.left)} of ${Math.round(c.limit)} credits left` : 'Credits';
 }
 
-// Fuller card for the sidebar and the account menu: AI minutes and storage, plus upgrade
+// Fuller card for the sidebar and the account menu: Credits and storage, plus upgrade
 function Meter({ icon: Icon, label, value, pct, tone: t, hint }) {
   return (
     <div title={hint}>
@@ -118,27 +118,27 @@ export function CreditsMeter({ showCta = true, className = '' }) {
 
   if (!c) return <div className={cn('h-[132px] rounded-xl bg-white/[0.04] animate-pulse', className)} />;
 
-  // minutes: the bar shows what's used, so it fills up like storage does
-  const minuteTone = tone(c);
-  const minuteHint = c.trial
+  // credits: the bar shows what's used, so it fills up like storage does
+  const creditTone = tone(c);
+  const creditHint = c.trial
     ? c.trial.expired
       ? 'Trial ended'
       : `${c.trial.daysLeft} day${c.trial.daysLeft === 1 ? '' : 's'} of trial left`
     : c.oneTime
-      ? 'Free minutes are a one-time credit given at sign-up'
-      : 'Minutes reset on the 1st of every month';
+      ? 'Free credits are given once, at sign-up'
+      : 'Credits reset on the 1st of every month';
   const st = c.storage;
   const storageTone = !st ? 'blue' : c.storageFull ? 'red' : st.pct >= 80 ? 'orange' : 'blue';
 
   const needsMore = c.blocked || c.storageFull;
   const showUpgrade = showCta && (c.free || c.trial || c.blocked || c.low || storageTone !== 'blue');
-  const cta = c.blocked ? 'Get more minutes' : c.storageFull ? 'Get more storage' : 'Upgrade plan';
+  const cta = c.blocked ? 'Get more credits' : c.storageFull ? 'Get more storage' : 'Upgrade plan';
 
   return (
     <div className={cn('rounded-xl bg-white/[0.035] border border-white/[0.07] p-3.5', className)}>
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-white/90">
-          <span className={cn('w-1.5 h-1.5 rounded-full', needsMore ? 'bg-ios-red' : DOT[minuteTone])} />
+          <span className={cn('w-1.5 h-1.5 rounded-full', needsMore ? 'bg-ios-red' : DOT[creditTone])} />
           {c.planName || 'Plan'}
           {c.free && <span className="text-white/35 font-medium">plan</span>}
         </span>
@@ -166,11 +166,11 @@ export function CreditsMeter({ showCta = true, className = '' }) {
       <div className="mt-3 space-y-2.5">
         <Meter
           icon={Sparkles}
-          label="AI minutes"
-          value={c.trial?.expired ? 'Ended' : `${fmtMin(c.left)} / ${Math.round(c.limit)} min`}
+          label="Credits"
+          value={c.trial?.expired ? 'Ended' : `${fmtCredits(c.left)} / ${Math.round(c.limit)}`}
           pct={c.pct}
-          tone={minuteTone}
-          hint={`${fmtMin(c.used)} of ${Math.round(c.limit)} minutes used. ${minuteHint}`}
+          tone={creditTone}
+          hint={`${fmtCredits(c.used)} of ${Math.round(c.limit)} credits used. ${creditHint}`}
         />
         {st && (
           <Meter

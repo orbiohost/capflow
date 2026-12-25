@@ -115,6 +115,9 @@ jobs:
       - name: Test project sharing
         run: npm run check:sharing
         working-directory: server
+      - name: Test the product photos of the AI Editor
+        run: npm run check:ai-editor
+        working-directory: server
       - name: No known serious holes in what we ship
         run: npm audit --omit=dev --audit-level=critical
         working-directory: server

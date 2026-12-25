@@ -34,7 +34,12 @@ export const languageName = (id) => AI_LANGUAGES.find(([k]) => k === id)?.[1] ||
 /** Languages Montserrat and the other Latin fonts can't write, with a font of ours that can. */
 export const AI_SCRIPT_FONTS = { hi: 'Mukta', mr: 'Mukta' };
 
-export const AI_DEFAULTS = { shape: '9:16', seconds: 0, language: 'auto', captions: 'auto', voice: 'auto', music: 'auto' };
+export const AI_DEFAULTS = { shape: '9:16', seconds: 0, language: 'auto', captions: 'auto', voice: 'auto', music: 'auto', cutout: 'auto' };
+
+/** Photos cut out for one video, at most: they are part of its price. */
+export const AI_CUTOUTS = 8;
+/** The styles that show a shop's products on cards: their photos are cut out unless the user says no. */
+export const CUTOUT_STYLES = ['promo', 'showcase', 'catalogue', 'festival', 'review'];
 
 /** The scenes a plan can use: [id, name, what it is]. */
 export const AI_SCENES = [
@@ -110,6 +115,7 @@ export const AI_STEPS = [
   ['look', 'Looking and listening'],
   ['plan', 'Writing the plan'],
   ['voice', 'Recording the voice'],
+  ['cutout', 'Preparing product photos'],
   ['build', 'Building your video'],
   ['check', 'Checking the result'],
   ['sound', 'Adding music and sounds'],

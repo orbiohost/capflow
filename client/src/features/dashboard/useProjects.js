@@ -25,7 +25,7 @@ export function useProjects() {
     refresh();
   }, [refresh]);
 
-  // a project that just finished (or failed) processing has used minutes: update the headers
+  // a project that just finished (or failed) processing has used credits: update the headers
   const activeIds = useRef(new Set());
   useEffect(() => {
     const active = new Set(projects.filter((p) => ACTIVE_STATUSES.includes(p.status)).map((p) => p.id));

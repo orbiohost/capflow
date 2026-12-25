@@ -10,6 +10,7 @@ import { FONT_FAMILIES, MUSIC, TRANSITIONS } from '@framity/shared/studio/catalo
 import { clipEnd, frameSize, mainTrack, makeClip, makeTrack, newProject } from '@framity/shared/studio/model';
 import { setTransition } from '@framity/shared/studio/ops';
 import { SCENE_THEMES, makeScene } from '@framity/shared/studio/saasScenes';
+import { photoFor } from './cutouts.js';
 import { share } from './facts.js';
 import { fill } from './plan.js';
 
@@ -61,9 +62,10 @@ export function cropFor(file, frame, focus = { x: 0.5, y: 0.5 }, { always = fals
 /**
  * ctx: { files, prep, seen, media (id -> the project's media entry), options, brand: { accent, font, theme } }
  * voices: { [scene id]: { media, seconds } } the AI voice, made before.
+ * cutouts: { [photo id]: { media, stands } } product photos without their background, for the cards.
  * Returns { doc, sound: { music, effects }, scenes: [{ id, start, duration }] }.
  */
-export function buildVideo(plan, ctx, { id, voices = {}, name } = {}) {
+export function buildVideo(plan, ctx, { id, voices = {}, cutouts = {}, name } = {}) {
   const style = styleOf(plan.style), { facts } = plan, brand = ctx.brand || {};
   const doc = newProject({ name: name || plan.title, aspect: ctx.options.shape, resolution: '1080p', fps: 30 });
   if (id) doc.id = id;
@@ -190,9 +192,11 @@ export function buildVideo(plan, ctx, { id, voices = {}, name } = {}) {
     clip.transform = { ...clip.transform, y: n3(y / 1080) };
     return over(clip, start + delay);
   };
-  const card = (scene, type, content, seconds, media = []) => onMain(makeScene(doc, type, content, { ...look, duration: n3(seconds), media: media.filter(Boolean), name: undefined }));
+  // (places: a picture that is not there keeps its place, so the others stay with their product)
+  const card = (scene, type, content, seconds, media = [], places = false) => onMain(makeScene(doc, type, content, { ...look, duration: n3(seconds), media: places ? media : media.filter(Boolean), name: undefined }));
   const thing = (fid, extra) => { const m = mediaOf(fid); return m ? { ...m, ...extra } : null; };
-  const photoFor = (p, scene) => p.files.map((f) => files.get(f)).find((f) => f?.kind === 'image') || p.files.concat(scene?.files || []).map((f) => files.get(f)).find(Boolean);
+  /** A photo for a product card: its cutout when there is one, and the plan wants it. */
+  const onCard = (fid, scene) => { const c = plan.cutout !== false && !scene.original && cutouts[fid]; return (c && thing(c.media.id, { cut: true, stands: c.stands })) || thing(fid, { whole: true }); };
   const productContent = (p) => ({ name: p.name, text: p.line, price: priceText(p.price, p.currency) === `${p.currency}0` || !p.price ? '' : priceText(p.price, p.currency), was: p.was ? priceText(p.was, p.currency) : '', badge: percentOff(p.was, p.price) >= 5 ? `${percentOff(p.was, p.price)}% OFF` : '', button: '' });
   const logo = ctx.files.find((f) => f.role === 'logo' && !files.get(f.id)?.error)?.id;
   const best = Math.max(facts.offer.percent || 0, 0);
@@ -266,13 +270,13 @@ export function buildVideo(plan, ctx, { id, voices = {}, name } = {}) {
         }
       }
     } else if (scene.type === 'product') {
-      const photo = photoFor(product, scene);
+      const photo = photoFor(product, scene, files);
       if (photo?.kind === 'video' && scene.files.length) { footage({ ...scene, files: [photo.id] }, seconds, i); words(product.name, { start, seconds: at - start, y: tall ? -300 : -360, size: tall ? 54 : 66 }); scene = { ...scene, tag: true, badge: true }; }
-      else card(scene, 'product', productContent(product), seconds, [photo && thing(photo.id, { whole: true })]);
+      else card(scene, 'product', productContent(product), seconds, [photo && onCard(photo.id, scene)]);
       effects.push({ sound: loud ? 'payment' : 'shimmer', time: start + 0.5, volume: 0.5 });
     } else if (scene.type === 'products') {
       const list = scene.products.map((p) => facts.products.find((x) => x.id === p)).filter(Boolean);
-      card(scene, 'products', { title, items: list.map((p) => { const c = productContent(p); return { name: c.name, price: c.price, was: c.was }; }) }, seconds, list.map((p) => { const f = photoFor(p); return f ? thing(f.id) : { missing: true }; }).map((m) => (m.missing ? null : m)));
+      card(scene, 'products', { title, items: list.map((p) => { const c = productContent(p); return { name: c.name, price: c.price, was: c.was }; }) }, seconds, list.map((p) => { const f = photoFor(p, null, files); return f ? onCard(f.id, scene) : null; }), true);
       list.slice(0, 4).forEach((_, k) => effects.push({ sound: 'pop', time: start + 0.25 + k * 0.13, volume: 0.35 }));
     } else if (scene.type === 'offer') {
       const percent = best || (/\{\w+\.off\}/.test(scene.title) && product ? percentOff(product.was, product.price) : 0) || (facts.products.length === 1 ? bestProduct : 0);

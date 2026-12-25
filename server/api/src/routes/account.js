@@ -131,7 +131,7 @@ router.post('/password', passwordLimit, async (req, res) => {
   res.json({ ok: true });
 });
 
-// Where the minutes went. ?days=30 (max 365) for the chart; the list is the latest 100 charges.
+// Where the credits went. ?days=30 (max 365) for the chart; the list is the latest 100 charges.
 // ?tz is the browser's getTimezoneOffset(), so days split at the user's own midnight, not UTC's.
 router.get('/usage', async (req, res) => {
   const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 7), 365);
@@ -153,16 +153,16 @@ router.get('/usage', async (req, res) => {
   const byDay = new Map();
   for (const e of events) {
     const key = dayOf(e.createdAt.getTime());
-    byDay.set(key, (byDay.get(key) || 0) + e.minutes);
+    byDay.set(key, (byDay.get(key) || 0) + (e.credits || 0));
   }
   const daily = [];
   for (let i = days - 1; i >= 0; i--) {
     const key = dayOf(todayStart - i * DAY + DAY / 2); // midday, so a DST shift can't skip a day
-    daily.push({ date: key, minutes: Math.round((byDay.get(key) || 0) * 100) / 100 });
+    daily.push({ date: key, credits: Math.round((byDay.get(key) || 0) * 100) / 100 });
   }
 
   res.json({
-    plan: { code: usage.plan.code, name: usage.plan.name, minutesPerMonth: usage.plan.minutesPerMonth, retentionDays: usage.plan.retentionDays ?? null },
+    plan: { code: usage.plan.code, name: usage.plan.name, creditsPerMonth: usage.plan.creditsPerMonth, retentionDays: usage.plan.retentionDays ?? null },
     usage: { used: usage.used, limit: usage.limit, remaining: usage.remaining, topup: usage.topup },
     storage: await storageUsage(req.user.id, usage.plan), // bytes
     trial: usage.trial,
@@ -170,12 +170,13 @@ router.get('/usage', async (req, res) => {
     oneTime: usage.oneTime,
     daily,
     eventCount: events.length,
-    events: events.slice(0, 100).map(({ id, projectId, projectTitle, kind, minutes, createdAt }) => ({
+    events: events.slice(0, 100).map(({ id, projectId, projectTitle, kind, model, credits, createdAt }) => ({
       id,
       projectId,
       projectTitle,
       kind,
-      minutes,
+      model,
+      credits,
       createdAt,
     })),
   });
