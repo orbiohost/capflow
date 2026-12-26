@@ -10,9 +10,10 @@ export const DropdownMenu = Menu.Root;
 export const DropdownMenuTrigger = Menu.Trigger;
 export const DropdownMenuGroup = Menu.Group;
 
-export const DropdownMenuContent = forwardRef(function DropdownMenuContent({ className, sideOffset = 8, ...props }, ref) {
+// container: where it is drawn. Inside a dialog that must be the dialog, or the dialog takes the keyboard focus back
+export const DropdownMenuContent = forwardRef(function DropdownMenuContent({ className, sideOffset = 8, container, ...props }, ref) {
   return (
-    <Menu.Portal>
+    <Menu.Portal container={container}>
       <Menu.Content
         ref={ref}
         sideOffset={sideOffset}

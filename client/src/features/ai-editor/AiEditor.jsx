@@ -27,7 +27,7 @@ import './aiEditor.css';
 // only when the server could not add the music and the preview by itself
 const HiddenEditor = dynamic(() => import('@/features/studio/agent/HiddenEditor').then((m) => m.HiddenEditor), { ssr: false });
 
-const EMPTY = { wish: '', link: '', style: 'auto', options: AI_DEFAULTS, rights: false, products: [] };
+const EMPTY = { wish: '', link: '', style: 'auto', options: AI_DEFAULTS, products: [] };
 const HEAD = {
   start: ['What shall we make?', 'Add your clips, voice or product photos and say what you want. I do the edit, you keep every layer.'],
   working: ['I am on it', ''],
@@ -89,7 +89,7 @@ export function AiEditor() {
     if (id) return;
     const kept = draftStore.read(), carried = takeCarried();
     if (kept) {
-      setDraft({ ...EMPTY, model: readModel(), ...kept.draft, rights: false });
+      setDraft({ ...EMPTY, model: readModel(), ...kept.draft });
       if (kept.at) { making.current = Promise.resolve(kept.at); setFiles(kept.files); }
     }
     if (carried?.wish) setDraft((d) => ({ ...d, wish: carried.wish }));
@@ -154,7 +154,7 @@ export function AiEditor() {
 
   const open = (next) => { setEdit(next); router.push(next ? `/ai-editor?v=${next.id}` : '/ai-editor'); window.scrollTo({ top: 0 }); };
   const fresh = () => { making.current = null; setFiles([]); setDraft((d) => ({ ...EMPTY, options: d.options, model: d.model })); draftStore.write(null); };
-  const bodyOf = (list, extra) => ({ model: modelFor(draft, home), wish: draft.wish, link: draft.link, style: draft.style, options: draft.options, rights: draft.rights, files: list.map(({ id: fid, name, kind, role, mime, size, duration }) => ({ id: fid, name, kind, role, mime, size, duration })), ...extra });
+  const bodyOf = (list, extra) => ({ model: modelFor(draft, home), wish: draft.wish, link: draft.link, style: draft.style, options: draft.options, files: list.map(({ id: fid, name, kind, role, mime, size, duration }) => ({ id: fid, name, kind, role, mime, size, duration })), ...extra });
 
   const start = async (direct) => {
     setBusy(true);

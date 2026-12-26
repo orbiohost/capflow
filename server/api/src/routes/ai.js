@@ -252,7 +252,6 @@ router.post('/edits/:id/start', perUser('start', 120), async (req, res) => {
   const options = { ...cleanOptions({ ...b.options, style: b.style }, styles), products: cleanProducts(b.products) };
   if (!files.some((f) => f.role !== 'like') && !link && !wish && !options.products.length) throw badRequest('Add a file, or write what the video should be');
   if (options.style === 'own' && !wish) throw badRequest('For "My own", write what the video should be');
-  if (files.length && b.rights !== true) throw badRequest('Please confirm that you may use these files');
   if ((await prisma.aiEdit.count({ where: { userId, status: 'working' } })) >= MAX_WAITING) throw badRequest(`${MAX_WAITING} videos are already waiting. Let some of them finish first.`);
   const shop = b.shop === false ? {} : saved;
   // (a page from before the switch sends no model: what the plan has)

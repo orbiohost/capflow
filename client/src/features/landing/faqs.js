@@ -47,7 +47,7 @@ export const FAQS = [
   },
 ];
 
-// Added on the FAQ page once the AI Editor is open to everyone. Its upload page links here.
+// Added on the FAQ page once the AI Editor is open to everyone.
 export const AI_EDITOR_FAQS = [
   {
     q: 'What does the AI Editor do with my files?',

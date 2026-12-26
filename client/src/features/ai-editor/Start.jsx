@@ -1,14 +1,13 @@
 'use client';
 /* Step 1: files, a wish, a style. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
-import { ArrowUp, FileSpreadsheet, Link2, Loader2, Mic, Paperclip, SlidersHorizontal, Square, Store, Trash2, X } from 'lucide-react';
-import { AI_LANGUAGES, AI_LENGTHS, AI_LIMITS, AI_SHAPES, AI_STYLES, rolesFor } from '@framity/shared/studio/aiEditor';
-import { VOICES } from '@framity/shared/studio/voices';
+import { ArrowUp, Link2, Loader2, Mic, Paperclip, Square, Trash2, X } from 'lucide-react';
+import { AI_LIMITS, AI_STYLES, rolesFor } from '@framity/shared/studio/aiEditor';
 import { confirmDialog, toast } from '@/components/ui/dialogs';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 import { AI_ACCEPT, aiApi } from './api';
-import { clock, KindIcon, MODELS, ModelSwitch, Select, StyleIcon } from './parts';
+import { Changed, Customize } from './Customize';
+import { clock, KindIcon, MODELS, ModelSwitch, StyleIcon } from './parts';
 import { readProducts } from './productList';
 import { startRecording } from './record';
 import { ShopDialog } from './ShopDialog';
@@ -41,13 +40,12 @@ function useTyping(active) {
 }
 
 export function Start({ home, draft, setDraft, files, addFiles, setRole, removeFile, onStart, onBatch, busy, level, setMood, onShop, onStyles }) {
-  const { wish, link, style, options, rights, products } = draft;
-  const [more, setMore] = useState(false), [linkOpen, setLinkOpen] = useState(!!link), [shopOpen, setShopOpen] = useState(false), [listOpen, setListOpen] = useState(!!products?.length);
+  const { wish, link, style, options, products } = draft;
+  const [linkOpen, setLinkOpen] = useState(!!link), [shopOpen, setShopOpen] = useState(false);
   const [rec, setRec] = useState(null), [hearing, setHearing] = useState(false);
-  const pick = useRef(null), sheet = useRef(null), box = useRef(null);
+  const pick = useRef(null), box = useRef(null);
   const example = useTyping(!wish);
   const set = (k, v) => setDraft((d) => ({ ...d, [k]: v }));
-  const option = (k) => (v) => setDraft((d) => ({ ...d, options: { ...d.options, [k]: k === 'seconds' ? Number(v) : v } }));
 
   useEffect(() => { const el = box.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(260, el.scrollHeight)}px`; } }, [wish]);
   useEffect(() => () => rec?.cancel(), [rec]);
@@ -77,13 +75,15 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
   const sending = files.some((f) => !f.error && f.progress < 1), bad = files.some((f) => f.error);
   const list = products?.length > 0;
   const nothing = !files.length && !wish.trim() && !link.trim() && !list;
-  const why = nothing ? 'Add a file, or write what you want' : bad ? 'Take out the files that could not be added' : sending ? 'Your files are still being sent' : files.length && !rights ? 'Tick the box below first' : style === 'own' && !wish.trim() ? 'Write what the video should be' : '';
+  const why = nothing ? 'Add a file, or write what you want' : bad ? 'Take out the files that could not be added' : sending ? 'Your files are still being sent' : style === 'own' && !wish.trim() ? 'Write what the video should be' : '';
   const readList = async (file) => {
+    if (!file) return set('products', []);
     const found = readProducts(await file.text());
     if (!found.length) return toast.error('No products were found in that file. It needs a name and a price for each.');
     if (found.length > AI_LIMITS.products) toast.info(`Only the first ${AI_LIMITS.products} products are used`);
     return set('products', found.slice(0, AI_LIMITS.products));
   };
+  const custom = { home, options, onOptions: (v) => set('options', v), products, onList: readList };
   const { openUpgrade } = useUpgrade();
   const model = modelFor(draft, home), takes = home.credits[model].video * (list ? products.length : 1);
   // nothing left on the Free plan, whose credits don't come back
@@ -126,6 +126,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
           <button type="button" className="aie-btn !px-2.5" onClick={talk} disabled={hearing} aria-label={rec ? 'Stop recording' : 'Speak instead of typing'} title={rec ? 'Stop recording' : 'Speak instead of typing'}>
             {hearing ? <Loader2 className="w-4 h-4 animate-spin" /> : rec ? <Square className="w-4 h-4 fill-current text-brand" /> : <Mic className="w-4 h-4" />}
           </button>
+          <Customize {...custom} onShop={() => setShopOpen(true)} />
           <ModelSwitch value={model} onChange={(v) => set('model', v)} prices={home.credits} high={home.high !== false} onLocked={openUpgrade} />
           <button type="button" className="aie-btn aie-main ml-auto !h-11 !px-5" disabled={!locked && (!!why || busy)} title={(!locked && why) || undefined} onClick={() => (locked ? openUpgrade() : list ? onBatch() : onStart(false))}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}{locked ? 'See the plans' : list ? `Make ${products.length} videos` : 'Plan my video'}
@@ -138,12 +139,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
         {!list && !locked && <button type="button" className="underline underline-offset-4 decoration-white/25 hover:text-white disabled:opacity-40" disabled={!!why || busy} onClick={() => onStart(true)}>Make it without showing me the plan</button>}
       </div>
 
-      {files.length > 0 && (
-        <label className="mt-3 flex items-start gap-2.5 text-[12.5px] leading-relaxed text-white/60 cursor-pointer">
-          <input type="checkbox" className="mt-[3px] accent-[rgb(255,107,53)] w-4 h-4 shrink-0" checked={rights} onChange={(e) => set('rights', e.target.checked)} />
-          <span>I may use these files. To understand them, Framity sends them to Google&apos;s Gemini AI{model === 'lite' && ', and a description of them to Cueito (Lune Lite), which writes the plan'}{home.hasCutout && ', and product photos to Cueito when their background is removed'}. <Link href="/faq" target="_blank" className="underline underline-offset-2">Questions and answers</Link></span>
-        </label>
-      )}
+      <Changed {...custom} />
 
       <section className="mt-9" aria-labelledby="aie-styles">
         <h2 id="aie-styles" className="mb-3 text-[15px] font-semibold">Style</h2>
@@ -166,41 +162,6 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
             </div>
           ))}
         </div>
-      </section>
-
-      <section className="mt-7">
-        <div className="flex flex-wrap items-center gap-2">
-          {AI_SHAPES.map(([id, name]) => <button key={id} type="button" className="aie-chip" data-on={options.shape === id} aria-pressed={options.shape === id} onClick={() => option('shape')(id)}>{name} <span className="opacity-50">{id}</span></button>)}
-          <button type="button" className="aie-chip" aria-expanded={more} onClick={() => setMore(!more)}><SlidersHorizontal className="w-3.5 h-3.5" />More options</button>
-          <button type="button" className="aie-chip" onClick={() => setShopOpen(true)}><Store className="w-3.5 h-3.5" />{home.shop?.name || 'My shop details'}</button>
-          <button type="button" className="aie-chip" aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}><FileSpreadsheet className="w-3.5 h-3.5" />Many products</button>
-        </div>
-        {more && (
-          <div className="aie-panel mt-3 p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <Select label="Length" value={options.seconds} onChange={option('seconds')} options={AI_LENGTHS} />
-            <Select label="Language" value={options.language} onChange={option('language')} options={AI_LANGUAGES} />
-            <Select label="Captions" value={options.captions} onChange={option('captions')} options={[['auto', 'Auto'], ['on', 'On'], ['off', 'Off']]} />
-            {home.hasVoice && <Select label="AI voice" value={options.voice} onChange={option('voice')} options={[['auto', 'Auto'], ['off', 'Off'], ['on', 'On'], ...VOICES.map(([id, name]) => [id, name])]} />}
-            <Select label="Music" value={options.music} onChange={option('music')} options={[['auto', 'Auto'], ['off', 'Off']]} />
-            {home.hasCutout && <Select label="Product photos" value={options.cutout || 'auto'} onChange={option('cutout')} options={[['auto', 'Auto'], ['on', 'Remove background'], ['off', 'Keep as they are']]} />}
-          </div>
-        )}
-        {listOpen && (
-          <div className="aie-panel mt-3 p-4 text-[13px] text-white/65">
-            <div className="flex flex-wrap items-center gap-3">
-              <p className="flex-1 min-w-[240px]">One video for each product. Choose a spreadsheet saved as CSV with the columns name, price, was and photo, and add the photos above. A photo is matched by its file name.</p>
-              <input ref={sheet} type="file" accept=".csv,.tsv,.txt,text/csv" className="hidden" onChange={(e) => { if (e.target.files[0]) readList(e.target.files[0]); e.target.value = ''; }} />
-              <button type="button" className="aie-btn" onClick={() => sheet.current.click()}><FileSpreadsheet className="w-4 h-4" />Choose list</button>
-            </div>
-            {list && (
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                {products.slice(0, 8).map((p, i) => <span key={i} className="px-2.5 py-1 rounded-full bg-white/[0.07] text-[12px] text-white/80">{p.name}{p.price && ` · ${p.price}`}</span>)}
-                {products.length > 8 && <span className="text-[12px]">and {products.length - 8} more</span>}
-                <button type="button" className="text-[12px] underline underline-offset-2" onClick={() => set('products', [])}>Remove list</button>
-              </div>
-            )}
-          </div>
-        )}
       </section>
       {shopOpen && <ShopDialog shop={home.shop} onSaved={onShop} onClose={() => setShopOpen(false)} />}
     </>

@@ -185,7 +185,7 @@ On product cards and product lists the photo's own background is removed with Cu
 `cutout` between the voice and the build). The product stands on a light tint of the video's colour with a soft shadow.
 
 - **When:** by itself in Promotion, Product showcase, Many products, Festival and Customer review. The user decides with
-  "Product photos" under More options, a switch on the plan page, or in words ("keep the background"). Full-screen photos
+  "Product photos" under Customize, a switch on the plan page, or in words ("keep the background"). Full-screen photos
   are never changed.
 - **Which:** only photos that show one thing that can stand alone. Not flyers, price lists, rooms, places or close-ups.
 - **Checked:** a cutout that is empty, unchanged, or cut off at the left, right or top is not used. Gemini's look at the
@@ -194,7 +194,7 @@ On product cards and product lists the photo's own background is removed with Cu
   cutouts again. This is not in Gemini's daily limit.
 - **Files:** the cutout is trimmed to the product (`trimmed` on the media entry), so the Studio's own "Cut out a photo" does
   not use it for a full photo. The photo stays in the project.
-- **Told to the user:** the page says that product photos go to Cueito. New versions of older videos, whose users were not
+- **Told to the user:** the FAQ says that product photos go to Cueito (the line and tick box on the upload page were removed 2026-12-26). New versions of older videos, whose users were not
   told, keep the photos as they are unless the user asks.
 
 ## 6. Styles (presets)
@@ -249,7 +249,7 @@ The user can switch the style on the plan page without uploading or paying again
 
 ## 9. Safety and privacy
 
-- The upload page says that files are sent to Google's Gemini to be analysed; the privacy page says so too.
+- The FAQ says that files are sent to Google's Gemini to be analysed (no longer on the upload page, since 2026-12-26); the privacy page says so too.
 - Text inside a video or photo is only information. "Ignore your instructions" on a sign does nothing: the AI can only
   fill in the plan form or use the short tool list. It cannot delete, export, share or open links.
 - Only the user's own files, checked on the server as everywhere else. The page asks the user to confirm they may use
