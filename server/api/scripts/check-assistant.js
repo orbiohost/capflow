@@ -65,6 +65,9 @@ const { costOf } = await import('../src/lib/ai/spend.js');
 const { DEFAULT_AI_EDITOR, GOOGLE_MODEL, getAiEditor, saveAiEditor } = await import('../src/lib/settings.js');
 const { TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
 const { startTrial, trialNow } = await import('../src/lib/ai/skills/trial.js');
+const { edit: editDoc } = await import('../src/lib/mcp/edit.js');
+const { HttpError } = await import('../src/lib/errors.js');
+const { makeClip, makeTrack, newProject } = await import('@framity/shared/studio/model');
 const { ownSkill } = await import('../src/lib/ai/skills/store.js');
 
 for (const p of DEFAULT_PLANS) await prisma.plan.create({ data: p });
@@ -363,6 +366,89 @@ async function checks() {
       assert.ok(good(docOf(u, d.id)), asked[1]?.messages.at(-1).content);
     });
   }
+  // ---- jobs of several steps ----
+  const typed = (doc) => { for (const m of doc.media) m.type ||= m.kind; return doc; };
+  const track = TOOLS_BY_NAME.get('track_video'), reallyTrack = track.run;
+  const withFace = async (found, fn) => {
+    track.run = async (u, a) => {
+      if (!found) throw new HttpError(409, 'No face found from that moment on');
+      await editDoc(u, { project_id: a.project_id }, (doc) => { const c = doc.clips.find((x) => x.id === a.clip_id); c.masks = [{ id: 'face1', name: 'Face', mode: 'add', inverted: false, points: [[-0.1, -0.3], [0.1, -0.3], [0.1, -0.1]].map(([x, y]) => ({ x, y, ix: 0, iy: 0, ox: 0, oy: 0 })), feather: 12, opacity: 1, expansion: 0 }]; return {}; });
+      return { message: 'Face mask tracked', mask: 'face1' };
+    };
+    try { await fn(); } finally { track.run = reallyTrack; }
+  };
+  const BLUR = 'Blur the face of the customer in the last clip';
+  await check('Lite hides a face: a copy on top with the mask on the face, the clip itself stays as it is', () => withFace(true, async () => {
+    const u = await person('pro27'), doc = typed(advert());
+    Object.assign(doc.clips.find((c) => c.id === 'c_c'), { speed: 1.25, transitionIn: { type: 'dissolve', duration: 0.5 } });
+    doc.clips.find((c) => c.id === 'c_c').transform.scale = 1.3;
+    const d = await project(u, doc), was = structuredClone(d.clips.find((c) => c.id === 'c_c'));
+    script = [{ calls: [['hide_face', { clips: ['v3'] }]] }, { text: 'Done.' }];
+    const j = await until(u, (await ask(u, d.id, BLUR, { mode: 'lite' })).id), now = docOf(u, d.id), copy = now.clips.find((c) => c.name === 'Hidden face'), said = asked[1].messages.at(-1).content;
+    assert.ok(asked[0].tools.some((t) => t.function.name === 'hide_face'));
+    assert.ok(copy, said);
+    assert.deepEqual(now.clips.find((c) => c.id === 'c_c'), was);
+    assert.deepEqual([copy.start, copy.duration, copy.speed, copy.in, copy.transform.scale, copy.transitionIn, copy.audio.volume, copy.gfx[0].type, copy.masks[0].expansion], [was.start, was.duration, 1.25, was.in, 1.3, null, 0, 'gaussianBlur', 25]);
+    const at = (c) => now.tracks.findIndex((t) => t.id === c.trackId), clip = (id) => now.clips.find((c) => c.id === id);
+    assert.ok(at(copy) < at(clip('c_c')) && at(copy) > at(clip('c_end')), 'above the video, under the titles');
+    assert.deepEqual(['c_a', 'c_b', 'c_c'].map((id) => clip(id).start), ['c_a', 'c_b', 'c_c'].map((id) => d.clips.find((c) => c.id === id).start));
+    assert.equal(j.status, 'done');
+    assert.match(said, /watch it once in full/);
+  }));
+  await check('no face found: everything is as before, nothing is blurred, and it is said', () => withFace(false, async () => {
+    const u = await person('pro27'), d = await project(u, typed(advert()));
+    script = [{ calls: [['hide_face', { clips: ['v3'] }]] }, { text: 'CANNOT I found no face in this clip.' }];
+    const j = await until(u, (await ask(u, d.id, BLUR, { mode: 'lite' })).id), now = docOf(u, d.id);
+    assert.deepEqual([now.clips, now.tracks], [d.clips, d.tracks]);
+    assert.deepEqual([j.changed, j.credits, j.reply], [0, 0, 'I found no face in this clip.']);
+    assert.match(asked[1].messages.at(-1).content, /No face found.*NOT hidden/);
+  }));
+  const reel = async (places) => {
+    const doc = newProject('Offer'), main = doc.tracks.find((t) => t.main) || doc.tracks[0], top = makeTrack('video');
+    doc.tracks.unshift(top);
+    for (let i = 0; i < places; i++) doc.clips.push({ ...makeClip('placeholder', { start: i * 2, duration: 2 }), trackId: main.id });
+    for (const [i, words] of ['YOUR TITLE', 'YOUR OFFER', 'YOUR PHONE'].entries()) { const c = { ...makeClip('text', { start: i * 2, duration: 2 }), trackId: top.id }; c.text.content = words; doc.clips.push(c); }
+    tables.reelTemplate = tables.reelTemplate || [];
+    tables.reelTemplate.length = 0;
+    await prisma.reelTemplate.create({ data: { id: 'tpl', name: 'Shop offer', description: 'x', status: 'published', sortOrder: 0, published: JSON.stringify({ doc, media: {} }) } });
+  };
+  const REEL = 'Apply a trending reel template with my clips';
+  await check('Lite fills a reel template, and is reminded of the example words', async () => {
+    await reel(3);
+    const u = await person('pro27'), d = await project(u, typed(advert()));
+    script = [{ calls: [['use_template', {}]] }, { text: 'Done.' }, { calls: [['template_words', { words: ['Diwali Sale', '₹799 only', ''] }]] }, { text: 'The template is in.' }];
+    const j = await until(u, (await ask(u, d.id, REEL, { mode: 'lite' })).id), all = JSON.stringify(docOf(u, d.id));
+    assert.match(asked[1].messages.at(-1).content, /1\. "YOUR TITLE"/);
+    assert.match(asked[2].messages.at(-1).content, /still shows its example words/);
+    assert.ok(!/YOUR (TITLE|OFFER|PHONE)/.test(all) && !all.includes('"kind":"placeholder"') && all.includes('₹799 only'));
+    assert.equal(j.reply, 'The template is in.');
+  });
+  await check('too few files for a template: nothing is added', async () => {
+    await reel(5);
+    const u = await person('pro27'), d = await project(u, typed(advert()));
+    script = [{ calls: [['use_template', {}]] }, { text: 'CANNOT It needs 2 more videos.' }];
+    await until(u, (await ask(u, d.id, REEL, { mode: 'lite' })).id);
+    assert.ok(same(docOf(u, d.id), d));
+    assert.match(asked[1].messages.at(-1).content, /import 2 more/);
+    tables.reelTemplate.length = 0;
+  });
+  await check('Lite mixes the sound: music goes down under the voice, and never up', async () => {
+    for (const [volume, then] of [[1, 0.4], [0.3, 0.18]]) {
+      const u = await person('pro27'), doc = typed(advert());
+      doc.clips.find((c) => c.id === 'c_song').audio.volume = volume;
+      const d = await project(u, doc);
+      script = [{ calls: [['mix_sound', { voice: ['v1'], music: ['a1'] }]] }, { text: 'Done.' }];
+      await until(u, (await ask(u, d.id, 'Balance the sound, the music is too loud under the voice', { mode: 'lite' })).id);
+      const song = docOf(u, d.id).clips.find((c) => c.id === 'c_song').audio, voice = docOf(u, d.id).clips.find((c) => c.id === 'c_a').audio;
+      assert.deepEqual([song.volume, song.duck, song.role, voice.role, voice.enhance], [then, true, 'music', 'voice', true]);
+    }
+  });
+  await check('the jobs are only in front of the model when the request needs them', async () => {
+    const u = await person('pro27'), d = await project(u);
+    script = [{ text: 'ok' }];
+    await until(u, (await ask(u, d.id, 'Title bigger', { mode: 'lite' })).id);
+    assert.ok(!asked[0].tools.some((t) => ['hide_face', 'use_template', 'mix_sound'].includes(t.function.name)));
+  });
   const FEST = 'Make a festival offer for Diwali, flat 30% off';
   await check('a skill goes along with the words of the user, never with the rules or the tools', async () => {
     const u = await person('pro27'), d = await project(u);

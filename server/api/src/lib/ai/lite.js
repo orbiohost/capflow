@@ -96,7 +96,7 @@ Rules:
 - When the user tells you something that counts for later too (what the video is for, a style, what they always or never want), end your answer with a line that starts with NOTE: and says it in one short English sentence. Never otherwise.
 - When it is done, answer in one short sentence, in the language of the user: what is different now. No clip names like t1.`;
 
-const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
+export const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 const FOOTAGE = new Set(['video', 'image', 'gif']);
 const LETTER = { video: 'v', image: 'v', gif: 'v', text: 't', audio: 'a', compound: 'k', shape: 's', motion: 'g' };
 const words = (c, doc) => String(c.text?.content || c.name || doc.media?.find((m) => m.id === c.mediaId)?.name || c.kind || '').replace(/\s+/g, ' ').trim();
@@ -237,7 +237,7 @@ const has = (v) => v !== undefined && v !== null && v !== '';
 const none = (v) => v === 'none' || v === false;
 
 /** 't1', an id, or the words of a clip -> the clips meant. */
-function pick(given, stage, names) {
+export function pick(given, stage, names) {
   const list = (Array.isArray(given) ? given : typeof given === 'string' && given.trim().startsWith('[') ? given.replace(/[[\]"']/g, '').split(',') : [given]).map((v) => String(v ?? '').trim()).filter(Boolean);
   const found = new Set();
   for (const one of list) {

@@ -34,6 +34,7 @@ import { AiBusy, generate } from './gemini.js';
 import { LITE_NAMES, LITE_SYSTEM, LITE_TOOLS, Unclear, listOf, meant, nameClips, plainNames, realCalls, stageOf, whatChanged } from './lite.js';
 import { LUNE, askLune } from './lune.js';
 import { momentsOf, newlyWrong } from './checks.js';
+import { JOB_NAMES, JOB_TOOLS, runJob } from './liteJobs.js';
 import { isAbout, lookAtFootage, soundOf, speechOf, unseen } from './sight.js';
 import { NOTES_MOST, NOTES_SHORT, addDecision, addSeen, dropDecisions, notesIn, notesText } from '../designNotes.js';
 import { callOf, namesIn } from './skills/calls.js';
@@ -327,8 +328,9 @@ async function work(user, project, ask, j, settings) {
     const range = ask.range ? `\nThe marked part is ${ask.range[0]} to ${ask.range[1]} s.` : '';
     const list = () => listOf(stage, nameClips(stage, names), now, fields) + range;
     // Free users get an honest "this needs Lune High"; the others may move up
-    const hard = alone ? '' : `\n(If this needs work on layers, masks, timing of many clips or design of the whole video, change nothing and answer only ${HARD}.)`;
-    let input = first(hard, list()), bad = 0, nudged = false, looked = false, away = settings.liteModel !== LUNE;
+    const job = j.skills.some((s) => (s.liteTools || []).some((n) => JOB_NAMES.has(n))), memo = {}; // (what its jobs keep for the rest of the request)
+    const hard = alone || job ? '' : `\n(If this needs work on layers, masks, timing of many clips or design of the whole video, change nothing and answer only ${HARD}.)`;
+    let input = first(hard, list()), bad = 0, nudged = false, looked = false, failed = false, away = settings.liteModel !== LUNE;
     for (let round = 1; ; round++) {
       if (j.stopped) return stopped();
       const last = round > LITE_ROUNDS || (cost() && creditsFor(cost() * 1.3, j.rate) > j.limit);
@@ -351,6 +353,16 @@ async function work(user, project, ask, j, settings) {
       j.model = r.model === LUNE ? LUNE : `${r.model} lite`;
       const said = r.text || '';
       if (last || !r.calls.length) {
+        if (memo.todo && !last) { // half a job is not done
+          input.push(...r.steps, { type: 'user_input', content: [{ type: 'text', text: memo.todo }] });
+          memo.todo = '';
+          continue;
+        }
+        if (failed && !j.changed) { // a job said why it can't be done: that is the answer, no other tool is tried
+          close(plainNames(said, stage, names), false);
+          cannot = true;
+          return false;
+        }
         if (said.includes(HARD) && !j.changed) {
           if (j.canRise) return true;
           cannot = true;
@@ -399,7 +411,8 @@ async function work(user, project, ask, j, settings) {
       if (call.name === 'find_tools') looked = true;
       if (call.broken) return say('The arguments were not readable. Call it again, shorter.', true);
       let { name, args } = call;
-      if (name === 'use_tool' && LITE_NAMES.has(String(args.tool))) [name, args] = [String(args.tool), args.args || {}];
+      if (name === 'use_tool' && (LITE_NAMES.has(String(args.tool)) || JOB_NAMES.has(String(args.tool)))) [name, args] = [String(args.tool), args.args || {}];
+      if (JOB_NAMES.has(name)) return useJob(name, args);
       if (!LITE_NAMES.has(name) && !['find_tools', 'use_tool', 'use_skill'].includes(name)) name = LITE_NAMES.has(meant(name)) ? meant(name) : name;
       const was = [stage, fields];
       let calls;
@@ -419,6 +432,33 @@ async function work(user, project, ask, j, settings) {
       fields = await cardFields(user, ask.projectId, stage);
       nameClips(stage, names);
       return say(whatChanged(was[0], stage, names, was[1], fields));
+    }
+
+    /** A job of several steps (liteJobs.js). */
+    async function useJob(name, args) {
+      const say = (text, failed = false) => ({ failed, result: [{ type: 'text', text: shortNames(String(text), names).slice(0, LITE_ANSWER) }] });
+      const ctx = {
+        stage, names, memo,
+        run: async (n, a) => {
+          const inside = (t, x) => (ask.comp && !x.comp_id && TOOLS_BY_NAME.get(t)?.inputSchema.properties.comp_id ? { ...x, comp_id: ask.comp } : x);
+          const r = await use(user, ask.projectId, { name: n, args: n === 'batch_edit' ? { edits: a.edits.map((e) => ({ ...e, args: inside(e.tool, e.args) })) } : inside(n, a) }, j);
+          return { failed: r.failed, data: r.data, text: r.result.map((p) => p.text || '').join('\n') };
+        },
+        mark: () => [j.changed, j.steps.length],
+        back: ([changed, steps]) => { j.changed = changed; j.steps = j.steps.slice(0, steps); },
+      };
+      let r;
+      try {
+        r = await runJob(name, args, ctx);
+      } catch (err) {
+        if (err instanceof Unclear) return say(`Error: ${err.message}`, true);
+        throw err;
+      }
+      stage = await project();
+      fields = await cardFields(user, ask.projectId, stage);
+      nameClips(stage, names);
+      failed = !!r.failed;
+      return r.failed ? say(r.text, true) : say(r);
     }
   }
 
@@ -514,7 +554,7 @@ export function liteList(skills = []) {
   ownList ??= [...LITE_TOOLS, { ...FIND, description: 'For what your other tools don\'t do: sound effects, music, AI voice, captions, shapes, counters, charts, maps ... Say in plain words what should happen and get the tools for it.' }, USE];
   if (!skills.length) return ownList;
   const needs = new Set(skills.flatMap((s) => s.liteTools || [])), t = TOOLS_BY_NAME.get('use_skill');
-  return [...ownList.filter((x) => LITE_USUAL.has(x.name) || needs.has(x.name) || x === USE || x.name === 'find_tools'), ...(skills.some((s) => s.recipe) ? [{ name: t.name, description: SKILL_USE, parameters: parametersOf(t) }] : [])];
+  return [...JOB_TOOLS.filter((x) => needs.has(x.name)), ...ownList.filter((x) => LITE_USUAL.has(x.name) || needs.has(x.name) || x === USE || x.name === 'find_tools'), ...(skills.some((s) => s.recipe) ? [{ name: t.name, description: SKILL_USE, parameters: parametersOf(t) }] : [])];
 }
 /** t1 -> the clip's id, anywhere in the arguments of a real tool; and back in its answers. */
 const realNames = (v, names) => {
@@ -601,7 +641,7 @@ async function use(user, projectId, call, j) {
     if (did.time !== undefined) step.time = did.time;
     tell('done', { ...did, ...(answer.version && tool.scope === 'write' ? { version: answer.version } : {}) });
     const text = say(answer);
-    return { ...text, result: [...text.result, ...($images || []).map((i) => ({ type: 'image', data: i.data, mime_type: i.mimeType }))] };
+    return { ...text, data: answer, result: [...text.result, ...($images || []).map((i) => ({ type: 'image', data: i.data, mime_type: i.mimeType }))] };
   } catch (err) {
     tell('failed', activity(name, args));
     if (err instanceof AiBusy) throw err;

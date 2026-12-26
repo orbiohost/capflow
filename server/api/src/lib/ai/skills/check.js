@@ -6,10 +6,12 @@ import { HttpError } from '../../errors.js';
 import { didYouMean } from '../../mcp/closest.js';
 import { TOOLS, TOOLS_BY_NAME } from '../../mcp/tools.js';
 import { callsFor, mayUse } from '../assistant.js';
-import { LITE_NAMES, LITE_TOOLS } from '../lite.js';
+import { LITE_NAMES as SIMPLE, LITE_TOOLS as SIMPLE_TOOLS } from '../lite.js';
+import { JOB_TOOLS } from '../liteJobs.js';
 import { namesIn as toolNames } from './calls.js';
 import { AFTER, VARIABLES, fillRecipe, mayStep, namesIn, refsIn } from './recipe.js';
 
+const LITE_TOOLS = [...SIMPLE_TOOLS, ...JOB_TOOLS], LITE_NAMES = new Set([...SIMPLE, ...JOB_TOOLS.map((t) => t.name)]);
 const line = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 const long = (v, max) => String(v ?? '').replace(/\r\n/g, '\n').trim().slice(0, max);
 const PLACES = SKILL_PLACES.map(([id]) => id), CATEGORIES = SKILL_CATEGORIES.map(([id]) => id), TYPES = BLANK_TYPES.map(([id]) => id);

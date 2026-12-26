@@ -4,11 +4,12 @@
 //
 // In lite mode Google may not stand in for Lune: a request Lune did not answer counts as not measured.
 //
-//   node api/scripts/check-skills-live.js --mode lite|high --limit rupees [--dry] [--only 1,4] [--with] [--out file.json]
+//   node api/scripts/check-skills-live.js --mode lite|high --limit rupees [--dry] [--only 1,4] [--with] [--no-face] [--out file.json]
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { memoryDb } from './memory-db.js';
 
+const NO_FACE = process.argv.includes('--no-face'); // the tracking finds none
 const flag = (n) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? null : process.argv[i + 1] || true; };
 const mode = flag('mode'), limit = Number(flag('limit')) || 0, DRY = process.argv.includes('--dry'), RUPEES = 96;
 if (!['lite', 'high'].includes(mode) || (!DRY && !limit)) { console.error('Give --mode lite or high, and --limit in rupees'); process.exit(1); }
@@ -73,13 +74,13 @@ const instead = {
     if (c) c.mediaId = id;
     return { media_id: id, clip_id: a.clip_id, credits_used: 3 };
   }),
-  track_video: (u, a) => edit(u, { project_id: a.project_id }, (doc) => {
+  track_video: async (u, a) => { if (NO_FACE) throw badRequest('No face found from that moment on'); return edit(u, { project_id: a.project_id }, (doc) => {
     const c = doc.clips.find((x) => x.id === a.clip_id);
     if (!c) return { note: 'No such clip' };
     if (a.what === 'face_mask') { c.masks = [...(c.masks || []), { id: 'mface', name: 'Face', mode: 'add', inverted: false, points: [[-0.1, -0.3], [0.1, -0.3], [0.1, -0.1], [-0.1, -0.1]].map(([x, y]) => ({ x, y, ix: 0, iy: 0, ox: 0, oy: 0 })), feather: 0, opacity: 1, expansion: 0 }]; return { clip_id: c.id, mask_id: 'mface' }; }
     c.name = `${c.name} tracked`;
     return { clip_id: c.id, done: a.what };
-  }),
+  }); },
   update_voiceover: async () => ({ note: 'Not in this test' }),
   get_frames: async () => ({ note: 'No picture in this test. The faces and products are in the middle of the frame; everything is where get_project says it is.' }),
 };
@@ -127,6 +128,9 @@ const ASKS = mode === 'lite' ? [
   ['How do I record my screen?', 'app-places', ...where(/record panel|window menu/i)],
   ['Convert this file to mp4', 'app-places', ...where(/convert and import|export/i)],
   ['Share this project with my friend', 'app-places', ...where(/file menu|file (→|>)|\bshare\b/i)],
+  ['Blur the face of the customer in the last clip', 'follow-object', (d) => d.clips.some((c) => c.kind === 'video' && c.id !== 'c_c' && c.mediaId === 'm_c' && c.masks?.length && c.gfx?.some((e) => /mosaic|blur/i.test(e.type))) && !clip(d, 'c_c').gfx?.length && !clip(d, 'c_c').masks?.length],
+  ['Apply a trending reel template with my clips', 'reel-template', (d, b, k) => { const all = JSON.stringify(d.comps || []) + JSON.stringify(d.clips); return named(k, 'add_reel_template').length === 1 && !/YOUR (TITLE|OFFER)/.test(all) && !/"kind":"placeholder"/.test(all); }],
+  ['Balance the sound, the music is too loud under the voice', 'sound-mix', (d) => { const a = clip(d, 'c_song').audio; return a.duck && a.volume < 1 && a.volume >= 0.1; }, { doc: () => typed(talk()), notes: TALK_NOTES }],
 ] : [
   ['Animate all the videos and titles in one style', 'animate-all', (d) => alike(d, TEXTS) && (alike(d, VIDEOS) || VIDEOS.filter((id) => clip(d, id).transitionIn || clip(d, id).transitionOut).length > 1 || VIDEOS.every((id) => clip(d, id).moves?.loop))],
   ['Add a follow me sticker at the end, my handle is @kurtahouse', 'social-stickers', (d, b) => /kurtahouse/i.test(sticker(d, b, FOLLOW, 9, 15)?.motion?.handle || '')],

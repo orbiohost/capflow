@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { prisma } from '../../db.js';
 import { callsFor, mayUse } from '../../lib/ai/assistant.js';
 import { LITE_TOOLS } from '../../lib/ai/lite.js';
+import { JOB_TOOLS } from '../../lib/ai/liteJobs.js';
 import { checkSkill, cleanSkill } from '../../lib/ai/skills/check.js';
 import { COVERED, NOT_VIDEO } from '../../lib/ai/skills/fromLibraries.js';
 import { LIBRARIES, adapt, adaptPrice, fetchSkill, isFree, look, newerOf, uploadedSkill } from '../../lib/ai/skills/libraries.js';
@@ -78,7 +79,7 @@ router.get('/', async (_req, res) => {
 
 router.get('/tools', (_req, res) => res.json({
   tools: TOOLS.filter((t) => t.name !== 'use_tool' && t.name !== 'find_tools').map((t) => ({ name: t.name, about: ABOUT[t.name]?.for || t.title, assistant: mayUse(t.name), step: mayStep(t) })).sort((a, b) => a.name.localeCompare(b.name)),
-  lite: LITE_TOOLS.map((t) => ({ name: t.name, about: t.description.split('. ')[0].slice(0, 120) })),
+  lite: [...LITE_TOOLS, ...JOB_TOOLS].map((t) => ({ name: t.name, about: t.description.split('. ')[0].slice(0, 120) })),
 }));
 router.get('/projects', async (req, res) => {
   const rows = await prisma.studioProject.findMany({ where: { userId: req.user.id }, orderBy: { docUpdatedAt: 'desc' }, take: 50, select: { clientId: true, name: true } });

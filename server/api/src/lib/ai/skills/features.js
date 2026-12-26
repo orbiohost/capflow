@@ -25,7 +25,7 @@ export const FEATURES = [
     lite: 'One add_graphic: kind subscribe, followMore, follow, likeCount, doubleTap, commentBubble, savePost, sharePost, tapHere, partTwo, orderNow or subEnd (end screen). Always give start and a duration of 4, never the whole video: middle = half its length minus 2, end = its length minus 4. place "bottom" unless the user says where. Fill in the name and handle the user gave; without one take subscribe, savePost or doubleTap. Never make up a number or a comment.', liteTools: ['add_graphic'],
   },
   {
-    id: 'reel-template', name: 'Use a reel template', category: 'social', about: 'A finished design with the user\'s clips and words', on: ['high', 'apps'],
+    id: 'reel-template', name: 'Use a reel template', category: 'social', about: 'A finished design with the user\'s clips and words', on: ['high', 'lite', 'apps'],
     words: ['reel template', 'reel templates', 'trending template', 'trending reel', 'use a template', 'apply a template', 'ready made reel', 'ready-made reel', 'trending design', 'template lagao', 'template use karo', 'टेम्पलेट', 'ट्रेंडिंग रील'],
     text: `1. list_reel_templates: choose by what it is for and by how many clips or photos it needs, close to what the project has. The user named one: take that. Say which and why in one sentence.
 2. add_reel_template once. It answers with its empty places and its words, with ids and comp_id.
@@ -34,6 +34,7 @@ export const FEATURES = [
 5. Keep its times, music and movement: that is what makes it work. No own effects on top.
 6. get_frames at each place: faces inside the frame, no example word left.
 No template fits: say so and offer to build it, don't force one.`,
+    lite: 'You can do this. 1. use_template: leave template out unless the user named one; it puts the user\'s own files in. 2. Its answer lists the example words: write all of them new with one template_words, short, in the language of the project, only facts that are in the project or the request; "" for a line with nothing true to say. Then it is finished: no other changes on top.', liteTools: ['use_template', 'template_words'],
   },
   {
     id: 'from-storage', name: 'Use my files from Storage', category: 'craft', about: 'Files the user keeps in Framity, also from other projects', on: ['high', 'apps'],
@@ -71,16 +72,17 @@ No template fits: say so and offer to build it, don't force one.`,
 - Photo or plain colour behind it: calmer and darker or lighter than the subject.`,
   },
   {
-    id: 'follow-object', name: 'Follow something, or blur a face', category: 'craft', about: 'Words that stick to a moving thing, hidden faces and number plates', on: ['high', 'apps'],
+    id: 'follow-object', name: 'Follow something, or blur a face', category: 'craft', about: 'Words that stick to a moving thing, hidden faces and number plates', on: ['high', 'lite', 'apps'],
     words: ['blur the face', 'blur a face', 'blur his face', 'blur her face', 'blur faces', 'hide the face', 'face blur', 'blur the number plate', 'number plate', 'license plate', 'censor', 'motion tracking', 'track the face', 'track the car', 'track the person', 'track the ball', 'track the object', 'follow the car', 'follow the person', 'follow the object', 'follow the ball', 'text follows', 'stick to the', 'chehra blur', 'chehra chupao', 'चेहरा', 'नंबर प्लेट'],
     text: `Trim or split to the part it is about first: tracking runs to the end of the clip and takes minutes.
 **Words or a picture that follow**: get_frames to find the thing; track_video "point" with one point on it that has contrast (an edge, a logo, an eye), at a time where it is sharp. It makes a null. Then set_layer parent of the title: that null, placed beside the thing, not on it. It comes nearer or turns: "two_points".
 **Hide a face**: 1. the same file once more on top with add_media_clip (on_top, the same start, source_in and duration, volume 0). 2. track_video "face_mask" on that upper clip. 3. add_layer_effect "mosaic" (15 to 20 blocks) or "gaussianBlur" (60 or more) on it. 4. set_mask with its mask_id: expansion 25, feather 15.
 **Number plate or screen**: the same with set_mask around it and track_video "mask"; to put a picture on it, "corner_pin" with its four corners.
 Check with get_frames at five moments. It slips: call it again at the moment it goes wrong. For privacy one bad frame is too many: tell the user to watch it once in full before they post it.`,
+    lite: 'Hiding a face: one call of hide_face with the videos the user means; "the last clip" is the last video of the main row. It does everything and says when it did not work: believe it, and tell the user. Never blur a whole clip in place of a face. Anything else that has to be followed or hidden (a number plate, a logo, words that stick to a thing): change nothing and answer only TOO_HARD.', liteTools: ['hide_face'],
   },
   {
-    id: 'sound-mix', name: 'Sound mix', category: 'craft', about: 'A clear voice with music under it, nothing too loud', on: ['high', 'editor', 'apps'],
+    id: 'sound-mix', name: 'Sound mix', category: 'craft', about: 'A clear voice with music under it, nothing too loud', on: ['high', 'lite', 'editor', 'apps'],
     words: ['mix the audio', 'mix the sound', 'audio mix', 'sound mix', 'audio levels', 'balance the sound', 'balance the audio', 'music under the voice', 'music under voice', 'lower the music when', 'music too loud', 'can\'t hear the voice', 'cannot hear the voice', 'voice is too quiet', 'voice not clear', 'ducking', 'even out the volume', 'same volume', 'awaaz sunai nahi', 'awaaz dab', 'music zyada tez', 'आवाज़ सुनाई', 'म्यूज़िक तेज़'],
     text: `All of it is update_clip audio, in one batch_edit. The voice decides, everything else goes round it.
 - Voice: role "voice", volume 1, enhance_voice true, denoise only when there is noise. All speakers equally loud. Muffled: eq mid 2, high 3, low -3.
@@ -91,6 +93,7 @@ Check with get_frames at five moments. It slips: call it again at the moment it 
 - review_video afterwards measures the loudness. Too quiet everywhere: raise the voice first, then the others by as much.
 - Only one thing is too loud: change that one and leave the rest.`,
     plan: 'Speech first: music is quiet under every spoken scene and only full in scenes without words. No sound effect on an important word. Clips whose own sound says nothing are silent.',
+    lite: 'Voice and music together: one call of mix_sound with the clips in which someone speaks (a voice, or a video of a person talking) and the music clips. It sets loudness, clear voice and quieter music while someone speaks. Only one thing too loud or too quiet and no voice in the video: sound, volume 0.5 or 1.5, only on that one.', liteTools: ['mix_sound', 'sound'],
   },
   {
     id: 'app-places', name: 'Where it is in the app', category: 'craft', about: 'What only the user can do, and where the button is: converting, recording, sharing, comments, links, export', on: ['high', 'lite', 'apps'],
