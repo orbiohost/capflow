@@ -16,14 +16,14 @@ export function InvoiceSheet({ invoice }) {
   const half = invoice.gstRate / 2;
 
   return (
-    <div className="invoice-sheet relative bg-white text-slate-900 rounded-xl shadow-2xl max-w-[820px] mx-auto p-10 print:shadow-none print:rounded-none print:p-0 text-[13px] leading-relaxed">
+    <div className="invoice-sheet relative bg-white text-slate-900 rounded-xl shadow-2xl max-w-[820px] mx-auto p-5 sm:p-10 print:shadow-none print:rounded-none print:p-0 text-[13px] leading-relaxed">
       {(invoice.status === 'void' || invoice.status === 'refunded') && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <span className="text-7xl font-black text-rose-500/15 uppercase -rotate-12">{invoice.status}</span>
         </div>
       )}
 
-      <div className="flex justify-between items-start gap-6 pb-5 border-b-2 border-slate-900">
+      <div className="flex flex-col sm:flex-row print:flex-row justify-between items-start gap-5 sm:gap-6 pb-5 border-b-2 border-slate-900">
         <div>
           <img src="/logo/framity-dark.svg" alt="Framity" width={124} height={28} className="h-7 w-auto mb-3" />
           <div className="text-2xl font-extrabold">{s.legalName}</div>
@@ -34,10 +34,10 @@ export function InvoiceSheet({ invoice }) {
           {s.pan && <div className="text-slate-700">PAN: {s.pan}</div>}
           <div className="text-slate-700">{[s.email, s.phone].filter(Boolean).join(' · ')}</div>
         </div>
-        <div className="text-right shrink-0">
+        <div className="sm:text-right print:text-right sm:shrink-0 print:shrink-0">
           <div className="text-xl font-extrabold tracking-wide">{registered ? 'TAX INVOICE' : 'INVOICE'}</div>
           <div className="text-xs text-slate-500">Original for recipient</div>
-          <table className="mt-3 ml-auto text-left">
+          <table className="mt-3 sm:ml-auto print:ml-auto text-left">
             <tbody>
               <Meta label="Invoice no." value={invoice.number} />
               <Meta label="Date" value={fmtDate(invoice.issuedAt)} />
@@ -60,28 +60,28 @@ export function InvoiceSheet({ invoice }) {
       <table className="w-full mt-5 border-collapse">
         <thead>
           <tr className="bg-slate-100 text-left text-xs uppercase text-slate-600">
-            <th className="p-2 border border-slate-300 w-8">#</th>
+            <th className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 w-8">#</th>
             <th className="p-2 border border-slate-300">Description</th>
             <th className="p-2 border border-slate-300">SAC</th>
-            <th className="p-2 border border-slate-300 text-right">Qty</th>
-            <th className="p-2 border border-slate-300 text-right">Rate (₹)</th>
+            <th className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 text-right">Qty</th>
+            <th className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 text-right">Rate (₹)</th>
             <th className="p-2 border border-slate-300 text-right">Amount (₹)</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td className="p-2 border border-slate-300 align-top">1</td>
+            <td className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 align-top">1</td>
             <td className="p-2 border border-slate-300">{invoice.description}</td>
             <td className="p-2 border border-slate-300">{invoice.sac}</td>
-            <td className="p-2 border border-slate-300 text-right">1</td>
-            <td className="p-2 border border-slate-300 text-right">{money(invoice.amount)}</td>
+            <td className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 text-right">1</td>
+            <td className="hidden sm:table-cell print:table-cell p-2 border border-slate-300 text-right">{money(invoice.amount)}</td>
             <td className="p-2 border border-slate-300 text-right">{money(invoice.amount)}</td>
           </tr>
         </tbody>
       </table>
 
       <div className="flex justify-end mt-4">
-        <table className="w-80">
+        <table className="w-full sm:w-80 print:w-80">
           <tbody>
             <Total label="Sub-total" value={money(invoice.amount)} />
             {invoice.discount > 0 && <Total label="Discount" value={`− ${money(invoice.discount)}`} />}
@@ -114,7 +114,7 @@ export function InvoiceSheet({ invoice }) {
         </div>
       )}
 
-      <div className="mt-8 grid grid-cols-2 gap-8 items-end">
+      <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-6 sm:gap-8 items-end">
         <div className="text-xs text-slate-600 space-y-2">
           {s.bankDetails && (
             <div>

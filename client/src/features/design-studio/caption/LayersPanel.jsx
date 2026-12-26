@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Copy, Eye, EyeOff, GripVertical, Layers, Plus, RectangleHorizontal, Sparkles, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, Eye, EyeOff, GripVertical, Layers, Plus, RectangleHorizontal, Sparkles, Trash2, Type } from 'lucide-react';
 import { MOTION_PRESET_GROUPS, MOTION_SCOPES, MOTION_TRIGGERS, WORD_STATES, WORD_TARGETS } from '@framity/shared';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -45,6 +45,7 @@ function Item({ kind, item, index, active, onSelect, swatch, subtitle, mono, dra
   const duplicate = useDesigner((s) => s.duplicate);
   const [over, setOver] = useState(null);
   const listKey = { wordStyle: 'wordStyles', plate: 'plates', motion: 'motion' }[kind];
+  const last = useDesigner((s) => s.design[listKey].length - 1);
   const mime = `application/x-framity-${kind}`;
 
   return (
@@ -72,13 +73,18 @@ function Item({ kind, item, index, active, onSelect, swatch, subtitle, mono, dra
       }}
       onClick={onSelect}
       className={cn(
-        'group relative flex items-center gap-2 h-[42px] pl-1 pr-1.5 rounded-[8px] cursor-default select-none',
+        'group relative flex items-center gap-2 h-[42px] max-lg:h-[50px] pl-1 pr-1.5 rounded-[8px] cursor-default select-none',
         active ? 'bg-white/[0.09]' : 'hover:bg-white/[0.04]',
         item.enabled === false && 'opacity-45',
       )}
     >
       {over && <div className={cn('absolute left-2 right-2 h-[2px] bg-brand rounded-full', over === 'above' ? '-top-px' : '-bottom-px')} />}
-      <GripVertical className="w-3.5 h-3.5 text-white/20 group-hover:text-white/40 cursor-grab shrink-0" />
+      {/* a finger can't drag these: arrows instead */}
+      <div className="flex lg:hidden -space-x-1">
+        <IconButton icon={ArrowUp} title="Move up" disabled={index === 0} onClick={(e) => { e.stopPropagation(); move(kind, index, index - 1); }} />
+        <IconButton icon={ArrowDown} title="Move down" disabled={index === last} onClick={(e) => { e.stopPropagation(); move(kind, index, index + 1); }} />
+      </div>
+      <GripVertical className="max-lg:hidden w-3.5 h-3.5 text-white/20 group-hover:text-white/40 cursor-grab shrink-0" />
       {swatch}
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-1.5">
@@ -87,14 +93,14 @@ function Item({ kind, item, index, active, onSelect, swatch, subtitle, mono, dra
         </div>
         <div className="text-[10.5px] text-white/40 truncate">{subtitle}</div>
       </div>
-      <div className="hidden group-hover:flex items-center">
+      <div className="flex lg:hidden lg:group-hover:flex items-center">
         <IconButton icon={Copy} title="Duplicate" onClick={(e) => { e.stopPropagation(); duplicate(kind, item.id); }} />
         <IconButton icon={Trash2} title="Delete" onClick={(e) => { e.stopPropagation(); remove(kind, item.id); }} />
       </div>
       <IconButton
         icon={item.enabled === false ? EyeOff : Eye}
         title={item.enabled === false ? 'Show' : 'Hide'}
-        className={item.enabled === false ? '' : 'opacity-0 group-hover:opacity-100'}
+        className={item.enabled === false ? '' : 'lg:opacity-0 lg:group-hover:opacity-100'}
         onClick={(e) => {
           e.stopPropagation();
           edit((d) => {

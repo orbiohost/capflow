@@ -1,20 +1,31 @@
 'use client';
 
 import React from 'react';
-import { X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 // Small building blocks shared by the admin pages. Same look as the creator app (AppShell):
 // warm near-black, white at low opacity for structure, the brand coral only where it means something.
 
-export function PageHeader({ title, subtitle, actions }) {
+/** bar: on phones and tablets the actions stay at the bottom of the screen, for long pages with a Save button. */
+export function PageHeader({ title, subtitle, actions, bar = false }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-7">
+    <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-5 sm:mb-7">
       <div className="min-w-0">
         <h1 className="text-[24px] sm:text-[26px] leading-tight font-bold tracking-[-0.025em] text-white">{title}</h1>
         {subtitle && <p className="text-white/50 text-[13.5px] mt-1.5 max-w-2xl">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+      {actions && (
+        <div
+          className={cn(
+            'flex flex-wrap items-center gap-2 shrink-0',
+            bar &&
+              'max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-30 max-lg:px-4 max-lg:pt-3 max-lg:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-lg:bg-[rgba(18,15,14,0.92)] max-lg:backdrop-blur-xl max-lg:border-t max-lg:border-white/[0.09] max-lg:[&>button]:flex-1',
+          )}
+        >
+          {actions}
+        </div>
+      )}
     </div>
   );
 }
@@ -28,7 +39,7 @@ export function Card({ title, description, actions, className = '', children }) 
             <h2 className="text-[14px] font-semibold text-white">{title}</h2>
             {description && <p className="text-[12.5px] text-white/45 mt-0.5">{description}</p>}
           </div>
-          {actions && <div className="shrink-0 flex items-center gap-2">{actions}</div>}
+          {actions && <div className="shrink-0 flex items-center gap-2 max-lg:[&>a]:py-2.5 max-lg:[&>a]:-my-2.5">{actions}</div>}
         </div>
       )}
       {children}
@@ -48,17 +59,17 @@ const TONES = {
 
 export function Stat({ label, value, hint, icon: Icon, tone = 'brand' }) {
   return (
-    <div className="rounded-[18px] bg-white/[0.03] border border-white/[0.07] p-4">
-      <div className="flex items-center gap-2 text-[12.5px] font-medium text-white/55">
+    <div className="rounded-[18px] bg-white/[0.03] border border-white/[0.07] p-3.5 sm:p-4">
+      <div className="flex items-center gap-2 text-[12.5px] max-sm:leading-tight font-medium text-white/55">
         {Icon && (
           <span className={cn('w-6 h-6 rounded-[7px] flex items-center justify-center shrink-0', TONES[tone] || TONES.brand)}>
             <Icon className="w-3.5 h-3.5" strokeWidth={2.2} />
           </span>
         )}
-        <span className="truncate">{label}</span>
+        <span className="min-w-0 sm:truncate">{label}</span>
       </div>
-      <div className="text-[22px] font-bold tracking-[-0.02em] text-white mt-2 truncate tabular-nums">{value}</div>
-      {hint && <div className="text-[12px] text-white/40 mt-0.5 truncate">{hint}</div>}
+      <div className="text-[19px] sm:text-[22px] font-bold tracking-[-0.02em] text-white mt-2 truncate tabular-nums">{value}</div>
+      {hint && <div className="text-[12px] text-white/40 mt-0.5 sm:truncate max-sm:leading-snug">{hint}</div>}
     </div>
   );
 }
@@ -99,12 +110,12 @@ export function Button({ variant = 'secondary', size = 'md', className = '', ...
     danger: 'bg-rose-500/[0.12] hover:bg-rose-500/[0.2] text-rose-300 border border-rose-400/20',
     ghost: 'text-white/60 hover:text-white hover:bg-white/[0.06]',
   };
-  const sizes = { sm: 'h-7 px-2.5 text-[12px] rounded-[9px]', md: 'h-9 px-3.5 text-[13px] rounded-[11px]' };
+  const sizes = { sm: 'h-7 max-lg:h-9 px-2.5 text-[12px] rounded-[9px]', md: 'h-9 max-lg:h-10 px-3.5 text-[13px] rounded-[11px]' };
   return (
     <button
       type="button"
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 font-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60 disabled:opacity-45 disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center gap-1.5 font-semibold whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-brand/60 disabled:opacity-45 disabled:cursor-not-allowed',
         variants[variant] || variants.secondary,
         sizes[size],
         className,
@@ -174,7 +185,7 @@ export function Toggle({ checked, onChange, label, hint }) {
 /** A row of mutually exclusive options (tone, audience, cycle…). options: [[value, label]] */
 export function Segmented({ value, onChange, options }) {
   return (
-    <div className="inline-flex p-0.5 rounded-[11px] bg-white/[0.04] border border-white/[0.08]">
+    <div className="inline-flex max-w-full overflow-x-auto scrollbar-none p-0.5 rounded-[11px] bg-white/[0.04] border border-white/[0.08]">
       {options.map(([v, label]) => (
         <button
           key={v}
@@ -182,7 +193,7 @@ export function Segmented({ value, onChange, options }) {
           aria-pressed={value === v}
           onClick={() => onChange(v)}
           className={cn(
-            'h-8 px-3 rounded-[9px] text-[12.5px] font-medium whitespace-nowrap transition-colors',
+            'h-8 max-lg:h-9 shrink-0 px-3 rounded-[9px] text-[12.5px] font-medium whitespace-nowrap transition-colors',
             value === v ? 'bg-white/[0.12] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.08)]' : 'text-white/55 hover:text-white',
           )}
         >
@@ -193,12 +204,23 @@ export function Segmented({ value, onChange, options }) {
   );
 }
 
+/** The page behind stays where it is while something lies over it (phones and tablets: no jump from a scrollbar there). */
+export function useStillPage(on = true) {
+  React.useEffect(() => {
+    if (!on || window.innerWidth >= 1024) return undefined;
+    const { style } = document.documentElement, before = style.overflow;
+    style.overflow = 'hidden';
+    return () => { style.overflow = before; };
+  }, [on]);
+}
+
 /**
  * Popup in the middle of the page. The title and the footer stay in place while the middle scrolls.
  * wide: more room. tall: keeps its height, for popups with tabs, so that it doesn't jump.
  */
 export function Popup({ title, onClose, children, footer, wide = false, tall = false }) {
   const box = React.useRef(null);
+  useStillPage();
   React.useEffect(() => {
     const before = document.activeElement;
     if (!box.current?.contains(before)) box.current?.focus({ preventScroll: true });
@@ -226,14 +248,14 @@ export function Popup({ title, onClose, children, footer, wide = false, tall = f
           tall && 'h-[860px]',
         )}
       >
-        <div className="shrink-0 flex items-center justify-between gap-3 px-5 h-14 border-b border-white/[0.07]">
+        <div className="shrink-0 flex items-center justify-between gap-3 pl-4 sm:pl-5 pr-3 sm:pr-5 h-14 border-b border-white/[0.07]">
           <h2 className="min-w-0 text-[15px] font-semibold text-white truncate">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.07]">
+          <button type="button" onClick={onClose} aria-label="Close" className="shrink-0 p-2.5 lg:p-1.5 rounded-lg text-white/50 hover:text-white hover:bg-white/[0.07]">
             <X className="w-[18px] h-[18px]" />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 space-y-5">{children}</div>
-        {footer && <div className="shrink-0 px-5 py-3.5 border-t border-white/[0.07] flex flex-wrap justify-end gap-2">{footer}</div>}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">{children}</div>
+        {footer && <div className="shrink-0 px-4 sm:px-5 py-3 sm:py-3.5 border-t border-white/[0.07] flex flex-wrap justify-end gap-2 max-sm:[&>button]:flex-1">{footer}</div>}
       </div>
     </div>
   );
@@ -252,15 +274,73 @@ export function Empty({ children }) {
 }
 
 export function ErrorNote({ children }) {
+  const box = React.useRef(null);
+  // Save can be far from the top, where the message is
+  React.useEffect(() => { if (children) box.current?.scrollIntoView({ block: 'nearest' }); }, [children]);
   if (!children) return null;
-  return <div role="alert" className="p-3 rounded-xl bg-rose-500/[0.1] border border-rose-400/20 text-rose-300 text-[13px]">{children}</div>;
+  return <div ref={box} role="alert" className="scroll-mt-20 p-3 rounded-xl bg-rose-500/[0.1] border border-rose-400/20 text-rose-300 text-[13px]">{children}</div>;
 }
 
-// Table with the admin look. columns: [{ key, label, align, render }]
+/** "42 users   < Page 1 of 3 >" under a list. */
+export function Pager({ page, pages, onPage, children }) {
+  return (
+    <div className="flex items-center justify-between px-4 py-3 border-t border-white/[0.07] text-xs text-white/55">
+      <span>{children}</span>
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="ghost" aria-label="Page before" disabled={page <= 1} onClick={() => onPage(page - 1)}><ChevronLeft className="w-4 h-4" /></Button>
+        <span className="tabular-nums">Page {page} of {pages}</span>
+        <Button size="sm" variant="ghost" aria-label="Next page" disabled={page >= pages} onClick={() => onPage(page + 1)}><ChevronRight className="w-4 h-4" /></Button>
+      </div>
+    </div>
+  );
+}
+
+const shown = (c, row) => (c.render ? c.render(row) : row[c.key]);
+
+/** The same rows on a phone: the first column is the title, the status sits next to it, buttons below. */
+function PhoneRows({ columns, rows, rowKey, onRowClick }) {
+  const [title, ...rest] = columns, side = rest.find((c) => c.side || c.key === 'status');
+  const fields = rest.filter((c) => c !== side && c.label), buttons = rest.filter((c) => c !== side && !c.label);
+  return (
+    <ul className="md:hidden divide-y divide-white/[0.06] text-[13.5px]">
+      {rows.map((row) => {
+        const open = onRowClick && { role: 'button', tabIndex: 0, onClick: () => onRowClick(row), onKeyDown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onRowClick(row); } } };
+        const below = buttons.map((c) => [c.key, shown(c, row)]).filter(([, v]) => v);
+        return (
+          <li key={row[rowKey]}>
+            <div {...open} className={cn('px-4 py-3.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand/60', open && 'cursor-pointer active:bg-white/[0.04]')}>
+              <div className="flex items-start gap-3">
+                <div className="flex-1 min-w-0 break-words text-white/75">{shown(title, row)}</div>
+                {side && <div className="shrink-0">{shown(side, row)}</div>}
+                {open && <ChevronRight className="w-4 h-4 mt-0.5 -mr-1 shrink-0 text-white/30" />}
+              </div>
+              {fields.length > 0 && (
+                <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2.5">
+                  {fields.map((c) => (
+                    <div key={c.key} className={cn('min-w-0', c.wide && 'col-span-2')}>
+                      <dt className="text-[11.5px] text-white/40">{c.label}</dt>
+                      <dd className="mt-0.5 break-words tabular-nums text-white/75">{shown(c, row) ?? '—'}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </div>
+            {below.length > 0 && <div className="flex gap-2 px-4 pb-3.5 [&>button]:flex-1">{below.map(([k, v]) => <React.Fragment key={k}>{v}</React.Fragment>)}</div>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+// Table with the admin look, cards on a phone. columns: [{ key, label, align, render, side, wide }]
+// (side: next to the title on a phone; wide: takes the whole width there)
 export function Table({ columns, rows, rowKey = 'id', onRowClick, empty = 'Nothing here yet.' }) {
   if (!rows.length) return <Empty>{empty}</Empty>;
   return (
-    <div className="overflow-x-auto">
+    <>
+    <PhoneRows columns={columns} rows={rows} rowKey={rowKey} onRowClick={onRowClick} />
+    <div className="hidden md:block overflow-x-auto">
       <table className="w-full text-[13.5px]">
         <thead>
           <tr className="text-left text-[12px] text-white/40 border-b border-white/[0.06]">
@@ -288,5 +368,6 @@ export function Table({ columns, rows, rowKey = 'id', onRowClick, empty = 'Nothi
         </tbody>
       </table>
     </div>
+    </>
   );
 }

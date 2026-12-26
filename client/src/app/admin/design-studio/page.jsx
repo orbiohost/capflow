@@ -27,7 +27,7 @@ export default function DesignStudioPage() {
           const Icon = tool.icon;
           const c = counts?.[tool.id];
           return (
-            <Link key={tool.id} href={tool.href} className="group">
+            <Link key={tool.id} href={tool.href} className="group min-w-0">
               <Card className="h-full p-5 transition-colors group-hover:bg-white/[0.05] group-hover:border-white/[0.12]">
                 <div className="flex items-start gap-3">
                   <span className="w-10 h-10 rounded-[11px] bg-white/[0.07] flex items-center justify-center shrink-0">
@@ -41,14 +41,14 @@ export default function DesignStudioPage() {
                     <p className="text-[12.5px] text-white/50 mt-1 leading-relaxed">{tool.description}</p>
                   </div>
                 </div>
-                <div className="mt-4 pt-3.5 border-t border-white/[0.06] flex items-center gap-4 text-[12px]">
+                <div className="mt-4 pt-3.5 border-t border-white/[0.06] flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px]">
                   <span className="text-white/45">
                     <span className="text-white font-semibold tabular-nums">{c ? c.total : '–'}</span> designs
                   </span>
                   <span className="text-white/45">
                     <span className="text-emerald-300 font-semibold tabular-nums">{c ? c.live : '–'}</span> live
                   </span>
-                  <span className="ml-auto text-white/30 truncate">{tool.usedIn.join(' · ')}</span>
+                  <span className="max-sm:basis-full sm:ml-auto min-w-0 text-white/30 sm:truncate">{tool.usedIn.join(' · ')}</span>
                 </div>
               </Card>
             </Link>

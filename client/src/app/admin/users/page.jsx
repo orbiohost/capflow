@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Ban, CheckCircle2, ChevronLeft, ChevronRight, Receipt, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { Ban, CheckCircle2, Receipt, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { formatMb, GST_STATES } from '@framity/shared';
 import { adminApi, fmtDate, fmtDateTime, inr } from '@/features/admin/api';
 import {
@@ -15,6 +15,7 @@ import {
   Input,
   NumberInput,
   PageHeader,
+  Pager,
   Select,
   Spinner,
   StatusBadge,
@@ -182,7 +183,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
 
       <div>
         <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 mb-3">Subscription</h3>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
           <Field label="Plan">
             <Select value={form.plan} onChange={set('plan')}>
               {plans.map((p) => (
@@ -215,7 +216,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
 
       <div>
         <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 mb-3">Profile & billing details</h3>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
           <Field label="Name">
             <Input value={form.name} onChange={set('name')} />
           </Field>
@@ -228,7 +229,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
           <Field label="GSTIN" hint="Optional, for B2B invoices">
             <Input value={form.billingGstin} onChange={(e) => set('billingGstin')(e.target.value.toUpperCase())} maxLength={15} />
           </Field>
-          <Field label="State (place of supply)" className="col-span-2">
+          <Field label="State (place of supply)" className="col-span-full">
             <Select value={form.billingState} onChange={set('billingState')}>
               <option value="">Not set (treated as your own state)</option>
               {GST_STATES.map((s) => (
@@ -238,7 +239,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
               ))}
             </Select>
           </Field>
-          <Field label="Billing address" className="col-span-2">
+          <Field label="Billing address" className="col-span-full">
             <Textarea value={form.billingAddress} onChange={set('billingAddress')} />
           </Field>
         </div>
@@ -247,7 +248,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
       <div>
         <div className="flex items-center justify-between mb-2">
           <h3 className="text-xs font-bold uppercase tracking-wider text-white/40">Invoices</h3>
-          <Link href={`/admin/invoices?new=${u.id}`} className="text-xs text-brand-soft hover:text-white flex items-center gap-1">
+          <Link href={`/admin/invoices?new=${u.id}`} className="text-xs text-brand-soft hover:text-white flex items-center gap-1 max-lg:py-2.5 max-lg:-my-2.5">
             <Receipt className="w-3.5 h-3.5" /> New invoice
           </Link>
         </div>
@@ -257,7 +258,7 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
               <Link
                 key={inv.id}
                 href={`/admin/invoices/${inv.id}`}
-                className="flex items-center justify-between px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14] text-sm"
+                className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 rounded-lg bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14] text-sm"
               >
                 <span className="text-white font-mono text-xs">{inv.number}</span>
                 <span className="text-white/55 text-xs">{inv.planName || 'Custom'} · {fmtDate(inv.issuedAt)}</span>
@@ -278,8 +279,8 @@ function UserPopup({ userId, plans, onClose, onChanged }) {
         {data.projects.length ? (
           <div className="space-y-1.5">
             {data.projects.map((p) => (
-              <div key={p.id} className="flex items-center justify-between px-3 py-2 rounded-lg bg-white/[0.03] border border-white/[0.07] text-sm">
-                <span className="text-white/85 truncate max-w-[55%]">{p.title}</span>
+              <div key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3 py-2.5 rounded-lg bg-white/[0.03] border border-white/[0.07] text-sm">
+                <span className="text-white/85 truncate w-full sm:w-auto sm:max-w-[55%]">{p.title}</span>
                 <span className="text-xs text-white/40">
                   {p.duration ? `${(p.duration / 60).toFixed(1)} min · ` : ''}
                   {fmtDate(p.createdAt)}
@@ -371,7 +372,7 @@ export default function AdminUsersPage() {
               className="w-full pl-9 pr-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.07] text-white placeholder-white/30 text-sm focus:outline-none focus:ring-2 focus:ring-brand/50"
             />
           </div>
-          <div className="grid grid-cols-3 gap-3 md:w-[420px]">
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:w-[420px]">
             <Select value={filters.plan} onChange={setFilter('plan')}>
               <option value="">All plans</option>
               {plans.map((p) => (
@@ -385,7 +386,7 @@ export default function AdminUsersPage() {
               <option value="user">Users</option>
               <option value="admin">Admins</option>
             </Select>
-            <Select value={filters.status} onChange={setFilter('status')}>
+            <Select value={filters.status} onChange={setFilter('status')} className="col-span-2 md:col-span-1">
               <option value="">Any status</option>
               <option value="active">Active</option>
               <option value="suspended">Suspended</option>
@@ -454,20 +455,7 @@ export default function AdminUsersPage() {
                 { key: 'createdAt', label: 'Joined', render: (u) => fmtDate(u.createdAt) },
               ]}
             />
-            <div className="flex items-center justify-between px-4 py-3 border-t border-white/[0.07] text-xs text-white/55">
-              <span>{result.total} users</span>
-              <div className="flex items-center gap-2">
-                <Button size="sm" variant="ghost" disabled={filters.page <= 1} onClick={() => setFilters((f) => ({ ...f, page: f.page - 1 }))}>
-                  <ChevronLeft className="w-4 h-4" />
-                </Button>
-                <span>
-                  Page {filters.page} of {pages}
-                </span>
-                <Button size="sm" variant="ghost" disabled={filters.page >= pages} onClick={() => setFilters((f) => ({ ...f, page: f.page + 1 }))}>
-                  <ChevronRight className="w-4 h-4" />
-                </Button>
-              </div>
-            </div>
+            <Pager page={filters.page} pages={pages} onPage={(page) => setFilters((f) => ({ ...f, page }))}>{result.total} user{result.total === 1 ? '' : 's'}</Pager>
           </>
         )}
       </Card>

@@ -100,11 +100,11 @@ export default function InvoicePage() {
     <div>
       {/* toolbar, not printed */}
       <div className="print:hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-        <div className="flex items-center gap-3">
-          <Link href="/admin/invoices" className="p-1.5 rounded-lg text-white/55 hover:text-white hover:bg-white/[0.07]">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <Link href="/admin/invoices" aria-label="All invoices" className="p-2.5 -ml-2.5 lg:p-1.5 lg:ml-0 rounded-lg text-white/55 hover:text-white hover:bg-white/[0.07]">
             <ArrowLeft className="w-4 h-4" />
           </Link>
-          <h1 className="text-xl font-extrabold text-white font-mono">{invoice.number}</h1>
+          <h1 className="min-w-0 truncate text-lg sm:text-xl font-extrabold text-white font-mono">{invoice.number}</h1>
           <StatusBadge status={invoice.status} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -144,7 +144,7 @@ export default function InvoicePage() {
           <a
             href={adminInvoicePdfUrl(invoice.id)}
             download
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-sm font-semibold bg-brand hover:bg-brand/90 text-white"
+            className="inline-flex items-center gap-1.5 px-3.5 h-10 lg:h-9 rounded-[11px] text-[13px] font-semibold bg-brand hover:bg-brand/90 text-white"
           >
             <Download className="w-4 h-4" /> Download PDF
           </a>

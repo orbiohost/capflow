@@ -23,7 +23,7 @@ function Row({ s, first, last, sorting, onOpen, onMove }) {
             {s.newer && <Badge tone="cyan">Newer version</Badge>}
             {s.worry && <Badge tone="rose">Look at it</Badge>}
           </span>
-          <span className="block truncate text-white/45">{s.worry || s.about}</span>
+          <span className="line-clamp-2 sm:line-clamp-1 text-white/45">{s.worry || s.about}</span>
         </span>
         <span className="hidden lg:block text-[12px] text-white/45">{s.on.map((p) => SHORT[p]).join(', ')}</span>
         <span className="hidden lg:block text-right text-[12px] tabular-nums text-white/45" title="Size of the instructions">{s.tokens.text || s.tokens.lite || s.tokens.plan} tokens</span>
@@ -44,7 +44,7 @@ function WordTest({ onOpen }) {
       {error && <div className="px-5 pb-5"><ErrorNote>{error}</ErrorNote></div>}
       {res && <ul className="border-t border-white/[0.06] divide-y divide-white/[0.06]" aria-live="polite">
         {!res.on && <li className="px-5 py-3 text-[13px] text-amber-300">All skills are switched off at the moment.</li>}
-        {Object.entries(res.places).map(([p, found]) => <li key={p} className="flex flex-wrap gap-x-4 gap-y-1 px-5 py-3 text-[13px]"><span className="w-32 text-white/45">{place(p)}</span><span className="flex-1 min-w-[200px]">{found.length ? found.map((f) => <button key={f.id} type="button" className="block text-left hover:underline" onClick={() => onOpen(f.id)}>{f.name} <span className="text-white/40">because of: {f.words.join(', ')}</span></button>) : <span className="text-white/45">None: it works as it did without skills</span>}</span></li>)}
+        {Object.entries(res.places).map(([p, found]) => <li key={p} className="flex flex-wrap gap-x-4 gap-y-1 px-5 py-3 text-[13px]"><span className="w-32 text-white/45">{place(p)}</span><span className="flex-1 min-w-[200px]">{found.length ? found.map((f) => <button key={f.id} type="button" className="block py-1.5 lg:py-0 text-left hover:underline" onClick={() => onOpen(f.id)}>{f.name} <span className="text-white/40">because of: {f.words.join(', ')}</span></button>) : <span className="text-white/45">None: it works as it did without skills</span>}</span></li>)}
       </ul>}
     </Card>
   );
@@ -78,8 +78,8 @@ export default function AdminAiSkillsPage() {
         <div className="overflow-x-auto"><Segmented value={tab} onChange={setTab} options={[['skills', 'Skills'], ['libraries', 'Libraries'], ['words', 'Test a request']]} /></div>
         {tab === 'skills' && <>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px]"><Search className="absolute left-3 top-2.5 w-4 h-4 text-white/35" /><Input className="pl-9" aria-label="Search skills" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-            <select aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)} className="h-9 px-3 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-[13px]"><option value="all">All groups</option>{SKILL_CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            <div className="relative flex-1 min-w-[200px]"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/35" /><Input className="pl-9" aria-label="Search skills" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+            <select aria-label="Group" value={group} onChange={(e) => setGroup(e.target.value)} className="max-sm:flex-1 h-9 px-3 rounded-[10px] bg-white/[0.04] border border-white/[0.08] text-[13px]"><option value="all">All groups</option>{SKILL_CATEGORIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
             <Button onClick={() => setSorting((v) => !v)} disabled={!!q} aria-pressed={sorting}>{sorting ? 'Done' : 'Change order'}</Button>
           </div>
           <p className="text-[12.5px] text-white/45">Numbers are from the last 30 days.{data.usual > 0 && ` A paid request without a skill costs ${data.usual.toFixed(1)} credits on average.`}{sorting && ' When two skills fit equally well, the upper one is used.'}</p>

@@ -68,7 +68,7 @@ export function Timeline() {
       {/* sample speech */}
       <div className="flex shrink-0 border-b border-white/[0.06]">
         <div className="shrink-0 px-3 flex items-center text-[11px] text-white/45" style={{ width: LABEL_W }}>Sample speech</div>
-        <div ref={ruler} className="relative flex-1 h-12 cursor-text" onPointerDown={scrub}>
+        <div ref={ruler} className="relative flex-1 h-12 cursor-text touch-none" onPointerDown={scrub}>
           {captions.map((c, ci) => (
             <div key={ci} className="absolute top-1.5 bottom-1.5 rounded-[6px] bg-white/[0.035] border border-white/[0.06]" style={{ left: `${(c.start / duration) * 100}%`, width: `${((c.end - c.start) / duration) * 100}%` }}>
               {c.words.map((w, wi) => (
@@ -221,7 +221,7 @@ function KeyframeLanes({ track, captions, capIndex, time }) {
                     onPointerDown={moveKey(i)}
                     title={`${MOTION_PROPS[p]?.label}: ${k.v[p]}${MOTION_PROPS[p]?.unit || ''} at ${Math.round(k.t * track.duration)}ms`}
                     className={cn(
-                      'absolute top-1/2 w-[11px] h-[11px] -ml-[5.5px] -mt-[5.5px] rotate-45 rounded-[2px] border transition-colors',
+                      'touch-none absolute top-1/2 w-[11px] h-[11px] -ml-[5.5px] -mt-[5.5px] rotate-45 rounded-[2px] border transition-colors',
                       keyIndex === i ? 'bg-amber-300 border-white' : 'bg-amber-300/70 border-amber-100/40 hover:bg-amber-200',
                     )}
                     style={{ left: `${k.t * 100}%` }}

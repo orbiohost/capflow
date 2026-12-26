@@ -106,7 +106,7 @@ export function SkillPopup({ id: firstId, tools, onClose, onChanged }) {
           <Counted label="Instructions for Lune Lite" rows={4} value={form.lite} limit={SKILL_LIMITS.lite} onChange={set('lite')} hint="Lune Lite knows only a few simple tools. Tell it which one to use, in one to three sentences." />
           <fieldset>
             <legend className="text-[12.5px] font-medium text-white/70 mb-2">Tools Lune Lite needs for it</legend>
-            <div className="flex flex-wrap gap-1.5">{(tools?.lite || []).map((t) => { const on = form.liteTools.includes(t.name); return <button key={t.name} type="button" title={t.about} aria-pressed={on} onClick={() => set('liteTools')(on ? form.liteTools.filter((x) => x !== t.name) : [...form.liteTools, t.name])} className={`h-7 px-2.5 rounded-lg text-[12px] transition-colors ${on ? 'bg-white/[0.16] text-white' : 'bg-white/[0.04] text-white/50 hover:text-white'}`}>{t.name}</button>; })}</div>
+            <div className="flex flex-wrap gap-1.5">{(tools?.lite || []).map((t) => { const on = form.liteTools.includes(t.name); return <button key={t.name} type="button" title={t.about} aria-pressed={on} onClick={() => set('liteTools')(on ? form.liteTools.filter((x) => x !== t.name) : [...form.liteTools, t.name])} className={`h-7 max-lg:h-9 px-2.5 rounded-lg text-[12px] transition-colors ${on ? 'bg-white/[0.16] text-white' : 'bg-white/[0.04] text-white/50 hover:text-white'}`}>{t.name}</button>; })}</div>
             <p className="mt-1.5 text-[12px] text-white/40">It always has change_text, add_text, place, set_time and delete. Fewer tools make a request cheaper.</p>
           </fieldset>
         </>}

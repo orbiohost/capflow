@@ -28,7 +28,7 @@ function RevenueChart({ months }) {
                 style={{ height: Math.max((m.revenue / max) * (H - 24), m.revenue ? 4 : 0) }}
               />
               {hover === i && (
-                <div className="absolute bottom-full mb-2 z-10 w-max px-3 py-2 rounded-lg bg-[#120f0d] border border-white/[0.12] text-xs shadow-xl">
+                <div className={`absolute bottom-full mb-2 z-10 ${i < months.length / 3 ? 'left-0' : i >= (months.length * 2) / 3 ? 'right-0' : ''} w-max px-3 py-2 rounded-lg bg-[#120f0d] border border-white/[0.12] text-xs shadow-xl`}>
                   <div className="font-bold text-white">{fmtMonth(m.month)}</div>
                   <div className="text-white/75">Revenue {inr(m.revenue)}</div>
                   <div className="text-white/55">GST {inr(m.gst)}</div>
@@ -93,7 +93,7 @@ export default function AdminOverviewPage() {
       {data && (
         <div className="space-y-6">
           <Attention data={data} extra={extra} />
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
             <Stat icon={TrendingUp} tone="indigo" label="MRR" value={inr(data.mrr)} hint={`ARR ${inr(data.arr)} · excl. GST`} />
             <Stat icon={IndianRupee} tone="emerald" label="Revenue this month" value={inr(data.revenueThisMonth)} hint={`GST collected ${inr(data.gstThisMonth)}`} />
             <Stat
@@ -178,7 +178,7 @@ export default function AdminOverviewPage() {
                 rows={data.recentUsers}
                 columns={[
                   { key: 'email', label: 'User', render: (u) => <div><div className="text-white">{u.name || '—'}</div><div className="text-xs text-white/40">{u.email}</div></div> },
-                  { key: 'plan', label: 'Plan', render: (u) => <Badge tone={u.plan === 'free' ? 'slate' : 'indigo'}>{u.plan}</Badge> },
+                  { key: 'plan', label: 'Plan', side: true, render: (u) => <Badge tone={u.plan === 'free' ? 'slate' : 'indigo'}>{u.plan}</Badge> },
                   { key: 'createdAt', label: 'Joined', render: (u) => fmtDate(u.createdAt) },
                 ]}
               />
@@ -224,7 +224,7 @@ function Attention({ data, extra }) {
       {items.map((it) => (
         <Link key={it.text} href={it.href} className="group flex items-center gap-3 px-4 py-3 text-[13.5px] hover:bg-white/[0.03] transition-colors first:rounded-t-[18px] last:rounded-b-[18px]">
           <span className={`w-2 h-2 rounded-full shrink-0 ${dot[it.tone]}`} />
-          <span className="flex-1 min-w-0 text-white/85 truncate">{it.text}</span>
+          <span className="flex-1 min-w-0 text-white/85 sm:truncate">{it.text}</span>
           <span className="shrink-0 inline-flex items-center gap-1 text-[12.5px] font-medium text-white/50 group-hover:text-white">
             {it.cta}
             <ArrowRight className="w-3.5 h-3.5" />

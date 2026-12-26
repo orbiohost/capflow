@@ -108,6 +108,7 @@ export default function AdminDownloaderPage() {
   return (
     <div className="max-w-4xl">
       <PageHeader
+        bar
         title="Video downloader"
         subtitle="Tools → Video downloader fetches a video from a link into Storage, a project or the user's device. Keep it to chosen accounts until the legal review is done."
         actions={
@@ -124,7 +125,7 @@ export default function AdminDownloaderPage() {
       </div>
 
       <div className="grid gap-5">
-        <Card title="Who can use it" description="Admin accounts only see the admin console, so test it with a normal account listed here.">
+        <Section title="Who can use it" description="Admin accounts only see the admin console, so test it with a normal account listed here.">
           <div className="space-y-4">
             <Toggle
               checked={form.enabled}
@@ -150,9 +151,9 @@ export default function AdminDownloaderPage() {
             </Field>
             <p className="text-[12px] text-white/45">The downloader is always hidden in the Android app.</p>
           </div>
-        </Card>
+        </Section>
 
-        <Card title="Best quality per plan" description="The highest quality each plan may download. “Plan default” follows the plan's export resolution.">
+        <Section title="Best quality per plan" description="The highest quality each plan may download. “Plan default” follows the plan's export resolution.">
           <div className="grid sm:grid-cols-2 gap-3">
             {data.plans.map((p) => (
               <Field key={p.code} label={p.name}>
@@ -177,9 +178,9 @@ export default function AdminDownloaderPage() {
               </Field>
             ))}
           </div>
-        </Card>
+        </Section>
 
-        <Card title="Copyright complaints" description="Shown on the downloader page, so rights holders know where to write.">
+        <Section title="Copyright complaints" description="Shown on the downloader page, so rights holders know where to write.">
           <Field label="Report address" hint={`Leave empty to use the business email${data.billingEmail ? ` (${data.billingEmail})` : ''}.`}>
             <Input
               type="email"
@@ -188,9 +189,9 @@ export default function AdminDownloaderPage() {
               placeholder="copyright@example.com"
             />
           </Field>
-        </Card>
+        </Section>
 
-        <Card title="Sites" description="Switch a site off when it blocks the server or when its terms rule it out. Its links are then refused with a plain message.">
+        <Section title="Sites" description="Switch a site off when it blocks the server or when its terms rule it out. Its links are then refused with a plain message.">
           <div className="grid sm:grid-cols-2 gap-3">
             {data.sites.map((s) => (
               <Toggle
@@ -201,9 +202,9 @@ export default function AdminDownloaderPage() {
               />
             ))}
           </div>
-        </Card>
+        </Section>
 
-        <Card
+        <Section
           title="Daily test links"
           description="One public video per site. The importer checks them once a day, so you hear about a site that stopped working before users do."
           actions={
@@ -233,9 +234,9 @@ export default function AdminDownloaderPage() {
             })}
             <p className="text-[12px] text-white/45">Save after changing a link. A link the downloader would refuse is not kept.</p>
           </div>
-        </Card>
+        </Section>
 
-        <Card
+        <Section
           title="Recent downloads"
           description="The latest 50. When a rights holder complains, find the download by its link or title and remove the file. Put repeat offenders in Blocked accounts."
         >
@@ -248,7 +249,7 @@ export default function AdminDownloaderPage() {
           {data.recent.length ? (
             <ul className="divide-y divide-white/[0.06] text-[13px]">
               {data.recent.map((j) => (
-                <li key={j.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
+                <li key={j.id} className="py-2.5 flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-4">
                   <span className="w-24 shrink-0 text-white/45">{fmtDate(j.updatedAt)}</span>
                   <span className="min-w-0 flex-1">
                     <a href={j.url} target="_blank" rel="noreferrer noopener" className="block truncate text-white/80 hover:text-white">
@@ -272,9 +273,9 @@ export default function AdminDownloaderPage() {
           ) : (
             <p className="text-[13px] text-white/45">{query ? 'No download matches.' : 'Nothing downloaded yet.'}</p>
           )}
-        </Card>
+        </Section>
 
-        <Card title="Failed downloads" description="The last 7 days. Many failures from one site usually mean it is blocking the server, or yt-dlp needs the weekly rebuild.">
+        <Section title="Failed downloads" description="The last 7 days. Many failures from one site usually mean it is blocking the server, or yt-dlp needs the weekly rebuild.">
           {data.failed.length ? (
             <ul className="divide-y divide-white/[0.06] text-[13px]">
               {data.failed.map((j) => (
@@ -295,10 +296,13 @@ export default function AdminDownloaderPage() {
               <Users className="w-4 h-4" /> Nothing failed this week.
             </p>
           )}
-        </Card>
+        </Section>
       </div>
     </div>
   );
 }
+
+/** (a Card has no space of its own around what is in it) */
+const Section = ({ children, ...card }) => <Card {...card}><div className="p-5">{children}</div></Card>;
 
 const qualityLabel = (q) => (q >= 2160 ? '4K' : `${q}p`);

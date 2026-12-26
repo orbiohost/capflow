@@ -29,6 +29,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Brand } from '@/components/Brand';
 import { VideoFonts } from '@/components/VideoFonts';
 import { cn } from '@/lib/cn';
+import { useStillPage } from '@/features/admin/components/ui';
 
 // Grouped the way an owner thinks about the business, not by database table
 const SECTIONS = [
@@ -88,6 +89,7 @@ function AdminShell({ children }) {
   }, [status, user, router]);
 
   useEffect(() => setMenuOpen(false), [pathname]);
+  useStillPage(menuOpen);
 
   // the designers are full-screen tools: no sidebar, they bring their own top bar
   const fullScreen = /^\/admin\/design-studio\/[^/]+\/[^/]+/.test(pathname);
@@ -131,7 +133,7 @@ function AdminShell({ children }) {
                     href={item.href}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'group flex items-center gap-2.5 w-full px-2 py-1.5 rounded-[10px] text-[13.5px] transition-colors duration-150',
+                      'group flex items-center gap-2.5 w-full px-2 py-2 lg:py-1.5 rounded-[10px] text-[13.5px] transition-colors duration-150',
                       active ? 'bg-white/[0.11] text-white' : 'text-white/65 hover:text-white hover:bg-white/[0.05]',
                     )}
                   >
@@ -165,7 +167,7 @@ function AdminShell({ children }) {
             <span className="block text-[13px] font-medium text-white truncate">{user.name || 'Admin'}</span>
             <span className="block text-[11.5px] text-white/40 truncate">{user.email}</span>
           </span>
-          <button onClick={handleLogout} title="Sign out" aria-label="Sign out" className="p-1.5 rounded-lg text-white/45 hover:text-rose-300 hover:bg-white/[0.06]">
+          <button onClick={handleLogout} title="Sign out" aria-label="Sign out" className="p-2.5 lg:p-1.5 rounded-lg text-white/45 hover:text-rose-300 hover:bg-white/[0.06]">
             <LogOut className="w-4 h-4" />
           </button>
         </div>
@@ -174,7 +176,7 @@ function AdminShell({ children }) {
   );
 
   return (
-    <div className="app-backdrop font-apple flex-1 flex min-h-screen text-white antialiased">
+    <div className="admin-app app-backdrop font-apple flex-1 flex min-h-screen text-white antialiased">
       <aside className="hidden lg:block w-[256px] shrink-0 sticky top-0 h-screen print:hidden bg-[rgba(18,15,14,0.72)] backdrop-blur-2xl backdrop-saturate-150 border-r border-white/[0.07]">
         {sidebar}
       </aside>
@@ -190,12 +192,12 @@ function AdminShell({ children }) {
 
       <div className="flex-1 min-w-0 flex flex-col">
         <header className="lg:hidden sticky top-0 z-40 h-14 px-3 flex items-center gap-2 print:hidden bg-[rgba(18,15,14,0.78)] backdrop-blur-2xl border-b border-white/[0.07]">
-          <button onClick={() => setMenuOpen((o) => !o)} aria-label="Open menu" className="p-2 -ml-1 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.07]">
+          <button onClick={() => setMenuOpen((o) => !o)} aria-label="Open menu" aria-expanded={menuOpen} className="p-2.5 -ml-1 rounded-lg text-white/70 hover:text-white hover:bg-white/[0.07]">
             {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
           <span className="text-[15px] font-semibold text-white truncate">{current?.label || 'Admin'}</span>
         </header>
-        <div className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 print:p-0 print:max-w-none">{children}</div>
+        <div className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-8 pb-28 lg:pb-8 print:p-0 print:max-w-none">{children}</div>
       </div>
     </div>
   );

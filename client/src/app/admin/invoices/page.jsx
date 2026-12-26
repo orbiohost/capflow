@@ -15,6 +15,7 @@ import {
   Input,
   NumberInput,
   PageHeader,
+  Pager,
   Select,
   Spinner,
   StatusBadge,
@@ -53,9 +54,9 @@ function UserPicker({ value, onPick }) {
     <div className="relative">
       <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by email or name" autoFocus />
       {results.length > 0 && (
-        <div className="absolute z-10 mt-1 w-full rounded-lg bg-white/[0.04] border border-white/[0.12] shadow-xl max-h-60 overflow-y-auto">
+        <div className="absolute z-10 mt-1 w-full rounded-lg bg-[#231d1a] border border-white/[0.12] shadow-xl max-h-60 overflow-y-auto">
           {results.map((u) => (
-            <button key={u.id} onClick={() => onPick(u)} className="w-full text-left px-3 py-2 hover:bg-white/[0.07] text-sm">
+            <button key={u.id} onClick={() => onPick(u)} className="w-full text-left px-3 py-2.5 hover:bg-white/[0.07] text-sm break-words">
               <div className="text-white">{u.name || '—'}</div>
               <div className="text-xs text-white/40">{u.email}</div>
             </button>
@@ -187,7 +188,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
         <UserPicker value={user} onPick={pickUser} />
       </Field>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
         <Field label="Plan">
           <Select value={form.planCode} onChange={set('planCode')}>
             {plans.map((p) => (
@@ -214,7 +215,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
         <Field label="Discount (₹)">
           <NumberInput value={form.discount} onChange={set('discount')} min={0} />
         </Field>
-        <Field label="Description" className="col-span-2" hint={custom ? 'Required for a custom item' : 'Leave empty to use the plan name and period'}>
+        <Field label="Description" className="col-span-full" hint={custom ? 'Required for a custom item' : 'Leave empty to use the plan name and period'}>
           <Input value={form.description} onChange={set('description')} />
         </Field>
       </div>
@@ -222,14 +223,14 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
 
       <div>
         <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 mb-3">Bill to</h3>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
           <Field label="Name / company">
             <Input value={form.customerName} onChange={set('customerName')} />
           </Field>
           <Field label="GSTIN (B2B)" hint={form.customerGstin && !isValidGstin(form.customerGstin) ? 'Not a valid GSTIN' : 'Optional'}>
             <Input value={form.customerGstin} onChange={(e) => set('customerGstin')(e.target.value.toUpperCase())} maxLength={15} />
           </Field>
-          <Field label="State (place of supply)" className="col-span-2">
+          <Field label="State (place of supply)" className="col-span-full">
             <Select value={form.customerState} onChange={set('customerState')}>
               <option value="">{customerState ? `From GSTIN: ${stateName(customerState)}` : 'Not known (same as your state)'}</option>
               {GST_STATES.map((s) => (
@@ -239,7 +240,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
               ))}
             </Select>
           </Field>
-          <Field label="Address" className="col-span-2">
+          <Field label="Address" className="col-span-full">
             <Textarea value={form.customerAddress} onChange={set('customerAddress')} />
           </Field>
         </div>
@@ -247,7 +248,7 @@ function NewInvoice({ initialUserId, onClose, onCreated }) {
 
       <div>
         <h3 className="text-xs font-bold uppercase tracking-wider text-white/40 mb-3">Payment</h3>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
           <Field label="Status">
             <Select value={form.status} onChange={set('status')}>
               <option value="paid">Paid</option>
@@ -346,8 +347,8 @@ function StuckPayments({ onFixed }) {
           { key: 'email', label: 'Customer' },
           { key: 'plan', label: 'Plan', render: (p) => `${p.planCode} · ${p.cycle}` },
           { key: 'amount', label: 'Amount', align: 'right', render: (p) => inr(p.amountPaise / 100, 2) },
-          { key: 'paymentId', label: 'Payment', render: (p) => <span className="font-mono text-xs">{p.paymentId}</span> },
-          { key: 'error', label: 'Problem', render: (p) => <span className="text-xs text-amber-300">{p.error || p.status}</span> },
+          { key: 'paymentId', label: 'Payment', wide: true, render: (p) => <span className="font-mono text-xs">{p.paymentId}</span> },
+          { key: 'error', label: 'Problem', wide: true, render: (p) => <span className="text-xs text-amber-300">{p.error || p.status}</span> },
           { key: 'when', label: 'When', render: (p) => fmtDate(p.createdAt) },
           { key: 'retry', label: '', render: (p) => <Button size="sm" onClick={() => retry(p)}>Retry</Button> },
         ]}
@@ -435,7 +436,7 @@ export default function AdminInvoicesPage() {
 
       <StuckPayments onFixed={load} />
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <SumTile label="Taxable value" value={inr(sums.taxableValue, 2)} />
         <SumTile label="CGST + SGST" value={inr((sums.cgst || 0) + (sums.sgst || 0), 2)} />
         <SumTile label="IGST" value={inr(sums.igst, 2)} />
@@ -453,22 +454,27 @@ export default function AdminInvoicesPage() {
               className="w-full pl-9 pr-3 py-2 rounded-lg bg-white/[0.04] border border-white/[0.07] text-white placeholder-white/30 text-sm focus:outline-none focus:ring-2 focus:ring-brand/50"
             />
           </div>
-          <div className="grid grid-cols-3 gap-3 lg:w-[480px]">
-            <Select value={filters.status} onChange={setFilter('status')}>
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 lg:w-[480px]">
+            <Select value={filters.status} onChange={setFilter('status')} className="col-span-2 lg:col-span-1">
               <option value="">Paid + unpaid</option>
               <option value="paid">Paid</option>
               <option value="unpaid">Unpaid</option>
               <option value="void">Void</option>
               <option value="refunded">Refunded</option>
             </Select>
-            <Input type="date" value={filters.from} onChange={setFilter('from')} title="From" />
-            <Input type="date" value={filters.to} onChange={setFilter('to')} title="To" />
+            {[['from', 'From'], ['to', 'To']].map(([k, label]) => (
+              <label key={k} className="min-w-0">
+                <span className="lg:sr-only block mb-1 text-[12px] text-white/50">{label}</span>
+                <Input type="date" value={filters[k]} onChange={setFilter(k)} title={label} />
+              </label>
+            ))}
           </div>
         </div>
 
         {!result ? (
           <Spinner />
         ) : (
+          <>
           <Table
             rows={result.invoices}
             empty="No invoices yet. Issue one when a customer pays for a plan."
@@ -493,6 +499,8 @@ export default function AdminInvoicesPage() {
               { key: 'status', label: 'Status', render: (i) => <StatusBadge status={i.status} /> },
             ]}
           />
+          {result.total > 0 && <Pager page={filters.page} pages={Math.max(1, Math.ceil(result.total / result.pageSize))} onPage={(page) => setFilters((f) => ({ ...f, page }))}>{result.total} invoice{result.total === 1 ? '' : 's'}</Pager>}
+          </>
         )}
       </Card>
 
@@ -512,9 +520,9 @@ export default function AdminInvoicesPage() {
 
 function SumTile({ label, value }) {
   return (
-    <div className="glass-card p-4 rounded-2xl border border-white/[0.07]">
+    <div className="glass-card p-3.5 sm:p-4 rounded-2xl border border-white/[0.07]">
       <div className="text-[11px] font-semibold text-white/55 uppercase tracking-wider">{label}</div>
-      <div className="text-lg font-extrabold text-white mt-1 tabular-nums">{value}</div>
+      <div className="text-[15px] sm:text-lg font-extrabold text-white mt-1 tabular-nums break-words">{value}</div>
     </div>
   );
 }

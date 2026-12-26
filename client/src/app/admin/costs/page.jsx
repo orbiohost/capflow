@@ -122,6 +122,7 @@ export default function AdminCostsPage() {
   return (
     <div>
       <PageHeader
+        bar
         title="Cost calculator"
         subtitle="What one minute of captions costs you, and what each plan earns. Changes preview live; save to use them everywhere."
         actions={
@@ -138,7 +139,7 @@ export default function AdminCostsPage() {
       />
       <ErrorNote>{error}</ErrorNote>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
         <Tile label="Cost per video minute" value={inr(perMinute.total, 2)} hint={`${perMinute.gpuSeconds.toFixed(1)} GPU-seconds`} />
         <Tile
           label="Modal AI per minute"
@@ -188,6 +189,7 @@ export default function AdminCostsPage() {
                 {
                   key: 'margin',
                   label: 'Margin typical / worst',
+                  wide: true,
                   align: 'right',
                   render: (p) => {
                     const e = planEconomics(p, costs);
@@ -225,7 +227,7 @@ export default function AdminCostsPage() {
                   </Field>
                 ))}
               </div>
-              <div className="mt-5 grid grid-cols-3 gap-3 text-center">
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
                 <Mini label="Revenue (excl. GST)" value={inr(sim.revenue)} />
                 <Mini label="Usage + gateway + fixed" value={inr(sim.cost + fixed)} />
                 <Mini label="Profit" value={inr(simProfit)} tone={simProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'} />
@@ -285,9 +287,9 @@ function AiCosts({ ai, costs, perMinute }) {
 
 function Tile({ label, value, hint }) {
   return (
-    <div className="glass-card p-4 rounded-2xl border border-white/[0.07]">
+    <div className="glass-card p-3.5 sm:p-4 rounded-2xl border border-white/[0.07]">
       <div className="text-[11px] font-semibold text-white/55 uppercase tracking-wider">{label}</div>
-      <div className="text-2xl font-extrabold text-white mt-1">{value}</div>
+      <div className="text-xl sm:text-2xl font-extrabold text-white mt-1">{value}</div>
       {hint && <div className="text-xs text-white/40 mt-0.5">{hint}</div>}
     </div>
   );

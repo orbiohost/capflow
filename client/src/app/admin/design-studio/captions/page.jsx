@@ -72,7 +72,7 @@ export default function CaptionDesignsPage() {
   return (
     <>
       <CaptionFontFaces />
-      <Link href="/admin/design-studio" className="inline-flex items-center gap-1 text-[12.5px] text-white/45 hover:text-white mb-3">
+      <Link href="/admin/design-studio" className="inline-flex items-center gap-1 text-[12.5px] text-white/45 hover:text-white mb-3 max-lg:py-2.5 max-lg:-mt-2.5 max-lg:mb-1">
         <ChevronLeft className="w-3.5 h-3.5" /> Design Studio
       </Link>
       <PageHeader
@@ -86,9 +86,9 @@ export default function CaptionDesignsPage() {
       />
 
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-5">
-        <div className="flex p-0.5 rounded-[10px] bg-white/[0.05] w-fit">
+        <div className="flex p-0.5 rounded-[10px] bg-white/[0.05] w-fit max-w-full overflow-x-auto scrollbar-none">
           {FILTERS.map((f) => (
-            <button key={f.id} onClick={() => setFilter(f.id)} className={cn('h-8 px-3 rounded-[8px] text-[12.5px] font-medium flex items-center gap-1.5', filter === f.id ? 'bg-white/[0.11] text-white' : 'text-white/50 hover:text-white/80')}>
+            <button key={f.id} onClick={() => setFilter(f.id)} className={cn('h-8 max-lg:h-9 shrink-0 px-3 rounded-[8px] text-[12.5px] font-medium flex items-center gap-1.5', filter === f.id ? 'bg-white/[0.11] text-white' : 'text-white/50 hover:text-white/80')}>
               {f.label}
               <span className="text-[11px] text-white/35 tabular-nums">{counts[f.id] ?? 0}</span>
             </button>
@@ -113,7 +113,7 @@ export default function CaptionDesignsPage() {
           <Button variant="brand" className="mt-5" onClick={create} disabled={creating}><Plus className="w-4 h-4" /> Create the first style</Button>
         </div>
       ) : (
-        <div className="grid gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-4 mt-1">
+        <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 xl:grid-cols-4 mt-1">
           {visible.map((d) => (
             <div key={d.id} className="group rounded-[16px] overflow-hidden bg-white/[0.03] border border-white/[0.07] hover:border-white/[0.14] transition-colors">
               <Link href={`/admin/design-studio/captions/${d.id}`} className="block">
@@ -133,7 +133,7 @@ export default function CaptionDesignsPage() {
                 </div>
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
-                    <button className="w-7 h-7 rounded-[8px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.07]" aria-label={`Actions for ${d.name}`}>
+                    <button className="w-7 h-7 max-lg:w-10 max-lg:h-10 max-lg:-mr-2 max-lg:-mt-2 shrink-0 rounded-[8px] flex items-center justify-center text-white/45 hover:text-white hover:bg-white/[0.07]" aria-label={`Actions for ${d.name}`}>
                       <MoreHorizontal className="w-4 h-4" />
                     </button>
                   </DropdownMenuTrigger>

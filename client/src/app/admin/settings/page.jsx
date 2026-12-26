@@ -47,6 +47,7 @@ export default function AdminSettingsPage() {
   return (
     <div className="max-w-3xl">
       <PageHeader
+        bar
         title="Settings"
         subtitle="Your business details, printed on every invoice. Invoices already issued keep the details they were issued with."
         actions={
@@ -136,7 +137,7 @@ export default function AdminSettingsPage() {
                 label="Business details complete (needed before customers can pay)"
               />
               <div className="pt-2 text-xs text-white/55">
-                Webhook URL for the Razorpay dashboard: <code className="text-white/85 select-all">{razorpay.webhookUrl}</code>
+                Webhook URL for the Razorpay dashboard: <code className="text-white/85 select-all break-all">{razorpay.webhookUrl}</code>
                 <br />
                 Events: payment.captured, order.paid, payment.failed
               </div>

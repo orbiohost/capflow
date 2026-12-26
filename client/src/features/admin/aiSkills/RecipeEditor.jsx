@@ -49,8 +49,8 @@ export function RecipeEditor({ recipe, onChange, tools }) {
         <div className="flex items-center justify-between"><h3 className="text-[13.5px] font-semibold">Steps</h3><Button size="sm" onClick={add}><Plus className="w-3.5 h-3.5" /> Step</Button></div>
         {r.steps.map((s, i) => (
           <div key={keys[i] ?? `n${i}`} className="space-y-2.5 rounded-xl border border-white/[0.07] p-3">
-            <div className="flex items-end gap-2">
-              <Field label={`Step ${i + 1}`} className="flex-1 min-w-0"><Select value={s.tool} onChange={(e) => step(i, { tool: e.target.value })}>{!usable.some((t) => t.name === s.tool) && <option value={s.tool}>{s.tool}</option>}{usable.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}</Select></Field>
+            <div className="flex flex-wrap items-end justify-end gap-x-2 gap-y-1">
+              <Field label={`Step ${i + 1}`} className="basis-full sm:basis-0 grow min-w-0"><Select value={s.tool} onChange={(e) => step(i, { tool: e.target.value })}>{!usable.some((t) => t.name === s.tool) && <option value={s.tool}>{s.tool}</option>}{usable.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}</Select></Field>
               <Button variant="ghost" aria-label="Move up" disabled={!i} onClick={() => move(i, i - 1)}><ArrowUp className="w-4 h-4" /></Button>
               <Button variant="ghost" aria-label="Move down" disabled={i === r.steps.length - 1} onClick={() => move(i, i + 1)}><ArrowDown className="w-4 h-4" /></Button>
               <Button variant="ghost" aria-label={`Remove step ${i + 1}`} onClick={() => drop(i)}><Trash2 className="w-4 h-4" /></Button>

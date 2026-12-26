@@ -79,7 +79,7 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
   return (
     <label className={cn(fieldBase, 'flex items-center px-1.5 gap-1 min-w-0', className)} style={width ? { width } : undefined}>
       {label && (
-        <span onPointerDown={scrub} className="text-[10.5px] text-white/40 cursor-ew-resize select-none shrink-0 hover:text-white/70">
+        <span onPointerDown={scrub} className="text-[10.5px] text-white/40 cursor-ew-resize touch-none select-none shrink-0 hover:text-white/70">
           {label}
         </span>
       )}
@@ -242,7 +242,7 @@ export function IconButton({ icon: Icon, title, onClick, active, disabled, class
       onClick={onClick}
       className={cn(
         'inline-flex items-center justify-center rounded-[6px] transition-colors disabled:opacity-30 disabled:pointer-events-none',
-        size === 'sm' ? 'w-6 h-6' : 'w-8 h-8',
+        size === 'sm' ? 'w-6 h-6 max-lg:w-9 max-lg:h-9' : 'w-8 h-8 max-lg:w-10 max-lg:h-10',
         active ? 'bg-white/[0.12] text-white' : 'text-white/50 hover:text-white hover:bg-white/[0.07]',
         className,
       )}

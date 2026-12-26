@@ -231,10 +231,10 @@ export default function ReelTemplatesAdminPage() {
                     <StatusBadges t={t} />
                   </div>
                   <div className="absolute right-2 bottom-2 flex gap-1">
-                    <button type="button" aria-label="Move earlier" disabled={i === 0 || !!busy} onClick={() => move(i, -1)} className="w-7 h-7 rounded-lg bg-black/55 backdrop-blur text-white/80 hover:text-white disabled:opacity-30 flex items-center justify-center">
+                    <button type="button" aria-label="Move earlier" disabled={i === 0 || !!busy} onClick={() => move(i, -1)} className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded-lg bg-black/55 backdrop-blur text-white/80 hover:text-white disabled:opacity-30 flex items-center justify-center">
                       <ArrowLeft className="w-3.5 h-3.5" />
                     </button>
-                    <button type="button" aria-label="Move later" disabled={i === list.length - 1 || !!busy} onClick={() => move(i, 1)} className="w-7 h-7 rounded-lg bg-black/55 backdrop-blur text-white/80 hover:text-white disabled:opacity-30 flex items-center justify-center">
+                    <button type="button" aria-label="Move later" disabled={i === list.length - 1 || !!busy} onClick={() => move(i, 1)} className="w-7 h-7 max-lg:w-9 max-lg:h-9 rounded-lg bg-black/55 backdrop-blur text-white/80 hover:text-white disabled:opacity-30 flex items-center justify-center">
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
@@ -245,21 +245,21 @@ export default function ReelTemplatesAdminPage() {
                     {t.slots} clip{t.slots === 1 ? '' : 's'} · {t.seconds}s{t.tag ? ` · ${t.tag}` : ''}
                   </p>
                   <div className="mt-auto pt-2.5 grid grid-cols-2 gap-1.5">
-                    <Button size="sm" variant={live ? 'secondary' : 'brand'} onClick={() => togglePublish(t)} disabled={!!busy}>
+                    <Button size="sm" className="max-sm:col-span-2" variant={live ? 'secondary' : 'brand'} onClick={() => togglePublish(t)} disabled={!!busy}>
                       {is('publish') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : live ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                       {live ? 'Unpublish' : t.status === 'published' ? 'Publish changes' : 'Publish'}
                     </Button>
-                    <Button size="sm" onClick={() => openInEditor(t)} disabled={!!busy} title="Open the draft in the Studio editor">
+                    <Button size="sm" className="max-sm:col-span-2" onClick={() => openInEditor(t)} disabled={!!busy} title="Open the draft in the Studio editor">
                       {is('open') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SquarePen className="w-3.5 h-3.5" />}
                       Editor
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setEditing(t)} disabled={!!busy}>
+                    <Button size="sm" variant="ghost" aria-label={`Details of ${t.name}`} onClick={() => setEditing(t)} disabled={!!busy}>
                       <Pencil className="w-3.5 h-3.5" />
-                      Details
+                      <span className="max-sm:hidden">Details</span>
                     </Button>
-                    <Button size="sm" variant="danger" onClick={() => remove(t)} disabled={!!busy}>
+                    <Button size="sm" variant="danger" aria-label={`Delete ${t.name}`} onClick={() => remove(t)} disabled={!!busy}>
                       {is('delete') ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
-                      Delete
+                      <span className="max-sm:hidden">Delete</span>
                     </Button>
                   </div>
                 </div>

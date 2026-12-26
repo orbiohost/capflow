@@ -47,6 +47,7 @@ export function CaptionDesigner({ id }) {
   const [busy, setBusy] = useState(null); // 'save' | 'publish'
   const [notice, setNotice] = useState(null);
   const [unpublished, setUnpublished] = useState(false);
+  const [panel, setPanel] = useState('settings'); // phones and tablets show one of them at a time
   const { duration } = useSample();
   const fileInput = useRef(null);
 
@@ -167,32 +168,32 @@ export function CaptionDesigner({ id }) {
   }
 
   return (
-    <div className="ds-root h-screen flex flex-col bg-[#0f0e0d] text-white font-apple antialiased">
+    <div className="ds-root h-dvh flex flex-col bg-[#0f0e0d] text-white font-apple antialiased">
       <CaptionFontFaces />
       {/* top bar */}
-      <header className="h-12 shrink-0 flex items-center gap-2 px-2 border-b border-white/[0.07] bg-[#141312]">
-        <Link href="/admin/design-studio/captions" title="All caption styles" className="w-8 h-8 rounded-[8px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.07]">
+      <header className="lg:h-12 shrink-0 flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1 px-2 py-1.5 lg:py-0 border-b border-white/[0.07] bg-[#141312]">
+        <Link href="/admin/design-studio/captions" title="All caption styles" aria-label="All caption styles" className="w-8 h-8 max-lg:w-10 max-lg:h-10 shrink-0 rounded-[8px] flex items-center justify-center text-white/55 hover:text-white hover:bg-white/[0.07]">
           <ArrowLeft className="w-4 h-4" />
         </Link>
-        <div className="w-px h-5 bg-white/[0.08]" />
+        <div className="max-lg:hidden w-px h-5 bg-white/[0.08]" />
         <input
           value={s.meta.name}
           onChange={(e) => s.edit((_, m) => { m.name = e.target.value.slice(0, 60); }, { merge: 'name' })}
           onBlur={(e) => !e.target.value.trim() && s.edit((_, m) => { m.name = 'Untitled style'; })}
-          className="h-8 px-2 rounded-[7px] bg-transparent hover:bg-white/[0.05] focus:bg-white/[0.07] outline-none text-[13.5px] font-semibold text-white w-[220px]"
+          className="h-8 px-2 rounded-[7px] bg-transparent hover:bg-white/[0.05] focus:bg-white/[0.07] outline-none text-[13.5px] font-semibold text-white max-lg:flex-1 max-lg:min-w-0 lg:w-[220px]"
           aria-label="Design name"
         />
         <StatusPill status={s.status} dirty={s.dirty} version={s.version} unpublished={unpublished} />
 
-        <div className="flex-1 flex items-center justify-center gap-1">
+        <div className="max-lg:order-last max-lg:basis-full max-lg:min-w-0 max-lg:overflow-x-auto scrollbar-none max-lg:py-1 lg:flex-1 flex items-center lg:justify-center gap-1 max-lg:gap-1.5 [&>*]:shrink-0">
           <div className="flex p-0.5 rounded-[8px] bg-white/[0.05]">
             {FRAMES.map((f) => (
-              <button key={f.id} onClick={() => setFrame(f)} className={cn('h-7 px-2.5 rounded-[6px] text-[11px] font-medium', frame.id === f.id ? 'bg-white/[0.12] text-white' : 'text-white/45 hover:text-white/80')}>{f.label}</button>
+              <button key={f.id} onClick={() => setFrame(f)} className={cn('h-7 max-lg:h-8 px-2.5 rounded-[6px] text-[11px] font-medium', frame.id === f.id ? 'bg-white/[0.12] text-white' : 'text-white/45 hover:text-white/80')}>{f.label}</button>
             ))}
           </div>
           <div className="w-px h-5 bg-white/[0.08] mx-1" />
           {BACKDROPS.map((b) => (
-            <button key={b.id} title={b.label} onClick={() => { setBackdrop(b); setImage(null); }} className={cn('w-6 h-6 rounded-[6px] ring-1', !image && backdrop.id === b.id ? 'ring-white/70' : 'ring-white/10 hover:ring-white/30')} style={{ background: b.css }} />
+            <button key={b.id} title={b.label} onClick={() => { setBackdrop(b); setImage(null); }} aria-label={b.label} className={cn('w-6 h-6 max-lg:w-8 max-lg:h-8 rounded-[6px] ring-1 ring-inset', !image && backdrop.id === b.id ? 'ring-white/70' : 'ring-white/10 hover:ring-white/30')} style={{ background: b.css }} />
           ))}
           <IconButton icon={ImageIcon} title="Use your own image as backdrop" active={!!image} onClick={() => fileInput.current?.click()} />
           <input ref={fileInput} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) setImage(URL.createObjectURL(f)); e.target.value = ''; }} />
@@ -201,13 +202,14 @@ export function CaptionDesigner({ id }) {
           <IconButton icon={Grid3x3} title="Centre guides" active={guides} onClick={() => setGuides((v) => !v)} />
         </div>
 
+        <div className="max-lg:basis-full max-lg:justify-end flex items-center gap-1 lg:gap-2">
         <IconButton icon={Undo2} title="Undo (Ctrl+Z)" disabled={!s.past.length} onClick={s.undo} size="md" />
         <IconButton icon={Redo2} title="Redo (Ctrl+Shift+Z)" disabled={!s.future.length} onClick={s.redo} size="md" />
-        <div className="w-px h-5 bg-white/[0.08] mx-1" />
+        <div className="w-px h-5 bg-white/[0.08] mx-1 max-lg:ml-auto max-lg:bg-transparent" />
         <button
           onClick={save}
           disabled={busy !== null || !s.dirty}
-          className="h-8 px-3 rounded-[8px] text-[12.5px] font-medium bg-white/[0.07] hover:bg-white/[0.11] text-white disabled:opacity-40 flex items-center gap-1.5"
+          className="h-8 max-lg:h-10 px-3 rounded-[8px] text-[12.5px] font-medium bg-white/[0.07] hover:bg-white/[0.11] text-white disabled:opacity-40 flex items-center gap-1.5"
         >
           {busy === 'save' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : !s.dirty ? <Check className="w-3.5 h-3.5" /> : null}
           {s.dirty ? 'Save draft' : 'Saved'}
@@ -215,30 +217,36 @@ export function CaptionDesigner({ id }) {
         <button
           onClick={publish}
           disabled={busy !== null || (s.status === 'published' && !s.dirty && !unpublished)}
-          className="h-8 px-3.5 rounded-[8px] text-[12.5px] font-semibold bg-brand hover:brightness-110 text-white disabled:opacity-40 flex items-center gap-1.5"
+          className="h-8 max-lg:h-10 px-3.5 rounded-[8px] text-[12.5px] font-semibold bg-brand hover:brightness-110 text-white disabled:opacity-40 flex items-center gap-1.5"
         >
           {busy === 'publish' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <UploadCloud className="w-3.5 h-3.5" />}
           {s.status === 'published' ? 'Publish update' : 'Publish'}
         </button>
+        </div>
       </header>
 
-      <div className="flex-1 min-h-0 flex">
-        <aside className="w-[256px] shrink-0 border-r border-white/[0.07] bg-[#141312]">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+        <aside className={cn('order-2 lg:order-none h-[42dvh] lg:h-auto lg:w-[256px] shrink-0 border-t lg:border-t-0 lg:border-r border-white/[0.07] bg-[#141312]', panel !== 'layers' && 'max-lg:hidden')}>
           <LayersPanel />
         </aside>
-        <main className="flex-1 min-w-0 flex flex-col">
+        <main className="flex-1 min-w-0 min-h-0 flex flex-col">
           <Stage frame={frame} backdrop={backdrop} image={image} safeZones={safeZones && frame.id === '9:16'} guides={guides} />
-          <div className="h-[232px] shrink-0 border-t border-white/[0.07] bg-[#141312]">
+          <div className={cn('h-[232px] shrink-0 border-t border-white/[0.07] bg-[#141312]', panel !== 'timeline' && 'max-lg:hidden')}>
             <Timeline />
           </div>
         </main>
-        <aside className="w-[312px] shrink-0 border-l border-white/[0.07] bg-[#141312]">
+        <aside className={cn('order-2 lg:order-none h-[42dvh] lg:h-auto lg:w-[312px] shrink-0 border-t lg:border-t-0 lg:border-l border-white/[0.07] bg-[#141312]', panel !== 'settings' && 'max-lg:hidden')}>
           <Inspector />
         </aside>
+        <nav aria-label="Panels" className="order-3 lg:hidden shrink-0 flex gap-1 p-1.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] border-t border-white/[0.07] bg-[#141312]">
+          {[['layers', 'Layers'], ['settings', 'Settings'], ['timeline', 'Timeline']].map(([k, label]) => (
+            <button key={k} type="button" aria-pressed={panel === k} onClick={() => setPanel(k)} className={cn('flex-1 h-10 rounded-[9px] text-[13px] font-medium', panel === k ? 'bg-white/[0.12] text-white' : 'text-white/50')}>{label}</button>
+          ))}
+        </nav>
       </div>
 
       {notice && (
-        <div role="status" className={cn('fixed bottom-[252px] left-1/2 -translate-x-1/2 px-3.5 h-9 rounded-[10px] flex items-center text-[12.5px] shadow-xl border', notice.tone === 'error' ? 'bg-[#2a1414] border-rose-400/30 text-rose-200' : 'bg-[#1c1b1a] border-white/10 text-white/85')}>
+        <div role="status" className={cn('fixed z-20 max-lg:w-max max-lg:max-w-[calc(100%-1.5rem)] bottom-[calc(42dvh+4.5rem)] lg:bottom-[252px] left-1/2 -translate-x-1/2 px-3.5 h-9 rounded-[10px] flex items-center text-[12.5px] shadow-xl border', notice.tone === 'error' ? 'bg-[#2a1414] border-rose-400/30 text-rose-200' : 'bg-[#1c1b1a] border-white/10 text-white/85')}>
           {notice.text}
         </div>
       )}

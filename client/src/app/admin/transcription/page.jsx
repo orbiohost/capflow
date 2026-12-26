@@ -61,6 +61,7 @@ export default function AdminTranscriptionPage() {
   return (
     <div className="max-w-3xl">
       <PageHeader
+        bar
         title="Transcription"
         subtitle="Which speech service turns uploads into captions. Changes apply to the next job a worker picks up; nothing needs a restart."
         actions={

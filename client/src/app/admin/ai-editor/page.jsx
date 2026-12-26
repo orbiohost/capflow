@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { RotateCcw, Save } from 'lucide-react';
 import { adminApi, fmtDateTime } from '@/features/admin/api';
-import { Button, Card, ErrorNote, Field, Input, NumberInput, PageHeader, Spinner, Textarea, Toggle } from '@/features/admin/components/ui';
+import { Button, Card, ErrorNote, Field, Input, NumberInput, PageHeader, Spinner, Table, Textarea, Toggle } from '@/features/admin/components/ui';
 
 const usd = (n) => `$${(n || 0).toFixed(n >= 1 ? 2 : 3)}`;
 
@@ -28,7 +28,7 @@ export default function AdminAiEditorPage() {
   const today = data.days.find((d) => d.id === data.today), dollars = data.days.reduce((n, d) => n + d.dollars, 0), videos = data.days.reduce((n, d) => n + d.videos, 0);
   return (
     <div className="max-w-3xl">
-      <PageHeader title="AI Editor" subtitle="Users add files and a wish and get a finished edit. While it is off, only admins and the accounts below see it."
+      <PageHeader bar title="AI Editor" subtitle="Users add files and a wish and get a finished edit. While it is off, only admins and the accounts below see it."
         actions={<>
           {state === 'saved' && <span className="text-xs text-emerald-400">Saved</span>}
           <Button onClick={() => setForm({ ...data.defaults, enabled: form.enabled })}><RotateCcw className="w-4 h-4" /> Defaults</Button>
@@ -78,42 +78,43 @@ export default function AdminAiEditorPage() {
           <div className="px-5 pb-5 space-y-3">
             <p className="text-xs text-white/45">Cueito&apos;s and Google&apos;s prices in dollars per million tokens. Change them when a model or its price changes: what users pay for the Assistant follows from them.</p>
             {[['lite', form.liteModel], ['google', data.googleModel]].map(([k, name]) => (
-              <div key={k} className="grid grid-cols-3 gap-4">
-                {[['In', 'read'], ['Again', 'read again'], ['Out', 'written']].map(([part, label]) => <Field key={part} label={`${name}: ${label}`}><NumberInput value={form[`${k}${part}`]} step="any" onChange={set(`${k}${part}`)} /></Field>)}
-              </div>
+              <fieldset key={k} className="min-w-0">
+                <legend className="mb-1.5 text-[13px] text-white/85">{name}</legend>
+                <div className="grid grid-cols-3 gap-3 sm:gap-4">
+                {[['In', 'Read'], ['Again', 'Read again'], ['Out', 'Written']].map(([part, label]) => <Field key={part} label={label}><NumberInput value={form[`${k}${part}`]} step="any" onChange={set(`${k}${part}`)} /></Field>)}
+                </div>
+              </fieldset>
             ))}
           </div>
         </Card>
         {(today?.dollars || 0) >= form.dailyDollars * 0.7 && <p className="rounded-xl border border-amber-400/40 px-4 py-3 text-sm text-amber-300" role="alert">{Math.round((today.dollars / Math.max(form.dailyDollars, 0.01)) * 100)}% of today&apos;s limit is used. At 100% the AI stops for everybody until midnight UTC.</p>}
         <Card title="What the AI cost" description="Days are counted in UTC.">
-          <div className="p-5 grid grid-cols-3 gap-4 text-sm">
+          <div className="p-5 grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
             <div><div className="text-white/45 text-xs">Today</div><div className="mt-1 text-lg font-semibold tabular-nums">{usd(today?.dollars)}</div></div>
             <div><div className="text-white/45 text-xs">30 days</div><div className="mt-1 text-lg font-semibold tabular-nums">{usd(dollars)}</div></div>
             <div><div className="text-white/45 text-xs">Per finished video</div><div className="mt-1 text-lg font-semibold tabular-nums">{videos ? usd(dollars / videos) : 'No videos yet'}</div></div>
           </div>
         </Card>
         <Card title="The Assistant, 30 days" description={`${data.users} user${data.users === 1 ? '' : 's'}. "Cost a credit" counts only requests that were paid for, and should stay under ${form.rupeesPerCredit} rupees.`}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-[13px]">
-              <thead className="text-xs text-white/45"><tr>{['Model', 'Requests', 'Free', 'Failed', 'Read again', 'Cost', 'Credits', 'Cost a credit'].map((h, i) => <th key={h} className={`font-medium px-4 py-2.5 ${i ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
-              <tbody className="divide-y divide-white/[0.06] tabular-nums">
-                {data.assistant.map((a) => {
-                  const each = a.credits ? (a.paidDollars * data.usdToInr) / a.credits : 0;
-                  return <tr key={a.model}><td className="px-4 py-2.5">{a.model}</td>{[a.requests, a.free, a.failed, `${Math.round(a.again * 100)}%`, usd(a.dollars), Math.round(a.credits)].map((v, i) => <td key={i} className="px-4 text-right text-white/60">{v}</td>)}<td className={`px-4 text-right ${each > form.rupeesPerCredit ? 'text-rose-400' : ''}`}>{a.credits ? `₹${each.toFixed(2)}` : ''}</td></tr>;
-                })}
-                {!data.assistant.length && <tr><td colSpan={8} className="px-4 py-6 text-center text-white/45">No requests yet</td></tr>}
-              </tbody>
-            </table>
-          </div>
+          <Table rowKey="model" rows={data.assistant} empty="No requests yet" columns={[
+            { key: 'model', label: 'Model', render: (a) => <span className="text-white">{a.model}</span> },
+            { key: 'requests', label: 'Requests', align: 'right' },
+            { key: 'free', label: 'Free', align: 'right' },
+            { key: 'failed', label: 'Failed', align: 'right' },
+            { key: 'again', label: 'Read again', align: 'right', render: (a) => `${Math.round(a.again * 100)}%` },
+            { key: 'cost', label: 'Cost', align: 'right', render: (a) => usd(a.dollars) },
+            { key: 'credits', label: 'Credits', align: 'right', render: (a) => Math.round(a.credits) },
+            { key: 'each', label: 'Cost a credit', align: 'right', render: (a) => { const each = a.credits ? (a.paidDollars * data.usdToInr) / a.credits : 0; return a.credits ? <span className={each > form.rupeesPerCredit ? 'text-rose-400' : ''}>₹{each.toFixed(2)}</span> : '—'; } },
+          ]} />
         </Card>
         <Card title="Latest videos">
           <ul className="divide-y divide-white/[0.06]">
             {data.recent.map((r) => (
-              <li key={r.id} className="px-5 py-3 flex items-center gap-4 text-[13px]">
-                <div className="flex-1 min-w-0"><div className="truncate">{r.title || 'AI video'}</div>{r.error && <div className="truncate text-xs text-rose-400/90">{r.error}</div>}</div>
+              <li key={r.id} className="px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px]">
+                <div className="basis-full sm:basis-0 grow min-w-0"><div className="truncate">{r.title || 'AI video'}</div>{r.error && <div className="truncate text-xs text-rose-400/90">{r.error}</div>}</div>
                 <span className="text-white/50">{r.status === 'working' ? `working: ${r.step}` : r.status}</span>
                 <span className="tabular-nums text-white/50">{usd(r.cost)}</span>
-                <span className="tabular-nums text-white/50 w-14 text-right">{r.free ? 'free' : r.charged ? `${r.credits} cr` : ''}</span>
+                <span className="tabular-nums text-white/50 sm:w-14 sm:text-right">{r.free ? 'free' : r.charged ? `${r.credits} cr` : ''}</span>
                 <span className="text-white/40 hidden sm:block">{fmtDateTime(r.createdAt)}</span>
               </li>
             ))}

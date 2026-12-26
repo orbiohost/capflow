@@ -62,7 +62,7 @@ export function CurveEditor({ value, onChange }) {
             <line x1={X(0)} y1={Y(0)} x2={X(bez[0])} y2={Y(bez[1])} stroke="rgba(255,255,255,0.4)" />
             <line x1={X(1)} y1={Y(1)} x2={X(bez[2])} y2={Y(bez[3])} stroke="rgba(255,255,255,0.4)" />
             {[0, 1].map((h) => (
-              <circle key={h} cx={X(bez[h * 2])} cy={Y(bez[h * 2 + 1])} r="5.5" fill="#fff" stroke="#ff7a59" strokeWidth="2" className="cursor-grab" onPointerDown={drag(h)} />
+              <circle key={h} cx={X(bez[h * 2])} cy={Y(bez[h * 2 + 1])} r="5.5" fill="#fff" stroke="#ff7a59" strokeWidth="2" className="touch-none cursor-grab" onPointerDown={drag(h)} />
             ))}
           </>
         )}

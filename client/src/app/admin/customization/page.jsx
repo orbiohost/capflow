@@ -101,14 +101,14 @@ export default function AdminWebsitePage() {
 
       {/* save bar: only while something changed, always in reach */}
       <div
-        className={`fixed bottom-5 left-1/2 lg:left-[calc(50%+128px)] -translate-x-1/2 z-40 transition-all duration-300 ease-apple ${dirty || flash ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 pointer-events-none'}`}
+        className={`fixed inset-x-3 bottom-[max(1.25rem,env(safe-area-inset-bottom))] lg:left-[256px] z-40 flex justify-center pointer-events-none transition-all duration-300 ease-apple ${dirty || flash ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4 invisible'}`}
       >
-        <div className="flex items-center gap-3 pl-4 pr-2 py-2 rounded-2xl glass-menu">
+        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-3 pl-4 pr-2 py-2 rounded-2xl glass-menu max-lg:!bg-[#201a17] whitespace-nowrap">
           {flash && !dirty ? (
             <span className="flex items-center gap-1.5 pr-2 text-[13px] text-emerald-300"><Check className="w-4 h-4" /> Saved. It&apos;s live.</span>
           ) : (
             <>
-              <span className="text-[13px] text-white/75">Unsaved changes</span>
+              <span className="text-[13px] text-white/75">Unsaved<span className="max-sm:hidden"> changes</span></span>
               <Button variant="ghost" onClick={() => setSite(saved)} disabled={saving}>
                 <RotateCcw className="w-4 h-4" /> Discard
               </Button>

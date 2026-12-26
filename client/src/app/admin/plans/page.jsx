@@ -166,7 +166,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
       }
     >
       <ErrorNote>{error}</ErrorNote>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
         <Field label="Code" hint={isNew ? 'Lowercase id, e.g. "creator". Cannot change later.' : 'Fixed: users and invoices point at it'}>
           <Input value={form.code} onChange={set('code')} disabled={!isNew} />
         </Field>
@@ -219,7 +219,7 @@ function PlanEditor({ plan, costs, onClose, onSaved }) {
         </Field>
       </div>
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Toggle checked={form.watermark} onChange={set('watermark')} label="Force watermark" />
         <Toggle checked={form.transparentExport} onChange={set('transparentExport')} label="Transparent / green screen" />
         <Toggle checked={form.isActive} onChange={isFree ? () => {} : set('isActive')} label="Active (on sale)" />
@@ -326,7 +326,7 @@ export default function AdminPlansPage() {
                 <Pencil className="w-3.5 h-3.5" /> Edit
               </Button>
               {plan.code !== 'free' && (
-                <Button variant="danger" onClick={() => remove(plan)} title="Delete plan">
+                <Button variant="danger" onClick={() => remove(plan)} title="Delete plan" aria-label={`Delete ${plan.name}`}>
                   <Trash2 className="w-3.5 h-3.5" />
                 </Button>
               )}

@@ -79,6 +79,15 @@ body {
   background: #ff6b35 !important;
 }
 
+/* Admin on phones and tablets: fields large enough to tap, and 16px so that an iPhone doesn't zoom in */
+@media (max-width: 1023px) {
+  .admin-app :is(input:not([type='checkbox'], [type='radio'], [type='color'], [type='range'], [type='file']), select, textarea) {
+    min-height: 40px;
+    min-width: 0;
+    font-size: 16px;
+  }
+}
+
 .scrollbar-none {
   -ms-overflow-style: none;
   scrollbar-width: none;

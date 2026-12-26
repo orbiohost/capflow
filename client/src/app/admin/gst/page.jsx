@@ -132,7 +132,7 @@ export default function AdminGstPage() {
         <Spinner />
       ) : (
         <div className="space-y-6">
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
             <Tile label="Invoices" value={totals.count} />
             <Tile label="Taxable value" value={inr(totals.taxableValue, 2)} />
             <Tile label="CGST" value={inr(totals.cgst, 2)} />
@@ -166,7 +166,7 @@ export default function AdminGstPage() {
                 { key: 'number', label: 'Invoice', render: (i) => <span className="font-mono text-xs text-white">{i.number}</span> },
                 { key: 'date', label: 'Date', render: (i) => fmtDate(i.issuedAt) },
                 { key: 'customer', label: 'Customer', render: (i) => i.customerName },
-                { key: 'gstin', label: 'GSTIN', render: (i) => <span className="font-mono text-xs">{i.customerGstin}</span> },
+                { key: 'gstin', label: 'GSTIN', wide: true, render: (i) => <span className="font-mono text-xs">{i.customerGstin}</span> },
                 { key: 'taxable', label: 'Taxable', align: 'right', render: (i) => inr(i.taxableValue, 2) },
                 { key: 'tax', label: 'Tax', align: 'right', render: (i) => inr(i.cgst + i.sgst + i.igst, 2) },
                 { key: 'status', label: 'Status', render: (i) => <StatusBadge status={i.status} /> },
@@ -181,9 +181,9 @@ export default function AdminGstPage() {
 
 function Tile({ label, value }) {
   return (
-    <div className="glass-card p-4 rounded-2xl border border-white/[0.07]">
+    <div className="glass-card p-3.5 sm:p-4 rounded-2xl border border-white/[0.07]">
       <div className="text-[11px] font-semibold text-white/55 uppercase tracking-wider">{label}</div>
-      <div className="text-lg font-extrabold text-white mt-1 tabular-nums">{value}</div>
+      <div className="text-[15px] sm:text-lg font-extrabold text-white mt-1 tabular-nums break-words">{value}</div>
     </div>
   );
 }
