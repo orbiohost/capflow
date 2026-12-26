@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Clapperboard, Layers, Loader2, Music2, Pencil } from 'lucide-react';
+import { useAuth } from '@/components/AuthProvider';
 import { toast } from '@/components/ui/dialogs';
 import { projectFromTemplate, reelTemplatesApi } from '@/features/reelTemplates/api';
 import { cn } from '@/lib/cn';
@@ -41,12 +42,16 @@ function Cover({ tpl, progress }) {
 export function ReelTemplates({ variant = 'row' }) {
   const router = useRouter();
   const [templates, setTemplates] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const isAdmin = useAuth().user?.role === 'admin';
   const [opening, setOpening] = useState(null); // { id, mode, progress }
   const page = variant === 'page';
 
-  useEffect(() => {
-    reelTemplatesApi.list().then(setTemplates).catch(() => setTemplates([]));
+  const load = useCallback(() => {
+    setFailed(false);
+    reelTemplatesApi.list().then(setTemplates).catch(() => setFailed(true));
   }, []);
+  useEffect(load, [load]);
 
   const open = async (tpl, mode) => {
     if (opening) return;
@@ -83,7 +88,7 @@ export function ReelTemplates({ variant = 'row' }) {
         </div>
       )}
 
-      {page && templates === null && (
+      {page && templates === null && !failed && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           {Array.from({ length: 5 }, (_, i) => (
             <div key={i} className="rounded-2xl p-2 bg-[#171515] border border-white/[0.06]">
@@ -93,11 +98,18 @@ export function ReelTemplates({ variant = 'row' }) {
           ))}
         </div>
       )}
+      {page && failed && (
+        <div role="alert" className="rounded-2xl border border-white/[0.1] py-16 text-center">
+          <p className="text-[13.5px] font-medium text-white/80">The templates could not be loaded</p>
+          <button type="button" onClick={load} className={cn(button, 'mt-4 px-4 bg-white/[0.08] text-white hover:bg-white/[0.12]')}>Try again</button>
+        </div>
+      )}
       {page && templates?.length === 0 && (
         <div className="rounded-2xl border border-dashed border-white/[0.1] py-16 text-center">
           <Clapperboard className="w-7 h-7 mx-auto text-white/25" />
           <p className="mt-3 text-[13.5px] font-medium text-white/70">No reel templates yet</p>
           <p className="mt-1 text-[12.5px] text-white/40">New trending templates show up here.</p>
+          {isAdmin && <Link href="/admin/reel-templates" className={cn(button, 'mt-4 px-4 bg-white/[0.08] text-white hover:bg-white/[0.12]')}>Publish templates in Admin</Link>}
         </div>
       )}
 

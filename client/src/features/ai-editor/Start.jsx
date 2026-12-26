@@ -1,13 +1,13 @@
 'use client';
 /* Step 1: files, a wish, a style. */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Link2, Loader2, Mic, Paperclip, Square, Trash2, X } from 'lucide-react';
-import { AI_LIMITS, AI_STYLES, rolesFor } from '@framity/shared/studio/aiEditor';
-import { confirmDialog, toast } from '@/components/ui/dialogs';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Link2, Loader2, Mic, Paperclip, Square, X } from 'lucide-react';
+import { AI_LIMITS, rolesFor } from '@framity/shared/studio/aiEditor';
+import { toast } from '@/components/ui/dialogs';
 import { useUpgrade } from '@/features/billing/UpgradeDialog';
 import { AI_ACCEPT, aiApi } from './api';
 import { Changed, Customize } from './Customize';
-import { clock, KindIcon, MODELS, ModelSwitch, StyleIcon } from './parts';
+import { clock, KindIcon, MODELS, ModelSwitch } from './parts';
 import { readProducts } from './productList';
 import { startRecording } from './record';
 import { ShopDialog } from './ShopDialog';
@@ -71,7 +71,6 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
     return undefined;
   };
 
-  const styles = useMemo(() => [AI_STYLES[0], ...(home.styles || []), ...AI_STYLES.slice(1)], [home.styles]);
   const sending = files.some((f) => !f.error && f.progress < 1), bad = files.some((f) => f.error);
   const list = products?.length > 0;
   const nothing = !files.length && !wish.trim() && !link.trim() && !list;
@@ -83,7 +82,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
     if (found.length > AI_LIMITS.products) toast.info(`Only the first ${AI_LIMITS.products} products are used`);
     return set('products', found.slice(0, AI_LIMITS.products));
   };
-  const custom = { home, options, onOptions: (v) => set('options', v), products, onList: readList };
+  const custom = { home, options, onOptions: (v) => set('options', v), style, onStyle: (v) => set('style', v), products, onList: readList };
   const { openUpgrade } = useUpgrade();
   const model = modelFor(draft, home), takes = home.credits[model].video * (list ? products.length : 1);
   // nothing left on the Free plan, whose credits don't come back
@@ -126,7 +125,7 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
           <button type="button" className="aie-btn !px-2.5" onClick={talk} disabled={hearing} aria-label={rec ? 'Stop recording' : 'Speak instead of typing'} title={rec ? 'Stop recording' : 'Speak instead of typing'}>
             {hearing ? <Loader2 className="w-4 h-4 animate-spin" /> : rec ? <Square className="w-4 h-4 fill-current text-brand" /> : <Mic className="w-4 h-4" />}
           </button>
-          <Customize {...custom} onShop={() => setShopOpen(true)} />
+          <Customize {...custom} onStyles={onStyles} onShop={() => setShopOpen(true)} />
           <ModelSwitch value={model} onChange={(v) => set('model', v)} prices={home.credits} high={home.high !== false} onLocked={openUpgrade} />
           <button type="button" className="aie-btn aie-main ml-auto !h-11 !px-5" disabled={!locked && (!!why || busy)} title={(!locked && why) || undefined} onClick={() => (locked ? openUpgrade() : list ? onBatch() : onStart(false))}>
             {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-4 h-4" />}{locked ? 'See the plans' : list ? `Make ${products.length} videos` : 'Plan my video'}
@@ -141,28 +140,6 @@ export function Start({ home, draft, setDraft, files, addFiles, setRole, removeF
 
       <Changed {...custom} />
 
-      <section className="mt-9" aria-labelledby="aie-styles">
-        <h2 id="aie-styles" className="mb-3 text-[15px] font-semibold">Style</h2>
-        <div className="aie-styles">
-          {styles.map((s) => (
-            <div key={s.id} className="relative">
-              <button type="button" className="aie-style w-full h-full flex flex-col" aria-pressed={style === s.id} onClick={() => set('style', s.id)} style={{ '--a': s.colors[0], '--b': s.colors[1] }}>
-                <span className="aie-demo block w-full shrink-0" aria-hidden><b /><i /><u /></span>
-                <span className="block p-3">
-                  <span className="flex items-center gap-1.5 text-[13.5px] font-semibold"><StyleIcon name={s.icon} className="w-3.5 h-3.5 shrink-0 text-brand-soft" /><span className="truncate">{s.name}</span></span>
-                  <span className="mt-0.5 block text-[11.5px] leading-snug text-white/50">{s.about || 'Your own style'}</span>
-                </span>
-              </button>
-              {s.base && (
-                <button type="button" className="aie-icon absolute top-1 right-1 !bg-black/50 !text-white" aria-label={`Delete the style ${s.name}`}
-                  onClick={async () => { if (await confirmDialog(`Your style "${s.name}" will be gone.`, { title: 'Delete this style?', confirmLabel: 'Delete', danger: true })) { await aiApi.deleteStyle(s.id).catch(() => {}); onStyles(home.styles.filter((x) => x.id !== s.id)); if (style === s.id) set('style', 'auto'); } }}>
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      </section>
       {shopOpen && <ShopDialog shop={home.shop} onSaved={onShop} onClose={() => setShopOpen(false)} />}
     </>
   );
