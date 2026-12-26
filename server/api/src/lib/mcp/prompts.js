@@ -122,7 +122,7 @@ ${END}`,
   },
 ];
 
-/** The skills of Admin -> AI skills, as jobs of the menu. */
+/** The skills of Admin -> AI skills, as jobs of the menu. The ones from libraries would make it too long: find_tools and get_guide give them. */
 const fromSkill = (s) => ({
   name: `skill_${s.id.replace(/-/g, '_')}`, title: s.name, description: s.about, arguments: [PROJECT, { name: 'details', description: 'What it is about: names, prices, dates, wishes', required: false }],
   text: (a) => `${s.name} in ${which(a)}.${a.details ? ` Details: ${a.details}` : ''}
@@ -131,7 +131,7 @@ ${s.text}${s.recipe ? `
 Ready-made: one call of use_skill with skill "${s.id}" makes it. fill: ${blanksOf(s.recipe).join('; ')}. Fill in only what I gave you; ask me for what is needed and missing.` : ''}
 ${END}`,
 });
-const all = async () => [...PROMPTS, ...(await skillsFor('apps')).filter((s) => s.type === 'skill').map(fromSkill)];
+const all = async () => [...PROMPTS, ...(await skillsFor('apps')).filter((s) => s.type === 'skill' && !s.library).map(fromSkill)];
 export const promptList = async () => (await all()).map(({ text, ...p }) => p);
 
 export async function getPrompt(name, args) {

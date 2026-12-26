@@ -4,6 +4,7 @@ import { prisma } from '../../db.js';
 import { callsFor, mayUse } from '../../lib/ai/assistant.js';
 import { LITE_TOOLS } from '../../lib/ai/lite.js';
 import { checkSkill, cleanSkill } from '../../lib/ai/skills/check.js';
+import { COVERED, NOT_VIDEO } from '../../lib/ai/skills/fromLibraries.js';
 import { LIBRARIES, adapt, adaptPrice, fetchSkill, isFree, look, newerOf, uploadedSkill } from '../../lib/ai/skills/libraries.js';
 import { pickSkills } from '../../lib/ai/skills/pick.js';
 import { mayStep } from '../../lib/ai/skills/recipe.js';
@@ -100,7 +101,7 @@ router.post('/match', async (req, res) => {
   const text = String(req.body?.text || '').slice(0, 1000);
   if (!text.trim()) throw badRequest('Write a request first');
   const out = {};
-  for (const [place, most] of [['high', 2], ['lite', 1], ['editor', 2], ['apps', 1]]) out[place] = pickSkills(await skillsFor(place), text, most).map((f) => ({ id: f.skill.id, name: f.skill.name, words: f.words.slice(0, 4), score: f.score }));
+  for (const [place, most] of [['high', 2], ['lite', 1], ['editor', 2], ['apps', 2]]) out[place] = pickSkills(await skillsFor(place), text, most).map((f) => ({ id: f.skill.id, name: f.skill.name, words: f.words.slice(0, 4), score: f.score }));
   res.json({ on: (await skillSwitch()).on, places: out });
 });
 
@@ -119,13 +120,13 @@ router.delete('/try/:id', (req, res) => { stopTrial(req.params.id); res.json({ o
 // ---- libraries ----
 router.get('/libraries', async (_req, res) => {
   const rows = await prisma.aiSkill.findMany({ where: { kind: 'library' }, select: { id: true, source: true } });
-  const have = rows.map((r) => ({ id: r.id, ...parseJson(r.source, {}) }));
-  res.json({ libraries: LIBRARIES.map((l) => ({ ...l, free: isFree(l.licence), url: `https://github.com/${l.repo}`, installed: have.filter((h) => h.repo === l.repo).length })) });
+  const have = new Set([...COVERED.keys(), ...rows.map((r) => parseJson(r.source, {})).map((s) => `${s.repo}/${s.path}`)]);
+  res.json({ libraries: LIBRARIES.map((l) => ({ ...l, free: isFree(l.licence), url: `https://github.com/${l.repo}`, installed: [...have].filter((h) => h.startsWith(`${l.repo}/`)).length, others: [...NOT_VIDEO.keys()].filter((h) => h.startsWith(`${l.repo}/`)).length })) });
 });
 router.post('/libraries/look', async (req, res) => {
   const found = await look(req.body?.address), rows = await prisma.aiSkill.findMany({ where: { kind: 'library' }, select: { id: true, source: true } });
   const have = new Map(rows.map((r) => [parseJson(r.source, {}), r.id]).map(([s, id]) => [`${s.repo}/${s.path}`, id]));
-  res.json({ ...found, skills: found.skills.map((s) => ({ ...s, installed: have.get(`${found.repo}/${s.path}`) || null })) });
+  res.json({ ...found, skills: found.skills.map((s) => { const key = `${found.repo}/${s.path}`; return { ...s, installed: COVERED.get(key) || have.get(key) || null, no: NOT_VIDEO.get(key) || null }; }) });
 });
 const slug = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'skill';
 async function freeId(name, start = '') {

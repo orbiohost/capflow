@@ -115,4 +115,7 @@ All 7 phases are built (2026-12-25).
 - Real Lune Lite, one run each, with / without the skill: festival offer 1 / 2 credits, price drop 1 / 3, hook 1 / 3.
 - Not tested with the real model, because Google's monthly spending cap is reached: skills on Lune High, plans of the AI Editor with skills, "Adapt to Framity". They were tested with a stand-in.
 - The pictures in "Try it" were not seen: the test server has no preview server.
-- No library skill comes installed. An admin installs one, adapts it and publishes it.
+- The four libraries come installed since 2026-12-26 (`lib/ai/skills/fromLibraries.js`): 62 originals, 44 of them in 31 skills written
+  by hand for our tools, 18 left out with a reason (website code, their own programs). High 30, Lite 15, AI Editor 7, connected apps 31.
+  They are in the code, so nothing is written to the database. Other libraries: an admin installs one, adapts it and publishes it.
+- The library skills were checked for names, sizes and picking, but not yet tried with the real models.

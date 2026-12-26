@@ -30,7 +30,7 @@ export function LibrariesPanel({ onInstalled }) {
       <ul className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
         {found.skills.map((s) => (
           <li key={s.path} className="flex items-center gap-3 px-5 py-2.5 text-[13px]">
-            <div className="flex-1 min-w-0"><div className="flex items-center gap-2"><span className="truncate">{s.name.replace(/[-_]+/g, ' ')}</span>{s.good && <Badge tone="emerald">Fits video</Badge>}</div><a href={`https://github.com/${found.repo}/blob/${found.commit}/${s.path}`} target="_blank" rel="noreferrer noopener" className="block truncate text-[12px] text-white/40 hover:text-white">{s.path}, {s.kb} kB</a></div>
+            <div className="flex-1 min-w-0"><div className="flex items-center gap-2"><span className="truncate">{s.name.replace(/[-_]+/g, ' ')}</span>{s.installed ? <Badge tone="emerald">Installed</Badge> : s.good && <Badge tone="emerald">Fits video</Badge>}</div>{s.no && !s.installed && <p className="text-[12px] text-white/50">Not for video: {s.no}</p>}<a href={`https://github.com/${found.repo}/blob/${found.commit}/${s.path}`} target="_blank" rel="noreferrer noopener" className="block truncate text-[12px] text-white/40 hover:text-white">{s.path}, {s.kb} kB</a></div>
             {s.installed ? <Button size="sm" onClick={() => onInstalled(s.installed)}>Open</Button> : <Button size="sm" disabled={!!busy} onClick={() => install(s)}>{busy === s.path ? 'Installing…' : 'Install'}</Button>}
           </li>
         ))}
@@ -45,7 +45,7 @@ export function LibrariesPanel({ onInstalled }) {
         <ul className="divide-y divide-white/[0.06]">
           {(list || []).map((l) => (
             <li key={l.repo} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 text-[13px]">
-              <div className="flex-1 min-w-[220px]"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{l.name}</span><Badge tone={l.free ? 'slate' : 'amber'}>{l.licence}</Badge>{l.installed > 0 && <Badge tone="emerald">{l.installed} installed</Badge>}</div><p className="mt-0.5 text-white/50">{l.about}. By {l.by}.</p></div>
+              <div className="flex-1 min-w-[220px]"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{l.name}</span><Badge tone={l.free ? 'slate' : 'amber'}>{l.licence}</Badge>{l.installed > 0 && <Badge tone="emerald">{l.installed} installed</Badge>}{l.others > 0 && <Badge>{l.others} not for video</Badge>}</div><p className="mt-0.5 text-white/50">{l.about}. By {l.by}.</p></div>
               <a href={l.url} target="_blank" rel="noreferrer noopener" aria-label={`${l.name} on GitHub`} className="p-2 text-white/45 hover:text-white"><ExternalLink className="w-4 h-4" /></a>
               <Button size="sm" disabled={!!busy} onClick={() => look(l.repo)}>{busy === l.repo ? 'Looking…' : 'See skills'}</Button>
             </li>

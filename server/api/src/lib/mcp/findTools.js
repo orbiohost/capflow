@@ -15,6 +15,12 @@ const jobOf = (s) => {
   return { job: s.name, ...(steps ? { in_order: steps } : { how: s.text }), ...(s.recipe ? { ready_made: `One call of use_skill makes it: skill "${s.id}", fill: ${blanksOf(s.recipe).join('; ')}` } : {}) };
 };
 
+/** What use_skill has: the ones with ready-made steps, and the ones that say how it is done well. */
+async function skillList() {
+  const all = (await skillsFor('apps')).filter((s) => s.type === 'skill'), line = (s) => ({ skill: s.id, about: s.about });
+  return { ready_made: all.filter((s) => s.recipe).map(line), more_skills: { how: 'use_skill with the id and without fill gives the instructions', list: all.filter((s) => !s.recipe).map(line) } };
+}
+
 export const findTools = (allTools) => {
   const listed = () => allTools().filter((t) => t.name !== 'use_tool' && t.name !== 'find_tools');
   return [
@@ -28,9 +34,10 @@ export const findTools = (allTools) => {
       run: async (_u, a) => {
         const goal = str(a.goal, 'goal', 500);
         const found = searchTools(listed(), goal);
-        const [job] = await skillsForRequest(goal, 'apps', 1);
+        const [job, also] = await skillsForRequest(goal, 'apps', 2);
         return {
           ...(job ? { steps: jobOf(job) } : {}),
+          ...(also?.type === 'skill' ? { also_fits: { skill: also.id, about: also.about, how: 'use_skill with this id and without fill says how it is done well' } } : {}),
           tools: found.map(({ tool }) => ({
             tool: tool.name, for: ABOUT[tool.name]?.for, does: firstPart(tool.plain ?? tool.description), needs: tool.inputSchema.required || [],
             ...(ABOUT[tool.name]?.not ? { use_instead: ABOUT[tool.name].not } : {}), ...(ABOUT[tool.name]?.eg ? { example: ABOUT[tool.name].eg } : {}),
@@ -50,7 +57,7 @@ export const findTools = (allTools) => {
       run: async (_u, a) => {
         const topic = a.topic === undefined ? undefined : oneOf(a.topic, GUIDE_TOPICS, 'topic'), style = a.style === undefined ? undefined : oneOf(a.style, STYLES.map((s) => s.id), 'style');
         const changed = new Map([...(await changedTexts())].map(([id, c]) => [id, c && { ...c, parts: styleParts(c.text) }]));
-        return { ...guide(topic, style, changed), ...(topic ? {} : { ready_made: (await skillsFor('apps')).filter((s) => s.recipe).map((s) => ({ skill: s.id, about: s.about })) }) };
+        return { ...guide(topic, style, changed), ...(topic ? {} : await skillList()) };
       },
     },
     {

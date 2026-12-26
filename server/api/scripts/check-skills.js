@@ -13,7 +13,9 @@ for (const name of ['user', 'setting', 'appSetting', 'aiSkill', 'aiRequest', 'ai
 const rows = prisma.aiSkill; // what the database fills in by itself
 Object.defineProperty(prisma, 'aiSkill', { value: { ...rows, create: (q) => rows.create({ data: { enabled: true, sortOrder: null, content: null, draft: null, version: 0, versions: null, source: null, original: null, update: null, trials: null, ...q.data } }), upsert(q) { return tables.aiSkill.some((r) => r.id === q.where.id) ? rows.update({ ...q, data: q.update }) : this.create({ data: q.create }); } } });
 
-const { OWN, jobSteps, styleParts } = await import('../src/lib/ai/skills/own.js');
+const { OWN: OURS, jobSteps, styleParts } = await import('../src/lib/ai/skills/own.js');
+const { COMMITS, COVERED, FROM_LIBRARIES, NOT_VIDEO } = await import('../src/lib/ai/skills/fromLibraries.js');
+const OWN = [...OURS, ...FROM_LIBRARIES];
 await import('../src/app.js'); // (tools and Assistant load each other: in the order the server does it)
 const { pickSkills } = await import('../src/lib/ai/skills/pick.js');
 const { checkSkill, cleanSkill, dryRun } = await import('../src/lib/ai/skills/check.js');
@@ -32,7 +34,7 @@ let bad = 0;
 const check = async (name, run) => { try { clearSkills(); await run(); console.log(`ok   ${name}`); } catch (err) { bad++; console.error(`FAIL ${name}\n     ${err.stack?.split('\n').slice(0, 4).join('\n     ')}`); } };
 
 await check('our own skills have nothing wrong with them, and every recipe works', () => {
-  assert.equal(OWN.filter((s) => s.type === 'skill').length, 24);
+  assert.equal(OURS.filter((s) => s.type === 'skill').length, 24);
   assert.equal(new Set(OWN.map((s) => s.id)).size, OWN.length);
   for (const s of OWN) assert.deepEqual(checkSkill(cleanSkill(s, s.type)).problems, [], s.id);
   for (const s of OWN) assert.deepEqual(cleanSkill(s, s.type).recipe, s.recipe, `${s.id}: saving it would change its steps`);
@@ -51,11 +53,40 @@ const PICKS = [
   ['Use my brand colors', 'brand-look'], ['make a saas promo for my app', 'saas-promo'], ['add a customer review', 'testimonial'], ['Add a bar chart with our growth', 'numbers'], ['wedding invitation video', 'event-invitation'], ['शादी का कार्ड बनाओ', 'event-invitation'],
   ['Make the animation smoother and more professional', 'smooth-motion'], ['cut the clips to the beat', 'beat-cuts'], ['add sound effects', 'sound-design'], ['Make it look like a cinematic color grade', 'colour-look'], ['remove the pauses and ums', 'clean-speech'], ['Make a logo reveal', 'logo-reveal'], ['screen recording into a product tour', 'app-demo'],
 ];
-const NONE = ['Make the title yellow', 'Delete this', 'Price ko 699 kar do', 'Music thoda kam karo', 'Move the text up', 'Title bigger', 'Undo that', 'Make the second clip 2 seconds shorter', 'टाइटल बड़ा करो', 'Change the phone number to 98200 12345', 'Remove the captions', 'Hello', 'What can you do?', 'Mute the video', 'Split here', 'Is this ready to post?'];
+const LIB_PICKS = [
+  ['make the scenes flow into each other, it feels like slides', 'lib-motion-doctrine'], ['add seamless transitions', 'lib-cut-the-curve'], ['there is a black frame between two clips', 'lib-seam-craft'], ['the animation feels robotic', 'lib-timing-and-easing'], ['add a slow camera push in', 'lib-directing-cameras'],
+  ['make a 3D title', 'lib-animating-in-3d'], ['photos as a 3d card carousel', 'lib-cards-3d'], ['make the boxes fall with real gravity', 'lib-physics'], ['kinetic typography for my quote', 'lib-animating-text'], ['epic title for my film', 'lib-title-reveals'], ['put a big word behind me', 'lib-captions-overlay'],
+  ['show a mouse cursor that clicks', 'lib-oversized-cursor'], ['make animated icons', 'lib-animating-icons'], ['the logo draws itself', 'lib-animating-logos'], ['an animated chart year by year', 'lib-animating-data'], ['the layout looks messy', 'lib-designing-graphics'], ['add a moving background', 'lib-procedural'], ['stop motion look please', 'lib-frame-by-frame'],
+  ['ek cartoon character banao', 'lib-characters'], ['bring in my figma design', 'lib-figma'], ['remove the green screen', 'lib-compositing'], ['turn it from day to night', 'lib-grading-light'], ['the text is hard to read', 'lib-accessible'], ['give it a creative direction', 'lib-directing-motion'], ['the video is boring', 'lib-structuring'], ['वीडियो बोरिंग है', 'lib-structuring'],
+  ['is video jaisa banao', 'lib-remake-style'], ['give me options for the opening', 'lib-experimenting'], ['make a music visualizer', 'lib-syncing-to-sound'], ['release notes video for our app', 'lib-changelog-video'], ['year in review for my bakery', 'lib-wrapped'], ['turn this into a pitch deck', 'lib-presentation'],
+];
+const NONE = ['Slide the title in from the left', 'Split at the cursor', 'Title slides in too late', 'Text ko 3 second baad lao', 'Make the logo smaller', 'Save a new version', 'Zoom in a bit', 'Make the title yellow', 'Delete this', 'Price ko 699 kar do', 'Music thoda kam karo', 'Move the text up', 'Title bigger', 'Undo that', 'Make the second clip 2 seconds shorter', 'टाइटल बड़ा करो', 'Change the phone number to 98200 12345', 'Remove the captions', 'Hello', 'What can you do?', 'Mute the video', 'Split here', 'Is this ready to post?'];
 await check('the right skill comes in, in English, Hinglish and Hindi', async () => {
-  const list = [...await skillsFor('high'), ...await skillsFor('lite'), ...await skillsFor('editor')];
+  const list = [...await skillsFor('high'), ...await skillsFor('lite'), ...await skillsFor('editor'), ...(await skillsFor('apps')).filter((s) => s.type === 'skill')];
   const all = [...new Map(list.map((s) => [s.id, s])).values()];
-  for (const [text, id] of PICKS) assert.equal(pickSkills(all, text, 2)[0]?.skill.id, id, text);
+  for (const [text, id] of [...PICKS, ...LIB_PICKS]) assert.equal(pickSkills(all, text, 2)[0]?.skill.id, id, text);
+});
+await check('every library skill can be brought in, and reaches every place it is for', async () => {
+  assert.deepEqual(FROM_LIBRARIES.map((s) => s.id).filter((id) => !LIB_PICKS.some(([, x]) => x === id)), []);
+  for (const [text, id] of LIB_PICKS) for (const place of FROM_LIBRARIES.find((s) => s.id === id).on) assert.ok((await skillsForRequest(text, place, place === 'lite' ? 1 : 2)).some((s) => s.id === id), `${place}: ${text}`);
+});
+await check('library skills name only animations, transitions, effects and sounds that there are', async () => {
+  const list = async (kind) => JSON.stringify(await TOOLS_BY_NAME.get('list_catalog').run({ id: 'u' }, { kind })), real = (await Promise.all(['transitions', 'text_animators', 'clip_animations', 'layer_effects', 'effects', 'filters', 'sound_effects', 'motion', 'scenes'].map((k) => list(k).catch(() => '')))).join('') + JSON.stringify([...TOOLS_BY_NAME.values()].map((t) => [t.description, t.inputSchema])) + JSON.stringify(liteList());
+  for (const s of FROM_LIBRARIES) for (const [, id] of `${s.text} ${s.lite}`.matchAll(/"([a-z]+[A-Za-z0-9]*)"/g)) if (id !== 'therefore') assert.ok(new RegExp(`\\b${id}\\b`).test(real), `${s.id}: "${id}"`);
+});
+await check('each original is in a skill or has a reason why not, with its author and licence', () => {
+  for (const l of LIBRARIES) {
+    assert.equal(COMMITS[l.repo], l.commit);
+    for (const n of l.good) assert.ok(COVERED.has(`${l.repo}/${l.folder}/${n}/SKILL.md`) || NOT_VIDEO.has(`${l.repo}/${l.folder}/${n}/SKILL.md`), n);
+  }
+  for (const k of NOT_VIDEO.keys()) assert.ok(!COVERED.has(k), k);
+  for (const s of FROM_LIBRARIES) assert.ok(s.source.author && s.source.licence && s.source.licenceText, s.id);
+});
+await check('a skill installed by hand before, and never written, does not hide the finished one', async () => {
+  tables.aiSkill.push({ id: 'lib-cut-the-curve', kind: 'library', enabled: true, version: 0, draft: JSON.stringify(cleanSkill({ name: 'Cut the curve', on: ['high'] })), original: 'x', source: '{}' });
+  clearSkills();
+  assert.match((await skillsForRequest('seamless transitions', 'high', 1))[0].text, /fastest/);
+  tables.aiSkill.pop();
 });
 await check('small edits bring in none: they stay as cheap as they were', async () => {
   for (const place of ['high', 'lite']) for (const text of NONE) assert.deepEqual((await skillsForRequest(text, place, 2)).map((s) => s.id), [], `${place}: ${text}`);
@@ -164,6 +195,21 @@ await check('guides changed or switched off reach connected apps', async () => {
   await go('PATCH', '/style-retro', { enabled: false });
   assert.ok(!JSON.stringify((await guide({ topic: 'style' })).directions).includes('"retro"'));
   await go('PATCH', '/style-retro', { enabled: true });
+});
+await check('the libraries say what is installed and what is not for video', async () => {
+  const { libraries } = await go('GET', '/libraries');
+  assert.equal(libraries.reduce((n, l) => n + l.installed, 0), COVERED.size);
+  assert.equal(libraries.reduce((n, l) => n + l.others, 0), NOT_VIDEO.size);
+  const { skill } = await go('GET', '/lib-cut-the-curve');
+  assert.deepEqual([skill.published, skill.hasDraft, skill.source.licence, skill.check.problems.length], [true, false, 'Apache-2.0', 0]);
+  await go('PATCH', '/lib-cut-the-curve', { enabled: false });
+  assert.deepEqual(await skillsForRequest('seamless transitions', 'high'), []);
+  await go('PATCH', '/lib-cut-the-curve', { enabled: true });
+  assert.ok(!(await promptList()).some((p) => p.name.startsWith('skill_lib_')));
+  assert.equal((await TOOLS_BY_NAME.get('find_tools').run({ id: 'u' }, { goal: 'kinetic typography for my quote' })).also_fits.skill, 'lib-animating-text');
+  const how = await TOOLS_BY_NAME.get('use_skill').run({ id: 'u' }, { project_id: 'p', skill: 'lib-cut-the-curve' });
+  assert.match(how.how, /fastest/);
+  assert.ok((await TOOLS_BY_NAME.get('get_guide').run({ id: 'u' }, {})).more_skills.list.some((s) => s.skill === 'lib-cut-the-curve'));
 });
 await check('the main switch turns all of them off', async () => {
   await go('PUT', '/switch', { on: false });
