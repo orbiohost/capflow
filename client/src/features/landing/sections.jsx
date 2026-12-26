@@ -15,7 +15,7 @@ import { FAQS } from './faqs';
 export { Pricing } from './Pricing';
 
 // Header for the inner marketing pages (Pricing, FAQ, Guides, About)
-export function PageHero({ eyebrow, title, text, children }) {
+export function PageHero({ eyebrow, title, text, compact = false, children }) {
   return (
     <section className="relative -mt-16 pt-16 overflow-hidden isolate">
       <div className="absolute inset-0 -z-10 opacity-70">
@@ -23,7 +23,7 @@ export function PageHero({ eyebrow, title, text, children }) {
       </div>
       <div className="absolute inset-0 -z-10 bg-[linear-gradient(rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.035)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_60%_70%_at_50%_0%,#000_30%,transparent_75%)]" />
       <div className="absolute inset-x-0 bottom-0 h-32 -z-10 bg-gradient-to-b from-transparent to-ink" />
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-20 sm:pt-28 pb-14 text-center">
+      <div className={cn('max-w-3xl mx-auto px-4 sm:px-6 text-center', compact ? 'pt-12 sm:pt-16 pb-8' : 'pt-20 sm:pt-28 pb-14')}>
         {eyebrow && <div className="text-[13px] font-semibold text-brand-soft">{eyebrow}</div>}
         <h1 className="mt-3 text-[40px] sm:text-[60px] leading-[1.02] font-bold tracking-[-0.045em] text-white text-balance">{title}</h1>
         {text && <p className="mt-5 text-[17px] sm:text-[19px] leading-relaxed text-white/60">{text}</p>}
@@ -43,8 +43,9 @@ export function SectionHeading({ eyebrow, title, text }) {
   );
 }
 
-export function Faq({ items = FAQS, heading = true, className }) {
-  const [open, setOpen] = useState(0);
+/** first: the question that is open at the start, null for none */
+export function Faq({ items = FAQS, heading = true, first = 0, className }) {
+  const [open, setOpen] = useState(first);
   return (
     <section id="faq" className={cn('max-w-3xl mx-auto px-4 sm:px-6 scroll-mt-20', heading ? 'py-24' : 'pb-16', className)}>
       {heading && <SectionHeading eyebrow="FAQ" title="Questions, answered" />}
@@ -75,10 +76,11 @@ export function Faq({ items = FAQS, heading = true, className }) {
   );
 }
 
-export function FinalCta() {
+/** short: on the home page, which has said the rest already */
+export function FinalCta({ short = false }) {
   return (
-    <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-24">
-      <div className="relative overflow-hidden isolate rounded-[32px] border border-white/[0.08] px-6 py-20 sm:py-24 text-center">
+    <section className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pb-24 w-full">
+      <div className={cn('relative overflow-hidden isolate rounded-[32px] border border-white/[0.08] px-6 text-center', short ? 'py-12 sm:py-16' : 'py-20 sm:py-24')}>
         <div className="absolute inset-0 -z-10 opacity-80">
           <SoftAurora color1={BRAND.coral} color2={BRAND.pink} speed={0.4} brightness={0.85} scale={1.3} mouseInfluence={0.15} clickPulse={false} />
         </div>
@@ -86,12 +88,14 @@ export function FinalCta() {
         <h2 className="text-[36px] sm:text-[56px] leading-[1.02] font-bold tracking-[-0.04em] text-white max-w-3xl mx-auto">
           Make your next <span className="text-brand-gradient">video here.</span>
         </h2>
-        <p className="mt-5 text-[17px] text-white/65 max-w-xl mx-auto">
-          Start free with 50 credits for captions, voices and AI editing. No credit card required.
-        </p>
+        {!short && (
+          <p className="mt-5 text-[17px] text-white/65 max-w-xl mx-auto">
+            Start free with 50 credits for captions, voices and AI editing. No credit card required.
+          </p>
+        )}
         <Link
           href="/register"
-          className="group mt-9 inline-flex h-12 px-8 rounded-full bg-white text-black font-semibold text-[15px] items-center gap-2 hover:bg-white/90 active:scale-[0.98] transition-all"
+          className="group mt-8 inline-flex h-12 px-8 rounded-full bg-white text-black font-semibold text-[15px] items-center gap-2 hover:bg-white/90 active:scale-[0.98] transition-all"
         >
           Start for free
           <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
@@ -136,8 +140,8 @@ export function Footer() {
   ];
   return (
     <footer className="border-t border-white/[0.06] font-apple">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid gap-10 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr]">
-        <div className="sm:col-span-2 md:col-span-1">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14 grid gap-x-6 gap-y-10 grid-cols-2 md:grid-cols-3 lg:grid-cols-[1.6fr_1fr_1fr_1fr_1fr]">
+        <div className="col-span-2 md:col-span-1">
           <Brand />
           <p className="mt-4 text-[14px] text-white/45 max-w-xs leading-relaxed">
             The AI video editor for Reels, Shorts and more, with captions in Hindi, Hinglish and English.

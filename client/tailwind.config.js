@@ -85,10 +85,15 @@ module.exports = {
       },
       keyframes: {
         marquee: { from: { transform: 'translateX(0)' }, to: { transform: 'translateX(-50%)' } },
+        // features page: a second picture that comes and goes over the first, and a frame that changes its shape
+        reveal: { '0%, 35%, 100%': { opacity: '0' }, '45%, 90%': { opacity: '1' } },
+        reframe: { '0%, 25%, 100%': { width: '31.6%' }, '33%, 58%': { width: '56%' }, '66%, 92%': { width: '100%' } },
         floaty: { '0%, 100%': { transform: 'translateY(0)' }, '50%': { transform: 'translateY(-8px)' } },
       },
       animation: {
         marquee: 'marquee 38s linear infinite',
+        reveal: 'reveal 7s ease-in-out infinite',
+        reframe: 'reframe 8s cubic-bezier(0.32, 0.72, 0, 1) infinite',
         floaty: 'floaty 6s ease-in-out infinite',
       },
       transitionTimingFunction: {

@@ -9,6 +9,7 @@
   "cuts": [1046, 588],
   "editing": [1200, 750],
   "effects": [2400, 1500],
+  "hero-reel": [480, 854],
   "motion": [2400, 1500],
   "motion-video": [2092, 1176],
   "panel-captions": [960, 1275],
@@ -18,5 +19,17 @@
   "phone": [780, 1600],
   "reel": [2400, 1500],
   "sound": [2400, 1500],
-  "studio": [2400, 1500]
+  "studio": [2400, 1500],
+  "tile-after": [960, 540],
+  "tile-before": [960, 540],
+  "tile-charts": [720, 405],
+  "tile-effects": [720, 405],
+  "tile-graded": [960, 540],
+  "tile-graphics": [720, 405],
+  "tile-keyframes": [720, 405],
+  "tile-looks": [720, 405],
+  "tile-map": [720, 405],
+  "tile-plain": [960, 540],
+  "tile-social": [720, 405],
+  "tile-timeline": [960, 224]
 }

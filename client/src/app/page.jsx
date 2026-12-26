@@ -1,5 +1,5 @@
 import { JsonLd } from '@/components/JsonLd';
-import { FAQS } from '@/features/landing/faqs';
+import { HOME_FAQS } from '@/features/landing/faqs';
 import LandingPage from '@/features/landing/LandingPage';
 import { NUMBERS, VOICE_SAMPLES } from '@/features/landing/numbers';
 import { aiEditorOn } from '@/lib/launch';
@@ -11,7 +11,7 @@ export default async function Home() {
   const aiEditor = await aiEditorOn();
   return (
     <>
-      <JsonLd data={[softwareLd(NUMBERS), faqLd(FAQS)]} />
+      <JsonLd data={[softwareLd(NUMBERS), faqLd(HOME_FAQS)]} />
       <LandingPage numbers={NUMBERS} voices={VOICE_SAMPLES} aiEditor={aiEditor} />
     </>
   );

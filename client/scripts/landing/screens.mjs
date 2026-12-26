@@ -1,5 +1,5 @@
 // Takes the app screens of the landing page from the real editor. See README.md
-//   node screens.mjs build            makes the demo projects (once), keeps their ids in <work>/ids.json
+//   node screens.mjs build [names]    makes the demo projects (once), keeps their ids in <work>/ids.json
 //   node screens.mjs shots [names]    pictures  -> client/public/landing/*.webp
 //   node screens.mjs ai <plan> <result>   the AI Editor: ids of a video that waits for its OK and of a finished one
 //   node screens.mjs loops [names]    short silent videos -> client/public/landing/*.mp4 and their first picture
@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import sharp from 'sharp';
-import { build } from './project.mjs';
+import { AT, build } from './project.mjs';
 
 const env = (name, or) => process.env[name] || or;
 const WEB = env('WEB', 'http://localhost:3100'), API = env('API', 'http://localhost:4100'), TOKEN = env('TOKEN'), SESSION = env('SESSION', 'x');
@@ -25,7 +25,7 @@ let browser;
 process.on('uncaughtException', async (e) => { console.error(e); await browser?.close(); process.exit(1); });
 const [job, only] = process.argv.slice(2);
 const wanted = (name) => !only || only.split(',').includes(name);
-browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: `${WORK}/profile`, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
+browser = await puppeteer.launch({ executablePath: CHROME, headless: true, userDataDir: `${WORK}/${env('PROFILE', 'profile')}`, args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] });
 
 async function open(url, { width = 1200, height = 750, scale = 2, phone = false } = {}) {
   // each screen has its own session: the workspace of one must not change another
@@ -83,6 +83,8 @@ const SHOTS = {
   'panel-effects': { of: 'cuts', at: 1.62, tab: 'Transitions', only: '.st-drawer.left', how: { width: 1000, height: 900, scale: 3 } },
   converter: { files: ['sunrise', 'lake'], how: { width: 1200, height: 750 } },
   'converter-phone': { files: ['sunrise', 'lake'], how: { width: 390, height: 640, phone: true } },
+  // tiles of the features page: the same moment before and after
+  ...Object.fromEntries(['plain', 'graded', 'before', 'after'].map((n) => [`tile-${n}`, { of: 'tiles', at: AT[n] + 0.8, layout: 'Focus', only: 'video', to: 960, how: { width: 1280, height: 1000 } }])),
   // only the video
   'motion-video': { of: 'motion', at: 4.7, layout: 'Focus', only: 'video', how: { width: 1280, height: 1000 } },
 };
@@ -90,6 +92,13 @@ const SHOTS = {
 const LOOPS = {
   editing: { of: 'wide', from: 3.2, to: 8.2, fps: 15, layout: 'Essentials', panel: 'transitions', crf: 27 },
   cuts: { of: 'cuts', from: 0.9, to: 6.9, fps: 20, layout: 'Focus', only: 'video', how: { width: 1280, height: 1000, scale: 1 }, crf: 30 },
+  // the finished reel in the phone at the top of the home page
+  'hero-reel': { of: 'reel', from: 0.3, to: 7.1, fps: 20, layout: 'Focus', only: 'video', to_width: 480, crf: 29, still: 3, how: { width: 1000, height: 1100, scale: 1 } },
+  // tiles of the features page
+  ...Object.fromEntries([['keyframes', 0, 3.9], ['graphics', 0, 3.9], ['social', 0, 3.9], ['charts', 0, 3.9], ['map', 0, 4.3], ['effects', 0, 4.8], ['looks', 0, 4.8]].map(([n, a, b]) => [
+    `tile-${n}`, { of: 'tiles', from: AT[n] + a, to: AT[n] + b, fps: 20, still: 2, layout: 'Focus', only: 'video', to_width: 720, crf: n === 'map' ? 33 : 30, how: { width: 1280, height: 1000, scale: 1 } },
+  ])),
+  'tile-timeline': { of: 'wide', from: 3.2, to: 7.2, fps: 15, layout: 'Essentials', only: 'timeline', to_width: 960, crf: 28, how: { width: 1200, height: 750, scale: 1 } },
 };
 
 const biggest = (page) => page.evaluateHandle(() => [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]);
@@ -145,12 +154,13 @@ async function setUp(ids, s, at) {
   await drawn(page);
   await wait(2000);
   console.log('ready', s.of, s.layout || s.tab || '');
-  return { page, part: s.only === 'video' ? await biggest(page) : s.only ? await page.$(s.only) : page };
+  return { page, part: s.only === 'video' ? await biggest(page) : s.only === 'timeline' ? await page.$('.dk-group[data-panel="timeline"]') : s.only ? await page.$(s.only) : page };
 }
 
 const sizes = {};
 /** The pictures the page uses: AVIF and WebP, and a half-size AVIF for smaller screens. */
-async function save(png, name) {
+async function save(png, name, to) {
+  if (to) png = await sharp(png).resize(to).png().toBuffer();
   const { width, height } = await sharp(png).metadata();
   sizes[name] = [width, height];
   await Promise.all([
@@ -162,9 +172,10 @@ async function save(png, name) {
 
 async function shot(ids, name) {
   const { page, part } = await setUp(ids, SHOTS[name], SHOTS[name].at);
+  await page.addStyleTag({ content: 'nextjs-portal{display:none!important}' }); // again: the first one can go when the page starts
   await part.screenshot({ path: `${WORK}/${name}.png` });
   await page.browserContext().close();
-  await save(`${WORK}/${name}.png`, name);
+  await save(`${WORK}/${name}.png`, name, SHOTS[name].to);
 }
 
 async function loop(ids, name) {
@@ -179,8 +190,8 @@ async function loop(ids, name) {
     await part.screenshot({ path: `${dir}/${String(i).padStart(4, '0')}.png` });
   }
   await page.browserContext().close();
-  await save(`${dir}/0000.png`, name);
-  ffmpeg('-framerate', String(s.fps), '-i', `${dir}/%04d.png`, '-vf', 'crop=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-preset', 'veryslow', '-crf', String(s.crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', `${OUT}/${name}.mp4`);
+  await save(`${dir}/${String(Math.round((s.still ?? 0) * s.fps)).padStart(4, '0')}.png`, name, s.to_width);
+  ffmpeg('-framerate', String(s.fps), '-i', `${dir}/%04d.png`, '-vf', `${s.to_width ? `scale=${s.to_width}:-2:flags=lanczos,` : ''}crop=trunc(iw/2)*2:trunc(ih/2)*2`, '-c:v', 'libx264', '-preset', 'veryslow', '-crf', String(s.crf), '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', `${OUT}/${name}.mp4`);
 }
 /** A few at a time: every editor opens its own video decoders. */
 async function some(list, n, fn) {
@@ -189,7 +200,8 @@ async function some(list, n, fn) {
 }
 
 if (job === 'build') {
-  const ids = await build({ api: API, token: TOKEN, folder: CLIPS, open: async (id, said) => { const page = await studio(id, { scale: 1 }); if (said) await caption(page, ...said); } });
+  const old = only && fs.existsSync(`${WORK}/ids.json`) ? JSON.parse(fs.readFileSync(`${WORK}/ids.json`)) : {};
+  const ids = { ...old, ...await build({ api: API, token: TOKEN, folder: CLIPS, open: async (id, said) => { const page = await studio(id, { scale: 1 }); if (said) await caption(page, ...said); } }, only?.split(',')) };
   fs.writeFileSync(`${WORK}/ids.json`, JSON.stringify(ids));
   console.log(ids);
 }

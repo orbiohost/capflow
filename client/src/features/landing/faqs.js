@@ -47,6 +47,9 @@ export const FAQS = [
   },
 ];
 
+// The home page shows these; the rest is on /faq.
+export const HOME_FAQS = ['Is there a free plan?', 'Do I have to install anything?', 'Can I edit on my phone?', 'How does Hindi and Hinglish transcription work?'].map((q) => FAQS.find((f) => f.q === q));
+
 // Added on the FAQ page once the AI Editor is open to everyone.
 export const AI_EDITOR_FAQS = [
   {

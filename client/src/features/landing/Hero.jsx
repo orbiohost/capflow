@@ -8,7 +8,7 @@ import LightRays from '@/components/reactbits/LightRays';
 import { TemplatePreview } from '@/features/captions/TemplatePreview';
 import { BRAND } from '@/lib/theme';
 import { useSite } from '@/lib/site';
-import { Screen } from './Screen';
+import { Loop, Screen } from './Screen';
 
 // Templates the hero phone cycles through: one of each mood
 const HERO_TEMPLATES = ['cr-mega-hook', 'lyric-neon-nights', 'hi-desi-tadka', 'cr-comic-burst']
@@ -112,6 +112,13 @@ const Handle = () => (
   </div>
 );
 
+const Phone = ({ children }) => (
+  <div className="rounded-[2rem] p-[6px] bg-gradient-to-b from-white/25 to-white/5 shadow-[0_40px_80px_-20px_rgba(0,0,0,0.8)]">
+    <div className="rounded-[1.65rem] overflow-hidden [clip-path:inset(0_round_1.65rem)] bg-black">{children}</div>
+  </div>
+);
+
+/** The reel in the phone: our own, or the clip chosen in Admin -> Customization */
 function PhoneDemo() {
   const [index, setIndex] = useState(0);
   const reduced = useReducedMotion();
@@ -127,6 +134,7 @@ function PhoneDemo() {
     return () => clearInterval(timer);
   }, [reduced]);
 
+  if (!clip) return <Phone><Loop name="hero-reel" alt="A finished travel reel with moving captions" /></Phone>;
   if (!template) return null;
 
   return (
@@ -190,17 +198,16 @@ export function Hero() {
       <div className="absolute inset-0 -z-10 bg-[linear-gradient(rgba(255,255,255,0.04)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.04)_1px,transparent_1px)] bg-[size:56px_56px] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_0%,#000_30%,transparent_75%)]" />
       <div className="absolute inset-x-0 bottom-0 h-40 -z-10 bg-gradient-to-b from-transparent to-ink" />
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 pb-14 sm:pb-20">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 sm:pt-12 pb-10 sm:pb-12">
         <div className="text-center max-w-4xl mx-auto">
           {/* 36px: as many lines before and after the font arrives, so the page doesn't jump on phones */}
-          <h1 className="text-[36px] leading-[1.04] sm:text-[60px] lg:text-[72px] font-bold tracking-[-0.045em] text-white text-balance">
+          <h1 className="text-[36px] leading-[1.04] sm:text-[54px] lg:text-[62px] font-bold tracking-[-0.045em] text-white text-balance">
             The AI video editor for Reels, Shorts <span className="text-brand-gradient">and everything after</span>
           </h1>
-          <p className="mt-6 text-[17px] sm:text-[19px] leading-relaxed text-white/65 max-w-2xl mx-auto text-pretty">
-            Cut, caption, voice and animate your video in one place. Captions in Hindi, Hinglish and English, AI voices, motion graphics and
-            effects, right in your browser.
+          <p className="mt-4 text-[17px] sm:text-[18px] leading-relaxed text-white/65 max-w-2xl mx-auto text-balance">
+            Cut, caption, voice and animate in your browser, in Hindi, Hinglish and English.
           </p>
-          <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+          <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
             <Link
               href="/register"
               className="group w-full sm:w-auto h-12 px-7 rounded-full bg-brand-gradient shadow-brand text-white font-semibold text-[15px] flex items-center justify-center gap-2 hover:brightness-110 active:scale-[0.98] transition-all"
@@ -215,11 +222,10 @@ export function Hero() {
               See what it does
             </a>
           </div>
-          <p className="mt-4 text-[13.5px] text-white/50 text-balance">Free plan, no credit card · Works on your computer and your phone</p>
         </div>
 
         {/* the editor, with the finished reel on a phone in front of it */}
-        <div className="relative mt-12 sm:mt-16 max-w-6xl mx-auto sm:pr-[6%] sm:pb-10">
+        <div className="relative mt-8 sm:mt-9 max-w-[860px] mx-auto sm:pr-[6%] sm:pb-6">
           <div className="absolute inset-x-[10%] top-[10%] bottom-0 rounded-full bg-brand-gradient opacity-20 blur-3xl" />
           <div className="relative rounded-[14px] sm:rounded-[22px] p-1 sm:p-2 bg-gradient-to-b from-white/[0.18] to-white/[0.05] shadow-[0_50px_110px_-30px_rgba(0,0,0,0.95)]">
             <div className="rounded-[11px] sm:rounded-[15px] overflow-hidden bg-[#141414]">
