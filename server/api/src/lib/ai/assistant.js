@@ -357,7 +357,7 @@ async function work(user, project, ask, j, settings) {
           j.reply = alone ? HIGH_AWAY : j.mayHigh && j.mode !== 'auto' ? NEEDS_HIGH : j.mayHigh ? 'This is more than I can do with the credits you have left. Nothing was changed.' : NEEDS_HIGH;
           return false;
         }
-        if (!last && !j.changed && !looked && said.includes(CANNOT) && !QUESTION.test(ask.text) && !NEVER.test(ask.text)) {
+        if (!last && !j.changed && !looked && said.includes(CANNOT) && !QUESTION.test(ask.text) && !NEVER.test(ask.text) && !j.skills.some((s) => s.id === 'app-places')) {
           looked = true; // it gives up before it has looked: the tools that fit best are put in front of it
           input.push(...r.steps, { type: 'user_input', content: [{ type: 'text', text: `Wait: these tools fit the request. ${JSON.stringify(find(ask.text)).slice(0, LITE_ANSWER)}\nIf one of them does what was asked, call use_tool with its name and arguments now (clip names like t1 are fine as ids). If none does: ${CANNOT} and why.` }] });
           continue;

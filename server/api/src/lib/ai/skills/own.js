@@ -7,6 +7,7 @@
 // Texts go along with a request and cost the user a little every time: short, and only what a good
 // model would not do by itself. Nothing here may invent a price, a name or a review.
 // The guides, styles and jobs of ../../mcp/guides.js are at the end: they are skills too.
+import { FEATURES } from './features.js';
 import { GUIDE_TOPICS, JOBS, STYLES, guideText } from '../../mcp/guides.js';
 
 const text = (key, about, more) => ({ key, about, type: 'text', ...more });
@@ -31,7 +32,7 @@ const SKILLS = [
   // ---- Social ----
   {
     id: 'hook', name: 'Hook in 2 seconds', category: 'social', about: 'An opening that stops people from scrolling on', on: ALL,
-    words: ['hook', 'strong opening', 'strong start', 'better opening', 'grab attention', 'stop the scroll', 'first 2 seconds', 'first 3 seconds', 'opening line', 'shuruaat', 'shuru mein', 'हुक', 'शुरुआत'],
+    words: ['hook', 'strong opening', 'strong start', 'better opening', 'grab attention', 'stop the scroll', 'first 2 seconds', 'first 3 seconds', 'opening line', 'shuruaat', 'shuru mein', 'हुक', 'शुरुआत', '-cut out the first', '-cut the first', '-cut off the first', '-delete the first', '-remove the first', '-trim the first', '-mute the first'],
     text: `- The first picture is the most surprising or finished moment of the video, not a logo or a greeting. If it comes later, move it to the front.
 - One line of 3 to 7 words that opens a question or names the result: "I stopped doing this", "₹499 or ₹4,999?". Take it from what is said or shown; promise nothing the video doesn't keep.
 - It is on screen from 0.0 s, at the top third (y about -0.2), size 110 to 150, and stays 2 to 2.5 s.
@@ -326,7 +327,7 @@ No effects on the voice, no loud music.`,
   // ---- Craft ----
   {
     id: 'smooth-motion', name: 'Smooth, professional motion', category: 'craft', about: 'Animation that looks made by a professional', on: ['high', 'lite', 'editor', 'apps'],
-    words: ['smooth', 'smoother', 'professional', 'more professional', 'polish', 'looks cheap', 'motion design', 'after effects style', 'better animation', 'high quality', 'accha banao', 'acchi animation', 'प्रोफेशनल', 'अच्छा बनाओ', 'एनिमेशन'],
+    words: ['smooth', 'smoother', 'professional', 'more professional', 'polish', 'looks cheap', 'motion design', 'after effects style', 'better animation', 'high quality', 'accha banao', 'acchi animation', 'प्रोफेशनल', 'अच्छा बनाओ', 'एनिमेशन', '-slow motion', '-slow-mo', '-smooth slow'],
     text: `- One way of moving for the whole video: the same ease, the same length, one main direction. Two kinds of transition at most.
 - In: 0.4 to 0.6 s, ease [0.16, 1, 0.3, 1]. Out: a quarter shorter, "easeIn". Never "linear" for something that starts or stops. No bounce, unless the video is playful.
 - Several things: 0.06 to 0.1 s apart, in the order they are read, all within half a second.
@@ -431,7 +432,7 @@ export function jobSteps(content) {
 }
 
 export const OWN = [
-  ...SKILLS.map((s) => ({ type: 'skill', lite: '', plan: '', liteTools: [], recipe: null, ...s })),
+  ...[...SKILLS, ...FEATURES].map((s) => ({ type: 'skill', lite: '', plan: '', liteTools: [], recipe: null, ...s })),
   ...STYLES.map((s) => ({ ...plainOne, id: `style-${s.id}`, type: 'style', category: 'directions', name: s.name, about: s.suits, words: STYLE_WORDS[s.id] || [], text: styleText(s), on: ['high', 'apps'] })),
   ...JOBS.map((j) => ({ ...plainOne, id: `job-${j.id}`, type: 'job', category: 'jobs', name: j.title, about: 'Steps that find_tools gives for a whole job', words: j.words, text: jobText(j.steps), on: ['apps'] })),
   ...GUIDE_TOPICS.filter((t) => t !== 'style').map((t) => ({ ...plainOne, id: `guide-${t}`, type: 'guide', category: 'guides', name: `Guide: ${t.replace(/_/g, ' ')}`, about: guideText(t).about, words: [], text: guideText(t).text, on: ['apps'] })),

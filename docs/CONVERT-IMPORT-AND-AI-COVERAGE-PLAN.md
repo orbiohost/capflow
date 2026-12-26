@@ -22,6 +22,10 @@ Not included: cutting out a part first (the timeline does that), and converting 
 
 ## Part 2: what the AI knows of our newest features
 
+**Status, 2026-12-26:** phases A, B and C are built: nine skills in `server/api/src/lib/ai/skills/features.js`, more search
+words in `server/api/src/lib/mcp/about.js`, and the 30 requests as a fixed test in `npm run check:skills`. All 30 now find what
+they should. Not yet tried with the real models (phase E). Phase D is not built. The numbers below are from before.
+
 ### What I measured
 
 There are 127 tools and 90 skills. I ran 30 ordinary requests through our own search, without any AI call.

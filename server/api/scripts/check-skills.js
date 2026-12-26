@@ -15,6 +15,8 @@ Object.defineProperty(prisma, 'aiSkill', { value: { ...rows, create: (q) => rows
 
 const { OWN: OURS, jobSteps, styleParts } = await import('../src/lib/ai/skills/own.js');
 const { COMMITS, COVERED, FROM_LIBRARIES, NOT_VIDEO } = await import('../src/lib/ai/skills/fromLibraries.js');
+const { FEATURES } = await import('../src/lib/ai/skills/features.js');
+const { searchTools } = await import('../src/lib/mcp/finder.js');
 const OWN = [...OURS, ...FROM_LIBRARIES];
 await import('../src/app.js'); // (tools and Assistant load each other: in the order the server does it)
 const { pickSkills } = await import('../src/lib/ai/skills/pick.js');
@@ -34,7 +36,7 @@ let bad = 0;
 const check = async (name, run) => { try { clearSkills(); await run(); console.log(`ok   ${name}`); } catch (err) { bad++; console.error(`FAIL ${name}\n     ${err.stack?.split('\n').slice(0, 4).join('\n     ')}`); } };
 
 await check('our own skills have nothing wrong with them, and every recipe works', () => {
-  assert.equal(OURS.filter((s) => s.type === 'skill').length, 24);
+  assert.equal(OURS.filter((s) => s.type === 'skill').length, 33);
   assert.equal(new Set(OWN.map((s) => s.id)).size, OWN.length);
   for (const s of OWN) assert.deepEqual(checkSkill(cleanSkill(s, s.type)).problems, [], s.id);
   for (const s of OWN) assert.deepEqual(cleanSkill(s, s.type).recipe, s.recipe, `${s.id}: saving it would change its steps`);
@@ -52,6 +54,9 @@ const PICKS = [
   ['Show the new price tag, 899 instead of 1299', 'price-drop'], ['naya collection aa gaya, video banao', 'new-arrival'], ['Make a menu video for my cafe', 'menu'], ['WhatsApp status banao', 'whatsapp-status'],
   ['Use my brand colors', 'brand-look'], ['make a saas promo for my app', 'saas-promo'], ['add a customer review', 'testimonial'], ['Add a bar chart with our growth', 'numbers'], ['wedding invitation video', 'event-invitation'], ['शादी का कार्ड बनाओ', 'event-invitation'],
   ['Make the animation smoother and more professional', 'smooth-motion'], ['cut the clips to the beat', 'beat-cuts'], ['add sound effects', 'sound-design'], ['Make it look like a cinematic color grade', 'colour-look'], ['remove the pauses and ums', 'clean-speech'], ['Make a logo reveal', 'logo-reveal'], ['screen recording into a product tour', 'app-demo'],
+  ['Animate every clip in', 'animate-all'], ['sab clips par animation lagao', 'animate-all'], ['add a subscribe button', 'social-stickers'], ['फॉलो बटन लगाओ', 'social-stickers'], ['apply a trending template', 'reel-template'], ['रील टेम्पलेट लगाओ', 'reel-template'], ['use the shop video from my storage', 'from-storage'], ['meri file storage se lao', 'from-storage'],
+  ['put an AI voice in Hindi on it', 'ai-voice'], ['is video mein hindi voiceover lagao', 'ai-voice'], ['आवाज़ बदलो', 'ai-voice'], ['background hatao', 'cut-out'], ['remove the background of this photo', 'cut-out'], ['blur the face of the child', 'follow-object'], ['chehra blur karo', 'follow-object'], ['the music is too loud, I can\'t hear the voice', 'sound-mix'], ['music zyada tez hai', 'sound-mix'],
+  ['convert this mov to mp4', 'app-places'], ['project share karo', 'app-places'], ['वीडियो एक्सपोर्ट करो', 'app-places'],
 ];
 const LIB_PICKS = [
   ['make the scenes flow into each other, it feels like slides', 'lib-motion-doctrine'], ['add seamless transitions', 'lib-cut-the-curve'], ['there is a black frame between two clips', 'lib-seam-craft'], ['the animation feels robotic', 'lib-timing-and-easing'], ['add a slow camera push in', 'lib-directing-cameras'],
@@ -60,7 +65,22 @@ const LIB_PICKS = [
   ['ek cartoon character banao', 'lib-characters'], ['bring in my figma design', 'lib-figma'], ['remove the green screen', 'lib-compositing'], ['turn it from day to night', 'lib-grading-light'], ['the text is hard to read', 'lib-accessible'], ['give it a creative direction', 'lib-directing-motion'], ['the video is boring', 'lib-structuring'], ['वीडियो बोरिंग है', 'lib-structuring'],
   ['is video jaisa banao', 'lib-remake-style'], ['give me options for the opening', 'lib-experimenting'], ['make a music visualizer', 'lib-syncing-to-sound'], ['release notes video for our app', 'lib-changelog-video'], ['year in review for my bakery', 'lib-wrapped'], ['turn this into a pitch deck', 'lib-presentation'],
 ];
-const NONE = ['Slide the title in from the left', 'Split at the cursor', 'Title slides in too late', 'Text ko 3 second baad lao', 'Make the logo smaller', 'Save a new version', 'Zoom in a bit', 'Make the title yellow', 'Delete this', 'Price ko 699 kar do', 'Music thoda kam karo', 'Move the text up', 'Title bigger', 'Undo that', 'Make the second clip 2 seconds shorter', 'टाइटल बड़ा करो', 'Change the phone number to 98200 12345', 'Remove the captions', 'Hello', 'What can you do?', 'Mute the video', 'Split here', 'Is this ready to post?'];
+/**
+ * Ordinary requests, one or more for every feature of the app: [what is said, the skill Lune High gets (null: none
+ * is needed), the tool the search has to put among its first three (null: there is none)]. A new feature gets a line here.
+ */
+const ASKS = [
+  ['use my files from storage', 'from-storage', 'search_storage'], ['use a reel template with my clips', 'reel-template', 'add_reel_template'], ['apply a trending template', 'reel-template', 'list_reel_templates'],
+  ['add a subscribe button', 'social-stickers', 'add_motion'], ['add a follow me sticker', 'social-stickers', 'add_motion'], ['show a comment bubble', 'social-stickers', 'add_motion'],
+  ['convert this mov to mp4', 'app-places', null], ['make the file smaller', 'app-places', null], ['record my screen', 'app-places', null], ['download this instagram video', 'app-places', null], ['share this project', 'app-places', null],
+  ['add an entrance animation to all titles', 'animate-all', 'animate_clips'], ['animate every clip in', 'animate-all', 'animate_clips'], ['ken burns on photos', 'lib-directing-cameras', 'animate_clips'],
+  ['put AI voice in hindi', 'ai-voice', 'add_voiceover'], ['change the voice emotion', 'ai-voice', 'update_voiceover'], ['mix the audio, lower music under voice', 'sound-mix', 'update_clip'],
+  ['cut out the product photo', 'cut-out', 'cut_out_photo'], ['track the face and blur it', 'follow-object', 'track_video'], ['blur the background', null, 'set_layer'], ['remove the watermark object', null, 'remove_object'], ['split the screen', null, 'set_mask'],
+  ['remember that I like yellow titles', null, 'save_design_note'], ['go back to the earlier version', null, 'restore_checkpoint'], ['countdown timer', null, 'add_motion'], ['make a vertical version', null, 'duplicate_project'],
+  ['translate captions to english', 'hinglish-captions', 'make_captions'], ['add my logo and brand colours', 'brand-look', 'apply_brand_kit'], ['slow motion with smooth frames', null, 'update_clip'], ['make me a video from these photos', null, 'add_media_clip'],
+];
+const NONE = ['Slide the title in from the left', 'Split at the cursor', 'Title slides in too late', 'Text ko 3 second baad lao', 'Make the logo smaller', 'Save a new version', 'Zoom in a bit', 'Make the title yellow', 'Delete this', 'Price ko 699 kar do', 'Music thoda kam karo', 'Move the text up', 'Title bigger', 'Undo that', 'Make the second clip 2 seconds shorter', 'टाइटल बड़ा करो', 'Change the phone number to 98200 12345', 'Remove the captions', 'Hello', 'What can you do?', 'Mute the video', 'Split here', 'Is this ready to post?',
+  'Cut out the pause in the middle', 'Cut out the first 3 seconds', 'Delete the first 2 seconds', 'Delete the track', 'Mute the voiceover', 'Make the subscribe button bigger', 'Change the animation in the title', 'Move the text to the end of the screen', 'Delete the follow button', 'Make the webcam video smaller', 'Rename the project', 'Play the video slower'];
 await check('the right skill comes in, in English, Hinglish and Hindi', async () => {
   const list = [...await skillsFor('high'), ...await skillsFor('lite'), ...await skillsFor('editor'), ...(await skillsFor('apps')).filter((s) => s.type === 'skill')];
   const all = [...new Map(list.map((s) => [s.id, s])).values()];
@@ -70,9 +90,9 @@ await check('every library skill can be brought in, and reaches every place it i
   assert.deepEqual(FROM_LIBRARIES.map((s) => s.id).filter((id) => !LIB_PICKS.some(([, x]) => x === id)), []);
   for (const [text, id] of LIB_PICKS) for (const place of FROM_LIBRARIES.find((s) => s.id === id).on) assert.ok((await skillsForRequest(text, place, place === 'lite' ? 1 : 2)).some((s) => s.id === id), `${place}: ${text}`);
 });
-await check('library skills name only animations, transitions, effects and sounds that there are', async () => {
+await check('library skills and those of our features name only animations, transitions, effects and sounds that there are', async () => {
   const list = async (kind) => JSON.stringify(await TOOLS_BY_NAME.get('list_catalog').run({ id: 'u' }, { kind })), real = (await Promise.all(['transitions', 'text_animators', 'clip_animations', 'layer_effects', 'effects', 'filters', 'sound_effects', 'motion', 'scenes'].map((k) => list(k).catch(() => '')))).join('') + JSON.stringify([...TOOLS_BY_NAME.values()].map((t) => [t.description, t.inputSchema])) + JSON.stringify(liteList());
-  for (const s of FROM_LIBRARIES) for (const [, id] of `${s.text} ${s.lite}`.matchAll(/"([a-z]+[A-Za-z0-9]*)"/g)) if (id !== 'therefore') assert.ok(new RegExp(`\\b${id}\\b`).test(real), `${s.id}: "${id}"`);
+  for (const s of [...FROM_LIBRARIES, ...FEATURES]) for (const [, id] of `${s.text} ${s.lite}`.matchAll(/"([a-z]+[A-Za-z0-9]*)"/g)) if (id !== 'therefore' && !/^[a-z]\d$/.test(id)) assert.ok(new RegExp(`\\b${id}\\b`).test(real), `${s.id}: "${id}"`);
 });
 await check('each original is in a skill or has a reason why not, with its author and licence', () => {
   for (const l of LIBRARIES) {
@@ -90,6 +110,15 @@ await check('a skill installed by hand before, and never written, does not hide 
 });
 await check('small edits bring in none: they stay as cheap as they were', async () => {
   for (const place of ['high', 'lite']) for (const text of NONE) assert.deepEqual((await skillsForRequest(text, place, 2)).map((s) => s.id), [], `${place}: ${text}`);
+});
+await check('every feature of the app is found, by its skill and by its tool', async () => {
+  const tools = [...TOOLS_BY_NAME.values()], wrong = [];
+  for (const [text, skill, tool] of ASKS) {
+    const got = (await skillsForRequest(text, 'high', 2)).map((s) => s.id), first = searchTools(tools, text, 3).map((f) => f.tool.name);
+    if (skill ? got[0] !== skill : got.length) wrong.push(`${text}: skill ${got.join(', ') || 'none'}, not ${skill || 'none'}`);
+    if (tool && !first.includes(tool)) wrong.push(`${text}: tools ${first.join(', ')}, not ${tool}`);
+  }
+  assert.deepEqual(wrong, []);
 });
 await check('two skills never do the same job', async () => {
   const two = await skillsForRequest('Make a cinematic festival offer for Diwali with sound effects and a menu', 'high', 2);
