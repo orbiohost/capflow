@@ -19,7 +19,7 @@ import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from './video.js
 export const MAX_FOLDERS = 200;
 const MAX_THUMB_CHARS = 120_000;
 // a file the editor took a moment ago may belong to a newer document than the one being saved
-const ATTACH_GRACE_MS = 10 * 60 * 1000;
+export const ATTACH_GRACE_MS = 10 * 60 * 1000;
 
 const EXT_TYPES = {
   // GIFs are their own type here, so they come out of the image list

@@ -43,7 +43,7 @@ export function decompose(m) {
 
 /** A layer's pose in comp pixels at clip-local time lt. rx / ry is where its centre sits untouched. */
 export function layerPose(clip, lt, W, H, turn) {
-  const { transform: tr } = animatedState(clip, lt);
+  const { transform: tr } = animatedState(clip, lt, W, H);
   turn ??= orientTurn(clip, lt, W, H);
   if (turn != null) tr.rotation = turn;
   const box = clip.box || FULL;

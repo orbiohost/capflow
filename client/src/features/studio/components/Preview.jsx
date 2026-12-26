@@ -30,7 +30,7 @@ import { pinShownAt, pinsOf } from '../engine/gfx/puppet';
 import * as ops from '../ops';
 import { addClip, edit, playback, saveFrame, setProxies } from '../actions';
 import { MEDIA_MIME } from './timeline/shared';
-import { Player, getPlayer } from '../engine/player';
+import { Player, getPlayer, usePreviewCanvas } from '../engine/player';
 import { flattenVideoClips } from '../engine/frames';
 import { describePerf, perfProfile } from '../engine/perf';
 import { usePreviewGuard } from '../engine/gpuGuard';
@@ -125,6 +125,9 @@ export function Preview({ bare = false } = {}) {
     const player = new Player(canvasRef.current);
     return () => player.destroy();
   }, []);
+  // the browser took the canvas away (phones short of memory): the player goes on with a new one
+  const canvasKey = usePreviewCanvas((s) => s.key);
+  useLayoutEffect(() => getPlayer()?.attach(canvasRef.current), [canvasKey]);
 
   // fit the frame into the viewer, or show it at a fixed zoom (scrolls when larger than the viewer)
   const zoom = prefs.viewerZoom;
@@ -300,7 +303,7 @@ export function Preview({ bare = false } = {}) {
             <div className={`${win ? 'absolute' : 'relative m-auto'} shrink-0 st-frame`}
               style={win ? { width: box.w, height: box.h, left: -win.x * box.w, top: -win.y * box.h } : { width: box.w, height: box.h }}
               onPointerMove={pixelInfo ? (e) => readPixel(e) : undefined} onPointerLeave={clearInfo}>
-              <canvas ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`}
+              <canvas key={canvasKey} ref={canvasRef} className={`absolute inset-0 w-full h-full ${prefs.transparencyGrid ? 'st-checker' : ''}`}
                 style={{ ...(prefs.transparencyGrid ? null : { background: '#000' }), clipPath: clip, ...exposureStyle(exposure) }} />
               {(() => {
                 const guides = (
@@ -308,6 +311,8 @@ export function Preview({ bare = false } = {}) {
                     <ViewerBadges />
                     <OptimizePill />
                     <EffectsGuard />
+                    <CanvasTrouble />
+                    <DownloadPill />
                     {prefs.grid && <GridGuide />}
                     {prefs.safeArea && <SafeGuide />}
                     <SocialGuide />
@@ -366,6 +371,32 @@ function EffectsGuard() {
     <div className="st-opt-pill" role="status">
       <Loader2 className="w-3 h-3 animate-spin" />
       {t('Preparing effect')}
+    </div>
+  );
+}
+
+/** A project made in the downloader opens before its video is there: say that it is coming. */
+function DownloadPill() {
+  const t = useT();
+  const d = useStudio((s) => s.downloads.find((x) => x.status !== 'failed' && x.status !== 'missed') || null);
+  if (!d) return null;
+  return (
+    <div className="st-opt-pill" role="status">
+      <Loader2 className="w-3 h-3 animate-spin" />
+      {t('Your video is on its way')}{d.status === 'downloading' ? ` ${Math.round((d.progress || 0) * 100)}%` : ''}
+    </div>
+  );
+}
+
+/** The preview could not be drawn, not even after trying again: say so instead of a black picture. */
+function CanvasTrouble() {
+  const t = useT();
+  const trouble = usePreviewCanvas((s) => s.trouble);
+  if (!trouble) return null;
+  return (
+    <div className="st-fx-off" role="alert" onPointerDown={(e) => e.stopPropagation()}>
+      <span>{t('The preview could not be drawn. Your project is safe.')}</span>
+      <button type="button" onClick={() => getPlayer()?.reload()}>{t('Reload preview')}</button>
     </div>
   );
 }

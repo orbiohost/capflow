@@ -20,6 +20,7 @@ import { TextAnimTab, TextStyleTab } from './TextInspector';
 import { VideoBasicTab, VideoSpeedTab } from './VideoInspector';
 import { ProjectSettings } from './ProjectInspector';
 import { MotionTab } from './MotionInspector';
+import { MovesCard } from './MovesCard';
 import { EffectControls } from './EffectControls';
 import { EssentialControls } from '../../advanced/EssentialControls';
 import { PRESET_INFO } from '../../shell/layouts';
@@ -53,14 +54,14 @@ function tabsFor(clip, advanced) {
 }
 
 function baseTabs(clip) {
-  const k = clip.kind;
+  const k = clip.kind, move = ['anim', 'Animate'];
   if (k === 'audio') return [['audio', 'Audio'], ['speed', 'Speed']];
   if (k === 'null' || k === 'camera' || k === 'light' || k === 'model') return [['video', 'Transform']];
   if (k === 'adjustment') return [['color', 'Colour'], ['adjust', 'Layer']];
   if (k === 'text') return [['text', 'Text'], ['textanim', 'Animate'], ['video', 'Transform']];
-  if (k === 'motion') return [['motion', 'Motion'], ['video', 'Transform']];
-  if (k === 'sticker' || k === 'shape') return [['element', 'Element'], ['video', 'Transform']];
-  const tabs = [['video', 'Video'], ['color', 'Colour']];
+  if (k === 'motion') return [['motion', 'Motion'], move, ['video', 'Transform']];
+  if (k === 'sticker' || k === 'shape') return [['element', 'Element'], move, ['video', 'Transform']];
+  const tabs = [['video', 'Video'], move, ['color', 'Colour']];
   if (['video', 'gif', 'compound', 'lottie'].includes(k)) tabs.splice(1, 0, ['speed', 'Speed']);
   if (k === 'video') tabs.splice(1, 0, ['audio', 'Audio']);
   return tabs;
@@ -178,6 +179,7 @@ function ClipInspector({ clip, tab }) {
     case 'color': return <ColorTab clip={clip} local={local} />;
     case 'audio': return <AudioTab clip={clip} local={local} />;
     case 'text': return <TextStyleTab clip={clip} />;
+    case 'anim': return <div className="st-cards"><MovesCard clip={clip} /></div>;
     case 'textanim': return <TextAnimTab clip={clip} />;
     case 'element': return <ElementTab clip={clip} />;
     case 'motion': return <MotionTab clip={clip} />;
@@ -310,7 +312,8 @@ function ElementTab({ clip }) {
         {!own && <Slider label="Outline width" value={strokeOf(sh)} min={0} max={40} step={1} onChange={(v) => upd(clip, (c) => paintShape(c.shape, { strokeWidth: v }), 'shape.strokeWidth')} />}
         <Slider label="Width" value={sh.w || 300} min={10} max={2400} step={1} onChange={(v) => set('w', v)} />
         <Slider label="Height" value={sh.h || 300} min={4} max={2400} step={1} onChange={(v) => set('h', v)} />
-        <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+        {/* (projects made before Animate had it; new ones use that tab) */}
+        {sh.anim && sh.anim !== 'none' && <Select label="Animation" value={sh.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />}
         </Card>
         <LayoutCard clip={clip} />
         <MorphCard key={clip.id} clip={clip} />
@@ -329,7 +332,7 @@ function ElementTab({ clip }) {
         <>
           <div className="st-row"><span className="st-name">Emoji</span><input className="st-input" value={st.value} onChange={(e) => set('value', e.target.value)} /></div>
           <Slider label="Size" value={st.size || 220} min={20} max={900} step={1} onChange={(v) => set('size', v)} />
-          <Select label="Animation" value={st.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />
+          {st.anim && st.anim !== 'none' && <Select label="Animation" value={st.anim || 'none'} onChange={(v) => set('anim', v)} options={STICKER_ANIMS} />}
         </>
       )}
     </Card></div>

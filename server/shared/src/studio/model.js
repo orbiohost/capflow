@@ -7,6 +7,7 @@ import { smartPath } from './maskShape.js';
 import { CLONER_DEFAULTS } from './cloner.js';
 import { animatorField } from './textAnimator.js';
 import { itemBase, setItemBase } from './shapeItems.js';
+import { movesAt, withMoves } from './moves.js';
 /*
  * Studio project model. A project is one plain JSON document (no blobs), so it can be cloned
  * for undo, saved to IndexedDB and turned into a template. Media bytes live in IndexedDB
@@ -214,6 +215,7 @@ export function makeClip(kind, fields = {}) {
     transitionIn: null, // { type, duration } with the clip before it on the same track
     transitionOut: null, // { type, duration } at the clip's end when no clip follows (e.g. fade to black)
     fade: { in: 0, out: 0 }, // opacity fade handles, seconds
+    // moves: ready-made animations (moves.js), only on clips that have one
     label: null, // label colour (Premiere / Resolve style); null = the media's or the kind's colour
     groupId: null,
     name: '',
@@ -1066,7 +1068,7 @@ export const MASK_DEFAULTS = { feather: 0, opacity: 1, expansion: 0 };
  */
 export const sectionOff = (clip, id) => !!clip.fxOffSections?.includes(id);
 
-export function animatedState(clip, t) {
+export function animatedState(clip, t, W = 1920, H = 1080) {
   const motionOff = sectionOff(clip, 'motion');
   const tr = {
     x: valueAt(clip, 'x', t),
@@ -1082,6 +1084,12 @@ export function animatedState(clip, t) {
   };
   if (motionOff) Object.assign(tr, { x: 0, y: 0, scale: 1, scaleY: 1, rotation: 0, ax: 0, ay: 0 });
   if (sectionOff(clip, 'opacity')) tr.opacity = 1;
+  // ready-made animations go on top (a layer of the 3D scene has them there)
+  if (clip.moves && !clip.movesFlat) {
+    const own = tr.opacity;
+    withMoves(tr, movesAt(clip, t, { W, H }));
+    if (clip.movesSolid) tr.opacity = own;
+  }
   const crop = sectionOff(clip, 'crop') ? { l: 0, t: 0, r: 0, b: 0 } : { l: valueAt(clip, 'crop.l', t), t: valueAt(clip, 'crop.t', t), r: valueAt(clip, 'crop.r', t), b: valueAt(clip, 'crop.b', t) };
   return { transform: tr, crop };
 }

@@ -50,6 +50,8 @@ import { gfxEngine } from './gfx/engine';
 import { soundNow } from './soundFrame';
 import { GFX_BY_TYPE, LIGHT_COST, effectParams, fxCost, isAnimatable, isPictureFx, paramKeys } from './gfx/effects';
 import { lightOf } from './hdr';
+import { movesAt, movesPicture } from '@framity/shared/studio/moves';
+import { moveCuts, moveEffects } from './movePicture';
 import { Renderer3D, flatLayer, is3D, load3D, needs3D, threeReady } from './three/scene3d';
 import { liveCamera } from '@framity/shared/studio/layers';
 import { Mix, drawProfile, freeMixes, mixesAll, needsMixer } from './mixer';
@@ -281,7 +283,7 @@ export class Compositor {
     for (const c of opened) {
       const parts = own.get(`${c.id}/`);
       if (!c.threeD) {
-        const lt = Math.max(0, Math.min(c.duration, t - c.start)), { transform: tr } = animatedState(c, lt);
+        const lt = Math.max(0, Math.min(c.duration, t - c.start)), { transform: tr } = animatedState(c, lt, W, H);
         const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H, f = compFrame(c.nested) || { w: 1, h: 1 };
         const { cx, cy, rot, sx, sy, sh } = this.poseOf(c, t, W, H);
         layout.push({ id: c.id, cx, cy, rot, sx, sy, sh, x0: (-W * f.w) / 2 - ax, y0: (-H * f.h) / 2 - ay, x1: (W * f.w) / 2 - ax, y1: (H * f.h) / 2 - ay });
@@ -620,7 +622,8 @@ export class Compositor {
     }
     if (behind && hasGlass(clip)) this.drawGlass(ctx, behind, clip, t, W, H, opts, depth, doc, { masks, matte, blur });
     const paint = clip.paint?.strokes?.length > 0;
-    if (!masks && !blur && !matte && !gfx && !echo && !paint) return this.drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
+    const move = clip.moves ? movesAt(clip, Math.max(0, Math.min(clip.duration, t - clip.start)), { W, H }) : null, moved = movesPicture(move);
+    if (!masks && !blur && !matte && !gfx && !echo && !paint && !moved) return this.drawClip(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition);
     const a = this.layer(slot(depth, 8), W, H);
     const local = [];
     if (echo) this.drawEcho(a.ctx, clip, echo, t, W, H, local, opts, depth, doc);
@@ -637,6 +640,11 @@ export class Compositor {
     if (masks && entry) this.applyMasks(a.ctx, clip, t, entry, W, H, depth);
     if (gfx) this.applyEffects(a.ctx, clip, t, W, H, opts, depth, doc, false, entry);
     this.preMask = null;
+    if (moved && entry) {
+      const list = moveEffects(move, entry, W, H, (doc?.settings ? frameSize(doc.settings).height : H) / H, !!clip.movesFlat);
+      moveCuts(a.ctx, move, entry, W, H);
+      if (list.length) this.applyEffects(a.ctx, { ...clip, gfx: list, keyframes: {}, expr: null }, t, W, H, opts, depth, doc, false, entry);
+    }
     if (matte) this.applyMatte(a.ctx, clip, matte, t, W, H, opts, depth, doc);
     if (matte || (behind && hasGlass(clip))) this.floatPic = null;
     ctx.save();
@@ -654,7 +662,7 @@ export class Compositor {
    */
   drawGlass(ctx, behind, clip, t, W, H, opts, depth, doc, { masks, matte, blur }) {
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
-    const opacity = animatedState(clip, lt).transform.opacity * fadeFactor(clip, lt);
+    const opacity = animatedState(clip, lt, W, H).transform.opacity * fadeFactor(clip, lt);
     if (opacity <= 0.001 || !this.glassAt(clip, lt, H)) return;
     const pane = this.layer(slot(depth, 16), W, H);
     if (!this.drawPane(pane.ctx, clip, t, W, H, opts, depth, doc, { masks, matte, blur })) return;
@@ -1169,6 +1177,10 @@ export class Compositor {
     if (hasCloner(clip)) for (const k of Object.keys(CLONER_NUMBERS)) {
       if (Math.abs(valueAt(clip, `clone.${k}`, a - clip.start) - valueAt(clip, `clone.${k}`, b - clip.start)) > 1e-6) return true;
     }
+    if (clip.moves) {
+      const [p, q] = [a, b].map((t) => movesAt(clip, Math.max(0, Math.min(clip.duration, t - clip.start))));
+      if (p && ['x', 'y', 'sx', 'sy', 'r'].some((k) => Math.abs(p[k] - q[k]) > 1e-6)) return true;
+    }
     for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) {
       if (Math.abs(valueAt(clip, k, a - clip.start) - valueAt(clip, k, b - clip.start)) > 1e-6) return true;
     }
@@ -1198,7 +1210,7 @@ export class Compositor {
     const t = clip.start + local;
     const masks = isMasked(clip, this.brushing);
     const lt = Math.max(0, Math.min(clip.duration, local));
-    const { transform: tr } = animatedState(clip, lt);
+    const { transform: tr } = animatedState(clip, lt, W, H);
     tr.rotation = turnOf(this.clips || [], clip, t, W, H) ?? tr.rotation;
     const ax = (tr.ax || 0) * W, ay = (tr.ay || 0) * H;
     const at = this.pose(clip, t, W / 2 + tr.x * W, H / 2 + tr.y * H, (tr.rotation * Math.PI) / 180, tr.scale * (tr.flipH ? -1 : 1), tr.scaleY * (tr.flipV ? -1 : 1), W, H);
@@ -1443,7 +1455,7 @@ export class Compositor {
 
   /** The layer's turn and size once its own animation is out of the way: at its largest, as it ends up turned. */
   restingPose(clip, lt, t, W, H) {
-    const { transform: tr } = animatedState(clip, lt);
+    const { transform: tr } = animatedState(clip, lt, W, H);
     const keys = (k) => clip.keyframes?.[k];
     const most = (k) => keys(k).reduce((m, f) => (Math.abs(f.v) > Math.abs(m) ? f.v : m), 0);
     if (keys('scale')?.length) tr.scale = most('scale');
@@ -1457,7 +1469,7 @@ export class Compositor {
   /** Where the layer is at t, as drawOne() places it. */
   poseOf(clip, t, W, H) {
     const lt = Math.max(0, Math.min(clip.duration, t - clip.start));
-    const { transform: tr } = animatedState(clip, lt);
+    const { transform: tr } = animatedState(clip, lt, W, H);
     const turn = turnOf(this.clips || [], clip, t, W, H);
     if (turn != null) tr.rotation = turn;
     return this.placeOf(clip, tr, lt, t, W, H);
@@ -1482,7 +1494,7 @@ export class Compositor {
   drawOne(ctx, clip, t, W, H, layout, opts, depth, doc, inTransition) {
     const local = t - clip.start;
     const lt = Math.max(0, Math.min(clip.duration, local));
-    const { transform: tr, crop } = animatedState(clip, lt);
+    const { transform: tr, crop } = animatedState(clip, lt, W, H);
     // part of a rigged limb: it turns to where its controller is; auto-orient: the way it moves
     const turn = turnOf(this.clips || [], clip, t, W, H);
     if (turn != null) tr.rotation = turn;
@@ -1819,6 +1831,7 @@ function glassPane(clip) {
     keyframes: without(clip.keyframes, ['opacity', 'fill', 'shape.fill', 'shape.stroke', 'text.color', 'text.strokeColor', 'text.bgColor', ...movedItems(clip).filter((k) => k.endsWith('.color'))]),
     expr: without(clip.expr, ['opacity']),
     fade: null,
+    movesSolid: true,
     color: null,
     bgFill: null,
     // shake moves the layer; the rest only change how it looks

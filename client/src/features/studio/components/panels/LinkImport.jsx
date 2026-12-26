@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, Check, CheckCircle2, Link2, Loader2, Lock, Music, RotateCw, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Link2, Loader2, RotateCw, X } from 'lucide-react';
 import { askForStorage, useUpgrade } from '@/features/billing/UpgradeDialog';
 import { importsApi, MOVING } from '@/features/tools/api';
 import { pickFiles } from '@/features/platform';
-import { ClipPicker, clipLabel, clipShare, refusedServer } from '@/features/tools/parts';
+import { ClipPicker, clipLabel, clipShare, linksIn, refusedServer } from '@/features/tools/parts';
 import { isStorageFull } from '@/lib/api';
 import { importFiles } from '../../actions';
 import { useOpenStudio as useStudio } from '../../store';
@@ -65,8 +65,8 @@ export function LinkImportDialog({ onClose }) {
 
   const replace = (job) => setJobs((list) => list.map((j) => (j.id === job.id ? job : j)));
 
-  const check = async () => {
-    const urls = [...new Set(text.split(/\s+/).map((s) => s.trim()).filter(Boolean))];
+  const check = async (value = text) => {
+    const urls = linksIn(value);
     if (!urls.length) return;
     setChecking(true);
     setError(null);
@@ -101,13 +101,20 @@ export function LinkImportDialog({ onClose }) {
             value={text}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && check()}
-            placeholder="Paste an Instagram link…"
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData('text') || '';
+              if (text.trim() || !linksIn(pasted).length) return;
+              e.preventDefault();
+              setText(pasted);
+              check(pasted);
+            }}
+            placeholder="Paste an Instagram link"
             aria-label="Video link"
           />
         </label>
-        <Btn variant="primary" disabled={checking || !text.trim()} onClick={check}>
+        <Btn variant="primary" disabled={checking || !text.trim()} onClick={() => check()}>
           {checking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-          Check
+          Find video
         </Btn>
       </div>
       {error && (
@@ -136,6 +143,7 @@ function Row({ job, doc, onChange }) {
   const [quality, setQuality] = useState(firstOpen?.id || '');
   const [clip, setClip] = useState(null); // null = the whole video, else { start, end } in seconds
   const [confirmed, setConfirmed] = useState(false);
+  const [onTimeline, setOnTimeline] = useState(() => !doc.clips.length);
 
   const act = async (fn) => {
     setBusy(true);
@@ -152,7 +160,9 @@ function Row({ job, doc, onChange }) {
     act(async () => {
       for (;;) {
         try {
-          return await importsApi.start(job.id, { quality, destination: 'project', studioId: doc.id, projectName: doc.name, clip });
+          const started = await importsApi.start(job.id, { quality, destination: 'project', studioId: doc.id, projectName: doc.name, onTimeline, clip });
+          syncStorage(); // from now on Media shows it on its way
+          return started;
         } catch (e) {
           // no room: the upgrade window; after payment the download starts by itself
           if (isStorageFull(e) && (await askForStorage(e))) continue;
@@ -188,7 +198,7 @@ function Row({ job, doc, onChange }) {
           {job.status === 'done' && (
             <span className="st-label flex items-center gap-1.5 mt-1" style={{ color: 'var(--s-ok)' }}>
               <CheckCircle2 className="w-3 h-3" />
-              {job.studioId === doc.id ? 'Added to Media' : job.destination === 'project' ? `Added to ${job.projectName}` : 'Downloaded'}
+              {job.studioId === doc.id ? 'In this project' : job.destination === 'project' ? `Added to ${job.projectName}` : 'Downloaded'}
             </span>
           )}
           {job.status === 'failed' && (
@@ -230,25 +240,19 @@ function Row({ job, doc, onChange }) {
 
       {job.status === 'ready' && (
         <div className="mt-2.5 flex flex-col gap-2">
-          <div className="flex flex-wrap gap-1.5">
+          <select className="st-input w-full" aria-label="Quality" value={quality} onChange={(e) => (job.options.find((o) => o.id === e.target.value)?.locked ? openUpgrade() : setQuality(e.target.value))}>
             {job.options.map((o) => (
-              <button
-                key={o.id}
-                type="button"
-                className="st-media-chip"
-                data-on={quality === o.id || undefined}
-                title={o.locked ? 'Needs a bigger plan' : o.codec}
-                onClick={() => (o.locked ? openUpgrade() : setQuality(o.id))}
-                style={o.locked ? { opacity: 0.55 } : undefined}
-              >
-                {o.kind === 'audio' ? <Music className="w-3 h-3" /> : o.locked ? <Lock className="w-3 h-3" /> : quality === o.id ? <Check className="w-3 h-3" /> : null}
-                {o.label}
-                {o.sizeBytes ? <span className="opacity-60"> · {formatBytes(o.sizeBytes * clipShare(clip, job.duration))}</span> : null}
-              </button>
+              <option key={o.id} value={o.id}>
+                {[o.label, o.sizeBytes ? formatBytes(o.sizeBytes * clipShare(clip, job.duration)) : null, o.locked ? 'needs a bigger plan' : null].filter(Boolean).join(', ')}
+              </option>
             ))}
-          </div>
+          </select>
           <ClipPicker duration={job.duration} value={clip} onChange={setClip} className="text-[12px]" style={{ '--clip-accent': 'var(--s-accent)' }} />
-          <div className="flex items-center gap-2 justify-between">
+          <label className="st-label flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" checked={onTimeline} onChange={(e) => setOnTimeline(e.target.checked)} />
+            Put it on the timeline too
+          </label>
+          <div className="flex flex-wrap items-center gap-2 justify-between">
             <label className="st-label flex items-center gap-1.5 cursor-pointer">
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
               This is my video, or I have permission to use it.

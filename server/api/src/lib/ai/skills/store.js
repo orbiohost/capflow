@@ -59,7 +59,8 @@ export async function skillsFor(place) {
   const { on, list, hidden } = await live();
   return on ? list.filter((s) => !hidden.has(s.id) && s.content.on.includes(place)).map((s) => ({ id: s.id, ...s.content })) : [];
 }
-export const skillsForRequest = async (text, place, most) => pickSkills(await skillsFor(place), text, most).map((f) => f.skill);
+// (words in quotes are for the screen: a title "Sale" is no sale video)
+export const skillsForRequest = async (text, place, most) => pickSkills(await skillsFor(place), String(text).replace(/["“][^"”]*["”]/g, ' '), most).map((f) => f.skill);
 
 /** The guides and styles an admin changed: Map id -> content, null = switched off. Our own ones when the switch is off. */
 export async function changedTexts() {

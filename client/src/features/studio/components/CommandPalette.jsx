@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
   LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
-  Settings2, Smile, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
+  Settings2, Smile, ThumbsUp, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
   Bone, MessageCircle, Mic, Music2, Orbit, Pencil, PersonStanding, Smartphone, UserPlus } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { ASPECTS, setAspect } from '../model';
@@ -37,7 +37,7 @@ const SOUND_PAGES = [
 
 export function buildCommands({ setTool, openModal, startTour, router, docked, phone = false, editorMode = 'basic' }) {
   const tools = [
-    ['media', 'Media', Film], ['audio', 'Sound: voice, music, effects', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile],
+    ['media', 'Media', Film], ['audio', 'Sound: voice, music, effects', AudioLines], ['text', 'Text', Type], ['stickers', 'Stickers', Smile], ['social', 'Social: subscribe, follow, comments', ThumbsUp],
     ['effects', 'Effects & filters', Sparkles], ['transitions', 'Transitions', ArrowRightLeft], ['captions', 'Captions', Captions],
     ['record', 'Record screen / webcam', CircleDot], ...(S().assistantOn ? [['assistant', 'Assistant: say what should change', Sparkles]] : []), ['ai', 'AI tools', Bot], ['templates', 'Templates', LayoutTemplate],
   ];

@@ -2,6 +2,7 @@
  * The preview player: owns the preview canvas, keeps <video> elements and audio in step with
  * the store's playhead, and redraws when anything changes. One instance per editor.
  */
+import { create } from 'zustand';
 import { layerDoc } from './layerView';
 import { openScope, useOpenStudio, useStudio, workRange } from '../store';
 import { frameSize, projectDuration } from '../model';
@@ -29,13 +30,16 @@ import { webgpuOnlyEffects } from './gpu/needs';
 const SCALE_STEPS = [1, 0.75, 0.5, 0.375, 0.25];
 const TIER_RANK = { low: 0, medium: 1, high: 2, ultra: 3 };
 
+/** The preview's canvas: `key` goes up when a new one has to replace it; trouble: it can't be drawn right now. */
+export const usePreviewCanvas = create(() => ({ key: 0, trouble: false }));
+const KEPT_SIDE = 640; // the last good picture is held at this size, in case the canvas loses it
+
 let current = null;
 export const getPlayer = () => current;
 
 export class Player {
   constructor(canvas) {
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
+    this.attach(canvas);
     this.frames = new PreviewFrames(() => this.invalidate());
     this.audio = new AudioPlayer();
     this.compositor = new Compositor({
@@ -151,7 +155,11 @@ export class Player {
       this.frames.refreshSizes();
       this.invalidate();
     };
+    // back from another app or tab: phones may have emptied the canvas meanwhile
+    this.onBack = () => !document.hidden && this.invalidate();
     if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onBack);
+      window.addEventListener('pageshow', this.onBack);
       document.addEventListener('fullscreenchange', this.onScreenChange);
       document.addEventListener('webkitfullscreenchange', this.onScreenChange);
       this.watchDpr();
@@ -178,15 +186,131 @@ export class Player {
     for (const c of this.sides || []) c?.dispose?.();
     this.frames.destroy();
     this.dprQuery?.removeEventListener?.('change', this.onDpr);
+    this.detach?.();
+    clearTimeout(this.retryTimer);
     if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onBack);
+      window.removeEventListener('pageshow', this.onBack);
       document.removeEventListener('fullscreenchange', this.onScreenChange);
       document.removeEventListener('webkitfullscreenchange', this.onScreenChange);
     }
     if (current === this) current = null;
   }
 
+  /** Draw on this canvas from now on (the first one, or a fresh one after the browser took the old one away). */
+  attach(canvas) {
+    if (!canvas || canvas === this.canvas) return;
+    this.detach?.();
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    let timer = 0;
+    // (the browser gives it back by itself most of the time)
+    const lost = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => this.replaceCanvas(), 1200);
+    };
+    const back = () => {
+      clearTimeout(timer);
+      this.invalidate();
+    };
+    canvas.addEventListener('contextlost', lost);
+    canvas.addEventListener('contextrestored', back);
+    this.detach = () => {
+      clearTimeout(timer);
+      canvas.removeEventListener('contextlost', lost);
+      canvas.removeEventListener('contextrestored', back);
+    };
+    this.invalidate();
+  }
+
+  /** The canvas is dead: ask the viewer for a new one. Again and again would help nobody: then say so. */
+  replaceCanvas() {
+    const now = performance.now();
+    const often = now - (this.replacedAt ?? -1e6) < 10_000;
+    this.replacedAt = now;
+    if (often) return usePreviewCanvas.setState({ trouble: true });
+    usePreviewCanvas.setState((s) => ({ key: s.key + 1 }));
+  }
+
+  /** "Reload preview": a new canvas and new GPU processors. */
+  reload() {
+    this.fails = 0;
+    this.replacedAt = undefined;
+    this.compositor.dispose();
+    this.frames.jumped();
+    usePreviewCanvas.setState((s) => ({ key: s.key + 1, trouble: false }));
+  }
+
+  /** The canvas gets its size. That empties it, so the last picture goes back on until the next is drawn. */
+  resizeCanvas(width, height) {
+    if (this.canvas.width === width && this.canvas.height === height) return;
+    this.keep(true);
+    this.canvas.width = width;
+    this.canvas.height = height;
+    this.showKept();
+  }
+
+  /** Hold on to the picture that is up (while playing once a second is enough). */
+  keep(now = false) {
+    const { width, height } = this.canvas;
+    const at = performance.now();
+    if (!this.good || !width || !height || (!now && at - (this.keptAt || 0) < 1000)) return;
+    this.keptAt = at;
+    const k = Math.min(1, KEPT_SIDE / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * k)), h = Math.max(1, Math.round(height * k));
+    const c = (this.kept ||= document.createElement('canvas'));
+    if (c.width !== w || c.height !== h) (c.width = w), (c.height = h);
+    const cx = c.getContext('2d');
+    if (!cx) return;
+    cx.globalCompositeOperation = 'copy';
+    cx.drawImage(this.canvas, 0, 0, w, h);
+  }
+
+  showKept() {
+    if (!this.kept?.width || !this.ctx) return;
+    this.ctx.save();
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.globalAlpha = 1;
+    this.ctx.globalCompositeOperation = 'copy';
+    this.ctx.drawImage(this.kept, 0, 0, this.canvas.width, this.canvas.height);
+    this.ctx.restore();
+  }
+
+  /** A frame could not be drawn: the last good picture stays up, and it is tried again. */
+  failed() {
+    this.good = false;
+    this.showKept();
+    this.fails = (this.fails || 0) + 1;
+    if (this.fails > 4) return usePreviewCanvas.setState({ trouble: true });
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.invalidate(), 200 * this.fails);
+  }
+
+  /** Phones: is what was drawn really on the canvas? One the system took away accepts everything and stays empty. */
+  alive() {
+    const at = performance.now();
+    if (at - (this.checkedAt || 0) < 1500) return true;
+    this.checkedAt = at;
+    try {
+      const c = (this.probe ||= Object.assign(document.createElement('canvas'), { width: 2, height: 2 }));
+      const cx = c.getContext('2d', { willReadFrequently: true });
+      cx.globalCompositeOperation = 'copy';
+      cx.drawImage(this.canvas, 0, 0, 2, 2);
+      const d = cx.getImageData(0, 0, 2, 2).data;
+      return d[3] + d[7] + d[11] + d[15] > 0;
+    } catch {
+      return true;
+    }
+  }
+
   onDoc(doc, prev) {
     if (!doc) return;
+    const open = useStudio.getState().doc?.id;
+    if (open !== this.keptOf) {
+      this.keptOf = open; // another project: its last picture has no place here
+      this.good = false;
+      if (this.kept) this.kept.width = 0;
+    }
     this.guard.setDoc(useStudio.getState().doc?.id);
     if (prev) this.lastEdit = performance.now();
     ensureAssets(doc, () => this.invalidate());
@@ -606,11 +730,7 @@ export class Player {
     const root = useStudio.getState();
     const held = this.held && !playing && !trial && this.held.doc === root.doc && this.held.path === root.compPath && this.held.time === root.time && performance.now() - this.held.at < 3000;
     if (!held) this.held = null;
-    const fit = () => {
-      if (this.canvas.width === width && this.canvas.height === height) return;
-      this.canvas.width = width;
-      this.canvas.height = height;
-    };
+    const fit = () => this.resizeCanvas(width, height);
     if (!held) fit();
     // decode at the size shown (Full / paused: no tier cap, so full screen on a big monitor is sharp)
     const sharp = this.sharp(playing);
@@ -669,11 +789,13 @@ export class Player {
     }
     this.fromCache = false;
     this.settleFrom = 0;
-    // dragged onto a clip that has no picture yet: leave the last frame up rather than flash black
-    if (scrubbing && this.frames.waiting()) {
+    // a clip that has no picture yet (dragged onto it, or an edit just put it here): leave the last
+    // frame up rather than flash black
+    if (!playing && this.frames.waiting()) {
       this.waitFrom ||= t0;
-      if (t0 - this.waitFrom < 250) return this.invalidate();
+      if (t0 - this.waitFrom < (scrubbing ? 250 : 1500)) return this.invalidate();
     } else this.waitFrom = 0;
+    let drawn = false;
     const g0 = plan ? this.guard.begin() : 0;
     const gfx = this.guard.on ? gfxEngine() : null;
     if (gfx) gfx.waiting = false;
@@ -703,8 +825,19 @@ export class Player {
       if (nested) for (const e of this.layout) e.nested = true;
       // how long a full preview frame takes on this device: decides if the timeline is "heavy"
       if (!playing && !nested && !trial && !alone) reportRenderCost(performance.now() - t0);
+      drawn = true;
     } catch (e) {
       console.error('[studio] render failed', e);
+    }
+    if (!drawn) this.failed();
+    else if (this.guard.on && !playing && !scrubbing && !prefs.transparencyGrid && !this.alive()) {
+      this.good = false;
+      this.replaceCanvas();
+    } else {
+      this.good = true;
+      this.fails = 0;
+      if (usePreviewCanvas.getState().trouble) usePreviewCanvas.setState({ trouble: false });
+      if (!trial) this.keep();
     }
     this.frames.noting = false;
     if (plan) this.guard.end(g0, plan, [this.compositor.fx, gfx], this.canvas);

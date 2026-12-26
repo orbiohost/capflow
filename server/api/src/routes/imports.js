@@ -66,7 +66,14 @@ function parseOptions(job) {
   }
 }
 
-function out(job, plan, settings) {
+/** Ids of Storage files that are really in their project by now (its editor took them and saved). */
+async function arrivedFiles(jobs) {
+  const ids = jobs.filter((j) => j.status === 'done' && j.destination === 'project' && j.storageFileId).map((j) => j.storageFileId);
+  if (!ids.length) return new Set();
+  return new Set((await prisma.storageFile.findMany({ where: { id: { in: ids }, inProject: true }, select: { id: true } })).map((f) => f.id));
+}
+
+function out(job, plan, settings, arrived = null) {
   const max = maxQualityFor(plan, settings);
   return {
     id: job.id,
@@ -84,6 +91,8 @@ function out(job, plan, settings) {
     destination: job.destination,
     studioId: job.studioId,
     projectName: job.projectName,
+    onTimeline: !!job.onTimeline,
+    arrived: !!arrived?.has(job.storageFileId),
     clipStart: job.clipStart ?? null,
     clipEnd: job.clipEnd ?? null,
     progress: job.progress,
@@ -156,7 +165,8 @@ router.get('/', async (req, res) => {
     currentUsage(req.user.id),
     prisma.importJob.findMany({ where: { userId: req.user.id, hidden: { not: true }, ...(STUDIO_ID.test(String(req.query.studioId ?? '')) ? { studioId: req.query.studioId } : {}) }, orderBy: { createdAt: 'desc' }, take: HISTORY }),
   ]);
-  res.json({ jobs: jobs.map((j) => out(j, plan, req.downloader)) });
+  const arrived = await arrivedFiles(jobs);
+  res.json({ jobs: jobs.map((j) => out(j, plan, req.downloader, arrived)) });
 });
 
 router.get('/:id', async (req, res) => {
@@ -217,7 +227,7 @@ router.post('/:id/start', async (req, res) => {
 
   const updated = await prisma.importJob.update({
     where: { id: job.id },
-    data: { status: 'queued', quality: option.id, destination, studioId, projectName, clipStart, clipEnd, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
+    data: { status: 'queued', quality: option.id, destination, studioId, projectName, onTimeline: !!studioId && req.body?.onTimeline === true, clipStart, clipEnd, maxBytes, progress: 0, errorMessage: null, claimedAt: null, attempts: 0 },
   });
   res.json({ job: out(updated, plan, req.downloader) });
 });

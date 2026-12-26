@@ -75,7 +75,7 @@ function firstPart(text) {
 /** For apps that take few tools: the everyday ones; use_tool reaches the others. */
 export const SHORT_LIST = [
   'find_tools', 'get_guide', 'use_tool', 'list_projects', 'get_project', 'get_editor_state', 'list_catalog', 'create_project', 'get_frames', 'batch_edit', 'add_text', 'add_shape', 'add_motion', 'add_scene',
-  'add_media', 'add_media_clip', 'add_voiceover', 'add_music', 'add_sfx', 'update_clip', 'set_keyframes', 'set_transition', 'delete_clips', 'make_captions', 'get_transcript', 'review_video',
+  'add_media', 'add_media_clip', 'add_voiceover', 'add_music', 'add_sfx', 'update_clip', 'animate_clips', 'set_keyframes', 'set_transition', 'delete_clips', 'make_captions', 'get_transcript', 'review_video',
 ];
 /** Apps that load tools only when needed keep these at hand from the start. */
 export const ALWAYS = ['find_tools', 'get_guide', 'list_projects', 'get_project', 'list_catalog', 'get_frames', 'batch_edit', 'add_text', 'add_scene', 'add_voiceover', 'update_clip', 'review_video'];

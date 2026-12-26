@@ -10,7 +10,7 @@
  */
 import { api } from '@/lib/api';
 import { useStudio } from './store';
-import { autoProxy } from './actions';
+import { addMedia, autoProxy } from './actions';
 import { importFile, invalidateMedia } from './media';
 import { forgetAsset } from './engine/assets';
 import { forgetUploaded, rememberUploaded } from './sync';
@@ -19,10 +19,10 @@ import { uid } from './model';
 const S = () => useStudio.getState();
 
 /** Ensure the project's folder exists and read it: { folder: { id, projectId, removedMediaIds }, files }. */
-function readFolder({ studioId, name, captionId }) {
+function readFolder({ studioId, name, captionId, media }) {
   return api(`/api/storage/studio/${encodeURIComponent(studioId)}/sync`, {
     method: 'POST',
-    body: { name, ...(captionId ? { captionId } : {}) },
+    body: { name, ...(captionId ? { captionId } : {}), ...(media ? { media } : {}) },
   });
 }
 
@@ -36,6 +36,34 @@ async function claimFile(file, studioId, mediaId) {
     if (e.status === 409) return null;
     throw e;
   }
+}
+
+/** It never arrived: let this device, or another one, take it again. (Can't say so now: the note stays, and this device goes on with it.) */
+const releaseFile = (file, studioId, mediaId) =>
+  api(`/api/storage/files/${encodeURIComponent(file.id)}/release`, { method: 'POST', body: { studioId, mediaId } })
+    .then(() => {
+      forgetUploaded(mediaId);
+      noteClaim(file.id, null);
+    })
+    .catch(() => {});
+
+// What this device is fetching right now, kept outside the page: closed halfway, it goes on with the
+// file on the next visit instead of waiting until the server gives it free.
+const CLAIMS = 'studio.storageClaims';
+const readClaims = () => {
+  try {
+    return JSON.parse(localStorage.getItem(CLAIMS) || '{}');
+  } catch {
+    return {};
+  }
+};
+function noteClaim(fileId, claim) {
+  const all = readClaims();
+  if (claim) all[fileId] = claim;
+  else delete all[fileId];
+  try {
+    localStorage.setItem(CLAIMS, JSON.stringify(all));
+  } catch {}
 }
 
 /** Fetch a Storage file, reporting bytes as they arrive: onBytes(received, total). */
@@ -65,7 +93,7 @@ async function download(file, onBytes, signal) {
  * open project's media library. Shows a task with byte progress per file and overall, which the
  * status bar and the Media panel display; it can be cancelled. Returns the new media entries.
  */
-export async function importFromStorage(files, folder = '', { folderReady = false } = {}) {
+export async function importFromStorage(files, folder = '', { folderReady = false, onFail } = {}) {
   const doc = S().doc;
   if (!doc || !files.length) return [];
   const taskId = uid('task_');
@@ -97,9 +125,12 @@ export async function importFromStorage(files, folder = '', { folderReady = fals
       const file = files[i], item = items[i];
       item.state = 'downloading';
       report(i, true);
+      const mediaId = file.claimed || uid('m_');
+      let claimed = false;
       try {
-        const mediaId = uid('m_');
         if (await claimFile(file, doc.id, mediaId)) {
+          claimed = true;
+          noteClaim(file.id, { mediaId, studioId: doc.id });
           const blob = await download(file, (got, total) => {
             if (total && !item.size) item.size = total;
             item.got = got;
@@ -108,16 +139,28 @@ export async function importFromStorage(files, folder = '', { folderReady = fals
           item.state = 'processing';
           report(i, true);
           const entry = await importFile(blob, folder, { id: mediaId });
-          if (S().doc?.id !== doc.id) break;
+          if (S().doc?.id !== doc.id) {
+            // another project is open by now: this one gets it when it is opened again
+            claimed = false;
+            await releaseFile(file, doc.id, mediaId);
+            break;
+          }
           S().commit((d) => d.media.push(entry));
+          noteClaim(file.id, null);
+          claimed = false;
           autoProxy(entry);
           added.push(entry);
         }
         item.state = 'done';
       } catch (e) {
         item.state = 'failed';
-        if (abort.signal.aborted) break;
-        S().notify(e.message || `Could not import ${file.name}`, 'error');
+        if (claimed) await releaseFile(file, doc.id, mediaId);
+        if (abort.signal.aborted) {
+          onFail?.(file, null);
+          break;
+        }
+        if (onFail) onFail(file, e);
+        else S().notify(e.message || `Could not import ${file.name}`, 'error');
       }
       report(i, true);
     }
@@ -145,6 +188,46 @@ export async function linkCaptionVideo({ studioId, name, captionId, mediaId }) {
 }
 
 const taking = new Set(); // storage file ids being imported right now
+const missed = new Map(); // storage file id -> { tries, next, name, error }: could not be fetched here
+const MAX_TRIES = 3;
+
+/** Every couple of seconds while a video is on its way, now and then otherwise. */
+export const storagePause = () => {
+  const { downloads } = S();
+  if (downloads.some((d) => d.status !== 'failed' && d.status !== 'missed')) return 2000;
+  return [...missed.values()].some((m) => m.tries < MAX_TRIES) ? 6000 : 30_000;
+};
+
+/** "Try again" on a card: a file that could not be fetched, or a download that failed. */
+export async function retryDownload(d) {
+  if (d.status === 'missed') {
+    missed.delete(d.fileId);
+    return syncStorage();
+  }
+  try {
+    const { importsApi } = await import('@/features/tools/api');
+    const job = await importsApi.retry(d.id);
+    // it was checked before: straight on with the same choices
+    if (job.status === 'ready' && job.quality) await importsApi.start(d.id, { quality: job.quality, destination: 'project', studioId: job.studioId, projectName: job.projectName, onTimeline: job.onTimeline, clip: job.clipEnd != null ? { start: job.clipStart, end: job.clipEnd } : null });
+  } catch (e) {
+    S().notify(e.message, 'error');
+  }
+  return syncStorage();
+}
+
+/** Take a failed one off the project's list. */
+export async function dismissDownload(d) {
+  useStudio.setState((s) => ({ downloads: s.downloads.filter((x) => x.id !== d.id) }));
+  if (d.status === 'missed') missed.set(d.fileId, { ...missed.get(d.fileId), quiet: true });
+  else await api(`/api/imports/${encodeURIComponent(d.id)}`, { method: 'DELETE' }).catch(() => {});
+}
+
+function showDownloads(list) {
+  const lost = [...missed].filter(([, m]) => m.tries >= MAX_TRIES && !m.quiet && m.studioId === S().doc?.id)
+    .map(([fileId, m]) => ({ id: `file:${fileId}`, fileId, title: m.name, thumbnail: null, status: 'missed', progress: 0, error: m.error }));
+  const next = [...list, ...lost];
+  if (next.length || S().downloads.length) useStudio.setState({ downloads: next });
+}
 let running = null;
 let again = false; // asked for while a look was running: look once more after it
 
@@ -163,11 +246,12 @@ export function syncStorage() {
     const captionId = doc.captions?.capflowProjectId;
     let state;
     try {
-      state = await readFolder({ studioId: doc.id, name: doc.name, captionId });
+      state = await readFolder({ studioId: doc.id, name: doc.name, captionId, media: doc.media.map((m) => m.id) });
     } catch {
       return;
     }
     if (S().doc?.id !== doc.id) return;
+    showDownloads(state.downloads || []);
 
     // deleted in Storage: drop the media and its clips
     const removed = new Set(state.folder.removedMediaIds || []);
@@ -194,11 +278,29 @@ export function syncStorage() {
     }
 
     // added in Storage: import them
-    const pending = state.files.filter((f) => !f.mediaId && f.source !== 'caption' && !taking.has(f.id));
+    const mine = readClaims(), held = new Set(S().doc.media.map((m) => m.id)), now = Date.now();
+    const pending = state.files
+      .map((f) => (f.mediaId && !f.inProject && !held.has(f.mediaId) && !removed.has(f.mediaId) && mine[f.id]?.mediaId === f.mediaId ? { ...f, mediaId: null, claimed: f.mediaId } : f))
+      .filter((f) => !f.mediaId && f.source !== 'caption' && !taking.has(f.id) && !(missed.has(f.id) && (missed.get(f.id).tries >= MAX_TRIES || now < missed.get(f.id).next)));
     if (!pending.length) return;
     pending.forEach((f) => taking.add(f.id));
     try {
-      const added = await importFromStorage(pending, '', { folderReady: true });
+      const failed = (file, e) => {
+        const was = missed.get(file.id);
+        const tries = e ? (was?.tries || 0) + 1 : MAX_TRIES; // stopped by hand: not again by itself
+        missed.set(file.id, { studioId: doc.id, name: file.name, tries, next: Date.now() + 5000 * tries, error: e ? 'The video is ready, but it could not be brought into this project.' : 'Stopped.' });
+        if (tries >= MAX_TRIES) showDownloads(state.downloads || []);
+      };
+      const place = new Set(state.timeline || []);
+      const added = [];
+      for (const file of pending) {
+        const [entry] = await importFromStorage([file], '', { folderReady: true, onFail: failed });
+        if (!entry || S().doc?.id !== doc.id) continue;
+        missed.delete(file.id);
+        added.push(entry);
+        // asked for in the downloader: onto the timeline, after what is there
+        if (place.has(file.id)) addMedia(entry, { start: S().doc.clips.reduce((end, c) => Math.max(end, c.start + c.duration), 0) });
+      }
       if (added.length) S().notify(`Added ${added.length} file${added.length === 1 ? '' : 's'} from Storage to Media.`);
     } finally {
       pending.forEach((f) => taking.delete(f.id));

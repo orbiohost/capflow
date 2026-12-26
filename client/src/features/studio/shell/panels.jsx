@@ -19,6 +19,7 @@ import { Inspector } from '../components/inspector/Inspector';
 import { EffectControls } from '../components/inspector/EffectControls';
 import { MediaPanel } from '../components/panels/MediaPanel';
 import { EffectsPanel, StickersPanel, TextPanel, TransitionsPanel } from '../components/panels/LibraryPanels';
+import { SocialPanel } from '../components/panels/SocialPanel';
 import { SoundPanel } from '../components/sound/SoundPanel';
 import { CaptionsPanel } from '../components/panels/CaptionsPanel';
 import { MotionPanel } from '../components/panels/MotionPanels';
@@ -84,7 +85,7 @@ export const PANELS = {
   libraries: {
     title: 'Libraries',
     near: ['project'],
-    render: () => <Sections sections={[['text', 'Text', () => <TextPanel />], ['stickers', 'Stickers', () => <StickersPanel />]]} />,
+    render: () => <Sections sections={[['text', 'Text', () => <TextPanel />], ['stickers', 'Stickers', () => <StickersPanel />], ['social', 'Social', () => <SocialPanel />]]} />,
   },
   sound: { title: 'Sound', render: () => <SoundPanel />, near: ['libraries', 'project'] },
   // (its id is from when it was called Text: saved layouts use it)
@@ -130,11 +131,11 @@ export const panelInMode = (id, mode) => !!PANELS[id] && (id !== 'assistant' || 
 
 /** The old icon rail's tools -> the panel that holds them now. */
 export const TOOL_PANEL = {
-  media: 'project', audio: 'sound', text: 'libraries', stickers: 'libraries', effects: 'effects', transitions: 'transitions',
+  media: 'project', audio: 'sound', text: 'libraries', stickers: 'libraries', social: 'libraries', effects: 'effects', transitions: 'transitions',
   captions: 'text', motion: 'motion', record: 'record', assistant: 'assistant', ai: 'ai', templates: 'templates', brand: 'brand', comments: 'comments',
 };
 
-/** Open the panel that holds a tool, on its own page (Libraries has two). */
+/** Open the panel that holds a tool, on its own page (Libraries has three). */
 export function openToolPanel(id) {
   if (TOOL_PANEL[id] === 'libraries') useStudio.setState({ librarySection: id });
   useStudio.getState().showPanel(TOOL_PANEL[id] || 'project');

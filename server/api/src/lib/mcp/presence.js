@@ -28,6 +28,7 @@ const LABELS = {
   remove_effect: 'Removing an effect',
   set_filter: 'Applying a colour look',
   set_keyframes: 'Animating',
+  animate_clips: 'Animating',
   add_track: 'Adding a track',
   update_track: 'Changing a track',
   keyframe_assistant: 'Reworking keyframes',

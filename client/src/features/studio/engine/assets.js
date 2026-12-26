@@ -9,7 +9,7 @@ import { captionStyle } from '../captions';
 import { loadEmojiImage } from '../emoji';
 import { allWords } from '../model';
 import { loadGoogleFont } from '@/features/brand/fonts';
-import { motionFonts } from './motion';
+import { motionFonts, motionPhoto } from './motion';
 import { loadMapData, mapData } from './mapData';
 import { rememberFontFile, textFontsReady } from './fontVariants';
 import { bumpFontEpoch, hasDevanagari } from './textLayout';
@@ -83,6 +83,8 @@ export function ensureAssets(doc, onChange) {
     if (c.kind === 'sticker' && c.sticker?.type === 'emoji' && c.sticker.value) jobs.push(load(images, emojiKey(c.sticker.value), () => loadEmojiImage(c.sticker.value).catch(() => null), onChange));
     if (c.kind === 'motion') {
       for (const f of motionFonts(c.motion)) addFont(f);
+      const photo = motionPhoto(c.motion);
+      if (photo) jobs.push(photo.then(() => onChange?.()));
       if ((c.motion?.type === 'map' || c.motion?.type === 'region') && !mapData()) jobs.push(loadMapData().then(() => onChange?.(), () => {}));
       return;
     }

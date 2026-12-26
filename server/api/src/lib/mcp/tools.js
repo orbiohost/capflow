@@ -42,6 +42,8 @@ import { copyProject } from './copyProject.js';
 import { ACCOUNT_TOOLS } from './accountTools.js';
 import { skillTools } from './skillTools.js';
 import { findTools } from './findTools.js';
+import { ANIM_TOOLS, clipAnimations, describeMoves } from './animTools.js';
+import { NOTE_TOOLS, partOf, remember, sinceVersion } from './noteTools.js';
 import { describeTool } from './about.js';
 import { EFFECT_ABOUT, FILTER_ABOUT, FONT_ABOUT, LOOP_ANIM_ABOUT, TEXT_ANIM_ABOUT, TEXT_STYLE_ABOUT, TRANSITION_ABOUT } from './catalogAbout.js';
 import { didYouMean } from './closest.js';
@@ -137,7 +139,7 @@ function describe(doc, version) {
         const keys = Object.keys(c.keyframes || {}).filter((k) => c.keyframes[k]?.length);
         if (keys.length) out.keyframes = Object.fromEntries(keys.map((k) => [k, keyframesOut(c.keyframes[k])]));
         if (c.audio && (c.audio.volume !== 1 || c.audio.fadeIn || c.audio.fadeOut)) out.audio = { volume: c.audio.volume, fade_in: c.audio.fadeIn, fade_out: c.audio.fadeOut };
-        Object.assign(out, describeLayer(c), describeFlow(null, c), describeAnimators(c));
+        Object.assign(out, describeLayer(c), describeFlow(null, c), describeAnimators(c), describeMoves(c));
         return out;
       }),
     })),
@@ -169,6 +171,7 @@ function fillRefs(value, results) {
 function shorten(v) {
   if (Array.isArray(v)) return v.length > 120 ? { shortened: true, length: v.length, first: v.slice(0, 5).map(shorten) } : v.map(shorten);
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined).map(([k, x]) => [k, shorten(x)]));
+  if (typeof v === 'string' && v.startsWith('data:image/')) return '(a picture)';
   return typeof v === 'string' && v.length > 4000 ? `${v.slice(0, 4000)}…` : v;
 }
 
@@ -217,30 +220,36 @@ export const TOOLS = [
   {
     name: 'get_project',
     title: 'Read a project',
-    description: 'One project: settings, tracks (top of the list is drawn on top) with their clips, media, compositions, markers and captions summary. With comp_id: the inside of one composition instead. Use the ids it returns with the other tools. Returns `version` for base_version.',
+    description: 'One project: settings, tracks (top of the list is drawn on top) with their clips, media, compositions, markers and captions summary. With comp_id: the inside of one composition instead. Use the ids it returns with the other tools. Returns `version` for base_version. It can be long: get_design_notes is the short way in. from and to give only the clips of that part; since_version only what changed since the version you have read.',
     scope: 'read',
-    inputSchema: obj({ ...P, comp_id: COMP_ARG }, ['project_id']),
+    inputSchema: obj({ ...P, comp_id: COMP_ARG, from: { type: 'number', description: 'Timeline seconds: only the clips from here' }, to: { type: 'number', description: 'to here' }, since_version: { type: 'integer', description: 'The version you read before: only what is different comes back' } }, ['project_id']),
     annotations: { readOnlyHint: true },
     run: async (user, a) => {
       const { project, doc } = await loadProject(user.id, projectId(a));
       const view = readDoc(doc, a);
       if (view !== doc) return { ...describe(view, project.version), comp_id: a.comp_id, name: doc.comps.find((e) => e.id === a.comp_id).name };
       const uploads = uploadsOf(user.id, doc.id);
-      return { ...describe(doc, project.version), ...(doc.comps?.length ? { compositions: describeComps(doc) } : {}), ...(uploads.length ? { uploads } : {}) };
+      const full = { ...describe(doc, project.version), ...(doc.comps?.length ? { compositions: describeComps(doc) } : {}), ...(uploads.length ? { uploads } : {}) };
+      const since = a.since_version != null ? sinceVersion(user, doc.id, full, num(a.since_version, 'since_version', { min: 0 })) : null;
+      if (since) { remember(user, doc.id, full); return since; }
+      if (a.from === undefined && a.to === undefined) { remember(user, doc.id, full); return full; }
+      const from = a.from !== undefined ? num(a.from, 'from', { min: 0 }) : 0;
+      return partOf(full, from, a.to !== undefined ? num(a.to, 'to', { min: from }) : Infinity);
     },
   },
   {
     name: 'list_catalog',
     title: 'List effects, transitions, filters…',
-    description: 'What can be applied: transitions, effects, filters (colour looks), text_animations, text_animators (letter by letter, for set_text_animator), text_styles (ready-made looks for text, Hindi ones too), caption_templates, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
+    description: 'What can be applied: transitions, effects, filters (colour looks), clip_animations (100 for any whole clip, for animate_clips), text_animations, text_animators (letter by letter, for set_text_animator), text_styles (ready-made looks for text, Hindi ones too), caption_templates, fonts, social_guides (the safe area of Instagram Reels, YouTube Shorts, TikTok and others), motion (animated graphics for add_motion), maps (settings, places and countries for add_map), layer_effects (After Effects style effects for add_layer_effect), shapes, blend_modes, animation (everything set_keyframes can animate, and the eases) and expressions. With id: the settings of that one motion graphic or layer effect.',
     scope: 'read',
-    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'text_animations', 'text_animators', 'text_styles', 'caption_templates', 'fonts', 'social_guides', 'sound_effects', 'music_styles', 'voices', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
+    inputSchema: obj({ kind: { type: 'string', enum: ['transitions', 'effects', 'filters', 'clip_animations', 'text_animations', 'text_animators', 'text_styles', 'caption_templates', 'fonts', 'social_guides', 'sound_effects', 'music_styles', 'voices', ...LAYER_CATALOG_KINDS] }, id: { type: 'string', description: 'For motion and layer_effects: one id, to get its settings' } }, ['kind']),
     annotations: { readOnlyHint: true },
     run: async (_u, a) => {
       switch (a.kind) {
         case 'transitions': return { transitions: TRANSITIONS.map((t) => ({ id: t.id, name: t.name, pack: t.cat, about: TRANSITION_ABOUT[t.id], sound: transitionSound(t.id) || undefined })), eases: TRANSITION_EASES.map(([v]) => v) };
         case 'effects': return { effects: EFFECTS.map((e) => ({ type: e.type, name: e.name, group: e.group, about: EFFECT_ABOUT[e.type] })) };
         case 'filters': return { filters: FILTERS.map((f) => ({ id: f.id, name: f.name, about: FILTER_ABOUT[f.id] })) };
+        case 'clip_animations': return clipAnimations();
         case 'text_animations': return { in: TEXT_ANIMS.in.map(([v]) => v), out: TEXT_ANIMS.out.map(([v]) => v), loop: TEXT_ANIMS.loop.map(([v]) => v), about: TEXT_ANIM_ABOUT, about_loops: LOOP_ANIM_ABOUT };
         case 'text_styles': return { text_styles: TEXT_STYLES.map((s) => ({ id: s.id, name: s.name, category: s.category, font: s.style.font, about: TEXT_STYLE_ABOUT[s.id] })), use: 'add_text style.preset, or update_clip text.preset (the words stay)' };
         case 'text_animators': return animatorCatalog();
@@ -813,6 +822,8 @@ export const TOOLS = [
   ...PHOTO_TOOLS,
   ...ACCOUNT_TOOLS,
   ...skillTools(() => TOOLS_BY_NAME),
+  ...NOTE_TOOLS,
+  ...ANIM_TOOLS,
   {
     name: 'batch_edit',
     title: 'Make several edits at once',

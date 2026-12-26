@@ -58,7 +58,7 @@ function emptyParts(doc, from, to) {
   return out;
 }
 
-function problemsOf(doc, from, to) {
+export function problemsOf(doc, from, to) {
   const list = [];
   const kept = soloHides(doc.tracks, doc.clips);
   if (kept) list.push({ problem: 'solo_is_on', detail: `${kept} layer${kept === 1 ? ' is' : 's are'} not shown, in the export too, because others are soloed. Turn solo off with update_track / set_layer, unless the user wants it` });
@@ -95,7 +95,7 @@ export function ideasFor(doc, from, to) {
   if (length > 5 && !clips.some((c) => c.kind === 'audio' || (c.kind === 'video' && !c.audio?.muted))) out.push({ idea: 'no_sound', detail: 'There is no sound at all. add_music covers the video in one call; add_sfx puts sounds on what happens; add_voiceover when a voice suits it' });
   else if (length > 10 && seen.length > 4 && !clips.some((c) => c.kind === 'audio' && c.duration < 4)) out.push({ idea: 'no_sound_effects', detail: 'Nothing makes a sound when it appears. A few effects on cuts and titles (add_sfx) make it feel finished' });
   // stretches in which nothing starts, ends or moves; footage moves by itself
-  const moving = (c) => c.kind === 'video' || c.kind === 'compound' || c.kind === 'motion' || c.kenBurns || c.expr || (c.text?.anim?.loop && c.text.anim.loop !== 'none') || (c.text?.advanced && c.text.animators?.length);
+  const moving = (c) => c.kind === 'video' || c.kind === 'compound' || c.kind === 'motion' || c.kenBurns || c.moves?.loop || c.expr || (c.text?.anim?.loop && c.text.anim.loop !== 'none') || (c.text?.advanced && c.text.animators?.length);
   const times = [from, to];
   for (const c of seen) {
     times.push(c.start, clipEnd(c));

@@ -96,6 +96,16 @@ const reads = (w, mp, L, own) => {
   return mp * c * c * (w.canvas + w.fx * L.fx * L.fx);
 };
 
+// pictures for the Assistant are being drawn on this device: a context lost now is not the effects' fault
+let capturing = 0, capturedAt = -1e6;
+export function whileCapturing(run) {
+  capturing++;
+  return Promise.resolve().then(run).finally(() => {
+    capturing--;
+    capturedAt = performance.now();
+  });
+}
+
 const MARK = 'studio.fxGuard';
 const readMark = () => {
   try {
@@ -141,7 +151,7 @@ export class GpuGuard {
       if (!this.engines.includes(engine)) return;
       this.forget();
       // a context taken from a tab in the background says nothing about the effects
-      if (document.hidden || performance.now() - (this.shownAt ?? -1e6) < 3000) setTimeout(this.redraw, 300);
+      if (document.hidden || capturing || performance.now() - capturedAt < 2000 || performance.now() - (this.shownAt ?? -1e6) < 3000) setTimeout(this.redraw, 300);
       else this.strike();
     });
     this.onVisible = () => {

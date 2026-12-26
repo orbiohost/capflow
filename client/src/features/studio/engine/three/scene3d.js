@@ -10,6 +10,7 @@
  * included) as its texture; extruded layers get real geometry traced from that picture's
  * outline; model layers load glTF, OBJ, FBX, USD, STL and PLY. Three.js is loaded only when a project uses 3D.
  */
+import { movesAt } from '@framity/shared/studio/moves';
 import { clipEnd, valueAt } from '../../model';
 import { liveCamera } from '@framity/shared/studio/layers';
 import { turnOf } from '../layerMath';
@@ -354,6 +355,7 @@ export function flatLayer(clip) {
     motionBlur: false,
     threeD: false,
     kenBurns: null,
+    movesFlat: true,
   };
 }
 
@@ -491,12 +493,13 @@ export class Renderer3D {
       const box = c.box || { x: 0, y: 0, w: 1, h: 1 };
       const restX = (box.x + box.w / 2) * PW, restY = (box.y + box.h / 2) * PH;
       const outer = new THREE.Object3D();
-      const px = restX + valueAt(c, 'x', lt) * PW, py = restY + valueAt(c, 'y', lt) * PH;
+      const mv = c.moves ? movesAt(c, lt, { W: PW, H: PH }) || {} : {};
+      const px = restX + (valueAt(c, 'x', lt) + (mv.x || 0)) * PW, py = restY + (valueAt(c, 'y', lt) + (mv.y || 0)) * PH;
       outer.position.copy(P(px, py, c.threeD || c.kind === 'camera' || c.kind === 'light' || c.kind === 'model' ? valueAt(c, 'z', lt) : 0));
       const is3 = c.threeD || c.kind === 'model' || c.kind === 'camera' || c.kind === 'light';
-      outer.rotation.set(is3 ? rad(valueAt(c, 'rx', lt)) : 0, is3 ? -rad(valueAt(c, 'ry', lt)) : 0, -rad(turnOf(all, c, t, PW, PH) ?? valueAt(c, 'rotation', lt)), 'XYZ');
-      const s = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scale', lt);
-      const sy = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scaleY', lt);
+      outer.rotation.set(is3 ? rad(valueAt(c, 'rx', lt) + (mv.rx || 0)) : 0, is3 ? -rad(valueAt(c, 'ry', lt) + (mv.ry || 0)) : 0, -rad((turnOf(all, c, t, PW, PH) ?? valueAt(c, 'rotation', lt)) + (mv.r || 0)), 'XYZ');
+      const s = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scale', lt) * (mv.sx ?? 1);
+      const sy = c.kind === 'camera' || c.kind === 'light' ? 1 : valueAt(c, 'scaleY', lt) * (mv.sy ?? 1);
       outer.scale.set(s * (c.transform.flipH ? -1 : 1), sy * (c.transform.flipV ? -1 : 1), s);
       const inner = new THREE.Object3D();
       inner.position.set(-(valueAt(c, 'ax', lt) * PW) - (restX - PW / 2), valueAt(c, 'ay', lt) * PH + (restY - PH / 2), 0);
@@ -687,7 +690,7 @@ export class Renderer3D {
       const lt = local(c);
       const n = nodeOf(c);
       const mat = { ...MATERIAL_DEFAULTS, ...(c.material || {}) };
-      const opacity = Math.max(0, Math.min(1, valueAt(c, 'opacity', lt))) * (c.dim ?? 1);
+      const opacity = Math.max(0, Math.min(1, valueAt(c, 'opacity', lt))) * (c.moves ? movesAt(c, lt)?.o ?? 1 : 1) * (c.dim ?? 1);
       if (c.kind === 'model') {
         const m = isMesh(c) ? MESH_FIT : models.get(c.mediaId);
         if (!m || typeof m === 'string') {

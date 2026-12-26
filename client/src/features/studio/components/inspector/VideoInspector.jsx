@@ -38,7 +38,6 @@ import { canClone, hasCloner, newCloner } from '@framity/shared/studio/cloner';
 import { findClip, localTime } from '../../scope';
 import { compFrame } from '@framity/shared/studio/comps';
 import { AlignButtons, useAlign } from '../AlignTools';
-import { MotionPresetsButton } from './MotionPresets';
 import { pairKeys, pathKeys, smoothPath, straightPath } from '@framity/shared/studio/motionPath';
 
 const S = () => useStudio.getState();
@@ -196,10 +195,10 @@ export function VideoBasicTab({ clip, local }) {
       <Card
         title="Transform"
         defaultOpen
-        actions={<>{!['null', 'camera', 'light', 'model'].includes(clip.kind) && <MotionPresetsButton clip={clip} />}<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
+        actions={<CardAction title="Reset position, scale, rotation and anchor point" onClick={() => upd(clip, (c) => {
           c.transform = { ...DEFAULT_TRANSFORM, opacity: c.transform.opacity };
           for (const k of ['x', 'y', 'scale', 'scaleY', 'rotation', 'ax', 'ay']) delete c.keyframes[k];
-        })}><ResetIcon className="w-3.5 h-3.5" /></CardAction></>}
+        })}><ResetIcon className="w-3.5 h-3.5" /></CardAction>}
       >
         <AlignRow />
         <ScaleRows clip={clip} local={local} />

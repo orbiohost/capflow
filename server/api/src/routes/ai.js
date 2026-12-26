@@ -20,6 +20,7 @@
 //   POST   /api/ai/assist                   { projectId, text, mode, selected, time, comp, range } -> { request }
 //   GET    /api/ai/assist/:id               how far it is; DELETE stops it
 //   POST   /api/ai/assist/:id/go-on | undone
+//   GET    /api/ai/notes?project=           the design notes of a project; PUT { projectId, own } | { projectId, remove }
 //
 // The steps themselves: lib/ai/runner.js. The switch and the prices: Admin -> AI Editor.
 import express, { Router } from 'express';
@@ -35,6 +36,7 @@ import { photosToCut } from '../lib/ai/cutouts.js';
 import { generate, hasGemini } from '../lib/ai/gemini.js';
 import { answerQuestion, editPlan, fill, makePlan, planSeconds, remakeScene } from '../lib/ai/plan.js';
 import { cleanLink } from '../lib/ai/productLink.js';
+import { notesIn, notesText, removeDecision, setOwn } from '../lib/designNotes.js';
 import { contextOf, dropFiles, finishVideo, plannerOf, readEdit, stopEdit, wake, writeEdit } from '../lib/ai/runner.js';
 import { spentToday } from '../lib/ai/spend.js';
 import { HttpError, badRequest, notFound } from '../lib/errors.js';
@@ -43,7 +45,7 @@ import { currentUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { aiEditorFor, getAiEditor } from '../lib/settings.js';
 import { charge, hasVoice } from '../lib/speech.js';
-import { cleanId, parseJson } from '../lib/studioProjects.js';
+import { cleanId, loadProject, parseJson } from '../lib/studioProjects.js';
 
 const router = Router();
 const HOUR = 3600_000;
@@ -452,6 +454,7 @@ router.post('/assist', perUser('assist', 80), async (req, res) => {
       projectId: cleanId(b.projectId, 'project'), text, mode: oneOf({ quick: 'lite', smart: 'high' }[b.mode] || b.mode, ['auto', 'lite', 'high'], 'auto'), time: seconds(b.time),
       selected: (Array.isArray(b.selected) ? b.selected : []).slice(0, 20).map((s) => cleanId(s, 'clip')), comp: b.comp ? cleanId(b.comp, 'composition') : null,
       range: Array.isArray(b.range) && b.range.length === 2 && Number(b.range[1]) > Number(b.range[0]) ? b.range.map(seconds) : null,
+      files: (Array.isArray(b.files) ? b.files : []).slice(0, 10).map((s) => cleanId(s, 'file')),
     }, { admin: isAdmin(req) }),
   });
 });
@@ -459,5 +462,16 @@ router.get('/assist/:id', async (req, res) => res.json({ request: await assistJo
 router.delete('/assist/:id', (req, res) => { stopAssist(req.user.id, req.params.id); res.json({ ok: true }); });
 router.post('/assist/:id/go-on', (req, res) => { goOn(req.user.id, req.params.id); res.json({ ok: true }); });
 router.post('/assist/:id/undone', async (req, res) => { await markUndone(req.user.id, req.params.id); res.json({ ok: true }); });
+
+// ---- design notes ---
+
+const notesOut = (row) => { const n = notesIn(row), doc = parseJson(row.doc, {}); return { own: n.own, made: n.made.map(({ id, text, from }) => ({ id, text, from: from === 'app' ? 'app' : 'assistant' })), text: notesText(doc, n) }; };
+router.get('/notes', async (req, res) => res.json(notesOut((await loadProject(req.user.id, cleanId(req.query.project, 'project'))).project)));
+router.put('/notes', async (req, res) => {
+  const b = req.body || {}, id = cleanId(b.projectId, 'project');
+  if (typeof b.own === 'string') await setOwn(req.user.id, id, b.own);
+  if (b.remove) await removeDecision(req.user.id, id, String(b.remove).slice(0, 40));
+  res.json(notesOut((await loadProject(req.user.id, id)).project));
+});
 
 export default router;

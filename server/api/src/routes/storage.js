@@ -13,7 +13,8 @@
 //   PATCH  /api/storage/files/:id              { name }
 //   DELETE /api/storage/files/:id              (from a project folder: the editor drops it too)
 //   POST   /api/storage/files/:id/use          { studioId, mediaId } the editor takes a file into a project
-//   POST   /api/storage/studio/:clientId/sync  { name, captionId? } the editor's view of its folder
+//   POST   /api/storage/files/:id/release      { studioId, mediaId } it could not be fetched: free for the next try
+//   POST   /api/storage/studio/:clientId/sync  { name, captionId?, media? } the editor's view of its folder
 import { Router } from 'express';
 import crypto from 'crypto';
 import path from 'path';
@@ -22,8 +23,10 @@ import { badRequest, HttpError } from '../lib/errors.js';
 import { assertStorageFor, currentUsage, storageUsage } from '../lib/plans.js';
 import { rateLimit } from '../lib/rate-limit.js';
 import { addPartRoutes, readUploadToken, startDirectUpload, tooBigForToken } from '../lib/direct-upload.js';
+import { projectDownloads } from '../lib/imports.js';
 import { deleteKeys, objectSize, userKey } from '../lib/s3.js';
 import {
+  ATTACH_GRACE_MS,
   backfillProjectFolders,
   cleanFileMeta,
   cleanFileName,
@@ -299,13 +302,44 @@ router.post('/files/:id/use', async (req, res) => {
   res.json({ key: media?.key || file.key });
 });
 
+// The editor took a file and could not fetch it (weak network, the page closed): the file is free
+// again. Without this it stayed marked as taken and never reached the project.
+router.post('/files/:id/release', async (req, res) => {
+  const userId = req.user.id;
+  const file = await findOwnFile(req.params.id, userId);
+  const studioId = cleanId(req.body?.studioId, 'project');
+  const mediaId = cleanId(req.body?.mediaId, 'media id');
+  const target = await prisma.folder.findFirst({ where: { userId, studioId } });
+  if (target) await freeFile(userId, studioId, target.id === file.folderId ? file : await prisma.storageFile.findFirst({ where: { userId, folderId: target.id, mediaId } }), mediaId);
+  res.json({ ok: true });
+});
+
+/** Take back that an editor has a file; a copy made for it out of another folder goes. */
+async function freeFile(userId, studioId, file, mediaId) {
+  if (!file || file.mediaId !== mediaId || file.inProject || file.source === 'caption') return;
+  if (file.source === 'studio') await prisma.storageFile.deleteMany({ where: { id: file.id, inProject: { not: true } } });
+  else await prisma.storageFile.updateMany({ where: { id: file.id, mediaId, inProject: { not: true } }, data: { mediaId: null } });
+  await prisma.studioMedia.deleteMany({ where: { userId, mediaId, projectId: studioId } });
+}
+
 // The editor's view of its project folder: what was added (no mediaId yet) and what was deleted
 router.post('/studio/:clientId/sync', async (req, res) => {
   const clientId = cleanId(req.params.clientId, 'project');
   const captionId = clientId.startsWith('p_cf_') ? clientId.slice(5) : ID.test(String(req.body?.captionId ?? '')) ? req.body.captionId : null;
   const folder = await ensureStudioFolder(req.user.id, clientId, { name: req.body?.name, captionId });
-  const files = await prisma.storageFile.findMany({ where: { folderId: folder.id }, orderBy: { createdAt: 'asc' } });
+  const { downloads, timeline } = await projectDownloads(req.user.id, clientId);
+  let files = await prisma.storageFile.findMany({ where: { folderId: folder.id }, orderBy: { createdAt: 'asc' } });
+  // taken long ago by an editor that never got it into the project (closed halfway): offer it again.
+  // The editor asking says what it holds itself, saved or not.
+  if (Array.isArray(req.body?.media)) {
+    const held = new Set(req.body.media.map(String));
+    const stuck = files.filter((f) => f.mediaId && !f.inProject && f.source === 'upload' && !held.has(f.mediaId) && Date.now() - new Date(f.updatedAt).getTime() > ATTACH_GRACE_MS);
+    for (const f of stuck) await freeFile(req.user.id, clientId, f, f.mediaId);
+    if (stuck.length) files = await prisma.storageFile.findMany({ where: { folderId: folder.id }, orderBy: { createdAt: 'asc' } });
+  }
   res.json({
+    downloads,
+    timeline,
     folder: { id: folder.id, name: folder.name, projectId: folder.projectId ?? null, removedMediaIds: folder.removedMediaIds || [] },
     files: files.map((f) => fileOut(f)),
   });

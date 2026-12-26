@@ -9,6 +9,7 @@ import { MediaPreview } from './MediaPreview';
 import { CompRow, CompTile, compItems } from './Compositions';
 import { StorageImportDialog } from './StorageImport';
 import { LinkImportDialog } from './LinkImport';
+import { dismissDownload, retryDownload } from '../../storage';
 import { useAuth } from '@/components/AuthProvider';
 import { useOpenStudio, useStudio } from '../../store';
 import { formatTime, fpsLabel } from '../../model';
@@ -54,6 +55,39 @@ function ImportProgress() {
       </div>
     );
   });
+}
+
+const DOWNLOAD_STEP = { queued: 'Waiting to start', downloading: 'Downloading', joining: 'Joining picture and sound', saving: 'Almost here' };
+
+/** Videos the downloader is bringing into this project, before they are in Media. */
+export function Downloads() {
+  const t = useT();
+  const list = useStudio((s) => s.downloads);
+  if (!list.length) return null;
+  return (
+    <ul className="st-dl">
+      {list.map((d) => {
+        const bad = d.status === 'failed' || d.status === 'missed';
+        const pct = Math.round((d.progress || 0) * 100);
+        return (
+          <li key={d.id} data-bad={bad || undefined}>
+            <span className="st-dl-pic">{d.thumbnail ? <img src={d.thumbnail} alt="" referrerPolicy="no-referrer" draggable={false} /> : <Film className="w-4 h-4" />}</span>
+            <span className="st-dl-text">
+              <b>{d.title}</b>
+              <span role="status">{bad ? t(d.error) : `${t(DOWNLOAD_STEP[d.status] || 'Downloading')}${d.status === 'downloading' ? ` ${pct}%` : ''}`}</span>
+              {!bad && <i><span style={{ width: `${Math.max(3, pct)}%` }} /></i>}
+              {bad && (
+                <span className="st-dl-acts">
+                  <button type="button" onClick={() => retryDownload(d)}>{t('Try again')}</button>
+                  <button type="button" onClick={() => dismissDownload(d)}>{t('Remove')}</button>
+                </span>
+              )}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 const ACCEPT = MEDIA_ACCEPT_3D;
@@ -377,6 +411,7 @@ export function MediaPanel() {
 
       {/* items */}
       <div className="flex-1 min-h-0 st-scroll p-2">
+        <Downloads />
         <ImportProgress />
         {list.length === 0 && (
           everything.length ? (

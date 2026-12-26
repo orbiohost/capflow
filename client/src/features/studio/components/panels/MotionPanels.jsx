@@ -6,10 +6,10 @@
  * export: a still frame at rest, the animation looping while hovered or focused.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, MousePointerClick, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
+import { AppWindow, ArrowLeftRight, ChevronLeft, ChevronRight, Flag, BarChart3, Car, CircleDot, Flame, Globe, Heading, Map as MapIcon, Maximize, PenLine, Plane, Plus, Ship, Sparkles, TrainFront } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../../store';
 import { addClip } from '../../actions';
-import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields } from '../../engine/motion';
+import { MOTION, MOTION_BY_ID, MOTION_GROUPS, drawMotionThumb, motionFields, motionPhoto } from '../../engine/motion';
 import { PLACES, findPlace, onMapData } from '../../engine/mapData';
 import { Dropdown } from '../ui';
 import { DEVICES } from '@framity/shared/studio/mockups';
@@ -25,8 +25,17 @@ const restTime = (g, dur) => (g.map ? dur * 0.55 : g.full ? Math.min(dur * 0.5, 
  * A live canvas preview. `playing`: loop the animation; otherwise a still frame. Nothing is drawn
  * while the panel is hidden (another tool is open), so a looping preview costs nothing then.
  */
-function MotionThumb({ type, overrides, playing, w = 160, h = 90 }) {
+function MotionThumb({ type, overrides, playing: asked, live = false, w = 160, h = 90 }) {
   const ref = useRef(null);
+  // live: without a mouse there is no hovering, so what is in view plays
+  const [inView, setInView] = useState(false);
+  useEffect(() => {
+    if (!live || !matchMedia('(hover: none)').matches || matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    const io = new IntersectionObserver(([e]) => setInView(e.isIntersecting), { threshold: 0.6 });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [live]);
+  const playing = asked || inView;
   const [mapTick, setMapTick] = useState(0);
   const g = MOTION_BY_ID[type];
   useEffect(() => (g?.map ? onMapData(() => setMapTick((n) => n + 1)) : undefined), [g]);
@@ -47,21 +56,24 @@ function MotionThumb({ type, overrides, playing, w = 160, h = 90 }) {
       frame(restTime(g, dur));
       return;
     }
-    let raf = 0;
-    const t0 = performance.now();
+    let raf = 0, drawn = 0;
+    const t0 = performance.now(), gap = asked ? 0 : 40;
     const tick = (now) => {
       raf = requestAnimationFrame(tick);
-      if (!canvas.offsetParent) return;
+      if (!canvas.offsetParent || now - drawn < gap) return;
+      drawn = now;
       // the whole animation, a short hold on the last frame, then again
       frame(Math.min(dur - 0.001, ((now - t0) / 1000) % (dur + 0.6)));
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [type, overrides, playing, g, mapTick, w, h]);
+  }, [type, overrides, playing, asked, g, mapTick, w, h]);
+  // the picture in it can come a moment later
+  useEffect(() => { motionPhoto(overrides)?.then(() => setMapTick((n) => n + 1)); }, [overrides]);
   return <canvas ref={ref} width={w} height={h} className="st-fx-canvas" />;
 }
 
-function useHover() {
+export function useHover() {
   const [hovered, setHovered] = useState(null);
   const bind = (id) => ({
     onMouseEnter: () => setHovered(id),
@@ -72,11 +84,11 @@ function useHover() {
   return [hovered, bind];
 }
 
-function Tile({ id, type, overrides, name, hot, full, dur, playing, hover, onAdd }) {
+export function Tile({ id, type, overrides, name, hot, full, dur, playing, live, hover, onAdd }) {
   return (
     <button type="button" className="st-mg-tile" title={`Add “${name}” at the playhead`} onClick={onAdd} {...hover(id)}>
       <span className="st-mg-frame">
-        <MotionThumb type={type} overrides={overrides} playing={playing} />
+        <MotionThumb type={type} overrides={overrides} playing={playing} live={live} />
         <span className="st-mg-badges">
           {hot && <span className="st-mg-badge hot" title="Trending"><Flame className="w-2.5 h-2.5" /></span>}
           {full && <span className="st-mg-badge" title="Covers the whole frame"><Maximize className="w-2.5 h-2.5" /></span>}
@@ -89,7 +101,7 @@ function Tile({ id, type, overrides, name, hot, full, dur, playing, hover, onAdd
   );
 }
 
-function addMotion(type, overrides = {}, label) {
+export function addMotion(type, overrides = {}, label) {
   addClip('motion', motionFields(type, overrides));
   S().notify(`${label || MOTION_BY_ID[type].name} added: customise it in the inspector`);
 }
@@ -102,7 +114,8 @@ const MOCKUPS = DEVICES.map(([device, name]) => ({
   overrides: { device, theme: device === 'phone' || device === 'tablet' ? 'dark' : 'light', size: device === 'phone' ? 0.85 : 0.62 },
   add: () => addMockup(device),
 }));
-const GRAPHICS = [...MOTION.filter((g) => !g.map && g.id !== 'device'), ...MOCKUPS];
+// (Social has a tab of its own next to Text and Stickers: SocialPanel.jsx)
+const GRAPHICS = [...MOTION.filter((g) => !g.map && g.id !== 'device' && g.group !== 'Social'), ...MOCKUPS];
 
 export function MotionPanel() {
   const [view, setView] = useState(() => {
@@ -150,7 +163,7 @@ export function MotionPanel() {
 
 // ---- graphics -----------------------------------------------------------------------------------
 
-const GROUP_ICONS = { Social: MousePointerClick, Annotate: PenLine, Data: BarChart3, Titles: Heading, Product: AppWindow };
+const GROUP_ICONS = { Annotate: PenLine, Data: BarChart3, Titles: Heading, Product: AppWindow };
 // the category dropdown: All, Trending, then the groups
 const FILTERS = [['all', 'All'], ['hot', 'Trending'], ...MOTION_GROUPS];
 // tiles a section shows in the All view before "See all"

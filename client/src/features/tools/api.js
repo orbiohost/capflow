@@ -9,11 +9,11 @@ export const importsApi = {
   /** studioId: only one Studio project's downloads */
   list: (studioId) => api(`/api/imports${studioId ? `?studioId=${encodeURIComponent(studioId)}` : ''}`).then((d) => d.jobs),
   get: (id) => api(`/api/imports/${encodeURIComponent(id)}`).then((d) => d.job),
-  /** destination: storage | project (with studioId, projectName) | device; clip: { start, end } for a part, null for the whole video */
-  start: (id, { quality, destination, studioId, projectName, clip = null }) =>
+  /** destination: storage | project (with studioId, projectName, onTimeline) | device; clip: { start, end } for a part, null for the whole video */
+  start: (id, { quality, destination, studioId, projectName, onTimeline = false, clip = null }) =>
     api(`/api/imports/${encodeURIComponent(id)}/start`, {
       method: 'POST',
-      body: { quality, destination, confirmed: true, ...(destination === 'project' ? { studioId, projectName } : {}), ...(clip ? { clip } : {}) },
+      body: { quality, destination, confirmed: true, ...(destination === 'project' ? { studioId, projectName, onTimeline } : {}), ...(clip ? { clip } : {}) },
     }).then((d) => d.job),
   cancel: (id) => api(`/api/imports/${encodeURIComponent(id)}/cancel`, { method: 'POST' }).then((d) => d.job),
   retry: (id) => api(`/api/imports/${encodeURIComponent(id)}/retry`, { method: 'POST' }).then((d) => d.job),

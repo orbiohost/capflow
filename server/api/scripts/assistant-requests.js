@@ -45,6 +45,21 @@ const news = (a, b, path = '') => (a && typeof a === 'object' ? Object.entries(a
 const diff = (d, b, id) => news(clip(d, id), clip(b, id));
 const has = (o, re) => re.test(JSON.stringify(o));
 
+/** Someone who talks for 20 seconds (seconds 5 to 25 of the file), then the shop. The words and the shots are known. */
+export function talk() {
+  const doc = advert(), main = doc.tracks.find((t) => t.main).id, gone = new Set(['c_a', 'c_b', 'c_c', 'c_name', 'c_price', 'c_end']);
+  doc.media.push({ id: 'm_talk', name: 'Interview.mp4', kind: 'video', type: 'video', width: 1080, height: 1920, duration: 40, hasAudio: true });
+  doc.clips = doc.clips.filter((c) => !gone.has(c.id));
+  doc.clips.push({ ...makeClip('video', { mediaId: 'm_talk', start: 0, duration: 20 }), id: 'c_talk', trackId: main, in: 5 }, { ...makeClip('video', { mediaId: 'm_a', start: 20, duration: 5 }), id: 'c_shop', trackId: main });
+  const line = (id, start, end, text) => { const words = text.split(' '), each = (end - start) / words.length; return { id, start, end, text, words: words.map((word, i) => ({ word, start: start + i * each, end: start + (i + 1) * each })) }; };
+  doc.captions = { ...doc.captions, enabled: false, mediaId: 'm_talk', segments: [line('s1', 6, 8, 'Hello friends welcome back to my shop'), line('s2', 9, 12, 'um this kurta is pure cotton'), line('s3', 14, 17, 'the price is only seven hundred rupees'), line('s4', 20, 23, 'order now on our website')] };
+  return doc;
+}
+export const TALK_NOTES = JSON.stringify({ own: '', made: [], seen: {
+  m_talk: { about: 'A man presents a blue kurta', looked: [[0, 40]], shots: [{ from: 0, to: 13, what: 'a man speaks to the camera in a shop' }, { from: 13, to: 19, what: 'close-up of a blue kurta' }, { from: 19, to: 40, what: 'the man points at the camera' }] },
+  m_a: { about: 'The front of a shop', looked: [[0, 20]], shots: [{ from: 0, to: 20, what: 'the front of a shop in a street' }] },
+} });
+
 /** same: nothing may change; for all others something must, and the check may not be true before. [mode of the editor, request, check(after, before, reply), { selected, time }] */
 export const REQUESTS = [
   ['basic', 'Make the title bigger and yellow', (d, b) => bigger(d, b, 'c_title') && yellow(text(d, 'c_title').color), { selected: ['c_title'] }],
@@ -97,7 +112,7 @@ export const REQUESTS = [
   ['timeline', 'Put the title on top of all other layers', (d) => { const at = (id) => d.tracks.findIndex((x) => x.id === clip(d, id).trackId), rows = ['c_name', 'c_price', 'c_end', 'c_a'].map(at); return rows.every((r) => r !== at('c_title')) && rows.every((r) => at('c_title') < r); }, { selected: ['c_title'] }],
   ['timeline', 'There is an empty gap for text between 9.5 and 10 seconds, let the price stay until 10', (d) => Math.abs(clip(d, 'c_price').start + clip(d, 'c_price').duration - 10) < 0.05, {}],
   // animation made by hand, and ready-made motion graphics
-  ['motion', 'Animate the title: it flies in from the left in half a second, overshoots a little and settles', (d) => (clip(d, 'c_title').keyframes?.x || []).length >= 2 && clip(d, 'c_title').keyframes.x[0].v < -0.4, { selected: ['c_title'] }],
+  ['motion', 'Animate the title: it flies in from the left in half a second, overshoots a little and settles', (d) => clip(d, 'c_title').moves?.in?.id === 'slideRight' || clip(d, 'c_title').keyframes?.x?.[0].v < -0.4, { selected: ['c_title'] }],
   ['motion', 'Make the price grow to 1.3 times at 6 seconds and go back to normal at 6.5', (d) => { const k = clip(d, 'c_price').keyframes?.scale || [], n = clip(d, 'c_price').transform.scale ?? 1; return k.length >= 3 && Math.max(...k.map((x) => x.v)) > n * 1.2 && Math.abs(k.at(-1).v - n) < 0.05 * n; }, { selected: ['c_price'], time: 6 }],
   ['motion', 'Keyframe the title: opacity 0 to 100 and move up from below at the same time, during the first second', (d) => ['opacity', 'y'].every((k) => keys(clip(d, 'c_title')).includes(k)) && clip(d, 'c_title').keyframes.y[0].v > clip(d, 'c_title').keyframes.y.at(-1).v, { selected: ['c_title'] }],
   ['motion', 'Add a lower third with the name Ravi Sharma and the job Shop owner at 10 seconds', (d, b) => has(added(d, b), /Ravi Sharma/) && has(added(d, b), /Shop owner/i), { time: 10 }],
@@ -106,4 +121,22 @@ export const REQUESTS = [
   ['motion', 'Move the price along a curved path from left to right', (d, b) => { const k = clip(d, 'c_price').keyframes || {}; return (k.x?.length >= 2 && k.y?.length >= 2) || has(diff(d, b, 'c_price'), /path/i); }, { selected: ['c_price'] }],
   ['motion', 'Add a subscribe button animation at the bottom at 11 seconds', (d, b) => added(d, b).length > 0 && has(added(d, b), /subscribe/i), { time: 11 }],
   ['motion', 'title ko upar neeche float karao', (d, b) => has(diff(d, b, 'c_title'), /float|wiggle|sin\(|loop|expr/i) || keys(clip(d, 'c_title')).includes('y'), { selected: ['c_title'] }],
+  // the ready-made animations (or the same thing with other tools)
+  ['ready', 'Make the title pop in and fade out at the end', (d) => { const c = clip(d, 'c_title'); return (/pop/i.test(c.moves?.in?.id || c.text.anim?.in) || keys(c).includes('scale')) && (/fade/i.test(c.moves?.out?.id || c.text.anim?.out) || keys(c).includes('opacity')); }, {}],
+  ['ready', 'Slow zoom on every video', (d) => ['c_a', 'c_b', 'c_c'].every((id) => clip(d, id).moves?.loop?.id === 'slowZoom' || clip(d, id).kenBurns || clip(d, id).keyframes?.scale?.length > 1), {}],
+  ['ready', 'Give the price a punch 2 seconds after it appears', (d) => { const c = clip(d, 'c_price'); return Math.abs((c.moves?.hit?.delay ?? -9) - 2) < 0.6 || c.keyframes?.scale?.some((k) => Math.abs(k.t - 2) < 0.7); }, {}],
+  ['ready', 'price ko lagatar heartbeat jaisa animation do', (d) => { const c = clip(d, 'c_price'); return !!c.moves?.loop || c.text.anim?.loop === 'pulse' || c.keyframes?.scale?.length > 3 || !!c.expr; }, {}],
+  // what is said and shown, and when. doc: another project than the advert
+  ...[
+    ['Add the text "Pure cotton" exactly when he says pure cotton', (d, b) => added(d, b).some((c) => /pure cotton/i.test(c.text?.content || '') && Math.abs(c.start - 6) < 0.4), {}],
+    ['When does he talk about the price?', (d, b, r) => /\b9\b/.test(r), { same: true }],
+    ['Zoom in slowly on the close-up of the kurta', (d) => d.clips.some((c) => { const k = c.keyframes?.scale || []; return c.kind === 'video' && k.length > 1 && Math.abs(c.start + k[0].t - 8) < 1 && c.start + k.at(-1).t < 15; }), {}],
+    ['Show the text "Order now" from the moment he says order now until this clip ends', (d, b) => added(d, b).some((c) => /order now/i.test(c.text?.content || '') && Math.abs(c.start - 15) < 0.5 && Math.abs(c.start + c.duration - 20) < 0.5), { selected: ['c_talk'], time: 15 }],
+    ['Which part of the file does the interview clip use?', (d, b, r) => /\b5\b/.test(r) && /\b25\b/.test(r), { same: true }],
+    ['Jab wo price bolta hai tab screen par ₹700 dikhao', (d, b) => added(d, b).some((c) => /700/.test(c.text?.content || JSON.stringify(c.motion || '')) && c.start > 8.5 && c.start < 11.6), {}],
+    ['What can be seen at 10 seconds?', (d, b, r) => /kurta/i.test(r), { same: true, time: 2 }],
+    ['Split the interview where he starts to talk about the price', (d) => d.clips.some((c) => c.kind === 'video' && Math.abs(c.start - 9) < 0.4), {}],
+    ['Let the title disappear right before he says welcome', (d) => Math.abs(clip(d, 'c_title').start + clip(d, 'c_title').duration - 1.57) < 0.35, {}],
+    ['What does he say between 4 and 7 seconds?', (d, b, r) => /cotton/i.test(r), { same: true }],
+  ].map(([text, good, at]) => ['sees', text, good, { ...at, doc: talk, notes: TALK_NOTES }]),
 ];

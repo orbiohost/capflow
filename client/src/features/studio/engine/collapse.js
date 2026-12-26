@@ -26,6 +26,7 @@ export function collapseBlock(clip) {
   if ((!sectionOff(clip, 'opacity') && clip.blend && clip.blend !== 'normal') || clip.preserve) return 'it has a blend mode';
   if (hasCloner(clip) || clip.glass || clip.paint?.strokes?.length || clip.kenBurns || clip.hookSlot || clip.cutout || clip.corners || clip.chroma?.enabled || clip.mosaic?.length || (clip.mask && clip.mask.type !== 'none') || (clip.bgFill && clip.bgFill.type !== 'none')) return 'it has settings that need one flat picture';
   if (['l', 't', 'r', 'b'].some((k) => clip.crop?.[k] || clip.keyframes?.[`crop.${k}`]?.length)) return 'it is cropped';
+  if (clip.moves) return 'it has an animation';
   if (clip.transitionIn?.type || clip.transitionOut?.type) return 'it has a transition';
   if (!same(clip.box || FULL, compFrame(clip.nested) || FULL)) return 'it is in a split-screen cell';
   return null;

@@ -351,6 +351,7 @@ model StudioProject {
   doc          String
   version      Int      @default(1) // goes up on every save; a save based on an older one is a conflict
   docUpdatedAt Float // the browser's updatedAt (ms) of the saved copy
+  notes        String? // JSON: the design notes the AI reads first (lib/designNotes.js)
   // caption projects (Project.id) this edit's transcripts come from, so every device opening one
   // of them finds this edit instead of making another
   capflowIds   String[]
@@ -608,6 +609,7 @@ model ImportJob {
   destination   String? // storage | project | device
   studioId      String? // the Studio project (StudioProject.clientId) for destination "project"
   projectName   String?
+  onTimeline    Boolean? // destination "project": the editor also puts it on the timeline
   // only part of the video (seconds from its start); both null = the whole video
   clipStart     Float?
   clipEnd       Float?

@@ -6,7 +6,7 @@ import { useOpenStudio as useStudio } from '../../store';
 import { clipEnd, formatTime, makeClip } from '../../model';
 import * as ops from '../../ops';
 import { addClip, addClips, addMedia, addSounds, importFiles } from '../../actions';
-import { EMOJIS, SOCIAL, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES, transitionSound, transitionWindow } from '../../engine/catalog';
+import { EMOJIS, SOUND_EFFECTS, STICKER_ANIMS, TEXT_ANIMS, TRANSITIONS, TRANSITION_CATEGORIES, transitionSound, transitionWindow } from '../../engine/catalog';
 import { isGpuTransition, onTransitionReady } from '../../engine/gpuTransitions';
 import { TemplateStage, TextSample } from '../TextPreview';
 import { TextStyleGrid } from '../TextStyles';
@@ -271,13 +271,6 @@ export function StickersPanel() {
         <div className="flex flex-wrap gap-1">
           {STICKER_ANIMS.map(([id, label]) => (
             <button key={id} type="button" className="st-chip" aria-pressed={anim === id} onClick={() => setAnim(id)}>{id === 'none' ? 'Static' : label}</button>
-          ))}
-        </div>
-      </Section>
-      <Section title={t('Social')}>
-        <div className="st-grid grid-cols-2">
-          {SOCIAL.map(([id, name]) => (
-            <div key={id} className="st-tile text-[11px]" onClick={() => addClip('sticker', { duration: 3, sticker: { type: 'social', value: id } })}>{name}</div>
           ))}
         </div>
       </Section>

@@ -16,6 +16,8 @@ import { FONT_FAMILIES } from './catalog';
 import { drawMap, MAP_DEFAULTS } from './mapMotion';
 import { drawRegionMap, REGION_DEFAULTS } from './regionMotion';
 import { SAAS_GRAPHICS } from './saasKit';
+import { loadPhoto } from './photo';
+import { SOCIAL_GRAPHICS } from './socialKit';
 import { hash, roundRect } from './draw';
 import { backOut, clamp01, drawPin, eio, elasticOut, eo3, font, label, lerp, noShadow, partialLine, pill, shadow, win } from './motionKit';
 
@@ -993,11 +995,13 @@ const REGION_GRAPHIC = {
   draw: (ctx, p, T, D, u, W, H) => drawRegionMap(ctx, p, T, D, u, W, H),
   ownExit: true,
 };
-GRAPHICS.push(REGION_GRAPHIC, ...SAAS_GRAPHICS);
+GRAPHICS.push(REGION_GRAPHIC, ...SAAS_GRAPHICS, ...SOCIAL_GRAPHICS);
+// the older ones have their place in the Social tab too
+for (const [id, sub] of Object.entries({ subscribe: 'subscribe', follow: 'follow', like: 'like', notification: 'messages', chat: 'messages', swipe: 'actions' })) GRAPHICS.find((g) => g.id === id).sub = sub;
 
 export const MOTION = GRAPHICS;
 export const MOTION_BY_ID = Object.fromEntries(GRAPHICS.map((g) => [g.id, g]));
-export const MOTION_GROUPS = [['Product', 'Product & UI'], ['Social', 'Social & CTA'], ['Annotate', 'Highlight & annotate'], ['Data', 'Info & data'], ['Titles', 'Titles & places']];
+export const MOTION_GROUPS = [['Product', 'Product & UI'], ['Annotate', 'Highlight & annotate'], ['Data', 'Info & data'], ['Titles', 'Titles & places']];
 export const MOTION_FONTS = FONT_FAMILIES;
 
 /** Fresh fields for a new motion clip of `type` (plus overrides). */
@@ -1041,6 +1045,9 @@ export function motionFonts(m) {
   const family = m.font || g.defaults.font;
   return family ? [400, 500, 600, 700, 800, 900].map((w) => `${w} 40px "${family}"`) : [];
 }
+
+/** The picture inside a graphic: a promise while it still loads. */
+export const motionPhoto = (m) => loadPhoto(m?.photo);
 
 /** Thumbnail for the sidebar: the graphic fitted into a w x h canvas at time t. */
 export function drawMotionThumb(ctx, type, overrides, t, w, h) {

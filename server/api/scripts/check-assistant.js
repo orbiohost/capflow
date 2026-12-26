@@ -29,7 +29,7 @@ if (!LIVE) {
         return res.end(JSON.stringify({ choices: [{ message }], usage: { prompt_tokens: read, completion_tokens: written, total_tokens: read + written } }));
       }
       res.end(JSON.stringify({
-        steps: a.calls ? a.calls.map(([name, args], i) => ({ type: 'function_call', id: `f${asked.length}_${i}`, name, arguments: args })) : [{ type: 'model_output', content: [{ type: 'text', text: a.text }] }],
+        steps: a.calls ? [...(a.say ? [{ type: 'model_output', content: [{ type: 'text', text: a.say }] }] : []), ...a.calls.map(([name, args], i) => ({ type: 'function_call', id: `f${asked.length}_${i}`, name, arguments: args }))] : [{ type: 'model_output', content: [{ type: 'text', text: a.text }] }],
         usage: { total_input_tokens: a.read ?? 1000, total_cached_tokens: a.again ?? 0, total_output_tokens: a.written ?? 100 },
       }));
     });
@@ -55,11 +55,12 @@ Object.defineProperty(prisma, 'studioProject', { value: { ...projects, findUniqu
 
 const { DEFAULT_PLANS } = await import('@framity/shared');
 const { advert, REQUESTS, same } = await import('./assistant-requests.js');
-const { assistJob, fits, forget, goOn, refused, startAssist, stopAssist, talkOf, toolList } = await import('../src/lib/ai/assistant.js');
+const { assistJob, fits, forget, goOn, markUndone, refused, startAssist, stopAssist, talkOf, toolList } = await import('../src/lib/ai/assistant.js');
 const { heldOf, creditsFor } = await import('../src/lib/ai/credits.js');
 const { setPauseUnit } = await import('../src/lib/ai/gemini.js');
 const { wakeLune } = await import('../src/lib/ai/lune.js');
-const { LITE_TOOLS } = await import('../src/lib/ai/lite.js');
+const { LITE_TOOLS, listOf, nameClips, stageOf } = await import('../src/lib/ai/lite.js');
+const { NOTES_MOST, NOTES_SHORT, notesIn, notesText } = await import('../src/lib/designNotes.js');
 const { costOf } = await import('../src/lib/ai/spend.js');
 const { DEFAULT_AI_EDITOR, GOOGLE_MODEL, getAiEditor, saveAiEditor } = await import('../src/lib/settings.js');
 const { TOOLS_BY_NAME } = await import('../src/lib/mcp/tools.js');
@@ -99,7 +100,7 @@ async function checks() {
     wakeLune();
     try { await fn(); console.log(`ok    ${name}`); } catch (err) { process.exitCode = 1; console.error(`FAIL  ${name}\n      ${String(err.stack || err.message).split('\n').slice(0, 6).join('\n      ')}`); }
   };
-  const small = { calls: [['place', { clips: ['t1'], size: 2 }]] }, bigger = { calls: [['update_clip', { clip_id: 'c_title', transform: { scale: 2 } }]] };
+  const small = { calls: [['place', { clips: ['t1'], size: 1.15 }]] }, bigger = { calls: [['update_clip', { clip_id: 'c_title', transform: { scale: 1.15 } }]] };
   const HIGH = { mode: 'high' }, scaleOf = (u, id) => docOf(u, id).clips.find((c) => c.id === 'c_title').transform.scale;
   // tokens that cost so many credits
   const dollars = (credits) => ((credits - 0.01) * DEFAULT_AI_EDITOR.rupeesPerCredit) / 96;
@@ -116,7 +117,7 @@ async function checks() {
   });
   await check('every tool it may use exists, and the list in front of the model stays short', () => {
     assert.ok(JSON.stringify(toolList()).length < 48_000, `${JSON.stringify(toolList()).length} characters`);
-    assert.ok(JSON.stringify(LITE_TOOLS).length < 16_000, `Lite: ${JSON.stringify(LITE_TOOLS).length} characters`);
+    assert.ok(JSON.stringify(LITE_TOOLS).length < 18_000, `Lite: ${JSON.stringify(LITE_TOOLS).length} characters`);
     for (const t of toolList()) assert.ok(TOOLS_BY_NAME.has(t.name) || ['find_tools', 'use_tool'].includes(t.name), t.name);
   });
   await check('forbidden tools are refused: directly, through use_tool, inside a batch, and both', () => {
@@ -140,11 +141,11 @@ async function checks() {
     const j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
     assert.equal(j.status, 'done', j.error);
     assert.equal(j.reply, 'The title is bigger.');
-    assert.equal(docOf(u, d.id).clips.find((c) => c.id === 'c_title').transform.scale, 2);
+    assert.equal(docOf(u, d.id).clips.find((c) => c.id === 'c_title').transform.scale, 1.15);
     assert.ok(j.checkpoint);
     assert.deepEqual([j.credits, j.model, usedBy(u)], [1, 'lite', 1]);
     assert.deepEqual(asked.map((a) => [a.model, a.lune]), [['lune', true], ['lune', true]]);
-    assert.match(asked[1].messages.at(-1).content, /now: t1: text "Diwali Sale".*160 px/);
+    assert.match(asked[1].messages.at(-1).content, /now: t1: text "Diwali Sale".*92 px/);
     assert.equal(tables.usageEvent.at(-1).model, 'lite');
     assert.equal(heldOf(u.id), 0);
     await new Promise((r) => setTimeout(r, 30));
@@ -240,7 +241,7 @@ async function checks() {
     script = [{ status: 429, body: '{"error":{"message":"Your project has exceeded its monthly spending cap."}}' }, small, { text: 'The title is bigger.' }];
     const j = await until(u, (await ask(u, d.id, 'Title bigger', HIGH)).id);
     assert.deepEqual(asked.map((a) => a.model), [GOOGLE_MODEL, 'lune', 'lune']);
-    assert.deepEqual([j.status, j.model, j.credits, scaleOf(u, d.id)], ['done', 'lite', 1, 2]);
+    assert.deepEqual([j.status, j.model, j.credits, scaleOf(u, d.id)], ['done', 'lite', 1, 1.15]);
     assert.match(j.reply, /bigger\. \(Lune High is not available/);
   });
   await check('only Gemini 3.8 Flash at Google, whatever names were saved before', async () => {
@@ -299,7 +300,7 @@ async function checks() {
     script = [{ text: 'The title is bigger.' }, small, { text: 'Now it is.' }];
     const j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
     assert.match(asked[1].messages.at(-1).content, /Nothing has changed/);
-    assert.deepEqual([j.reply, scaleOf(u, d.id)], ['Now it is.', 2]);
+    assert.deepEqual([j.reply, scaleOf(u, d.id)], ['Now it is.', 1.15]);
   });
   await check('when Lune is away, Google\'s model does it under the same name and rules', async () => {
     const u = await person('free'), d = await project(u);
@@ -307,12 +308,12 @@ async function checks() {
     const j = await until(u, (await ask(u, d.id, 'Title bigger and yellow')).id);
     assert.deepEqual(asked.map((a) => a.model), ['lune', 'lune', GOOGLE_MODEL, GOOGLE_MODEL]);
     assert.match(JSON.stringify(asked[2].input), /began and did this/);
-    assert.deepEqual([j.model, scaleOf(u, d.id), docOf(u, d.id).clips.find((c) => c.id === 'c_title').text.color], ['lite', 2, '#ffff00']);
+    assert.deepEqual([j.model, scaleOf(u, d.id), docOf(u, d.id).clips.find((c) => c.id === 'c_title').text.color], ['lite', 1.15, '#ffff00']);
     assert.ok(j.credits <= 8);
   });
   await check('wrong names are put right, unclear ones are answered with the list', async () => {
     const u = await person(), d = await project(u);
-    script = [{ calls: [['place', { clips: ['Diwali Sale'], size: 2 }], ['place', { clips: ['t9'], size: 2 }], ['change_text', '{broken'], ['delete_clips', { clips: ['c_end'] }]] }, { text: 'ok' }];
+    script = [{ calls: [['place', { clips: ['Diwali Sale'], size: 1.15 }], ['place', { clips: ['t9'], size: 2 }], ['change_text', '{broken'], ['delete_clips', { clips: ['c_end'] }]] }, { text: 'ok' }];
     const j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
     assert.equal(j.status, 'done', j.error);
     const said = asked[1].messages.filter((m) => m.role === 'tool').map((m) => m.content);
@@ -410,6 +411,70 @@ async function checks() {
     assert.equal(JSON.parse(tables.aiSkill.find((r) => r.id === 'hook').trials).length, 1);
     assert.equal(tables.usageEvent.filter((e) => e.userId === u.id).length, 0);
   });
+  // ---- what it knows, what it writes down, and what it puts right ---
+  const said = (d) => { d.captions = { ...d.captions, mediaId: 'm_b', segments: [{ id: 's1', start: 1, end: 2.4, text: 'This kurta is pure cotton', words: ['This', 'kurta', 'is', 'pure', 'cotton'].map((word, i) => ({ word, start: 1 + i * 0.28, end: 1.26 + i * 0.28 })) }] }; return d; };
+  await check('both models get the speech in seconds of the video, word by word when it is named, and the part of the file a clip plays', async () => {
+    for (const mode of ['lite', 'high']) {
+      const u = await person(), d = said(advert());
+      d.clips.find((c) => c.id === 'c_b').in = 0.5; d.markers = [{ id: 'k1', time: 7.5, label: 'Drop' }];
+      d.clips.find((c) => c.id === 'c_c').start = 11;
+      await project(u, d);
+      script = [{ text: 'CANNOT no' }];
+      await until(u, (await ask(u, d.id, 'Put a star when he says "pure cotton"', { mode, time: 6 })).id);
+      const q = JSON.stringify(asked.at(-1).messages || asked.at(-1).input);
+      assert.match(q, /5\.5 to 6\.88: \\"This kurta is pure cotton/, mode);
+      assert.match(q, /Word by word: .*pure 6\.34-6\.6/, mode);
+      assert.match(q, /plays 0\.5 to 5\.5 s of the file's 20 s/, mode);
+      assert.match(q, /empty from 10 to 11 s/, mode);
+      assert.match(q, /Markers: 7\.5 s \\"Drop\\"/, mode);
+      assert.match(q, /1 s into (v2|c_b)/, mode);
+      assert.match(q, /## Style/, mode);
+    }
+  });
+  await check('a long video: the clips it is about in full, the others in short, none left out', () => {
+    const d = advert(), main = d.tracks.find((t) => t.main).id;
+    for (let i = 0; i < 60; i++) d.clips.push({ ...structuredClone(d.clips[0]), id: `c_x${i}`, trackId: main, start: 15 + i * 2, duration: 2, name: `Take ${i}` });
+    const s = stageOf(d), list = listOf(s, nameClips(s, new Map()), { time: 100, selected: ['c_title'], text: 'make the price at 40 seconds red' });
+    assert.match(list, /t1: text "Diwali Sale"; 0 to 4 s/);
+    assert.match(list, /"Take 12"; 39 to 41 s/);
+    assert.match(list, /in short.*video "Take 30" 75-77/);
+    assert.equal((list.match(/Take \d+"/g) || []).length, 60);
+  });
+  await check('a decision goes to the design notes, not to the user, is read next time, and goes when undone', async () => {
+    const u = await person(), d = await project(u);
+    script = [small, { text: 'The title is bigger.\nNOTE: Titles are always yellow.' }];
+    const j = await until(u, (await ask(u, d.id, 'Title bigger, and always yellow')).id);
+    assert.equal(j.reply, 'The title is bigger.');
+    script = [{ text: 'CANNOT no' }];
+    await until(u, (await ask(u, d.id, 'x', { mode: 'lite' })).id);
+    assert.match(JSON.stringify(asked.at(-1).messages), /## Decided\\n- Titles are always yellow/);
+    await markUndone(u.id, j.id);
+    assert.deepEqual(notesIn(tables.studioProject.find((p) => p.userId === u.id)).made, []);
+  });
+  await check('text cut off by the change is measured and put right once', async () => {
+    const u = await person(), d = await project(u);
+    script = [{ calls: [['place', { clips: ['t1'], size: 3 }]] }, { text: 'Bigger.' }, (q) => { assert.match(q.messages.at(-1).content, /Diwali Sale.*\(t1\).*cut off/); return { calls: [['place', { clips: ['t1'], size: 0.35 }]] }; }, { text: 'The title is bigger.' }];
+    const j = await until(u, (await ask(u, d.id, 'Title bigger')).id);
+    assert.deepEqual([j.reply, script.length, scaleOf(u, d.id)], ['The title is bigger.', 0, 1.05]);
+  });
+  await check('a large request shows its plan, and the plan stays with the conversation', async () => {
+    const u = await person(), d = await project(u);
+    script = [{ ...bigger, say: 'PLAN: 0 s: a bigger title\nPLAN: 5 s: the price in yellow' }, { text: 'Done, all of it.' }, { text: 'All titles match now.' }];
+    const j = await until(u, (await ask(u, d.id, 'Redesign the whole video', HIGH)).id);
+    assert.deepEqual(j.plan, ['0 s: a bigger title', '5 s: the price in yellow']);
+    assert.ok(!/PLAN/.test(j.reply));
+    await new Promise((r) => setTimeout(r, 30));
+    assert.deepEqual((await talkOf(u.id, d.id))[0].plan.length, 2);
+  });
+  await check('design notes: short, with every part, whatever the size of the project', () => {
+    const d = advert();
+    assert.match(notesText(d, { own: 'Always yellow titles', made: [], seen: { m_a: { about: 'x', shots: [{ from: 0, to: 9, what: 'a shop front' }] } } }), /Always yellow titles[\s\S]*0-5 s Shop front.mp4 \[c_a\]; shows a shop front/);
+    for (let i = 0; i < 400; i++) d.clips.push({ ...structuredClone(d.clips[0]), id: `c_x${i}`, start: 15 + i * 2, duration: 2, name: `Take number ${i}` });
+    const long = notesText(d, { own: 'x'.repeat(1500), made: Array.from({ length: 24 }, (_, i) => ({ id: String(i), text: `Decision ${i} ${'y'.repeat(140)}` })), seen: {} });
+    assert.ok(long.length <= NOTES_MOST && /more parts/.test(long) && /Decision 23/.test(long), `${long.length}`);
+    assert.ok(notesText(d, { own: '', made: [], seen: {} }, { max: NOTES_SHORT, parts: false }).length <= NOTES_SHORT);
+  });
+
   await check('one user has a limit for the day', async () => {
     const u = await person('pro27'), d = await project(u);
     await prisma.aiRequest.create({ data: { userId: u.id, projectId: d.id, status: 'done', text: 'x', cost: DEFAULT_AI_EDITOR.userDailyDollars, hidden: true } });
@@ -432,7 +497,7 @@ async function checks() {
 
 async function live() {
   // a check that is true before anything was done says nothing
-  for (const [i, [, text, good, at]] of REQUESTS.entries()) { const d = advert(); let already = false; try { already = !at.same && !!good(d, d, ''); } catch { /* fine */ } if (already) console.log(`(the check of ${i + 1}, "${text}", is true from the start)`); }
+  for (const [i, [, text, good, at]] of REQUESTS.entries()) { const d = at.doc?.() || advert(); let already = false; try { already = !at.same && !!good(d, d, ''); } catch { /* fine */ } if (already) console.log(`(the check of ${i + 1}, "${text}", is true from the start)`); }
   // Google's limit of calls a minute
   const gap = 60_000 / (Number(flag('rpm')) || 600), real = globalThis.fetch;
   let next = 0;
@@ -442,7 +507,8 @@ async function live() {
   let rupees = 0;
   const todo = [...REQUESTS.entries()].filter(([i, [where]]) => (!only || only.includes(i + 1)) && (!flag('where') || flag('where') === where));
   const one = async ([i, [where, text, good, at]]) => {
-    const u = await person('pro27'), before = await project(u), from = Date.now();
+    const u = await person('pro27'), before = await project(u, at.doc?.()), from = Date.now();
+    if (at.notes) tables.studioProject.find((p) => p.userId === u.id).notes = at.notes;
     const { id } = await ask(u, before.id, text, { mode, selected: at.selected || [], time: at.time || 0 });
     const timer = setInterval(() => goOn(u.id, id), 200);
     const j = await until(u, id).finally(() => clearInterval(timer));
@@ -459,7 +525,7 @@ async function live() {
   // several side by side: each has its own user and project
   await Promise.all(Array.from({ length: 4 }, async () => { while (todo.length && rupees < limit) await one(todo.shift()); }));
   if (todo.length) console.log(`stopped at ${rupees.toFixed(0)} rupees, ${todo.length} not asked`);
-  for (const [name, list] of [['basic', rows.filter((r) => r.where === 'basic')], ['advanced', rows.filter((r) => r.where === 'advanced')], ['lite', rows.filter((r) => !r.high)], ['high', rows.filter((r) => r.high)], ['all', rows]]) {
+  for (const [name, list] of [['basic', rows.filter((r) => r.where === 'basic')], ['advanced', rows.filter((r) => r.where === 'advanced')], ['sees', rows.filter((r) => r.where === 'sees')], ['lite', rows.filter((r) => !r.high)], ['high', rows.filter((r) => r.high)], ['all', rows]]) {
     const sum = (k) => list.reduce((s, r) => s + r[k], 0);
     if (list.length) console.log(`${name}: ${list.filter((r) => r.ok).length} of ${list.length} right, ₹${sum('rupees').toFixed(1)} for ${sum('credits')} credits (₹${(sum('rupees') / list.length).toFixed(2)} each, ${(sum('credits') / list.length).toFixed(1)} credits), ${Math.round((sum('again') / sum('read')) * 100)}% read again, ${(sum('seconds') / list.length).toFixed(0)} s each`);
   }

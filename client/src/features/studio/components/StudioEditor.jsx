@@ -7,7 +7,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   MessageCircle, Orbit, MoreHorizontal, ArrowLeft, AudioLines, ChevronDown, ChevronRight, PanelBottom, PanelLeft, PanelRight, Search, Settings2, Bot, Captions, CheckCircle2, CircleDot, Download, Film, LayoutTemplate,
-  Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Trash2, Smile, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
+  Cloud, CloudOff, CloudUpload, HardDrive, Layers3, AlertTriangle, Copy, Loader2, Lock, LockOpen, Maximize2, RotateCcw, Minimize2, Palette, Redo2, Scissors, SlidersHorizontal, Trash2, Smile, ThumbsUp, Sparkles, Type, Undo2, X, ArrowRightLeft, Rows2, GanttChartSquare,
   WandSparkles,
 } from 'lucide-react';
 import { useStudio } from '../store';
@@ -24,7 +24,7 @@ import { OnScreen } from '../together/OnScreen';
 import { PeopleBar } from '../together/PeopleBar';
 import { ShareDialog } from '../together/ShareDialog';
 import { CommentsPanel } from '../together/CommentsPanel';
-import { syncStorage } from '../storage';
+import { storagePause, syncStorage } from '../storage';
 import { CaptionFontFaces } from '@/features/captions/CaptionText';
 import { cycleKeyframeView, edit, ensureProxies, finishMedia } from '../actions';
 import { getPlayer } from '../engine/player';
@@ -47,6 +47,7 @@ import { CaptionsPanel } from './panels/CaptionsPanel';
 import { MotionPanel } from './panels/MotionPanels';
 import { RecordPanel } from './panels/RecordPanel';
 import { AiPanel } from './panels/LazyAiPanel';
+import { SocialPanel } from './panels/SocialPanel';
 import { AssistantPanel, useAssistantOn } from './panels/LazyAssistant';
 import { Orb } from '@/features/ai-editor/Orb';
 import { TemplatesPanel } from './panels/TemplatesPanel';
@@ -88,6 +89,7 @@ const ALL_TOOLS = [
   ['audio', 'Sound', AudioLines],
   ['text', 'Text', Type],
   ['stickers', 'Stickers', Smile],
+  ['social', 'Social', ThumbsUp],
   ['effects', 'Effects', Sparkles],
   ['transitions', 'Transitions', ArrowRightLeft],
   ['captions', 'Captions', Captions],
@@ -426,11 +428,10 @@ function useLiveSync() {
   }, []);
 }
 
-const STORAGE_EVERY_MS = 30 * 1000;
-
 /**
  * Follows the project's Storage folder: files added there arrive in Media, files deleted there
- * leave the project. Looks when the project opens, when the tab comes back, and every 30 s.
+ * leave the project. Looks when the project opens, when the tab comes back, every 30 s, and every
+ * 2 s while a video from the downloader is on its way.
  */
 function useStorageSync() {
   const docId = useStudio((s) => s.doc?.id);
@@ -438,17 +439,23 @@ function useStorageSync() {
     if (!docId) return;
     const look = () => {
       const s = useStudio.getState();
-      if (document.visibilityState !== 'visible' || !s.doc || s.playing || s.leaving || s.sync?.state === 'signedOut' || sharedInfo(docId)) return; // (someone else's project: the folder is theirs)
-      syncStorage();
+      const coming = s.downloads.some((d) => d.status !== 'failed' && d.status !== 'missed');
+      if (document.visibilityState !== 'visible' || !s.doc || (s.playing && !coming) || s.leaving || s.sync?.state === 'signedOut' || sharedInfo(docId)) return undefined; // (someone else's project: the folder is theirs)
+      return syncStorage();
     };
-    const first = setTimeout(look, 1500);
-    const interval = setInterval(look, STORAGE_EVERY_MS);
+    useStudio.setState({ downloads: [] });
+    let timer = 0, over = false;
+    const next = () => {
+      if (!over) timer = setTimeout(() => Promise.resolve(look()).catch(() => {}).finally(next), storagePause());
+    };
+    const first = setTimeout(() => Promise.resolve(look()).catch(() => {}).finally(next), 800);
     const onVisible = () => document.visibilityState === 'visible' && look();
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', look);
     return () => {
+      over = true;
       clearTimeout(first);
-      clearInterval(interval);
+      clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', look);
     };
@@ -942,6 +949,7 @@ function Workspace() {
     audio: <SoundPanel />,
     text: <TextPanel />,
     stickers: <StickersPanel />,
+    social: <SocialPanel />,
     effects: <EffectsPanel />,
     transitions: <TransitionsPanel />,
     captions: <CaptionsPanel />,

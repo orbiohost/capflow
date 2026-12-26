@@ -1,13 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Download, FolderOpen, Link2, Loader2, Music, RotateCw, X } from 'lucide-react';
+import { Download, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { toast } from '@/components/ui/dialogs';
 import { chooseSaveTarget, desktop, isDesktopApp } from '@/features/platform';
-import { cn } from '@/lib/cn';
 import { planOptions, plainReason } from './localPlan';
-import { bytes, length, linksIn, Thumb } from './parts';
+import { bytes, DownloadRow, FIELD, FoundVideo, length, LinkField, linksIn, List, Mine, PANEL, Setting } from './parts';
 
 /*
  * Tools -> Video downloader, "On this PC" (the Windows app only): yt-dlp runs on the user's own
@@ -138,10 +137,9 @@ export function LocalDownloader({ access, link, onLinkTaken }) {
     }
   };
 
-  const check = (e) => {
-    e?.preventDefault();
-    const urls = linksIn(text);
-    if (!urls.length) return toast.error('Paste a link to a video.');
+  const check = (value) => {
+    const urls = linksIn(value);
+    if (!urls.length) return toast.error('That does not look like a link to a video.');
     const added = urls.slice(0, 10).map((url) => ({ id: newId(), url, status: 'checking', progress: 0 }));
     setJobs((list) => [...added, ...list]);
     setText('');
@@ -198,7 +196,7 @@ export function LocalDownloader({ access, link, onLinkTaken }) {
   if (!tools.ready) {
     const pct = setup?.total ? Math.round((setup.done / setup.total) * 100) : null;
     return (
-      <div className="rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-5">
+      <div className={`${PANEL} p-5`}>
         <h2 className="text-[15px] font-semibold text-white">Set up downloads on this PC</h2>
         <p className="mt-1 text-[13px] text-white/55 max-w-xl">
           Framity needs two free tools on this computer to download and join videos: yt-dlp and FFmpeg (about 200 MB, once). They are checked against their
@@ -218,133 +216,70 @@ export function LocalDownloader({ access, link, onLinkTaken }) {
     );
   }
 
+  const found = jobs.find((j) => j.status === 'ready' && j.open) || jobs.find((j) => j.status === 'ready');
+  const rest = jobs.filter((j) => j !== found);
+  const drop = (job) => setJobs((list) => list.filter((j) => j.id !== job.id));
   return (
     <>
-      <form onSubmit={check} className="rounded-[18px] border border-white/[0.08] bg-white/[0.02] p-3 sm:p-4">
-        <label htmlFor="pc-links" className="sr-only">
-          Video links
-        </label>
-        <div className="flex flex-col sm:flex-row gap-2.5">
-          <div className="relative flex-1">
-            <Link2 className="w-4 h-4 text-white/35 absolute left-3.5 top-3.5 pointer-events-none" />
-            <textarea
-              id="pc-links"
-              rows={1}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && check(e)}
-              placeholder="https://… (paste one or more links)"
-              className="w-full min-h-[44px] max-h-40 resize-y pl-10 pr-3 py-[11px] rounded-[12px] bg-black/30 border border-white/[0.1] text-[14px] text-white placeholder:text-white/30 focus:outline-none focus:border-white/30"
-            />
-          </div>
-          <Button type="submit" variant="primary" size="lg" disabled={!text.trim()} className="shrink-0">
-            <Download /> Check
-          </Button>
+      <LinkField
+        id="pc-links"
+        value={text}
+        onChange={setText}
+        onCheck={check}
+        note={`Downloads over your own internet and saves where you choose. Up to ${access.maxQuality >= 2160 ? '4K' : `${access.maxQuality}p`} on your plan.`}
+      />
+      {found && (
+        <div className="mt-5">
+          <FoundVideo job={found} meta={[found.siteName, found.uploader, length(found.duration)].filter(Boolean).join(' · ')} onRemove={() => drop(found)}>
+            <LocalChoose key={found.id} job={found} onStart={(option) => start(found, option)} />
+          </FoundVideo>
         </div>
-        <p className="mt-2.5 px-1 text-[12px] text-white/40">
-          Downloads on this computer, over your own internet, and saves where you choose. Public videos only, up to{' '}
-          {access.maxQuality >= 2160 ? '4K' : `${access.maxQuality}p`} on your plan.
-        </p>
-      </form>
-
-      <div className="mt-7 space-y-3">
-        {jobs.length ? (
-          jobs.map((job) => (
-            <LocalJob
+      )}
+      {rest.length > 0 && (
+        <List title="Downloads on this PC">
+          {rest.map((job) => (
+            <LocalRow
               key={job.id}
               job={job}
-              onStart={(option) => start(job, option)}
+              onChoose={() => setJobs((list) => list.map((j) => ({ ...j, open: j.id === job.id })))}
               onCancel={() => dl.cancel(job.id)}
               onRetry={() => (job.options ? patch(job.id, { status: 'ready', error: null }) : probe(job))}
-              onRemove={() => setJobs((list) => list.filter((j) => j.id !== job.id))}
+              onRemove={() => drop(job)}
             />
-          ))
-        ) : (
-          <p className="py-10 text-center text-[13.5px] text-white/40">Videos you download on this PC show up here until you close the page.</p>
-        )}
-      </div>
+          ))}
+        </List>
+      )}
     </>
   );
 }
 
-function LocalJob({ job, onStart, onCancel, onRetry, onRemove }) {
-  const removable = !['checking', 'downloading'].includes(job.status);
+function LocalRow({ job, onChoose, onCancel, onRetry, onRemove }) {
+  const pct = Math.round((job.progress || 0) * 100);
+  const moving = job.status === 'checking' || job.status === 'downloading';
+  const state = {
+    checking: 'Looking at the link',
+    ready: 'Not downloaded yet',
+    downloading: job.progress >= 0.95 ? 'Joining picture and sound' : `Downloading ${pct}%`,
+    done: 'Saved to this PC',
+    cancelled: 'Cancelled',
+    failed: job.error || 'The download failed.',
+  }[job.status];
+  const action =
+    job.status === 'downloading' ? <Button size="sm" onClick={onCancel}>Cancel</Button>
+    : job.status === 'ready' ? <Button size="sm" onClick={onChoose}>Choose</Button>
+    : job.status === 'done' && job.path ? <Button size="sm" onClick={() => desktop().revealFile(job.path)}>Show in folder</Button>
+    : job.status === 'failed' || job.status === 'cancelled' ? <Button size="sm" onClick={onRetry}>Try again</Button>
+    : null;
   return (
-    <article className="rounded-[16px] border border-white/[0.08] bg-white/[0.015] p-3.5 sm:p-4">
-      <div className="flex gap-3.5">
-        <Thumb job={job} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <h2 className="text-[14.5px] font-semibold text-white leading-snug line-clamp-2">{job.title || job.url}</h2>
-              <p className="mt-0.5 text-[12px] text-white/45 truncate">
-                {[job.siteName, job.uploader, length(job.duration), job.chosen && job.status !== 'ready' ? job.chosen.label : null].filter(Boolean).join(' · ')}
-              </p>
-            </div>
-            {removable && (
-              <button
-                type="button"
-                onClick={onRemove}
-                title="Remove from the list"
-                aria-label="Remove from the list"
-                className="p-1.5 -m-1 rounded-lg text-white/35 hover:text-white hover:bg-white/[0.07]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-
-          {job.status === 'checking' && (
-            <p className="mt-3 text-[12.5px] text-white/60 flex items-center gap-1.5">
-              <Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking the link…
-            </p>
-          )}
-          {job.status === 'downloading' && (
-            <div className="mt-3">
-              <div className="flex items-center justify-between gap-3 text-[12.5px]">
-                <span className="text-white/75 flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-brand-soft" />
-                  {job.progress >= 0.95 ? 'Joining picture and sound…' : 'Downloading…'}
-                </span>
-                <span className="flex items-center gap-3">
-                  <span className="text-white/45 tabular-nums">{Math.round((job.progress || 0) * 100)}%</span>
-                  <button type="button" onClick={onCancel} className="text-white/55 hover:text-white">
-                    Cancel
-                  </button>
-                </span>
-              </div>
-              <div className="mt-2 h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-                <div className="h-full bg-brand-gradient transition-[width] duration-500" style={{ width: `${Math.round((job.progress || 0) * 100)}%` }} />
-              </div>
-            </div>
-          )}
-          {job.status === 'done' && (
-            <div className="mt-3 flex flex-wrap items-center gap-2.5">
-              <p className="text-[12.5px] text-emerald-300 flex items-center gap-1.5 flex-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Saved to this PC.
-              </p>
-              {job.path && (
-                <Button size="sm" onClick={() => desktop().revealFile(job.path)}>
-                  <FolderOpen /> Show in folder
-                </Button>
-              )}
-            </div>
-          )}
-          {(job.status === 'failed' || job.status === 'cancelled') && (
-            <div className="mt-3 flex flex-wrap items-center gap-2.5">
-              <p className={cn('text-[12.5px] flex items-start gap-1.5 flex-1 min-w-[200px]', job.status === 'failed' ? 'text-rose-300' : 'text-white/50')}>
-                {job.status === 'failed' && <AlertCircle className="w-3.5 h-3.5 mt-[2px] shrink-0" />}
-                {job.status === 'failed' ? job.error || 'The download failed.' : 'Cancelled.'}
-              </p>
-              <Button size="sm" onClick={onRetry}>
-                <RotateCw /> Try again
-              </Button>
-            </div>
-          )}
-        </div>
-      </div>
-      {job.status === 'ready' && <LocalChoose job={job} onStart={onStart} />}
-    </article>
+    <DownloadRow
+      job={job}
+      meta={[job.chosen?.label, length(job.duration)].filter(Boolean).join(' · ')}
+      state={state}
+      bad={job.status === 'failed'}
+      progress={job.status === 'downloading' ? job.progress || 0 : null}
+      action={action}
+      onRemove={moving ? null : onRemove}
+    />
   );
 }
 
@@ -353,35 +288,24 @@ function LocalChoose({ job, onStart }) {
   const [confirmed, setConfirmed] = useState(false);
   const option = job.options.find((o) => o.id === quality);
   return (
-    <div className="mt-4 pt-4 border-t border-white/[0.06]">
-      <div className="flex flex-wrap gap-2">
-        {job.options.map((o) => (
-          <button
-            key={o.id}
-            type="button"
-            onClick={() => setQuality(o.id)}
-            className={cn(
-              'px-3 py-2 rounded-[11px] border text-left transition-colors',
-              quality === o.id ? 'border-white/60 bg-white/[0.08]' : 'border-white/[0.1] hover:border-white/25',
-            )}
-          >
-            <span className="block text-[13px] font-semibold text-white flex items-center gap-1.5">
-              {o.kind === 'audio' && <Music className="w-3.5 h-3.5" />}
-              {o.label}
-            </span>
-            <span className="block text-[11.5px] text-white/45">{[o.codec, bytes(o.sizeBytes)].filter(Boolean).join(' · ')}</span>
-          </button>
-        ))}
+    <>
+      <div className="mt-5">
+        <Setting label="Quality">
+          <select aria-label="Quality" value={quality} onChange={(e) => setQuality(e.target.value)} className={FIELD}>
+            {job.options.map((o) => (
+              <option key={o.id} value={o.id}>
+                {[o.label, o.codec, bytes(o.sizeBytes)].filter(Boolean).join(', ')}
+              </option>
+            ))}
+          </select>
+        </Setting>
       </div>
-      <div className="mt-4 flex flex-col sm:flex-row sm:items-center gap-3">
-        <label className="flex items-start gap-2 text-[12.5px] text-white/65 flex-1 cursor-pointer">
-          <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} className="mt-0.5 accent-[#ff6b35]" />
-          This is my video, or I have permission to use it.
-        </label>
-        <Button variant="primary" onClick={() => onStart(option)} disabled={!confirmed || !option} className="shrink-0">
+      <div className="mt-auto pt-5">
+        <Mine checked={confirmed} onChange={setConfirmed} />
+        <Button variant="primary" size="lg" className="mt-3 w-full" onClick={() => onStart(option)} disabled={!confirmed || !option}>
           <Download /> Save to this PC
         </Button>
       </div>
-    </div>
+    </>
   );
 }

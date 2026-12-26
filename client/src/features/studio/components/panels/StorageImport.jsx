@@ -10,8 +10,8 @@ import { Btn, Modal } from '../ui';
 
 const TYPE_ICON = { video: Film, audio: AudioLines, image: ImageIcon, gif: ImagePlay, lottie: Sparkles };
 
-/** Pick files from the user's Storage folders and import them into this project's media. */
-export function StorageImportDialog({ onClose, into = '' }) {
+/** Pick files from the user's Storage folders and import them into this project's media. onAdded: gets them when they are in. */
+export function StorageImportDialog({ onClose, into = '', onAdded }) {
   const docId = useStudio((s) => s.doc.id);
   const media = useStudio((s) => s.doc.media);
   const inProject = useMemo(() => new Set(media.map((m) => m.id)), [media]);
@@ -54,7 +54,7 @@ export function StorageImportDialog({ onClose, into = '' }) {
   const run = () => {
     const list = [...picked.values()];
     onClose();
-    importFromStorage(list, into);
+    importFromStorage(list, into).then((added) => onAdded?.(added || []));
   };
 
   return (

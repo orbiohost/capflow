@@ -7,6 +7,7 @@
  *                  (a closed card shows its current value). Opacity & blend is in the Transform tab.
  *   Animation tab  In / Out / Loop as tiles (picking one previews it on the canvas), Timing, Advanced
  */
+import { MovesCard } from './MovesCard';
 import { useRef, useState } from 'react';
 import * as ops from '../../ops';
 import { TEXT_PATHS, TEXT_PATH_KEYS, allWords, textOnMask, valueAt, wordsAt } from '../../model';
@@ -411,7 +412,7 @@ function LetterSpacing({ s, set }) {
   );
 }
 
-// ---- animations --------------------------------------------------------------------------
+// ---- animations (the clip as a whole: MovesCard) ------------------------------------------
 
 // animations that go piece by piece: letter, word or line (TEXT_UNIT_ANIMS: the piece each starts with)
 const UNIT_ANIMS = Object.keys(TEXT_UNIT_ANIMS);
@@ -465,8 +466,9 @@ export function TextAnimTab({ clip }) {
   return (
     <div className="st-cards">
       <MultiTextNote />
+      <MovesCard clip={clip} />
       <>
-        <Card id="text.anim" title={t('Presets')} defaultOpen summary={ANIMS[which].find(([id]) => id === anim[which])?.[1]}
+        <Card id="text.anim" title={t('Letter by letter')} summary={ANIMS[which].find(([id]) => id === anim[which])?.[1]}
           info="Hover a tile to see the animation; picking one plays it on the preview. For a custom motion path, use Keyframes.">
       <div className="st-seg flex-1 !flex" role="tablist">
         {[['in', 'In'], ['out', 'Out'], ['loop', 'Loop']].map(([id, label]) => (

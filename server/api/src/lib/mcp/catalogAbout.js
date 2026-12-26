@@ -471,6 +471,40 @@ stat: a card with a number, a change and a small line, dashboards
 lineChart: a line that draws itself, growth over time
 pie: shares of a whole
 table: rows and columns, comparisons, prices
+subBell: a subscribe button that is clicked, then the bell is clicked and rings, end of a video
+subCard: channel picture, name and subscribers with a subscribe button, YouTube, long videos
+subPill: a small round play sign that opens into a subscribe pill, short reminder in the middle of a video
+subOutline: a thin frame draws itself and fills when clicked, elegant subscribe
+sub3d: a thick shiny button that is pushed down, playful subscribe, gaming, kids
+subCorner: a small card with a bell in a corner, quiet reminder that does not disturb
+subEnd: a full end screen: thank you, channel, subscribe button and two places for videos, last 5 to 20 seconds
+followSmall: only a follow button that is tapped, small, next to a face
+followName: round picture, name and tick on the video without a card, introductions
+followMore: large words "Follow for more" over your handle, end of a reel
+followSwipe: a profile card with moving arrows, stories
+followQr: a card with a QR code of a link, posters, shops, presentations
+doubleTap: two taps and a heart pops up, asks for a like
+likeCount: a heart with a number that runs up, small hearts fly, success
+commentBubble: a viewer's comment in a speech bubble, reactions, questions
+pinnedComment: your pinned comment with likes, points to the comments
+replyComment: the "replying to" card on top of an answer video, reels and shorts
+savePost: a save button that fills, tips and lists worth keeping
+sharePost: a share button whose arrow flies off, asks to send the video on
+handleBar: your handle opens out of an icon, simple credit
+accounts: handle, website, email and phone in rows, contact at the end
+nameCard: round picture with name and job, who speaks
+storyRing: a picture with the ring of a new story, announcements
+liveBadge: a red LIVE sign with the number of viewers, streams
+followers: a large number that counts up with confetti, milestones, thank you
+dots: three moving dots of somebody who writes, suspense before a message
+incomingCall: a phone that rings with two buttons, jokes, stories
+reminder: a reminder slides in, dates, end of a sale
+emailNote: an email slides in, orders, newsletters
+tapHere: a hand taps under your words, points at a button or link
+swipeLeft: words with moving arrows, carousels
+partTwo: a stamp "PART 2 coming soon", series
+waitFor: words that wobble over a bar that fills, keeps people watching
+orderNow: a shiny button with a cart, shops, food, offers
 `);
 
 export const LAYER_EFFECT_ABOUT = lines(`

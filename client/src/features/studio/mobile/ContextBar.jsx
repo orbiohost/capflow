@@ -52,7 +52,7 @@ export function ContextBar({ clip, openInspector }) {
     has('audio') && ['volume', 'Volume', Volume2, tab('audio')],
     ['delete', 'Delete', Trash2, () => (edit.delete(), haptic(12))],
     has('textanim') && ['anim', 'Animate', Sparkles, tab('textanim')],
-    !has('textanim') && visual && ['anim', 'Animate', Sparkles, controls('motion')],
+    !has('textanim') && visual && ['anim', 'Animate', Sparkles, has('anim') ? tab('anim') : controls('motion')],
     ['effects', 'Effects', Wand2, controls(null)],
     has('color') && ['adjust', 'Adjust', Blend, tab('color')],
     media && ['crop', 'Crop', Crop, () => S().setCropMode(!S().cropMode)],

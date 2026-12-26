@@ -13,7 +13,10 @@ import { segmentFrame } from '../engine/ai';
 import { Compositor } from '../engine/compositor';
 import { lutResolver, prepare } from '../engine/export';
 import { ExportFrames, unplayableVideos } from '../engine/frames';
-import { createFx } from '../engine/gl';
+import { createFx, getFx } from '../engine/gl';
+import { whileCapturing } from '../engine/gpuGuard';
+import { perfProfile } from '../engine/perf';
+import { useStudio } from '../store';
 import { boundsOf } from './bounds';
 
 // base64 characters: assistants drop answers of about 1 MB (the server allows 950,000)
@@ -21,11 +24,21 @@ const MAX_CHARS = 900_000;
 const LABEL_H = 26;
 const GAP = 6;
 
+// Phones have little to spare: the pictures are drawn at this size, with the preview's own GPU context
+// and one video decoder at a time. (Full size next to the preview made some of them drop the preview.)
+const PHONE_SIDE = 960;
+
+/** Phones: not while the video plays; both at once stutters. Not forever either: the Assistant waits. */
+async function whenPaused(max) {
+  const until = Date.now() + max;
+  while (useStudio.getState().playing && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+}
+
 // one GPU context for all captures (browsers allow only a few), and one capture at a time
 let fx;
 let queue = Promise.resolve();
 export function captureFrames(doc, opts) {
-  const run = queue.then(() => capture(doc, opts));
+  const run = queue.then(() => whileCapturing(() => capture(doc, opts)));
   queue = run.catch(() => {});
   return run;
 }
@@ -47,6 +60,8 @@ const round = (n, p = 100) => Math.round(n * p) / p;
 async function capture(docIn, { times, size = 1024, labels = false }) {
   const doc = structuredClone(docIn);
   await prepare(doc);
+  const phone = perfProfile().mobile;
+  if (phone) await whenPaused(6000);
   const full = frameSize(doc.settings);
   const single = times.length === 1;
   const grid = single ? null : layoutGrid(times.length, full.width / full.height, size);
@@ -59,24 +74,35 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
   out.fillRect(0, 0, sheet.width, sheet.height);
 
   // drawn at full size and scaled down, so text and effects look as they will in the export
-  const canvas = makeCanvas(full.width, full.height);
+  const d = phone ? Math.min(1, PHONE_SIDE / Math.max(full.width, full.height)) : 1;
+  const W = Math.round(full.width * d), H = Math.round(full.height * d);
+  const canvas = makeCanvas(W, H);
   const ctx = canvas.getContext('2d');
-  if (!fx || fx.lost) fx = createFx();
-  const frames = new ExportFrames({ lenient: true });
+  if (!phone && (!fx || fx.lost)) fx = createFx();
+  let frames = new ExportFrames({ lenient: true });
+  let comp = null;
   const seen = [];
   try {
-    await frames.init(doc, times, Math.max(full.width, full.height));
+    if (!phone) await frames.init(doc, times, Math.max(W, H));
     let t = 0;
-    const comp = new Compositor({ fx, frames, segment: (_c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
+    const renderer = () => new Compositor({ fx: phone ? getFx() : fx, ...(phone && { fxFactory: getFx }), frames, segment: (_c, s) => segmentFrame(s, t * 1000), luts: lutResolver(doc) });
+    if (!phone) comp = renderer();
     for (let i = 0; i < times.length; i++) {
       t = times[i];
-      await frames.prepare(i);
-      const layout = await comp.renderWhole(ctx, doc, t, full.width, full.height, {});
+      if (phone) {
+        frames.destroy();
+        comp?.dispose();
+        frames = new ExportFrames({ lenient: true });
+        comp = renderer();
+        await frames.init(doc, [t], Math.max(W, H));
+      }
+      await frames.prepare(phone ? 0 : i);
+      const layout = await comp.renderWhole(ctx, doc, t, W, H, {});
       const x = single ? 0 : (i % grid.cols) * (w + GAP);
       const y = single ? 0 : Math.floor(i / grid.cols) * (h + LABEL_H + GAP);
       out.imageSmoothingQuality = 'high';
       out.drawImage(canvas, x, y, w, h);
-      const items = onScreen(doc, layout, t, full);
+      const items = onScreen(doc, layout, t, { width: W, height: H });
       if (labels) drawLabels(out, items, x, y, w, h);
       if (!single) {
         out.fillStyle = '#ffffff';
@@ -89,6 +115,10 @@ async function capture(docIn, { times, size = 1024, labels = false }) {
     }
   } finally {
     frames.destroy();
+    if (phone) {
+      comp?.dispose();
+      canvas.width = canvas.height = 0; // (phones count canvas memory until it is given back)
+    }
   }
   const notShown = await unplayableVideos(doc);
   const notDrawn = gpuStatus().on ? [] : webgpuOnlyEffects(doc);

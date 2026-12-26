@@ -14,7 +14,7 @@ const MAPS = ['map', 'region'];
 export const MOTION_IDS = MOTION_GRAPHICS.map((g) => g.id).filter((id) => !MAPS.includes(id) && id !== 'device');
 
 /** What an assistant needs to know about one graphic's settings. */
-export const settingsOf = (g) => Object.fromEntries(g.params.map((p) => [p.key, {
+export const settingsOf = (g) => Object.fromEntries(g.params.filter((p) => p.type !== 'photo').map((p) => [p.key, {
   about: p.hint ? `${p.label}. ${p.hint}` : p.label, type: { area: 'text (one item per line)', range: 'number', toggle: 'true / false', select: 'one of options' }[p.type] || p.type,
   ...(p.min !== undefined ? { min: p.min, max: p.max } : {}), ...(p.options ? { options: p.options } : {}), default: g.defaults[p.key],
 }]));
@@ -28,8 +28,8 @@ function settings(g, input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw badRequest('settings must be an object');
   const out = {};
   for (const [key, v] of Object.entries(input)) {
-    const p = g.params.find((x) => x.key === key);
-    if (!p) throw badRequest(`${g.name} has no setting "${key.slice(0, 40)}". It has: ${g.params.map((x) => x.key).join(', ')}`);
+    const p = g.params.find((x) => x.key === key && x.type !== 'photo');
+    if (!p) throw badRequest(`${g.name} has no setting "${key.slice(0, 40)}". It has: ${g.params.filter((x) => x.type !== 'photo').map((x) => x.key).join(', ')}`);
     const what = `${g.id}.${key}`;
     switch (p.type) {
       case 'number': out[key] = num(v, what); break;
@@ -213,4 +213,4 @@ export const mapCatalog = () => ({
   any_other_place: '{ name, lat, lon }',
   countries: MAP_COUNTRIES,
 });
-export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => MOTION_IDS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, about: MOTION_ABOUT[g.id], settings: g.params.map((p) => p.key) }));
+export const motionCatalog = () => MOTION_GRAPHICS.filter((g) => MOTION_IDS.includes(g.id)).map((g) => ({ id: g.id, name: g.name, group: g.group, about: MOTION_ABOUT[g.id], settings: g.params.filter((p) => p.type !== 'photo').map((p) => p.key) }));

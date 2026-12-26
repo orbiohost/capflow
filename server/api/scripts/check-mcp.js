@@ -1748,6 +1748,25 @@ await check('wrong input to every tool: a clear sentence, never a crash', async 
   const kinds = [...new Map(bad.map((b) => [b.replace(/ \{.*\}: /, ' ').replace(/[pcm]_\w+/g, ''), b])).values()];
   assert.deepEqual(kinds.slice(0, 60), [], `${bad.length} of ${tried}`);
 });
+await check('design notes, one part of a project, and only what changed', async () => {
+  const { project_id } = await call('create_project', { name: 'Notes', aspect: '9:16' });
+  const one = await call('add_text', { project_id, text: 'First', start: 0, duration: 3 }), two = await call('add_text', { project_id, text: 'Second', start: 5, duration: 3 });
+  await call('save_design_note', { project_id, text: 'Titles are always yellow' });
+  const { notes, version } = await call('get_design_notes', { project_id });
+  assert.match(notes, /Titles are always yellow[\s\S]*## Parts/);
+  assert.ok(notes.length < 3000);
+  assert.equal((await call('get_project', { project_id })).version, version);
+  assert.deepEqual((await call('get_project', { project_id, since_version: version })).unchanged, true);
+  await call('update_clip', { project_id, clip_id: two.clip_id, text: { content: 'Changed' } });
+  const since = await call('get_project', { project_id, since_version: version });
+  assert.deepEqual([since.changed_clips.map((c) => c.id), since.tracks], [[two.clip_id], undefined]);
+  await call('delete_clips', { project_id, clip_ids: [one.clip_id] });
+  assert.deepEqual((await call('get_project', { project_id, since_version: since.version })).removed_clips, [one.clip_id]);
+  const part = await call('get_project', { project_id, from: 5, to: 8 });
+  assert.deepEqual(part.tracks.flatMap((t) => t.clips.map((c) => c.id)), [two.clip_id]);
+  const copy = await call('duplicate_project', { project_id });
+  assert.match((await call('get_design_notes', { project_id: copy.project_id })).notes, /always yellow/);
+});
 await check('wrong names: did you mean', async () => {
   assert.match((await call('add_titel', {})).error, /Unknown tool "add_titel".*find_tools/);
   assert.match((await call('add_txt', {})).error, /Did you mean "add_text"/);

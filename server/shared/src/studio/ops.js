@@ -8,6 +8,7 @@ import {
 } from './model.js';
 import { compBox, fitFrame } from './comps.js';
 import { hasHandle } from './motionPath.js';
+import { moveOf } from './moves.js';
 
 const EPS = 1e-4;
 const byId = (doc, id) => doc.clips.find((c) => c.id === id);
@@ -344,6 +345,13 @@ export function splitAt(doc, time, ids) {
       right.text && (right.text.anim = { ...right.text.anim, in: 'none' });
       clip.text && (clip.text.anim = { ...clip.text.anim, out: 'none' });
     }
+    if (clip.moves) {
+      // it comes in once and leaves once; a loop and a moment go on where they were
+      const { in: into, out, loop, hit } = clip.moves, len = loop?.len || clip.duration;
+      const round = hit?.every ? (hit.dur ?? moveOf('hit', hit.id)?.dur ?? 0.6) + hit.every : 0, wait = (hit?.delay || 0) - local;
+      setMoves(right, { out, loop: loop && { ...loop, len, t0: (loop.t0 || 0) + local }, hit: hit && (wait >= 0 || round) ? { ...hit, delay: wait >= 0 ? wait : round - (-wait % round) } : null });
+      setMoves(clip, { in: into, loop: loop && { ...loop, len }, hit });
+    }
     right.audio = { ...right.audio, fadeIn: 0 };
     clip.audio = { ...clip.audio, fadeOut: 0 };
     // fades and end transitions stay at the outer ends of the two halves
@@ -357,6 +365,11 @@ export function splitAt(doc, time, ids) {
   }
   return created;
 }
+
+const setMoves = (clip, moves) => {
+  clip.moves = Object.fromEntries(Object.entries(moves).filter(([, m]) => m));
+  if (!Object.keys(clip.moves).length) delete clip.moves;
+};
 
 /** Paint strokes appear at a time of their own in the layer: move them when its in point moves. */
 export function shiftPaint(clip, dt) {

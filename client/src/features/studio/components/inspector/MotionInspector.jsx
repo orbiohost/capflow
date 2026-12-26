@@ -6,10 +6,11 @@
  */
 import { useMemo } from 'react';
 import { smoothPath } from '@framity/shared/studio/motionPath';
-import { ArrowDown, ArrowUp, ArrowLeftRight, MapPin, MousePointerClick, Plus, RotateCcw, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowLeftRight, ImagePlus, MapPin, MousePointerClick, Plus, RotateCcw, X } from 'lucide-react';
 import { MOTION_BY_ID, MOTION_FONTS } from '../../engine/motion';
+import { makePhoto } from '../../engine/photo';
 import { PLACES, findPlace } from '../../engine/mapData';
-import { Btn, ColorInput, Dropdown, InfoTip, NumberBox, Select, Slider } from '../ui';
+import { Btn, ColorInput, Dropdown, InfoTip, NumberBox, Select, Slider, pickFiles } from '../ui';
 import { Card, SwitchRow } from './controls';
 import { frameSize, valueAt } from '../../model';
 import { useOpenStudio as useStudio } from '../../store';
@@ -50,6 +51,8 @@ function Field({ clip, def, value }) {
       return <Slider label={labelText} value={Number(value) || 0} min={extra.min} max={extra.max} step={extra.step ?? 0.01} suffix={extra.suffix} onChange={set} />;
     case 'select':
       return <Select label={labelText} value={value} onChange={set} options={extra.options} />;
+    case 'photo':
+      return <PhotoField label={labelText} value={value} onChange={set} />;
     case 'toggle':
       return <SwitchRow label={labelText} checked={value} onChange={set} info={extra.hint} />;
     case 'font':
@@ -62,6 +65,24 @@ function Field({ clip, def, value }) {
     default:
       return null;
   }
+}
+
+/** The face or logo in a graphic: kept in the project, so no media file is needed for it. */
+function PhotoField({ label, value, onChange }) {
+  const pick = async () => {
+    const [file] = (await pickFiles({ accept: 'image/*' })) || [];
+    if (!file) return;
+    try { onChange(await makePhoto(file)); } catch { useStudio.getState().notify('This picture could not be read. Try a JPG or PNG.', 'error'); }
+  };
+  return (
+    <div className="st-row">
+      <span className="st-name">{label}</span>
+      { }
+      {value && <img src={value} alt="" className="w-7 h-7 rounded-full object-cover" />}
+      <Btn size="sm" onClick={pick}><ImagePlus className="w-3.5 h-3.5" />{value ? 'Change' : 'Choose'}</Btn>
+      {value && <Btn size="sm" variant="ghost" aria-label="Remove the picture" title="Remove the picture" onClick={() => onChange('')}><X className="w-3.5 h-3.5" /></Btn>}
+    </div>
+  );
 }
 
 export function MotionTab({ clip }) {

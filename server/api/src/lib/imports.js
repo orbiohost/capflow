@@ -207,6 +207,26 @@ export async function fileStoredJobs(userId = null) {
   }
 }
 
+/**
+ * What is on its way into a Studio project, for the editor: { downloads: the ones moving and the
+ * ones that failed lately, timeline: ids of Storage files that also go on the timeline }.
+ */
+export async function projectDownloads(userId, studioId) {
+  const find = () => prisma.importJob.findMany({ where: { userId, studioId, hidden: { not: true }, createdAt: { gte: new Date(Date.now() - DAY) } }, orderBy: { createdAt: 'desc' }, take: 20 });
+  let jobs = await find();
+  // finished this moment: filed now instead of on the next tick
+  if (jobs.some((j) => j.status === 'stored')) {
+    await fileStoredJobs(userId);
+    jobs = await find();
+  }
+  return {
+    downloads: jobs
+      .filter((j) => [...ACTIVE_STATUSES, 'stored', 'filing'].includes(j.status) || j.status === 'failed')
+      .map((j) => ({ id: j.id, title: j.title || j.url, thumbnail: j.thumbnail || null, status: j.status === 'stored' || j.status === 'filing' ? 'saving' : j.status, progress: j.progress || 0, error: j.status === 'failed' ? j.errorMessage || 'The download failed.' : null })),
+    timeline: jobs.filter((j) => j.onTimeline && j.storageFileId).map((j) => j.storageFileId),
+  };
+}
+
 async function fileOne(job) {
   if (job.destination === 'device') {
     await prisma.importJob.update({

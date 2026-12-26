@@ -86,6 +86,7 @@ export const useStudio = create((set, get) => ({
   colorClipboard: null,
   // background tasks shown in the status bar: { id, label, progress, cancel }
   tasks: [],
+  downloads: [], // videos on their way from the downloader into this project (storage.js)
   // videos getting their light copy on this device: media id -> progress 0..1, or 'wait' (in the queue)
   optimize: {},
   toast: null,
@@ -94,7 +95,7 @@ export const useStudio = create((set, get) => ({
   // the viewer's navigation tool (After Effects toolbar): null | 'hand' (drag pans) | 'zoom' (click zooms in, Alt out)
   viewTool: null,
   cropMode: false,
-  librarySection: 'text', // the Libraries panel's open page: 'text' | 'stickers'
+  librarySection: 'text', // the Libraries panel's open page: 'text' | 'stickers' | 'social'
   assistantOn: false, // the Assistant is switched on for this account (StudioEditor sets it)
   multiPick: false, // phones: taps on the timeline add to the selection
   /*
