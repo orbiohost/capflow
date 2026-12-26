@@ -2089,6 +2089,7 @@ button:is([aria-checked='true'], [aria-pressed='true']) > .st-solo-box::after { 
 .st-as-foot em { padding: 0 6px; font-style: normal; font-size: 11px; color: var(--s-faint); }
 .st-as-foot .cost { margin-left: auto; }
 .st-as-foot .st-as-undo { margin: 0 6px; }
+.st-as-talk > * { flex-shrink: 0; } /* a long conversation scrolls: nothing in it gets flat */
 .st-as-pair { display: flex; gap: 4px; max-width: 100%; align-self: flex-start; border-radius: 9px; overflow: hidden; }
 .st-as-pair span { position: relative; min-width: 0; flex: 0 1 auto; }
 .st-as-pair img { display: block; max-width: 100%; max-height: 190px; object-fit: contain; background: #000; }

@@ -154,7 +154,7 @@ export function Assistant() {
       S().restore(backTo(S().doc, then));
       finishMedia();
       put({ ...r, undone: true });
-      api(`/api/ai/assist/${r.id}/undone`, { method: 'POST' }).catch(() => {});
+      await api(`/api/ai/assist/${r.id}/undone`, { method: 'POST' }).catch(() => {}); // (before the next request is read)
       return true;
     } catch (e) { S().notify(e.message, 'error'); return false; } finally { setBusy(false); }
   };
@@ -272,6 +272,9 @@ const NextStep = ({ high, t, onHigh }) => (high ? <button type="button" classNam
 
 const shots = new Map(); // request -> [before, after], as pictures
 
+// pictures come a moment after the answer: whoever was at its end still sees Undo below them
+const stay = (e) => { const el = e.currentTarget.closest('.st-as-talk'); if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 260) el.scrollTop = el.scrollHeight; };
+
 /** The moment that shows the change, before it and now. Drawn here from the checkpoint, so it costs nothing. */
 function BeforeAfter({ r, now, t }) {
   const [pair, setPair] = useState(() => shots.get(r.id) || null), [busy, setBusy] = useState(false), [off, setOff] = useState(false);
@@ -301,7 +304,7 @@ function BeforeAfter({ r, now, t }) {
   if (!pair) return <button type="button" className="st-as-act" disabled={busy} onClick={make}>{busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Film className="w-3.5 h-3.5" />}{t('Before and after')}</button>;
   return (
     <button type="button" className="st-as-pair" title={t('Show it')} onClick={() => playback.seek(r.moment)}>
-      {pair.map((src, i) => <span key={i}><img src={src} alt={t(i ? 'After' : 'Before')} /><em>{t(i ? 'After' : 'Before')}</em></span>)}
+      {pair.map((src, i) => <span key={i}><img src={src} alt={t(i ? 'After' : 'Before')} onLoad={now ? stay : undefined} /><em>{t(i ? 'After' : 'Before')}</em></span>)}
     </button>
   );
 }

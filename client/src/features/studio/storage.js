@@ -150,7 +150,7 @@ export async function importFromStorage(files, folder = '', { folderReady = fals
           claimed = false;
           autoProxy(entry);
           added.push(entry);
-        }
+        } else if (!onFail) S().notify(`${file.name} is already taken by this project. Try again in a moment.`, 'error');
         item.state = 'done';
       } catch (e) {
         item.state = 'failed';

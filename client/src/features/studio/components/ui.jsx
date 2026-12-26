@@ -470,7 +470,9 @@ const useMenu = create((set) => ({ menu: null, open: (menu) => set({ menu }), cl
 export function openMenu(e, items) {
   e.preventDefault();
   e.stopPropagation();
-  useMenu.getState().open({ x: e.clientX, y: e.clientY, items });
+  // (Enter or Space on a button has no pointer place: the menu opens under the button)
+  const box = e.clientX || e.clientY ? null : e.currentTarget?.getBoundingClientRect?.();
+  useMenu.getState().open({ x: box ? box.left : e.clientX, y: box ? box.bottom + 4 : e.clientY, items });
 }
 
 /** Menus and the editor's own dialogs (in place of the browser's prompt / confirm). */
