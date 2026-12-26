@@ -554,8 +554,8 @@ export const selectedClip = () => {
 
 // ---- media ----------------------------------------------------------------------------------
 
-/** Import files into the project's media library. Returns the new media entries. */
-export async function importFiles(files, folder = '') {
+/** Import files into the project's media library. Returns the new media entries. light: false: the caller queues their light copies. */
+export async function importFiles(files, folder = '', { light = true } = {}) {
   const added = [];
   const taskId = uid('task_');
   S().addTask({ id: taskId, label: `Importing ${files.length} file${files.length > 1 ? 's' : ''}`, progress: 0 });
@@ -614,7 +614,7 @@ export async function importFiles(files, folder = '') {
     S().updateTask(taskId, { progress: ++i / files.length });
   }
   S().removeTask(taskId);
-  for (const m of added) if (shouldAutoProxy(m)) queueProxy(m.id);
+  if (light) added.forEach(autoProxy);
   return added;
 }
 

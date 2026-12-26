@@ -135,6 +135,20 @@ html[data-optimizing] *, html[data-optimizing] *::before, html[data-optimizing] 
 .st-media-bar { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-bottom: 1px solid var(--s-line); }
 .st-media-import { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 7px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: #fff; background: var(--s-accent); transition: filter .15s; }
 .st-media-import:hover { filter: brightness(1.08); }
+.st-media-import:has(+ .st-media-import-more) { border-top-right-radius: 0 !important; border-bottom-right-radius: 0 !important; }
+.st-media-import-more { width: 24px; padding: 0 !important; justify-content: center; margin-left: -7px; border-top-left-radius: 0 !important; border-bottom-left-radius: 0 !important; }
+/* convert and import: files on the left, the converter's settings on the right */
+.st-cv { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; }
+.st-cv-files { display: flex; flex-direction: column; gap: 6px; }
+.st-cv-files li { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--s-line); border-radius: 8px; }
+.st-cv-pic { display: grid; place-items: center; flex: none; width: 64px; aspect-ratio: 16 / 9; border-radius: 5px; overflow: hidden; background: var(--s-raised); color: var(--s-dim); }
+.st-cv-pic img { width: 100%; height: 100%; object-fit: cover; }
+.st-cv-set { border-radius: 10px; overflow: hidden; background: #161414; color: #fff; }
+/* (the converter page is always dark: turned over here for the light theme) */
+.studio[data-theme='light'] .st-cv-set { filter: invert(1) hue-rotate(180deg); }
+.st-cv-tab { flex: 1; height: 28px; border-radius: 6px; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); }
+.st-cv-tab[aria-pressed='true'] { color: #fff; background: rgba(255, 255, 255, 0.14); }
+@media (max-width: 720px) { .st-cv { grid-template-columns: minmax(0, 1fr); } }
 .st-media-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px; border-radius: 7px; background: var(--s-bg); border: 1px solid var(--s-line); color: var(--s-faint); transition: border-color .15s; }
 .st-media-search:focus-within { border-color: var(--s-accent); }
 .st-media-search input { flex: 1; min-width: 0; background: transparent; border: 0; outline: none; font-size: 12px; color: var(--s-text); }

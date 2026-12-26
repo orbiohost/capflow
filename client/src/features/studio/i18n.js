@@ -13,7 +13,7 @@ const HI = {
   // panels
   'Media': 'मीडिया', 'Audio': 'ऑडियो', 'Text': 'टेक्स्ट', 'Stickers': 'स्टिकर', 'Effects': 'इफ़ेक्ट', 'Transitions': 'ट्रांज़िशन', 'Filters': 'फ़िल्टर',
   'Captions': 'कैप्शन', 'Motion': 'मोशन', 'Record': 'रिकॉर्ड', 'AI tools': 'AI टूल्स', 'Overlays': 'ओवरले', 'Properties': 'प्रॉपर्टीज़',
-  'Import': 'इम्पोर्ट', 'Search': 'खोजें', 'Folder': 'फ़ोल्डर', 'All': 'सभी', 'New folder': 'नया फ़ोल्डर', 'Sort': 'क्रम', 'Name': 'नाम', 'Date': 'तारीख़', 'Duration': 'अवधि', 'Size': 'साइज़',
+  'Import': 'इम्पोर्ट', 'Convert and import': 'बदलकर इम्पोर्ट करें', 'Adds your files as they are': 'फ़ाइलें जैसी हैं वैसी जोड़ता है', 'Changes format, size or quality first. Only the converted file is kept in the project': 'पहले फ़ॉर्मेट, साइज़ या क्वालिटी बदलता है। प्रोजेक्ट में सिर्फ़ बदली हुई फ़ाइल रहती है', 'Import, or convert first': 'इम्पोर्ट करें, या पहले बदलें', 'or convert files first': 'या पहले फ़ाइलें बदलें', 'Search': 'खोजें', 'Folder': 'फ़ोल्डर', 'All': 'सभी', 'New folder': 'नया फ़ोल्डर', 'Sort': 'क्रम', 'Name': 'नाम', 'Date': 'तारीख़', 'Duration': 'अवधि', 'Size': 'साइज़',
   'Drop files here or click to import': 'फ़ाइलें यहाँ छोड़ें या इम्पोर्ट के लिए क्लिक करें', 'Optimize for smooth playback': 'स्मूद प्लेबैक के लिए ऑप्टिमाइज़ करें', 'Add to timeline': 'टाइमलाइन में जोड़ें',
   'Add text': 'टेक्स्ट जोड़ें', 'Title templates': 'टाइटल टेम्पलेट', 'Emoji': 'इमोजी', 'Shapes': 'आकृतियाँ', 'Social': 'सोशल', 'Import PNG / GIF / Lottie': 'PNG / GIF / Lottie इम्पोर्ट करें',
   'Music': 'संगीत', 'Sound effects': 'साउंड इफ़ेक्ट', 'Voiceover': 'वॉइसओवर', 'Apply to all cuts': 'सभी कट पर लगाएँ', 'Adjustment layer': 'एडजस्टमेंट लेयर',

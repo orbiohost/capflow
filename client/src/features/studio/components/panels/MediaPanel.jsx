@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp, AudioLines, ChevronDown, Eye, FileAudio, Film, Folder, FolderPlus, HardDrive, Image as ImageIcon, ImagePlay, Layers2, LayoutGrid, LayoutList, Link2, List, Loader2,
-  MoreVertical, Play, Plus, Search, Sparkles, Upload, VolumeX, X,
+  MoreVertical, Play, Plus, RefreshCw, Search, Sparkles, Upload, VolumeX, X,
 } from 'lucide-react';
 import { MediaPreview } from './MediaPreview';
 import { CompRow, CompTile, compItems } from './Compositions';
@@ -23,6 +23,7 @@ import { LABEL_COLORS, MEDIA_MIME } from '../Timeline';
 import { InfoTip, askConfirm, askText, openMenu, pickFiles } from '../ui';
 import { canInterpret, openFootage } from '../FootageDialog';
 import { MEDIA_ACCEPT_3D } from '../../formats';
+import { openConvertImport } from '../../convertImport';
 
 /** Storage imports in progress (other projects' media, the user's folders): each file with its percentage. */
 function ImportProgress() {
@@ -229,6 +230,11 @@ export function MediaPanel() {
     if (files.length) await importFiles(files, folder === '*' ? '' : folder);
   };
   const pickImport = async () => doImport(await pickFiles({ accept: ACCEPT }));
+  const pickConvert = async () => openConvertImport(await pickFiles({ accept: ACCEPT }), folder === '*' ? '' : folder);
+  const importMenu = (e) => openMenu(e, [
+    { label: t('Import'), icon: Upload, hint: t('Adds your files as they are'), onClick: pickImport },
+    { label: t('Convert and import'), icon: RefreshCw, hint: t('Changes format, size or quality first. Only the converted file is kept in the project'), onClick: pickConvert },
+  ]);
   const newFolder = async () => {
     const name = await askText({
       title: 'New folder',
@@ -369,6 +375,9 @@ export function MediaPanel() {
           <button type="button" className="st-media-import" onClick={pickImport} title="Import video, audio, images, GIF or Lottie (.json). You can also drop files anywhere on this panel.">
             <Upload className="w-3.5 h-3.5" />{t('Import')}
           </button>
+          <button type="button" className="st-media-import st-media-import-more" onClick={importMenu} title={t('Import, or convert first')} aria-label={t('Import, or convert first')} aria-haspopup="menu">
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
           <button type="button" className="st-media-chip !h-[30px] !px-0 w-[30px] justify-center shrink-0" onClick={() => setFromStorage(true)} title="Import from Storage: your folders and other projects' media" aria-label="Import from Storage">
             <HardDrive className="w-3.5 h-3.5" />
           </button>
@@ -423,6 +432,9 @@ export function MediaPanel() {
               <span className="text-[11px]">{t('Drop files here or click to import')}</span>
               <span className="text-[11px] underline underline-offset-2" role="link" onClick={(e) => { e.stopPropagation(); setFromStorage(true); }}>
                 or pick from Storage
+              </span>
+              <span className="text-[11px] underline underline-offset-2" role="link" onClick={(e) => { e.stopPropagation(); pickConvert(); }}>
+                {t('or convert files first')}
               </span>
             </button>
           )

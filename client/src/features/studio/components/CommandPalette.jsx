@@ -11,7 +11,7 @@ import {
   ArrowRightLeft, AudioLines, Bot, Camera, Captions, CircleDot, Clapperboard, Copy, CornerDownLeft, Download, Film, Flag, Keyboard,
   LayoutPanelLeft, LayoutTemplate, Layers, Magnet, Maximize, Moon, PanelBottom, PanelLeft, PanelRight, Play, Plus, Redo2, Repeat, Scissors, Search,
   Settings2, Smile, ThumbsUp, Snowflake, Sparkles, Trash2, Type, Undo2, Upload, ZoomIn, ZoomOut, Ratio, Languages, HelpCircle, SkipBack,
-  Bone, MessageCircle, Mic, Music2, Orbit, Pencil, PersonStanding, Smartphone, UserPlus } from 'lucide-react';
+  Bone, MessageCircle, Mic, Music2, Orbit, Pencil, PersonStanding, RefreshCw, Smartphone, UserPlus } from 'lucide-react';
 import { useOpenStudio as useStudio } from '../store';
 import { ASPECTS, setAspect } from '../model';
 import { importFromFigma } from '../figmaImport';
@@ -23,6 +23,7 @@ import { CHARACTER_MOVES, addCharacter, pickPencil, pickRig } from '../drawing';
 import { pickFiles } from './ui';
 import { askConvertCaptions } from './captionConvert';
 import { MEDIA_ACCEPT } from '../formats';
+import { openConvertImport } from '../convertImport';
 import { ADVANCED_PRESETS, BASIC_PRESETS, presetLabel } from '../shell/layouts';
 import { TOOL_PANEL, WINDOW_PANELS, panelInMode, panelTitle } from '../shell/panels';
 import { applyPreset, switchEditorMode } from '../shell/workspaces';
@@ -49,6 +50,7 @@ export function buildCommands({ setTool, openModal, startTour, router, docked, p
       .map((id) => ({ group: 'Open panel', label: panelTitle(id, editorMode), icon: LayoutPanelLeft, run: () => S().showPanel(id) })) : []),
     { group: 'Open panel', label: 'Customize pre-comps', icon: Layers, run: () => (setTool('templates'), showPanel('showLeft')) },
     { group: 'Add', label: 'Import media…', icon: Upload, run: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
+    { group: 'Add', label: 'Convert and import media…', icon: RefreshCw, run: async () => openConvertImport(await pickFiles({ accept: MEDIA_ACCEPT })) },
     { group: 'Add', label: 'Import SVG as shape layers…', icon: Upload, run: importSvgShapes },
     { group: 'Add', label: 'Import from Figma…', icon: Upload, run: importFromFigma },
     ...SOUND_PAGES.map(([tab, label, icon]) => ({ group: 'Add', label, icon, run: () => (useSound.setState({ tab }), setTool('audio'), showPanel('showLeft')) })),

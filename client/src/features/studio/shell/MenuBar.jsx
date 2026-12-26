@@ -14,6 +14,7 @@ import { addClip, edit, importFiles, importSvgShapes, playback, saveFrame, setPr
 import * as ops from '../ops';
 import { LANGUAGES, useT } from '../i18n';
 import { MEDIA_ACCEPT } from '../formats';
+import { openConvertImport } from '../convertImport';
 import { CAPTIONS_ID } from '../captions';
 import { activeGuide, socialGuideItems } from '../socialGuide';
 import { openMenu, pickFiles } from '../components/ui';
@@ -60,6 +61,7 @@ function buildMenus({ mode, onShare, onCompSettings, onExport, onSaveFile, onOpe
     ['File', [
       { label: 'Import from Figma…', onClick: importFromFigma },
       { label: 'Import…', shortcut: 'Ctrl+I', onClick: async () => importFiles(await pickFiles({ accept: MEDIA_ACCEPT })) },
+      { label: 'Convert and import…', onClick: async () => openConvertImport(await pickFiles({ accept: MEDIA_ACCEPT })) },
       { label: 'Open project file…', onClick: onOpenFile },
       '-',
       { label: 'Save project to device…', shortcut: 'Ctrl+Shift+S', onClick: onSaveFile },

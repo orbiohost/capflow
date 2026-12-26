@@ -1,7 +1,7 @@
 'use client';
 
 import { useBack } from '../mobile/back';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { create } from 'zustand';
 import { AlertTriangle, Check, ChevronDown, ChevronLeft, ChevronRight, Diamond, HelpCircle, Info, Pencil, Search, X, Minus, Plus } from 'lucide-react';
@@ -14,6 +14,9 @@ import { PrecomposeHost } from './PrecomposeDialog';
 import { ExplodeTextHost } from '../advanced/ExplodeText';
 import { PopoverHost } from './Popover';
 import { portalHost } from './portalHost';
+import { useConvertImport } from '../convertImport';
+
+const ConvertImport = lazy(() => import('./ConvertImportDialog'));
 
 /** Transition choices for a Dropdown, grouped by pack. */
 export const transitionOptions = () =>
@@ -477,6 +480,7 @@ export function openMenu(e, items) {
 
 /** Menus and the editor's own dialogs (in place of the browser's prompt / confirm). */
 export function ContextMenuHost() {
+  const converting = useConvertImport((s) => !!s.asked);
   return (
     <>
       <MenuHost />
@@ -486,6 +490,7 @@ export function ContextMenuHost() {
       <FootageHost />
       <ExplodeTextHost />
       <PopoverHost />
+      {converting && <Suspense fallback={null}><ConvertImport /></Suspense>}
     </>
   );
 }

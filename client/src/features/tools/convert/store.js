@@ -17,18 +17,25 @@ import { DEVICE, openPlace } from './places';
 const PREFS = 'framity:converter';
 let nextId = 1;
 
-function savedSettings() {
+/** The settings used last. The editor's own import keeps them under another key, with other usual formats. */
+export function savedSettings(key = PREFS, usual = {}) {
+  const start = Object.fromEntries(Object.entries(DEFAULTS).map(([kind, d]) => [kind, { ...d, ...usual[kind] }]));
   try {
-    const saved = JSON.parse(localStorage.getItem(PREFS) || '{}');
+    const saved = JSON.parse(localStorage.getItem(key) || '{}');
     // (only settings that exist, so an older or damaged save can't break the page)
-    return Object.fromEntries(Object.entries(DEFAULTS).map(([kind, d]) => {
+    return Object.fromEntries(Object.entries(start).map(([kind, d]) => {
       const own = Object.fromEntries(Object.entries(saved[kind] || {}).filter(([k, v]) => k in d && typeof v === typeof d[k]));
       if (!TARGETS[kind].includes(own.format)) delete own.format;
       return [kind, { ...d, ...own }];
     }));
   } catch {
-    return DEFAULTS;
+    return start;
   }
+}
+export function keepSettings(settings, key = PREFS) {
+  try {
+    localStorage.setItem(key, JSON.stringify(settings));
+  } catch {}
 }
 
 export const useConverter = create(() => ({
@@ -74,9 +81,7 @@ export function setTidy(tidy) {
 export function change(kind, fields) {
   const settings = { ...get().settings, [kind]: { ...get().settings[kind], ...fields } };
   set({ settings });
-  try {
-    localStorage.setItem(PREFS, JSON.stringify(settings));
-  } catch {}
+  keepSettings(settings);
 }
 
 const itemOf = (id) => get().items.find((i) => i.id === id);
@@ -183,7 +188,7 @@ async function work() {
 }
 
 /** Our own messages are written for people; what a browser throws is not. */
-function said(e) {
+export function said(e) {
   if (e.name === 'QuotaExceededError') return 'There is not enough free room on this device for the result. Save and clear finished files first.';
   if (e.constructor === Error && /[.!]$/.test(e.message)) return e.message;
   return 'This file could not be converted on this device. Try another format, codec or size.';
